@@ -59,7 +59,7 @@ void lab_ui_runtime_init(nt_material_t sprite_material, nt_material_t text_mater
     s_ctx = nt_ui_create_context(s_ui_arena, sizeof s_ui_arena, &desc);
     NT_ASSERT(s_ctx != NULL && "ui_lab: failed to create UI context");
 
-    nt_ui_set_sprite_material(s_ctx, s_sprite_material);
+    nt_ui_set_sprite_material(s_ctx, s_sprite_material, NULL, 0);
     nt_ui_set_text_material(s_ctx, s_text_material);
     s_ubo = make_ubo();
 }

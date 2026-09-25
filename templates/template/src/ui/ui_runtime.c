@@ -90,7 +90,7 @@ void ui_runtime_init(nt_material_t text_material, nt_font_t font, nt_resource_t 
         .cull_mode = NT_CULL_NONE,
         .label = "ui_sprite",
     });
-    nt_ui_set_sprite_material(s_ctx, s_sprite_material);
+    nt_ui_set_sprite_material(s_ctx, s_sprite_material, NULL, 0);
     nt_ui_set_text_material(s_ctx, s_text_material);
 
     s_ui_ubo = make_ubo();
