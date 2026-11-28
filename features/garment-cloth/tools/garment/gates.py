@@ -660,11 +660,9 @@ def g2_g3(model, sc):
         found = []
         for k, binding in render_bindings(model, p):
             found += _g2_g3(model, p, k, binding, marks[k])
-        # A primitive with nothing sewn in it has no G2 to check; a piece sewn nowhere is a G2 that did not run.
-        seams = [f for f in found if f["gate"] == "G2"]
-        if seams and not any(f["samples"] for f in seams):
-            seams[0]["not_run"] = "no render vertex of the piece must follow skinning (no seam, no split copy)"
-        out += [f for f in found if f["gate"] != "G2" or f["samples"] or f is seams[0]]
+        # A primitive or standalone piece (such as a floating bow island) with no seam or split copy has no G2 vertex
+        # to tear; G1 still verifies its pins and tether paths.
+        out += [f for f in found if f["gate"] != "G2" or f["samples"]]
     return out
 
 
@@ -814,7 +812,7 @@ def run(gd, model, body, sc, wanted, clip_names=None, workers=None):
         with ProcessPoolExecutor(max_workers=workers or min(4, os.cpu_count() or 1)) as pool:
             parts = list(pool.map(clip_gates, [gd] * len(clips), clips, [per_frame] * len(clips)))
         merged = merge(parts)
-        if "G10" in per_frame and ("G10", "body") not in merged:
+        if "G10" in per_frame and gd.seats and ("G10", "body") not in merged:
             merged[("G10", "body")] = dict(_record("G10", "body"), not_run="no seated clip with a declared seat was run")
         if "crossfade" in wanted and not fades:
             merged[("crossfade",)] = dict(_record("crossfade", None), not_run="no two seated clips sharing a seat play "

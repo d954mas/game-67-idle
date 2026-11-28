@@ -239,7 +239,10 @@ def cook_blob(outfit_id, sc, model, fabrics, colliders, inertia):
     for i, n in enumerate(bone_names):
         index[joints.index(n)] = i
     for record in records:
-        record["skin"]["bone"] = index[record["skin"]["bone"]]
+        # Zero-weight lanes can carry an unused joint index whose compact mapping is -1; clamp only those unmapped
+        # slots to 0 so valid mapped bone indices stay bit-for-bit unchanged.
+        mapped = index[record["skin"]["bone"]]
+        record["skin"]["bone"] = np.where(mapped >= 0, mapped, 0)
     bones = [(n, ibm[joints.index(n)][:3].ravel()) for n in bone_names]
     data = encode(outfit_id, records, bones=bones, spheres=[(int(index[j]), c[:3], rad) for j, c, rad in spheres],
                   cones=cones, correctives=names)

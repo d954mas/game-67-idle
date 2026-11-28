@@ -88,7 +88,10 @@ class BodySurface:
                     # R within the range a float sphere centre can carry.
                     return 1.0 / curvature if curvature * span > FIT_CONDITION else math.inf
             if limit > 1.0 or len(near) == len(self.points):
-                return None
+                # Narrow 1D strips (such as a raised stocking seam with >= FIT_MIN_VERTICES aligned vertices on a small
+                # isolated component) lack a 2D patch even across the whole component; fall back to the tangent plane
+                # there while leaving small fingertips (< FIT_MIN_VERTICES) and main-body creases returning None.
+                return math.inf if len(near) >= FIT_MIN_VERTICES and int(np.isfinite(geodesic).sum()) <= 64 else None
             limit *= 2
 
 

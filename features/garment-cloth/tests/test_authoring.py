@@ -343,6 +343,63 @@ class TestMaps(unittest.TestCase):
         self.assertIsNotNone(radius)
         self.assertAlmostEqual(radius, BODY_R, delta=0.015)
 
+    def test_narrow_body_strip_uses_plane_backstop_and_painted_R_clears_unfit(self):
+        # A 2-vertex-wide vertical strip is nearly 1D and cannot determine a 2D curvature patch; radius falls back to
+        # the conservative plane (+inf) instead of None or a micro-radius.
+        xs = np.array([[0.0, y, 0.0] for y in np.linspace(0.0, 0.4, 8)] +
+                      [[0.002, y, 0.0] for y in np.linspace(0.0, 0.4, 8)], float)
+        faces = np.array([t for i in range(7) for t in ((i, i + 8, i + 1), (i + 1, i + 8, i + 9))], int)
+        normals = np.tile([0.0, 0.0, 1.0], (len(xs), 1))
+        surf = B.BodySurface(xs, faces, normals)
+        self.assertEqual(surf.radius(4, xs[3], normals[3]), np.inf)
+        # A closed 4-vertex tetrahedron (< FIT_MIN_VERTICES, no rim holes) leaves backstop unfit until R is painted.
+        body_x = np.array([[0.0, 0.50, 0.0], [0.05, 0.50, 0.0], [0.025, 0.50, 0.05], [0.025, 0.55, 0.02]], float)
+        body_f = np.array([[0, 1, 2], [0, 3, 1], [1, 3, 2], [2, 3, 0]], int)
+        cx, cf = tube(0.08, 0.08, 0.45, 0.65, around=12, rows=3)
+        cx[:, 2] += 0.02
+        scene = Scene(glb([("skin", body_x, body_f, *lanes(len(body_x), 0), {}),
+                           ("cloth", cx, cf, *lanes(len(cx), 0), {"_CLOTH_PIECE": np.ones(len(cx))})], JOINTS))
+        try:
+            o1 = scene.outfit()
+            p1 = o1.piece("ribbon", 1, "plain")
+            p1.create("cloth", 60)
+            p1.pin_bound(0.2)
+            p1.weights_transfer(p1.render.surface(), nearest=4)
+            p1.gradient(rate=0.5, cap=0.1)
+            _, findings1, _ = o1.resolve()
+            self.assertTrue(any(f["kind"] == "backstop_unfit" and f["piece"] == "ribbon" for f in findings1))
+
+            o2 = scene.outfit()
+            p2 = o2.piece("ribbon", 1, "plain")
+            p2.create("cloth", 60)
+            p2.pin_bound(0.2)
+            p2.weights_transfer(p2.render.surface(), nearest=4)
+            p2.gradient(rate=0.5, cap=0.1)
+            p2.paint("R", p2.f.all, 0)
+            _, findings2, _ = o2.resolve()
+            self.assertFalse(any(f["kind"] == "backstop_unfit" for f in findings2))
+        finally:
+            scene.close()
+
+    def test_cook_blob_ignores_unused_joint_in_zero_weight_lane(self):
+        from garment import cook
+        scene = Scene(cylinder_scene())
+        try:
+            o = scene.outfit()
+            skirt(o)
+            built = o.built()
+            # Point a zero-weight lane at a joint never referenced with positive weight (JOINTS[2]); cook_blob must
+            # map zero-weight lanes to a valid uint16 slot instead of -1.
+            p = built.pieces[0]
+            zero_lane = np.argwhere(p.weights == 0)
+            self.assertTrue(len(zero_lane) > 0)
+            r, c = zero_lane[0]
+            p.joints[r, c] = len(built.joint_names) - 1
+            blob, _ = cook.cook_blob("unused-lane", built, o.model, {"plain": FABRIC}, None, (0.0, 0.0))
+            self.assertTrue(len(blob) > 0)
+        finally:
+            scene.close()
+
     def test_the_backstop_does_not_depend_on_the_order_the_script_wrote_r(self):
         # A backstop measured while r is still small would keep R = 0 where a later gradient lets the cloth reach the
         # body; the build derives it from the final state, so the order of the script's writes cannot matter.
@@ -604,6 +661,38 @@ class TestGates(unittest.TestCase):
         # A reach gate on the fallback body cannot be decided: not run, failed where enforced.
         g4 = gates.decide([gates.clip_gates(gate_data(self.o), (gates.REST, None), ("G4",))[("G4", "skirt")]], 2, False)
         self.assertTrue(g4[0]["failed"] and "fallback" in g4[0]["undecided"])
+
+    def test_g2_omits_standalone_piece_with_no_seam_and_g10_omits_outfit_without_seats(self):
+        # A standalone cloth island (all vertices labelled, no seam or split copy) has no G2 seam to tear.
+        x, f = tube(BODY_R + 0.02, BODY_R + 0.02, 0.5, 0.8, around=12, rows=4)
+        body_x, body_f = closed_cylinder(BODY_R, 0.0, 1.0)
+        scene = Scene(glb([("skin", body_x, body_f, *lanes(len(body_x), 0), {}),
+                           ("cloth", x, f, *lanes(len(x), 0), {"_CLOTH_PIECE": np.ones(len(x))})], JOINTS))
+        try:
+            o = scene.outfit()
+            p = o.piece("bow", 1, "plain")
+            p.create("cloth", 120)
+            p.pin_bound(0.15)
+            p.weights_transfer(p.render.surface(), nearest=4)
+            p.gradient(rate=0.5, cap=0.1)
+            built = o.built()
+            g2 = [rec for rec in gates.g2_g3(o.model, built) if rec["gate"] == "G2"]
+            self.assertEqual(g2, [])
+            # Without declared seats, G10 is not applicable and does not block at stage 2.
+            gd = gate_data(o, sc.write(built), seats={})
+            gd.stage = 2
+            findings = gates.run(gd, o.model, o.body, built, {"G10"}, workers=1)
+            self.assertFalse(any(rec["gate"] == "G10" for rec in findings))
+            # With a declared seat that is never run, G10 is still reported not_run and blocks.
+            gd_with_seat = gate_data(o, sc.write(built), seats={"sit": np.array([[0, 1.0, 0, -0.4]])})
+            gd_with_seat.clips = [(gates.REST, None), ("sit", None)]
+            gd_with_seat.stage = 2
+            blocked = gates.run(gd_with_seat, o.model, o.body, built, {"G10"}, clip_names=set(), workers=1)
+            g10 = [rec for rec in blocked if rec["gate"] == "G10"]
+            self.assertEqual(len(g10), 1)
+            self.assertTrue(g10[0]["failed"] and g10[0].get("not_run"))
+        finally:
+            scene.close()
 
     def test_unknown_clips_and_seats_are_refused(self):
         skirt(self.o)

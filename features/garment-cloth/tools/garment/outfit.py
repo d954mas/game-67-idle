@@ -859,16 +859,23 @@ class Outfit:
                 self._follow_body(p)
         for outer, inner in self.separations:
             self._separate(pieces[outer], pieces[inner])
+        unfit_by_id = {}
         for p in pieces.values():
             p.b, p.d, p.R, hole, unfit = body_maps.backstop(p.x, p.faces, p.pins, self.body, p.thickness)
             p._mark("backstop", p.f.all, "build: backstop from the body")
-            if unfit.any():
-                findings.append(dict(kind="backstop_unfit", piece=p.id, count=int(unfit.sum()),
-                                     vertices=np.flatnonzero(unfit)[:12].tolist()))
+            unfit_by_id[p.id] = unfit
         for outer, inner in self.layer_rules:
             findings += self._layer(pieces[outer], pieces[inner])
         for p in pieces.values():
             _overrides(p, p.d, p.R)
+            overridden_R = np.zeros(len(p.x), bool)
+            for ov in p.overrides:
+                if ov["name"] == "R" and ov["kind"] == "paint":
+                    overridden_R |= ov["mask"]
+            unfit = unfit_by_id[p.id] & ~overridden_R
+            if unfit.any():
+                findings.append(dict(kind="backstop_unfit", piece=p.id, count=int(unfit.sum()),
+                                     vertices=np.flatnonzero(unfit)[:12].tolist()))
         ordered = [pieces[p.id] for p in self.pieces]
         records = []
         # GARMENT_CORRECTIVES=0: the maps alone, for the collider fit; a bake collides with the colliders it makes.
