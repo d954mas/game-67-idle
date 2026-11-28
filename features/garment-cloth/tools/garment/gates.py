@@ -340,7 +340,8 @@ def clip_gates(data, clip, gates=PER_FRAME):
         ref = refs[p.id]
         reach = None
         if "G4" in gates or "G7" in gates:
-            reach = [body_maps.reach_violation(ref[k], posed_body[k], body_faces, r, t_fab, rim_faces)
+            reach = [body_maps.reach_violation(ref[k], posed_body[k], body_faces, r, t_fab, rim_faces,
+                                               closed=bool(complete))
                      for k in range(len(times))]
         if "G4" in gates:
             rec = out[("G4", p.id)] = _record("G4", p.id)

@@ -30,8 +30,8 @@ add_dependencies(garment_host_stamp garment_host_runtime_stamp)
 # bake runs at the speed of the shipped solver. Engine modules are static and, off Windows, neither position independent
 # nor free of Debug sanitizers, so only a Windows build links them into a library Python can load.
 if(WIN32 AND NOT EMSCRIPTEN)
-    add_library(garment_host SHARED tools/host/garment_host.c src/cloth.c src/contact.c src/surface_transfer.c src/debug.c
-        src/actor.c src/asset.c)
+    add_library(garment_host SHARED tools/host/garment_host.c tools/host/garment_geom.c src/cloth.c src/contact.c
+        src/surface_transfer.c src/debug.c src/actor.c src/asset.c)
     target_link_libraries(garment_host PRIVATE garment_host_stamp)
     target_include_directories(garment_host PRIVATE include)
     target_compile_features(garment_host PRIVATE c_std_11)

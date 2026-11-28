@@ -381,7 +381,7 @@ def g4_failing(body, pieces, clips):
             for p in pieces:
                 end = start + len(p.r)
                 fail[f, start:end] = reach_violation(refs[f, start:end], skin[f], body.faces, p.r, p.thickness,
-                                                       body.rim_faces) > RESOLUTION
+                                                       body.rim_faces, closed=bool(body.complete)) > RESOLUTION
                 start = end
         out.append(fail)
     return out
@@ -441,34 +441,46 @@ def _give_way(cone, q, m, points, area):
     order = np.lexsort((x + m, np.round(y / 5e-4)))
     first = np.r_[True, np.diff(np.round(y[order] / 5e-4)) != 0]
     near = order[first]
-    best = None
-    for ca in CUTS:
-        for cb in CUTS:
-            part = cone.cut(ca, cb)
-            a0, l0 = ca * length, (1 - ca - cb) * length
+    from . import geom
+    rel_skin = np.asarray(points, float) - cone.a
+    y_skin = rel_skin @ u
+    x_skin = np.linalg.norm(rel_skin - np.outer(y_skin, u), axis=1)
+    used_c, params = geom.give_way(y[near], x[near], m[near], y_skin, x_skin, area, length, cone.ra, cone.rb, CUTS, STEPS)
+    if used_c:
+        if params is None:
+            return None
+        ca, cb, ra, rb = params
+        part = cone.cut(ca, cb)
+        found, a0, l0 = Cone(part.a, part.b, ra, rb), ca * length, (1 - ca - cb) * length
+    else:
+        best = None
+        for ca in CUTS:
+            for cb in CUTS:
+                part = cone.cut(ca, cb)
+                a0, l0 = ca * length, (1 - ca - cb) * length
 
-            def fails(ra, rb, k=near):
-                return bool(np.any(profile_distance(y[k] - a0, x[k], l0, ra, rb) + m[k] < 0))
+                def fails(ra, rb, k=near):
+                    return bool(np.any(profile_distance(y[k] - a0, x[k], l0, ra, rb) + m[k] < 0))
 
-            if fails(0.0, 0.0):
-                continue
-            for ra in np.linspace(0.0, part.ra, STEPS + 1):
-                if fails(ra, 0.0):
-                    break
-                lo, hi = 0.0, part.rb
-                if fails(ra, hi):
-                    for _ in range(30):
-                        mid = 0.5 * (lo + hi)
-                        lo, hi = (mid, hi) if not fails(ra, mid) else (lo, mid)
-                else:
-                    lo = hi
-                candidate = Cone(part.a, part.b, ra, lo)
-                key = (_outside([candidate], points, area), ca + cb, -(ra * ra + ra * lo + lo * lo))
-                if best is None or key < best[0]:
-                    best = (key, candidate, a0, l0)
-    if best is None:
-        return None
-    _, found, a0, l0 = best
+                if fails(0.0, 0.0):
+                    continue
+                for ra in np.linspace(0.0, part.ra, STEPS + 1):
+                    if fails(ra, 0.0):
+                        break
+                    lo, hi = 0.0, part.rb
+                    if fails(ra, hi):
+                        for _ in range(30):
+                            mid = 0.5 * (lo + hi)
+                            lo, hi = (mid, hi) if not fails(ra, mid) else (lo, mid)
+                    else:
+                        lo = hi
+                    candidate = Cone(part.a, part.b, ra, lo)
+                    key = (_outside([candidate], points, area), ca + cb, -(ra * ra + ra * lo + lo * lo))
+                    if best is None or key < best[0]:
+                        best = (key, candidate, a0, l0)
+        if best is None:
+            return None
+        _, found, a0, l0 = best
     scale = 1.0
     # The thinned samples stand for their half millimetre; if one they hid still fails, the cone shrinks to pass it.
     while np.any(profile_distance(y - a0, x, l0, found.ra * scale, found.rb * scale) + m < 0):

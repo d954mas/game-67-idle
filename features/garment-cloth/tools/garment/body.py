@@ -191,6 +191,10 @@ def smooth_directions(directions, faces, iterations=4):
 def winding(points, triangles, chunk=24):
     """Generalised winding number of each point against a triangle soup (F, 3, 3) whose fronts face out: about 1
     inside a closed surface, 0 outside, in between near a hole (Jacobson et al. 2013)."""
+    from . import geom
+    fast = geom.winding(points, triangles)
+    if fast is not None:
+        return fast
     points = np.asarray(points, float).reshape(-1, 3)
     tri = np.asarray(triangles, float)
     out = np.zeros(len(points))
@@ -206,13 +210,18 @@ def winding(points, triangles, chunk=24):
     return out
 
 
-def reach_violation(points, vertices, faces, r, thickness, rim_faces=None):
+def reach_violation(points, vertices, faces, r, thickness, rim_faces=None, *, closed=False):
     """Gate G4 per point (m, > 0 fails): how far a reference lies deeper in the posed body than its max distance
     allows, sd(ref, body + thickness) < -r; a pin (r = 0) fails only inside the body itself, since it follows
     skinning and no body collider acts on it. The side is the generalised winding number (exact on a closed body).
     rim_faces: per body face, True where it touches a hole of a fallback body (Body.rim_faces); a point whose closest
-    body point lies there has no known side and passes. A free vertex with r >= thickness fails only deeper than
-    r - thickness, so one whose nearest body vertex (an upper bound of its distance) is nearer passes unsigned."""
+    body point lies there has no known side and passes. closed: True when the mesh is a proven closed body (allowing
+    exact outside-AABB pruning). A free vertex with r >= thickness fails only deeper than r - thickness, so one whose
+    nearest body vertex (an upper bound of its distance) is nearer passes unsigned."""
+    from . import geom
+    fast = geom.reach_violation(points, vertices, faces, r, thickness, rim_faces, closed=closed)
+    if fast is not None:
+        return fast
     from scipy.spatial import cKDTree
     points, r = np.asarray(points, float), np.asarray(r, float)
     pins = r == 0

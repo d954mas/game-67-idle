@@ -428,6 +428,75 @@ class TestStamp(unittest.TestCase):
             self.skipTest("needs the built garment_host library as the argument")
         H.check_stamp(ctypes.CDLL(str(LIBRARY)), LIBRARY)
 
+    def test_c_geom_kernels_match_python_reference(self):
+        import test_authoring as A
+        from garment import body as B, colliders as Col, geom, sim
+        if not LIBRARY:
+            self.skipTest("needs the built garment_host library as the argument")
+        prev_host, prev_noc = os.environ.get("GARMENT_HOST"), os.environ.get("GARMENT_NO_C")
+        try:
+            os.environ["GARMENT_HOST"] = str(LIBRARY)
+            os.environ.pop("GARMENT_NO_C", None)
+            geom._LIB, geom._TRIED = None, False
+            self.assertTrue(geom.available())
+            verts, faces = A.closed_cylinder(0.12, 0.0, 1.0, around=24, rows=12)
+            rng = np.random.default_rng(7)
+            pts = rng.uniform([-0.25, -0.1, -0.25], [0.25, 1.1, 0.25], (80, 3))
+            r = np.where(rng.random(len(pts)) < 0.2, 0.0, rng.uniform(0.002, 0.08, len(pts)))
+            rim = np.zeros(len(faces), bool)
+            rim[:6] = True
+            c_w = B.winding(pts, verts[faces])
+            c_f, c_b, c_d = geom.closest_surface(pts, verts, faces)
+            c_rv_closed = B.reach_violation(pts, verts, faces, r, 0.006, None, closed=True)
+            c_rv_rim = B.reach_violation(pts, verts, faces, r, 0.006, rim, closed=False)
+            cone = Col.Cone(np.array([0.0, 0.1, 0.0]), np.array([0.0, 0.9, 0.0]), 0.14, 0.12)
+            q_sample = rng.uniform([-0.15, 0.0, -0.15], [0.15, 1.0, 0.15], (400, 3))
+            m_sample = rng.uniform(-0.004, 0.04, len(q_sample))
+            area = np.full(len(verts), 0.001)
+            c_gw = Col._give_way(cone, q_sample, m_sample, verts, area)
+            # Edge cases: empty inputs, OOB face index, and degenerate (collapsed / collinear) triangles.
+            self.assertEqual(len(geom.winding(np.zeros((0, 3)), verts[faces])), 0)
+            self.assertEqual(len(geom.reach_violation(np.zeros((0, 3)), verts, faces, np.zeros(0), 0.006)), 0)
+            np.testing.assert_array_equal(
+                geom.reach_violation(pts[:4], verts, np.zeros((0, 3), int), r[:4], 0.006, np.zeros(0, bool), closed=True),
+                np.zeros(4))
+            self.assertIsNone(geom.closest_surface(pts[:2], verts[:2], np.array([[0, 1, 5]], int)))
+            used, gw_empty = geom.give_way(np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0), np.zeros(0),
+                                           np.zeros(0), 0.5, 0.1, 0.1, Col.CUTS, 4)
+            self.assertTrue(used and gw_empty is not None)
+            deg_v = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 0.0, 0.0]], float)
+            deg_f = np.array([[0, 1, 2], [0, 3, 2]], int)
+            deg_q = np.array([[0.25, 0.5, 0.0], [2.0, 0.0, 0.0], [-1.0, 0.0, 0.0]], float)
+            _, deg_b, deg_d = geom.closest_surface(deg_q, deg_v, deg_f)
+            self.assertTrue(np.all(np.isfinite(deg_b)) and np.all(np.isfinite(deg_d)))
+            np.testing.assert_allclose(deg_d, [0.5, 1.0, 1.0], atol=1e-12)
+            # Compare against exact pure-Python fallback.
+            os.environ["GARMENT_NO_C"] = "1"
+            geom._LIB, geom._TRIED = None, False
+            self.assertFalse(geom.available())
+            p_w = B.winding(pts, verts[faces])
+            p_f, p_b, p_d = sim.closest_surface_points(pts, verts, faces)
+            p_rv_closed = B.reach_violation(pts, verts, faces, r, 0.006, None, closed=True)
+            p_rv_rim = B.reach_violation(pts, verts, faces, r, 0.006, rim, closed=False)
+            p_gw = Col._give_way(cone, q_sample, m_sample, verts, area)
+            np.testing.assert_allclose(c_w, p_w, atol=1e-12)
+            np.testing.assert_allclose(c_d, p_d, atol=1e-12)
+            c_pos = np.einsum("nk,nkj->nj", c_b, verts[faces[c_f]])
+            p_pos = np.einsum("nk,nkj->nj", p_b, verts[faces[p_f]])
+            np.testing.assert_allclose(c_pos, p_pos, atol=1e-11)
+            np.testing.assert_allclose(np.maximum(c_rv_closed, 0.0), np.maximum(p_rv_closed, 0.0), atol=1e-12)
+            np.testing.assert_allclose(np.maximum(c_rv_rim, 0.0), np.maximum(p_rv_rim, 0.0), atol=1e-12)
+            self.assertEqual(c_gw is None, p_gw is None)
+            if c_gw is not None:
+                np.testing.assert_allclose(c_gw.a, p_gw.a, atol=1e-12)
+                np.testing.assert_allclose(c_gw.b, p_gw.b, atol=1e-12)
+                self.assertAlmostEqual(c_gw.ra, p_gw.ra, places=11)
+                self.assertAlmostEqual(c_gw.rb, p_gw.rb, places=11)
+        finally:
+            os.environ.pop("GARMENT_HOST", None) if prev_host is None else os.environ.__setitem__("GARMENT_HOST", prev_host)
+            os.environ.pop("GARMENT_NO_C", None) if prev_noc is None else os.environ.__setitem__("GARMENT_NO_C", prev_noc)
+            geom._LIB, geom._TRIED = None, False
+
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--emit"]:
