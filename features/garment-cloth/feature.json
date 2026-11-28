@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "garment-cloth",
-  "version": "8.0.0",
+  "version": "8.1.0",
   "title": "Garment cloth",
   "status": "opt-in",
   "kind": "gameplay-foundation",
@@ -58,6 +58,11 @@
     "garment.bind.grow",
     "garment.cook.cook",
     "garment.cook.stage_model",
+    "garment.contour",
+    "garment/record_layout.h",
+    "garment/probe.h",
+    "shaders/garment/garment.glsl",
+    "cmake/GarmentCloth.cmake",
     "garment.cook.cook_mesh",
     "garment.cook.stale",
     "garment.colliders.fit",
@@ -93,7 +98,7 @@
   "manuals": {"install": "features/garment-cloth/INSTALL.md"},
   "commands": {
     "owner": "node ai_studio/feature_testing/run.mjs",
-    "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_garment_(actor|asset|asset_rejects_.+|blob|cloth|cook|authoring|colliders|render|host|host_py)$\" --output-on-failure"
+    "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_garment_(actor|asset|asset_rejects_.+|blob|cloth|cook|authoring|colliders|render|host|host_py|layout_contour)$\" --output-on-failure"
   },
-  "registers": {"cmake_targets": ["garment_cloth", "garment_host", "garment_host_stamp", "garment_host_runtime_stamp"], "ctest_targets": ["test_garment_actor", "test_garment_asset", "test_garment_asset_rejects_older-version", "test_garment_asset_rejects_unknown-tag", "test_garment_asset_rejects_shapes-without-names", "test_garment_asset_rejects_shape-count", "test_garment_asset_rejects_key-backstop", "test_garment_asset_rejects_rest-backstop", "test_garment_asset_rejects_offset-in-table", "test_garment_asset_rejects_misaligned", "test_garment_asset_rejects_outfit-marker", "test_garment_blob", "test_garment_cloth", "test_garment_cook", "test_garment_authoring", "test_garment_colliders", "test_garment_render", "test_garment_host", "test_garment_host_py"]}
+  "registers": {"cmake_targets": ["garment_cloth", "garment_host", "garment_host_stamp", "garment_host_runtime_stamp"], "ctest_targets": ["test_garment_actor", "test_garment_asset", "test_garment_asset_rejects_older-version", "test_garment_asset_rejects_unknown-tag", "test_garment_asset_rejects_shapes-without-names", "test_garment_asset_rejects_shape-count", "test_garment_asset_rejects_key-backstop", "test_garment_asset_rejects_rest-backstop", "test_garment_asset_rejects_offset-in-table", "test_garment_asset_rejects_misaligned", "test_garment_asset_rejects_outfit-marker", "test_garment_blob", "test_garment_cloth", "test_garment_cook", "test_garment_authoring", "test_garment_colliders", "test_garment_render", "test_garment_host", "test_garment_host_py", "test_garment_layout_contour"]}
 }

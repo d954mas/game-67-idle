@@ -80,6 +80,84 @@ static void test_vertex_quats_preserve_rest_rigid_and_thickness_on_hairpin_fold(
     (void)pc; (void)pr;
 }
 
+static void rot_vec_zyx(float ax, float ay, float az, const float v[3], float out[3]) {
+    float cx = cosf(ax), sx = sinf(ax), cy = cosf(ay), sy = sinf(ay), cz = cosf(az), sz = sinf(az);
+    float x1 = v[0], y1 = cx * v[1] - sx * v[2], z1 = sx * v[1] + cx * v[2];
+    float x2 = cy * x1 + sy * z1, y2 = y1, z2 = -sy * x1 + cy * z1;
+    out[0] = cz * x2 - sz * y2;
+    out[1] = sz * x2 + cz * y2;
+    out[2] = z2;
+}
+
+static void test_degenerate_fold_frames_are_world_axis_invariant_and_continuous(void) {
+    /* 1. Exact 180-deg symmetric fold along the shared edge (0, 1): face normals at vertices 0 and 1 cancel to 0.
+     * Rotating both rest and posed geometry by an arbitrary 3D rotation Q must conjugate the output rotation
+     * (q_rot * (Q * d) == Q * (q_base * d)), proving zero world-axis fallback dependency. */
+    const ClothFace sym_faces[] = {{0, 1, 2}, {1, 0, 3}};
+    const float sym_rest[][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, -1, 0}};
+    float sym_folded[][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 1, 0}};
+    ClothMesh base_mesh = {.vertices = 4, .faces = 2, .rest = sym_rest, .face = sym_faces};
+
+    ClothVertexBasis base_basis[CLOTH_VERTICES], rot_basis[CLOTH_VERTICES];
+    float base_rec[4][12], rot_rec[4][12];
+    TEST_ASSERT_TRUE(cloth_vertex_frames_prepare(&base_mesh, base_basis));
+    TEST_ASSERT_TRUE(cloth_vertex_quats_eval(&base_mesh, base_basis, sym_folded, base_rec));
+
+    float q_rest[4][3], q_folded[4][3];
+    for (int i = 0; i < 4; ++i) {
+        rot_vec_zyx(0.73F, -1.12F, 0.41F, sym_rest[i], q_rest[i]);
+        rot_vec_zyx(0.73F, -1.12F, 0.41F, sym_folded[i], q_folded[i]);
+    }
+    ClothMesh rot_mesh = {.vertices = 4, .faces = 2, .rest = q_rest, .face = sym_faces};
+    TEST_ASSERT_TRUE(cloth_vertex_frames_prepare(&rot_mesh, rot_basis));
+    TEST_ASSERT_TRUE(cloth_vertex_quats_eval(&rot_mesh, rot_basis, q_folded, rot_rec));
+
+    const float probe[3] = {0.11F, -0.07F, 0.05F};
+    float q_probe[3];
+    rot_vec_zyx(0.73F, -1.12F, 0.41F, probe, q_probe);
+    for (int v = 0; v < 4; ++v) {
+        float qb[4] = {base_rec[v][3], base_rec[v][7], base_rec[v][8], base_rec[v][9]};
+        float qr[4] = {rot_rec[v][3], rot_rec[v][7], rot_rec[v][8], rot_rec[v][9]};
+        float a[3], qa[3], b[3];
+        quat_rotate_vec(qb, probe, a);
+        rot_vec_zyx(0.73F, -1.12F, 0.41F, a, qa);
+        quat_rotate_vec(qr, q_probe, b);
+        for (int k = 0; k < 3; ++k) TEST_ASSERT_TRUE(fabsf(qa[k] - b[k]) < 1e-4F);
+    }
+
+    /* 2. Neighbor edge collapses onto vertex normal while the normal sweeps continuously across |n.x| == 0.9
+     * (a world-axis threshold where fallback frames would flip). Adjacent steps must keep |q_prev . q_curr| > 0.99. */
+    const ClothFace sweep_faces[] = {{0, 1, 2}, {0, 2, 3}};
+    const float sweep_rest[][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {-1, 0, 0}};
+    ClothMesh sweep_mesh = {.vertices = 4, .faces = 2, .rest = sweep_rest, .face = sweep_faces};
+    ClothVertexBasis sweep_basis[CLOTH_VERTICES];
+    TEST_ASSERT_TRUE(cloth_vertex_frames_prepare(&sweep_mesh, sweep_basis));
+    int nb = sweep_basis[0].ref_neighbor;
+    float prev_q[4] = {0, 0, 0, 1};
+    bool has_prev = false;
+    for (int step = 0; step <= 40; ++step) {
+        float angle = -0.3F + 2.2F * ((float)step / 40.0F); /* sweeps normal across +X (|n.x| > 0.9) */
+        float posed[4][3];
+        for (int i = 0; i < 4; ++i) rot_vec_zyx(0.0F, angle, 0.0F, sweep_rest[i], posed[i]);
+        /* Collapse ref_neighbor onto vertex 0 so tangential projection vanishes and transport_orthogonal drives T. */
+        posed[nb][0] = posed[0][0];
+        posed[nb][1] = posed[0][1];
+        posed[nb][2] = posed[0][2];
+        /* Keep remaining face non-degenerate with the swept normal. */
+        float rec[4][12];
+        TEST_ASSERT_TRUE(cloth_vertex_quats_eval(&sweep_mesh, sweep_basis, posed, rec));
+        float q[4] = {rec[0][3], rec[0][7], rec[0][8], rec[0][9]};
+        float qlen = sqrtf(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+        TEST_ASSERT_TRUE(fabsf(qlen - 1.0F) < 1e-5F);
+        if (has_prev) {
+            float dot = fabsf(q[0]*prev_q[0] + q[1]*prev_q[1] + q[2]*prev_q[2] + q[3]*prev_q[3]);
+            TEST_ASSERT_TRUE(dot > 0.99F);
+        }
+        memcpy(prev_q, q, sizeof prev_q);
+        has_prev = true;
+    }
+}
+
 typedef struct {
     int weights, tethers, shapes, bones;
     float weight_at_origin[3], tether_color[3];
@@ -141,5 +219,6 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_debug_draw_uses_selected_weights_live_tether_and_round_cone_surface);
     RUN_TEST(test_vertex_quats_preserve_rest_rigid_and_thickness_on_hairpin_fold);
+    RUN_TEST(test_degenerate_fold_frames_are_world_axis_invariant_and_continuous);
     return UNITY_END();
 }

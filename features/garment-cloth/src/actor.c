@@ -26,6 +26,7 @@ static _Thread_local struct {
     ClothReference ref[CLOTH_VERTICES];
     ClothBackstop backstop[CLOTH_VERTICES];
     ClothSphere spheres[CLOTH_SHAPES];
+    ClothSphere frame_spheres[CLOTH_SHAPES];
     ClothCone cones[CLOTH_SHAPES];
     ClothConvex convexes[CLOTH_CONVEXES];
     float move[3][4];
@@ -196,7 +197,16 @@ static void slerp(const float a[4], const float b[4], float u, float out[4]) {
     versor from, to;
     glm_quat_copy((float *)a, from);
     glm_quat_copy((float *)b, to);
-    if (glm_quat_dot(from, to) < 0.0F) glm_vec4_negate(to);
+    float dot = glm_quat_dot(from, to);
+    if (dot < 0.0F) {
+        glm_vec4_negate(to);
+        dot = -dot;
+    }
+    if (dot > 0.9995F) {
+        for (int k = 0; k < 4; ++k) out[k] = from[k] + u * (to[k] - from[k]);
+        glm_quat_normalize(out);
+        return;
+    }
     glm_quat_slerp(from, to, u, out);
     glm_quat_normalize(out);
 }
@@ -378,21 +388,30 @@ static bool evaluate_reference(const GarmentAsset *g, const Blend *blend, const 
             rest = corrected;
             d = turned;
         }
-        memset(x, 0, 3 * sizeof(float));
-        memset(b, 0, 3 * sizeof(float));
+        if (v->weight[0] == 1.0F) {
+            const nt_skeletal_mat34_t *m = &scratch.skin[v->bone[0]];
+            point(m, rest, x);
+            for (int k = 0; k < 3; ++k) b[k] = m->r[k][0] * d[0] + m->r[k][1] * d[1] + m->r[k][2] * d[2];
+            if (!normalize(b)) return false;
+            continue;
+        }
+        x[0] = x[1] = x[2] = 0.0F;
+        b[0] = b[1] = b[2] = 0.0F;
         int heaviest = 0;
         for (int j = 0; j < 4; ++j) {
-            if (v->weight[j] == 0) continue;
-            if (v->weight[j] > v->weight[heaviest]) heaviest = j;
+            const float wj = v->weight[j];
+            if (wj == 0.0F) continue;
+            if (wj > v->weight[heaviest]) heaviest = j;
             const nt_skeletal_mat34_t *m = &scratch.skin[v->bone[j]];
             float influenced[3];
             point(m, rest, influenced);
             for (int k = 0; k < 3; ++k) {
-                x[k] += v->weight[j] * influenced[k];
-                b[k] += v->weight[j] * (m->r[k][0] * d[0] + m->r[k][1] * d[1] + m->r[k][2] * d[2]);
+                x[k] += wj * influenced[k];
+                b[k] += wj * (m->r[k][0] * d[0] + m->r[k][1] * d[1] + m->r[k][2] * d[2]);
             }
         }
-        const float scale = length3(d), blend_length = length3(b);
+        const float scale = shapes > 0 ? length3(d) : 1.0F;
+        const float blend_length = length3(b);
         if (blend_length < DIRECTION_MIN * scale) {
             /* Grows from 0 where the blend is DIRECTION_MIN long to all of the heaviest bone's turn where it vanishes. */
             const float share = DIRECTION_MIN - blend_length / scale;
@@ -404,8 +423,15 @@ static bool evaluate_reference(const GarmentAsset *g, const Blend *blend, const 
             }
             /* Only a blend exactly opposite the heaviest bone's turn, of exactly that length, cancels here. */
             if (!(length3(b) > 0.0F)) memcpy(b, own, sizeof own);
+            if (!normalize(b)) return false;
+        } else if (blend_length > 1e-8F && isfinite(blend_length)) {
+            const float inv = 1.0F / blend_length;
+            b[0] *= inv;
+            b[1] *= inv;
+            b[2] *= inv;
+        } else {
+            return false;
         }
-        if (!normalize(b)) return false;
     }
     return true;
 }
@@ -551,9 +577,10 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
     ClothShapes shapes = {.spheres = scratch.spheres, .sphere_count = set->sphere_count, .cones = scratch.cones,
                           .cone_count = set->cone_count, .convexes = scratch.convexes, .convex_count = in->convex_count};
 
-    /* The frame pose: every piece's frame reference, and the whole state on a reset. */
+    /* The frame pose: every piece's frame reference, its posed spheres, and the whole state on a reset. */
     interpolate_joints(a, in->pose, 1.0F);
     skin_matrices(a);
+    pose_spheres(a, scratch.frame_spheres);
     const Blend at_frame = blend_at(a, weights, 1.0F);
     for (int p = 0; p < set->piece_count; ++p) {
         GarmentPiece *s = &a->pieces[p];
@@ -562,7 +589,7 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
             return false;
     }
     if (reset || kinematic) {
-        pose_spheres(a, a->spheres);
+        memcpy(a->spheres, scratch.frame_spheres, (size_t)set->sphere_count * sizeof a->spheres[0]);
         for (int i = 0; i < set->sphere_count; ++i) memcpy(a->spheres[i].prev, a->spheres[i].c, sizeof a->spheres[i].prev);
         memcpy(scratch.spheres, a->spheres, (size_t)set->sphere_count * sizeof scratch.spheres[0]);
         if (!local_convexes(a, in, root_q, root_t)) return false;
@@ -586,13 +613,23 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
     shapes.convex_move = (const float (*)[4])scratch.move;
     for (int k = 0; k < steps && !kinematic; ++k) {
         float u = clamped_dt > 1e-6F ? fminf(1.0F, ((float)(k + 1) * step - a->remainder) / clamped_dt) : 1.0F;
+        const bool at_frame_pose = u >= 1.0F - 1e-6F;
         float q[4], t[3];
-        slerp(a->root_q, root_q, u, q);
-        for (int i = 0; i < 3; ++i) t[i] = a->root_t[i] + u * (root_t[i] - a->root_t[i]);
+        if (at_frame_pose) {
+            memcpy(q, root_q, sizeof q);
+            memcpy(t, root_t, sizeof t);
+        } else {
+            slerp(a->root_q, root_q, u, q);
+            for (int i = 0; i < 3; ++i) t[i] = a->root_t[i] + u * (root_t[i] - a->root_t[i]);
+        }
         if (!local_convexes(a, in, q, t)) return false;
-        interpolate_joints(a, in->pose, u);
-        skin_matrices(a);
-        pose_spheres(a, scratch.spheres);
+        if (at_frame_pose) {
+            memcpy(scratch.spheres, scratch.frame_spheres, (size_t)set->sphere_count * sizeof scratch.spheres[0]);
+        } else {
+            interpolate_joints(a, in->pose, u);
+            skin_matrices(a);
+            pose_spheres(a, scratch.spheres);
+        }
         /* A frame can end between substeps; the next substep sweeps from the last solved centres. */
         for (int i = 0; i < set->sphere_count; ++i) memcpy(scratch.spheres[i].prev, a->spheres[i].c, sizeof scratch.spheres[i].prev);
         mat3 r_sub;
@@ -604,24 +641,32 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
             frame.angular_vel[i] = glm_vec3_dot(r_sub[i], world_omega);
             frame.angular_accel[i] = glm_vec3_dot(r_sub[i], world_alpha);
         }
-        const Blend at_step = blend_at(a, weights, u);
+        const Blend at_step = at_frame_pose ? at_frame : blend_at(a, weights, u);
+        const bool last_substep = k + 1 == steps;
         for (int p = 0; p < set->piece_count; ++p) {
             const GarmentAsset *g = &set->pieces[p];
             GarmentPiece *s = &a->pieces[p];
-            bool blended;
-            if (!evaluate_reference(g, &at_step, s->r, scratch.ref, scratch.backstop, &blended)) return false;
-            const ClothBackstop *bs = blended ? scratch.backstop : NULL;
+            const ClothReference *ref_use = s->frame;
+            const ClothBackstop *bs = s->frame_blended ? s->frame_backstop : NULL;
+            if (!at_frame_pose) {
+                bool blended;
+                if (!evaluate_reference(g, &at_step, s->r, scratch.ref, scratch.backstop, &blended)) return false;
+                ref_use = scratch.ref;
+                bs = blended ? scratch.backstop : NULL;
+            }
             frame.linear_inertia = g->linear_inertia;
             frame.angular_inertia = g->angular_inertia;
-            cloth_step(&s->cloth, g->mesh, &g->material, step, &frame, scratch.ref, s->r, bs, &shapes);
+            cloth_step(&s->cloth, g->mesh, &g->material, step, &frame, ref_use, s->r, bs, &shapes);
             if (!s->cloth.frame_valid) {
                 stats->finite = false;
                 return false;
             }
-            for (int i = 0; i < g->mesh->vertices; ++i) memcpy(s->step[i], scratch.ref[i].x, sizeof s->step[i]);
-            if (k + 1 == steps && in->measure) {
-                ClothMetrics mt = cloth_measure(&s->cloth, g->mesh, &g->material, scratch.ref, s->r, bs, &shapes);
-                record_measure(stats, &mt);
+            if (last_substep) {
+                for (int i = 0; i < g->mesh->vertices; ++i) memcpy(s->step[i], ref_use[i].x, sizeof s->step[i]);
+                if (in->measure) {
+                    ClothMetrics mt = cloth_measure(&s->cloth, g->mesh, &g->material, ref_use, s->r, bs, &shapes);
+                    record_measure(stats, &mt);
+                }
             }
         }
         memcpy(a->spheres, scratch.spheres, (size_t)set->sphere_count * sizeof a->spheres[0]);

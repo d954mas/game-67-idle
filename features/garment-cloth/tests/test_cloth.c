@@ -465,6 +465,46 @@ static void test_unilateral_compression_unloads_continuously_across_iterations(v
     TEST_ASSERT_TRUE(fabsf(out[1] - out[0]) < 1e-3F);
 }
 
+static void test_bend_conserves_center_of_mass(void) {
+    /* Asymmetric 2-triangle hinge with all vertices free and equal mass: dihedral bend is purely internal, so its
+       gradients must sum to zero and leave the center of mass stationary when frame acceleration cancels gravity. */
+    const float hrest[4][3] = {{0.0F, 0.0F, 0.0F}, {1.0F, 0.3F, 0.0F}, {0.2F, 0.9F, 0.4F}, {0.8F, -0.7F, 0.3F}};
+    const float hinv_area[4] = {4.0F, 4.0F, 4.0F, 4.0F};
+    const float hmax[4] = {10.0F, 10.0F, 10.0F, 10.0F};
+    const ClothBackstop hbs[4] = {{0}};
+    const ClothFace hfaces[2] = {{0, 1, 2}, {0, 3, 1}};
+    const ClothEdge hedge[1] = {{.a = 0, .b = 1, .c = 2, .d = 3, .length = 1.04403F, .angle = 0.0F, .kind = CLOTH_EDGE_WARP}};
+    const ClothMesh hinge = {.rest = hrest,
+                             .inv_area = hinv_area,
+                             .face = hfaces,
+                             .max_distance = hmax,
+                             .backstop = hbs,
+                             .edge = hedge,
+                             .vertices = 4,
+                             .faces = 2,
+                             .edges = 1};
+    const ClothMaterial bend_only = {.density = 1.0F, .stretch = 1e12F, .bend = 1e-3F, .iterations = 4};
+    ClothReference href[4];
+    float hr[4] = {10.0F, 10.0F, 10.0F, 10.0F};
+    for (int i = 0; i < 4; ++i) {
+        memcpy(href[i].x, hrest[i], sizeof href[i].x);
+        memcpy(href[i].b, toward_back, sizeof href[i].b);
+    }
+    const ClothFrame zero_g = {.linear_accel = {0.0F, -9.81F, 0.0F}, .linear_inertia = 1.0F};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &hinge, &bend_only, href, hr, hbs, NULL));
+    float cm0[3] = {0, 0, 0};
+    for (int i = 0; i < 4; ++i)
+        for (int k = 0; k < 3; ++k) cm0[k] += cloth.x[i][k] * 0.25F;
+    cloth_step(&cloth, &hinge, &bend_only, dt, &zero_g, href, hr, hbs, NULL);
+    TEST_ASSERT_TRUE(cloth.frame_valid);
+    float cm1[3] = {0, 0, 0};
+    for (int i = 0; i < 4; ++i)
+        for (int k = 0; k < 3; ++k) cm1[k] += cloth.x[i][k] * 0.25F;
+    for (int k = 0; k < 3; ++k) NEAR(1e-5F, cm0[k], cm1[k]);
+    /* Verify the bend constraint actually moved the wings toward the flat rest angle. */
+    TEST_ASSERT_TRUE(distance(cloth.x[2], hrest[2]) > 1e-3F);
+}
+
 static void test_invalid_inputs_are_rejected(void) {
     reference(&fold, fold.rest, toward_back);
     TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL));
@@ -510,6 +550,7 @@ int main(void) {
     RUN_TEST(test_3d_frame_inertia_euler_centrifugal_coriolis_and_no_clamp);
     RUN_TEST(test_world_relative_air_drag_trails_constant_frame_velocity);
     RUN_TEST(test_unilateral_compression_unloads_continuously_across_iterations);
+    RUN_TEST(test_bend_conserves_center_of_mass);
     RUN_TEST(test_invalid_inputs_are_rejected);
     return UNITY_END();
 }

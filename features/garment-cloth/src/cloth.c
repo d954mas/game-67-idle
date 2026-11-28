@@ -6,6 +6,9 @@
 #include <float.h>
 #include <math.h>
 #include <string.h>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
 
 static bool finite_point(const float p[3]) {
     return isfinite(p[0]) && isfinite(p[1]) && isfinite(p[2]);
@@ -35,8 +38,8 @@ static bool shapes_valid(const ClothShapes *sh, float thickness) {
         const ClothConvex *c = &sh->convexes[i];
         if (c->plane_count < 1 || c->plane_count > CLOTH_CONVEX_PLANES) return false;
         for (int f = 0; f < c->plane_count; ++f) {
-            float length = glm_vec3_norm((float *)c->planes[f]);
-            if (!isfinite(length) || length < 1e-8F || !isfinite(c->planes[f][3])) return false;
+            float length2 = glm_vec3_norm2((float *)c->planes[f]);
+            if (!isfinite(length2) || length2 < 1e-16F || !isfinite(c->planes[f][3])) return false;
         }
     }
     if (sh->convex_move) {
@@ -84,125 +87,192 @@ static inline float fast_atan2f(float y, float x) {
     return y < 0.0F ? -r : r;
 }
 
-static void stretch(ClothState *s, const ClothEdge *e, const float *w, float alpha,
-                    float compress_limit, float *lambda) {
+/* First stretch sweep of a substep: lambda starts at 0, so no prior impulse exists to unload or clamp. */
+static inline void stretch_first(float (*restrict x)[3], const ClothEdge *e, const float *restrict w, float alpha,
+                                 float min_scale, float *lambda) {
+    float wa = w[e->a], wb = w[e->b];
+    float weight = wa + wb;
+    if (weight <= 0.0F) {
+        *lambda = 0.0F;
+        return;
+    }
+    float *xa = x[e->a], *xb = x[e->b];
+    float dx0 = xb[0] - xa[0], dx1 = xb[1] - xa[1], dx2 = xb[2] - xa[2];
+    float len2 = dx0 * dx0 + dx1 * dx1 + dx2 * dx2;
+    if (len2 < 1e-16F) {
+        *lambda = 0.0F;
+        return;
+    }
+    float elen = e->length;
+    float target = elen;
+    if (min_scale < 1.0F && len2 < elen * elen) {
+        float min_len = elen * min_scale;
+        if (len2 < min_len * min_len) {
+            target = min_len;
+        } else {
+            *lambda = 0.0F;
+            return;
+        }
+    }
+    float length = sqrtf(len2);
+    float dl = (target - length) / (weight + alpha);
+    *lambda = dl;
+    float inv_len = dl / length;
+    float fa = -inv_len * wa;
+    xa[0] += dx0 * fa;
+    xa[1] += dx1 * fa;
+    xa[2] += dx2 * fa;
+    float fb = inv_len * wb;
+    xb[0] += dx0 * fb;
+    xb[1] += dx1 * fb;
+    xb[2] += dx2 * fb;
+}
+
+static inline void stretch(float (*restrict x)[3], const ClothEdge *e, const float *restrict w, float alpha,
+                           float min_scale, float *lambda) {
     float wa = w[e->a], wb = w[e->b];
     float weight = wa + wb;
     if (weight <= 0.0F) return;
-    vec3 dx;
-    glm_vec3_sub(s->x[e->b], s->x[e->a], dx);
-    float len2 = glm_vec3_norm2(dx);
+    float *xa = x[e->a], *xb = x[e->b];
+    float dx0 = xb[0] - xa[0], dx1 = xb[1] - xa[1], dx2 = xb[2] - xa[2];
+    float len2 = dx0 * dx0 + dx1 * dx1 + dx2 * dx2;
     if (len2 < 1e-16F) return;
-    float length = sqrtf(len2);
-    float target = e->length;
+    float elen = e->length;
+    float target = elen;
     float lam = *lambda;
     int sign = 0; /* +1 unilateral compression hold, -1 unilateral tension, 0 bilateral */
-    if (compress_limit > 0.0F) {
-        /* Tension field: a compressed edge buckles freely down to its limit and is held there. The response is zero
-           on both sides of the limit, so an edge crossing it meets no jump in force, which would pump energy into a
-           resting drape. WEFT hoops get half the limit, so they keep their girth against radial collapse. */
-        float min_len = e->length * (1.0F - (e->kind == CLOTH_EDGE_WEFT ? 0.5F : 1.0F) * compress_limit);
-        if (length >= e->length) {
-            target = e->length;
+    if (min_scale < 1.0F) {
+        /* Tension field: a compressed edge buckles freely down to its limit and is held there. Checking squared
+           lengths first avoids sqrtf on slack edges that carry no active multiplier. */
+        if (len2 >= elen * elen) {
+            target = elen;
             sign = -1;
-        } else if (length < min_len) {
-            target = min_len;
-            sign = 1;
-        } else if (lam < 0.0F) {
-            target = e->length;
-            sign = -1;
-        } else if (lam > 0.0F) {
-            target = min_len;
-            sign = 1;
         } else {
-            return;
-        }
-        /* Unload the prior unilateral impulse if the edge crossed the entire slack band to the opposite limit. */
-        if ((sign > 0 && lam < 0.0F) || (sign < 0 && lam > 0.0F)) {
-            float unload = -lam / length;
-            if (wa > 0.0F) glm_vec3_muladds(dx, -unload * wa, s->x[e->a]);
-            if (wb > 0.0F) glm_vec3_muladds(dx, unload * wb, s->x[e->b]);
-            lam = 0.0F;
-            glm_vec3_sub(s->x[e->b], s->x[e->a], dx);
-            len2 = glm_vec3_norm2(dx);
-            if (len2 < 1e-16F) {
-                *lambda = 0.0F;
+            float min_len = elen * min_scale;
+            if (len2 < min_len * min_len) {
+                target = min_len;
+                sign = 1;
+            } else if (lam < 0.0F) {
+                target = elen;
+                sign = -1;
+            } else if (lam > 0.0F) {
+                target = min_len;
+                sign = 1;
+            } else {
                 return;
             }
-            length = sqrtf(len2);
         }
+    }
+    float length = sqrtf(len2);
+    if (sign != 0 && ((sign > 0 && lam < 0.0F) || (sign < 0 && lam > 0.0F))) {
+        /* Unload the prior unilateral impulse if the edge crossed the entire slack band to the opposite limit. */
+        float unload = -lam / length;
+        float fa = -unload * wa;
+        xa[0] += dx0 * fa;
+        xa[1] += dx1 * fa;
+        xa[2] += dx2 * fa;
+        float fb = unload * wb;
+        xb[0] += dx0 * fb;
+        xb[1] += dx1 * fb;
+        xb[2] += dx2 * fb;
+        lam = 0.0F;
+        dx0 = xb[0] - xa[0];
+        dx1 = xb[1] - xa[1];
+        dx2 = xb[2] - xa[2];
+        len2 = dx0 * dx0 + dx1 * dx1 + dx2 * dx2;
+        if (len2 < 1e-16F) {
+            *lambda = 0.0F;
+            return;
+        }
+        length = sqrtf(len2);
     }
     float dl = (target - length - alpha * lam) / (weight + alpha);
     if (sign > 0 && lam + dl < 0.0F) dl = -lam;
     else if (sign < 0 && lam + dl > 0.0F) dl = -lam;
     *lambda = lam + dl;
     float inv_len = dl / length;
-    if (wa > 0.0F) glm_vec3_muladds(dx, -inv_len * wa, s->x[e->a]);
-    if (wb > 0.0F) glm_vec3_muladds(dx, inv_len * wb, s->x[e->b]);
+    float fa = -inv_len * wa;
+    xa[0] += dx0 * fa;
+    xa[1] += dx1 * fa;
+    xa[2] += dx2 * fa;
+    float fb = inv_len * wb;
+    xb[0] += dx0 * fb;
+    xb[1] += dx1 * fb;
+    xb[2] += dx2 * fb;
 }
 
-static void bend(ClothState *s, const ClothEdge *e, const float *w, float alpha, float *lambda) {
-    float wa = w[e->a], wb = w[e->b], wc = w[e->c], wd = w[e->d];
+static void bend(float (*restrict x)[3], const ClothEdge *e, const float *restrict w, float alpha, float *lambda) {
+    const float wa = w[e->a], wb = w[e->b], wc = w[e->c], wd = w[e->d];
     if (wa + wb + wc + wd <= 0.0F) return;
-    vec3 edge, ac, ad, n1, n2, cross, grad[4];
-    glm_vec3_sub(s->x[e->b], s->x[e->a], edge);
-    glm_vec3_sub(s->x[e->c], s->x[e->a], ac);
-    glm_vec3_sub(s->x[e->d], s->x[e->a], ad);
-    glm_vec3_cross(edge, ac, n1);
-    glm_vec3_cross(ad, edge, n2);
-    float edge2 = glm_vec3_norm2(edge), a2 = glm_vec3_norm2(n1), b2 = glm_vec3_norm2(n2);
+    float *xa = x[e->a], *xb = x[e->b], *xc = x[e->c], *xd = x[e->d];
+    const float e0 = xb[0] - xa[0], e1 = xb[1] - xa[1], e2 = xb[2] - xa[2];
+    const float ac0 = xc[0] - xa[0], ac1 = xc[1] - xa[1], ac2 = xc[2] - xa[2];
+    const float ad0 = xd[0] - xa[0], ad1 = xd[1] - xa[1], ad2 = xd[2] - xa[2];
+    const float n1x = e1 * ac2 - e2 * ac1, n1y = e2 * ac0 - e0 * ac2, n1z = e0 * ac1 - e1 * ac0;
+    const float n2x = ad1 * e2 - ad2 * e1, n2y = ad2 * e0 - ad0 * e2, n2z = ad0 * e1 - ad1 * e0;
+    const float edge2 = e0 * e0 + e1 * e1 + e2 * e2;
+    const float a2 = n1x * n1x + n1y * n1y + n1z * n1z;
+    const float b2 = n2x * n2x + n2y * n2y + n2z * n2z;
     if (edge2 < 1e-12F || a2 < 1e-15F || b2 < 1e-15F) return;
     /* Guard sliver triangles whose small altitude h = |n| / L explodes dihedral gradients. */
-    float min_norm = 0.05F * edge2;
-    float min_norm2 = min_norm * min_norm;
+    const float min_norm = 0.05F * edge2;
+    const float min_norm2 = min_norm * min_norm;
     if (a2 < min_norm2 || b2 < min_norm2) return;
-    float length = sqrtf(edge2);
-    float norm1 = sqrtf(a2), norm2 = sqrtf(b2);
-    float reg_norm = 0.15F * edge2;
-    float reg_norm2 = reg_norm * reg_norm;
-    float a2_reg = a2 > reg_norm2 ? a2 : reg_norm2;
-    float b2_reg = b2 > reg_norm2 ? b2 : reg_norm2;
-    float inv_edge2 = 1.0F / edge2;
-    glm_vec3_cross(n1, n2, cross);
-    float angle = fast_atan2f(glm_vec3_dot(edge, cross) / length, glm_vec3_dot(n1, n2));
+    const float length = sqrtf(edge2);
+    const float inv_length = 1.0F / length;
+    const float norm1 = sqrtf(a2), norm2 = sqrtf(b2);
+    const float reg_norm = 0.15F * edge2;
+    const float reg_norm2 = reg_norm * reg_norm;
+    const float a2_reg = a2 > reg_norm2 ? a2 : reg_norm2;
+    const float b2_reg = b2 > reg_norm2 ? b2 : reg_norm2;
+    const float inv_edge2 = 1.0F / edge2;
+    const float cx = n1y * n2z - n1z * n2y, cy = n1z * n2x - n1x * n2z, cz = n1x * n2y - n1y * n2x;
+    const float angle = fast_atan2f((e0 * cx + e1 * cy + e2 * cz) * inv_length, n1x * n2x + n1y * n2y + n1z * n2z);
     float error = angle - e->angle;
     if (error > NT_PI) error -= 2.0F * NT_PI;
     if (error < -NT_PI) error += 2.0F * NT_PI;
-    glm_vec3_scale(n1, -length / a2_reg, grad[2]);
-    glm_vec3_scale(n2, -length / b2_reg, grad[3]);
-    float u = glm_vec3_dot(ac, edge) * inv_edge2, v = glm_vec3_dot(ad, edge) * inv_edge2;
-    glm_vec3_scale(grad[2], -u, grad[1]);
-    glm_vec3_muladds(grad[3], -v, grad[1]);
-    glm_vec3_scale(grad[2], u - 1.0F, grad[0]);
-    glm_vec3_muladds(grad[3], v - 1.0F, grad[0]);
-    float weight = wa * glm_vec3_norm2(grad[0]) + wb * glm_vec3_norm2(grad[1]) +
-                   wc * glm_vec3_norm2(grad[2]) + wd * glm_vec3_norm2(grad[3]);
+    const float s2 = -length / a2_reg, s3 = -length / b2_reg;
+    const float g2x = n1x * s2, g2y = n1y * s2, g2z = n1z * s2;
+    const float g3x = n2x * s3, g3y = n2y * s3, g3z = n2z * s3;
+    const float u = (ac0 * e0 + ac1 * e1 + ac2 * e2) * inv_edge2;
+    const float v = (ad0 * e0 + ad1 * e1 + ad2 * e2) * inv_edge2;
+    const float g1x = -u * g2x - v * g3x, g1y = -u * g2y - v * g3y, g1z = -u * g2z - v * g3z;
+    const float um1 = u - 1.0F, vm1 = v - 1.0F;
+    const float g0x = um1 * g2x + vm1 * g3x, g0y = um1 * g2y + vm1 * g3y, g0z = um1 * g2z + vm1 * g3z;
+    const float weight = wa * (g0x * g0x + g0y * g0y + g0z * g0z) + wb * (g1x * g1x + g1y * g1y + g1z * g1z) +
+                         wc * (g2x * g2x + g2y * g2y + g2z * g2z) + wd * (g3x * g3x + g3y * g3y + g3z * g3z);
     if (weight <= 0.0F) return;
     /* Grinspun Discrete Shells geometric compliance factor: (A1 + A2) / (3 * L^2). */
-    float geom = fmaxf(0.15F, fminf(2.0F, (norm1 + norm2) * (inv_edge2 * (1.0F / 6.0F))));
-    float alpha_e = alpha * geom;
-    float dl = (-error - alpha_e * *lambda) / (weight + alpha_e);
-    *lambda += dl;
-    if (wa > 0.0F) glm_vec3_muladds(grad[0], dl * wa, s->x[e->a]);
-    if (wb > 0.0F) glm_vec3_muladds(grad[1], dl * wb, s->x[e->b]);
-    if (wc > 0.0F) glm_vec3_muladds(grad[2], dl * wc, s->x[e->c]);
-    if (wd > 0.0F) glm_vec3_muladds(grad[3], dl * wd, s->x[e->d]);
+    const float geom = fmaxf(0.15F, fminf(2.0F, (norm1 + norm2) * (inv_edge2 * (1.0F / 6.0F))));
+    const float alpha_e = alpha * geom;
+    const float lam = lambda ? *lambda : 0.0F;
+    const float dl = (-error - alpha_e * lam) / (weight + alpha_e);
+    if (lambda) *lambda = lam + dl;
+    const float fa = dl * wa, fb = dl * wb, fc = dl * wc, fd = dl * wd;
+    xa[0] += g0x * fa; xa[1] += g0y * fa; xa[2] += g0z * fa;
+    xb[0] += g1x * fb; xb[1] += g1y * fb; xb[2] += g1z * fb;
+    xc[0] += g2x * fc; xc[1] += g2y * fc; xc[2] += g2z * fc;
+    xd[0] += g3x * fd; xd[1] += g3y * fd; xd[2] += g3z * fd;
 }
 
 typedef struct {
     float min[3], max[3];
-    float u[3];
-    float ra, rb, dr, r_min, r_max, r_max2, face_edge2;
-    float len, inv_len, cone_a, inv_cone_a, cos_slope, sin_slope;
+    float ac[3], bc[3], u[3], axis[3];
+    float ra, rb, ra2, rb2, dr, r_min, r_max, r_max2, face_edge2;
+    float len, len2, inv_len, inv_len2, cone_a, inv_cone_a, cos_slope, sin_slope;
     const ClothSphere *a, *b;
     bool degenerate;
 } ShapeBox;
 
+enum { CLOTH_Y_BINS = 16 };
+
 typedef struct {
     ShapeBox boxes[2 * CLOTH_SHAPES];
+    uint64_t y_mask[CLOTH_Y_BINS];
     float all_min[3], all_max[3];
-    float min_face_edge2;
+    float min_face_edge2, y_inv_span;
     int count;
+    bool use_y_bins;
 } ShapeBroadphase;
 
 typedef struct {
@@ -223,11 +293,12 @@ typedef struct {
 static _Thread_local StepWork work;
 
 static inline bool point_in_box(const float p[3], const float bmin[3], const float bmax[3]) {
-    return p[0] >= bmin[0] && p[0] <= bmax[0] && p[1] >= bmin[1] && p[1] <= bmax[1] && p[2] >= bmin[2] && p[2] <= bmax[2];
+    /* Y-up characters span tallest along Y, so testing Y first rejects most non-overlapping body cones immediately. */
+    return p[1] >= bmin[1] && p[1] <= bmax[1] && p[0] >= bmin[0] && p[0] <= bmax[0] && p[2] >= bmin[2] && p[2] <= bmax[2];
 }
 
 static inline bool box_overlaps(const float amin[3], const float amax[3], const float bmin[3], const float bmax[3]) {
-    return amin[0] <= bmax[0] && amax[0] >= bmin[0] && amin[1] <= bmax[1] && amax[1] >= bmin[1] &&
+    return amin[1] <= bmax[1] && amax[1] >= bmin[1] && amin[0] <= bmax[0] && amax[0] >= bmin[0] &&
            amin[2] <= bmax[2] && amax[2] >= bmin[2];
 }
 
@@ -235,8 +306,12 @@ static void add_box(ShapeBroadphase *bp, const ClothSphere *sa, const ClothSpher
     ShapeBox *b = &bp->boxes[bp->count++];
     b->a = sa;
     b->b = sb;
+    b->ac[0] = sa->c[0]; b->ac[1] = sa->c[1]; b->ac[2] = sa->c[2];
+    b->bc[0] = sb->c[0]; b->bc[1] = sb->c[1]; b->bc[2] = sb->c[2];
     b->ra = sa->r + thickness;
     b->rb = sb->r + thickness;
+    b->ra2 = b->ra * b->ra;
+    b->rb2 = b->rb * b->rb;
     b->dr = b->ra - b->rb;
     b->r_min = fminf(b->ra, b->rb);
     b->r_max = fmaxf(b->ra, b->rb);
@@ -247,6 +322,9 @@ static void add_box(ShapeBroadphase *bp, const ClothSphere *sa, const ClothSpher
     vec3 ba;
     glm_vec3_sub((float *)sb->c, (float *)sa->c, ba);
     float len2 = glm_vec3_norm2(ba);
+    glm_vec3_copy(ba, b->axis);
+    b->len2 = len2;
+    b->inv_len2 = len2 > 1e-16F ? (1.0F / len2) : 0.0F;
     b->degenerate = len2 <= 1e-12F || b->dr * b->dr >= len2;
     if (!b->degenerate) {
         b->len = sqrtf(len2);
@@ -269,9 +347,28 @@ static void add_box(ShapeBroadphase *bp, const ClothSphere *sa, const ClothSpher
     }
 }
 
+static inline int y_bin_of(const ShapeBroadphase *bp, float y) {
+    float f = (y - bp->all_min[1]) * bp->y_inv_span;
+    if (!(f > 0.0F)) return 0;
+    if (f >= (float)(CLOTH_Y_BINS - 1)) return CLOTH_Y_BINS - 1;
+    return (int)f;
+}
+
+static inline int ctz64(uint64_t mask) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    unsigned long idx = 0;
+    _BitScanForward64(&idx, mask);
+    return (int)idx;
+#else
+    return __builtin_ctzll(mask);
+#endif
+}
+
 static void build_broadphase(const ClothShapes *sh, float thickness, ShapeBroadphase *bp) {
     bp->count = 0;
     bp->min_face_edge2 = FLT_MAX;
+    bp->use_y_bins = false;
+    bp->y_inv_span = 0.0F;
     for (int k = 0; k < 3; ++k) {
         bp->all_min[k] = FLT_MAX;
         bp->all_max[k] = -FLT_MAX;
@@ -285,6 +382,18 @@ static void build_broadphase(const ClothShapes *sh, float thickness, ShapeBroadp
     }
     for (int i = 0; i < sh->sphere_count; ++i)
         if (!in_cone[i]) add_box(bp, &sh->spheres[i], &sh->spheres[i], thickness);
+    /* Bin body shapes along Y into a 64-bit mask so each vertex/face only visits shapes near its height. */
+    if (bp->count > 0 && bp->count <= 64 && bp->all_max[1] > bp->all_min[1] + 1e-4F) {
+        bp->use_y_bins = true;
+        bp->y_inv_span = (float)CLOTH_Y_BINS / (bp->all_max[1] - bp->all_min[1]);
+        memset(bp->y_mask, 0, sizeof bp->y_mask);
+        for (int bi = 0; bi < bp->count; ++bi) {
+            int b0 = y_bin_of(bp, bp->boxes[bi].min[1] - 1e-4F);
+            int b1 = y_bin_of(bp, bp->boxes[bi].max[1] + 1e-4F);
+            uint64_t bit = 1ULL << (unsigned)bi;
+            for (int b = b0; b <= b1; ++b) bp->y_mask[b] |= bit;
+        }
+    }
 }
 
 static void prepare_convexes(const ClothShapes *sh, StepWork *w) {
@@ -313,33 +422,35 @@ static float box_point_contact(const float p[3], const ShapeBox *bx, float norma
     float depth = 0.0F, t = 0.0F;
     if (bx->degenerate) {
         if (bx->ra >= bx->rb) {
-            depth = box_sphere_contact(p, bx->a->c, bx->ra, normal);
+            depth = box_sphere_contact(p, bx->ac, bx->ra, normal);
         } else {
             t = 1.0F;
-            depth = box_sphere_contact(p, bx->b->c, bx->rb, normal);
+            depth = box_sphere_contact(p, bx->bc, bx->rb, normal);
         }
     } else {
-        vec3 pa;
-        glm_vec3_sub((float *)p, (float *)bx->a->c, pa);
-        float y = glm_vec3_dot(pa, (float *)bx->u);
+        float pa0 = p[0] - bx->ac[0], pa1 = p[1] - bx->ac[1], pa2 = p[2] - bx->ac[2];
+        float y = pa0 * bx->u[0] + pa1 * bx->u[1] + pa2 * bx->u[2];
         if (y < -bx->ra || y > bx->len + bx->rb) return 0.0F;
-        vec3 w = {pa[0] - y * bx->u[0], pa[1] - y * bx->u[1], pa[2] - y * bx->u[2]};
-        float w2 = glm_vec3_norm2(w);
-        if (w2 >= bx->r_max2) return 0.0F;
-        float x = sqrtf(w2);
+        float w0 = pa0 - y * bx->u[0], w1 = pa1 - y * bx->u[1], w2 = pa2 - y * bx->u[2];
+        float w2_len = w0 * w0 + w1 * w1 + w2 * w2;
+        if (w2_len >= bx->r_max2) return 0.0F;
+        float x = sqrtf(w2_len);
         float s = (-x * bx->dr + y * bx->cone_a) * bx->inv_len;
         if (s <= 0.0F) {
-            depth = box_sphere_contact(p, bx->a->c, bx->ra, normal);
+            depth = box_sphere_contact(p, bx->ac, bx->ra, normal);
         } else if (s >= bx->cone_a) {
             t = 1.0F;
-            depth = box_sphere_contact(p, bx->b->c, bx->rb, normal);
+            depth = box_sphere_contact(p, bx->bc, bx->rb, normal);
         } else {
             float signed_dist = x * bx->cos_slope + y * bx->sin_slope - bx->ra;
             if (signed_dist >= 0.0F) return 0.0F;
             t = glm_clamp(s * bx->inv_cone_a, 0.0F, 1.0F);
             vec3 w_hat;
             if (x > 1e-7F) {
-                glm_vec3_scale(w, 1.0F / x, w_hat);
+                float inv_x = 1.0F / x;
+                w_hat[0] = w0 * inv_x;
+                w_hat[1] = w1 * inv_x;
+                w_hat[2] = w2 * inv_x;
             } else {
                 vec3 ref = {fabsf(bx->u[0]) > 0.9F ? 0.0F : 1.0F, fabsf(bx->u[0]) > 0.9F ? 1.0F : 0.0F, 0.0F};
                 glm_vec3_cross((float *)bx->u, ref, w_hat);
@@ -376,46 +487,255 @@ static void resolve_contact(float x[3], const float x_prev[3], const float n[3],
     glm_vec3_muladds(rel, slip < limit ? -1.0F : -limit / slip, x);
 }
 
+typedef struct {
+    float distance2, weights[3], delta[3];
+    float t_axis;
+} FaceWitness;
+
+static inline void face_candidate(FaceWitness *w, const float delta[3], float u, float v, float t, float t_axis) {
+    float d2 = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+    if (d2 >= w->distance2) return;
+    w->distance2 = d2;
+    w->delta[0] = delta[0];
+    w->delta[1] = delta[1];
+    w->delta[2] = delta[2];
+    w->weights[0] = u;
+    w->weights[1] = v;
+    w->weights[2] = t;
+    w->t_axis = t_axis;
+}
+
+static inline void face_edge_witness(FaceWitness *w, const float p[3], const float q[3], int i, const float origin[3],
+                                     const float axis[3], float axis2, float inv_axis2) {
+    float edge[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]};
+    float offset[3] = {p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]};
+    float len2 = edge[0] * edge[0] + edge[1] * edge[1] + edge[2] * edge[2];
+    float cross = edge[0] * axis[0] + edge[1] * axis[1] + edge[2] * axis[2];
+    float e = edge[0] * offset[0] + edge[1] * offset[1] + edge[2] * offset[2];
+    float f = axis[0] * offset[0] + axis[1] * offset[1] + axis[2] * offset[2];
+    float divisor = len2 * axis2 - cross * cross;
+    float u = divisor > 1e-12F * len2 * axis2 ? glm_clamp((cross * f - e * axis2) / divisor, 0.0F, 1.0F) : 0.0F;
+    float v = inv_axis2 > 0.0F ? glm_clamp((cross * u + f) * inv_axis2, 0.0F, 1.0F) : 0.0F;
+    u = len2 > 1e-16F ? glm_clamp((cross * v - e) / len2, 0.0F, 1.0F) : 0.0F;
+    float delta[3] = {offset[0] + u * edge[0] - v * axis[0], offset[1] + u * edge[1] - v * axis[1],
+                      offset[2] + u * edge[2] - v * axis[2]};
+    float weights[3] = {0.0F, 0.0F, 0.0F};
+    weights[i] = 1.0F - u;
+    weights[(i + 1) % 3] = u;
+    face_candidate(w, delta, weights[0], weights[1], weights[2], v);
+}
+
+/* Equivalent to cloth_face_contact, reusing precomputed ShapeBox terms and triangle normal with a plane-slab reject. */
+static float box_face_contact(const float a[3], const float b[3], const float c[3], const float ab[3],
+                              const float ac[3], const float n[3], float n2, const ShapeBox *bx, float weights[3],
+                              float normal[3]) {
+    float offset[3] = {bx->ac[0] - a[0], bx->ac[1] - a[1], bx->ac[2] - a[2]};
+    float start = 0.0F, slope = 0.0F;
+    if (n2 > 1e-18F) {
+        start = n[0] * offset[0] + n[1] * offset[1] + n[2] * offset[2];
+        slope = n[0] * bx->axis[0] + n[1] * bx->axis[1] + n[2] * bx->axis[2];
+        float end = start + slope;
+        /* If both endpoints lie on the same side of the triangle plane beyond their own sphere radii, the convex hull
+           cannot reach the triangle plane. */
+        if (start * end > 0.0F && start * start >= bx->ra2 * n2 && end * end >= bx->rb2 * n2) return 0.0F;
+    }
+
+    float best_depth = 0.0F;
+    if (fabsf(bx->dr) > 1e-6F) {
+        /* Vertices were already projected in the vertex loop and are also tested at u = 0, 1 by edge witnesses;
+           sampling edge midpoints catches tapered-cone sag along long triangle edges. */
+        const float *verts[3] = {a, b, c};
+        for (int i = 0; i < 3; ++i) {
+            vec3 vn;
+            float t_unused;
+            const float *next = verts[(i + 1) % 3];
+            float mid[3] = {0.5F * (verts[i][0] + next[0]), 0.5F * (verts[i][1] + next[1]),
+                            0.5F * (verts[i][2] + next[2])};
+            if (!point_in_box(mid, bx->min, bx->max)) continue;
+            float d = box_point_contact(mid, bx, vn, &t_unused);
+            if (d > best_depth) {
+                best_depth = d;
+                weights[0] = weights[1] = weights[2] = 0.0F;
+                weights[i] = 0.5F;
+                weights[(i + 1) % 3] = 0.5F;
+                glm_vec3_copy(vn, normal);
+            }
+        }
+    }
+
+    FaceWitness w = {.distance2 = bx->r_max2, .t_axis = 0.0F};
+    if (n2 > 1e-18F) {
+        float inv_n2 = 1.0F / n2;
+        float times[3] = {0.0F, 1.0F, fabsf(slope) > 1e-12F ? glm_clamp(-start / slope, 0.0F, 1.0F) : 0.0F};
+        for (int i = 0; i < 3; ++i) {
+            float at[3] = {offset[0] + times[i] * bx->axis[0], offset[1] + times[i] * bx->axis[1],
+                           offset[2] + times[i] * bx->axis[2]};
+            float c1x = at[1] * ac[2] - at[2] * ac[1];
+            float c1y = at[2] * ac[0] - at[0] * ac[2];
+            float c1z = at[0] * ac[1] - at[1] * ac[0];
+            float v = (n[0] * c1x + n[1] * c1y + n[2] * c1z) * inv_n2;
+            float c2x = ab[1] * at[2] - ab[2] * at[1];
+            float c2y = ab[2] * at[0] - ab[0] * at[2];
+            float c2z = ab[0] * at[1] - ab[1] * at[0];
+            float t = (n[0] * c2x + n[1] * c2y + n[2] * c2z) * inv_n2;
+            if (v < 0.0F || t < 0.0F || v + t > 1.0F) continue;
+            float s_n = -(at[0] * n[0] + at[1] * n[1] + at[2] * n[2]) * inv_n2;
+            float delta[3] = {n[0] * s_n, n[1] * s_n, n[2] * s_n};
+            face_candidate(&w, delta, 1.0F - v - t, v, t, times[i]);
+        }
+    }
+    const float *verts[3] = {a, b, c};
+    for (int i = 0; i < 3; ++i)
+        face_edge_witness(&w, verts[i], verts[(i + 1) % 3], i, bx->ac, bx->axis, bx->len2, bx->inv_len2);
+    if (w.distance2 < bx->r_max2) {
+        float r_local = bx->ra - w.t_axis * bx->dr;
+        if (w.distance2 < r_local * r_local) {
+            float distance = sqrtf(w.distance2);
+            float d = r_local - distance;
+            if (d > best_depth) {
+                best_depth = d;
+                glm_vec3_copy(w.weights, weights);
+                if (distance > 1e-7F) glm_vec3_scale(w.delta, 1.0F / distance, normal);
+                else if (n2 > 1e-18F) glm_vec3_scale((float *)n, 1.0F / sqrtf(n2), normal);
+                else glm_vec3_copy((vec3){0.0F, 1.0F, 0.0F}, normal);
+            }
+        }
+    }
+    return best_depth;
+}
+
 static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w, const float x_prev[][3],
                            const ShapeBroadphase *bp, float thickness, float mu, bool faces) {
+    (void)thickness;
     if (bp->count <= 0) return;
     /* Discrete projection to the nearest exit: the reference constraints, not a remembered side, say where the
        cloth belongs. */
-    for (int i = 0; i < mesh->vertices; ++i) {
-        if (w[i] == 0.0F || !point_in_box(s->x[i], bp->all_min, bp->all_max)) continue;
-        for (int bi = 0; bi < bp->count; ++bi) {
-            const ShapeBox *bx = &bp->boxes[bi];
-            if (!point_in_box(s->x[i], bx->min, bx->max)) continue;
-            vec3 normal, motion;
-            float t = 0.0F;
-            float depth = box_point_contact(s->x[i], bx, normal, &t);
-            if (depth <= 0.0F) continue;
-            shape_motion(bx, t, motion);
-            resolve_contact(s->x[i], x_prev[i], normal, depth, motion, mu);
+    if (bp->use_y_bins) {
+        for (int i = 0; i < mesh->vertices; ++i) {
+            if (w[i] == 0.0F || !point_in_box(s->x[i], bp->all_min, bp->all_max)) continue;
+            int cur_bin = y_bin_of(bp, s->x[i][1]);
+            uint64_t mask = bp->y_mask[cur_bin];
+            uint64_t visited = 0;
+            while (mask) {
+                int bi = ctz64(mask);
+                uint64_t bit = 1ULL << (unsigned)bi;
+                mask &= ~bit;
+                visited |= bit;
+                const ShapeBox *bx = &bp->boxes[bi];
+                if (!point_in_box(s->x[i], bx->min, bx->max)) continue;
+                vec3 normal, motion;
+                float t = 0.0F;
+                float depth = box_point_contact(s->x[i], bx, normal, &t);
+                if (depth <= 0.0F) continue;
+                shape_motion(bx, t, motion);
+                resolve_contact(s->x[i], x_prev[i], normal, depth, motion, mu);
+                int next_bin = y_bin_of(bp, s->x[i][1]);
+                if (next_bin != cur_bin) {
+                    cur_bin = next_bin;
+                    mask |= bp->y_mask[cur_bin] & ~visited;
+                }
+            }
+        }
+    } else {
+        for (int i = 0; i < mesh->vertices; ++i) {
+            if (w[i] == 0.0F || !point_in_box(s->x[i], bp->all_min, bp->all_max)) continue;
+            for (int bi = 0; bi < bp->count; ++bi) {
+                const ShapeBox *bx = &bp->boxes[bi];
+                if (!point_in_box(s->x[i], bx->min, bx->max)) continue;
+                vec3 normal, motion;
+                float t = 0.0F;
+                float depth = box_point_contact(s->x[i], bx, normal, &t);
+                if (depth <= 0.0F) continue;
+                shape_motion(bx, t, motion);
+                resolve_contact(s->x[i], x_prev[i], normal, depth, motion, mu);
+            }
         }
     }
     if (!faces || mesh->faces <= 0) return;
     for (int f = 0; f < mesh->faces; ++f) {
         const ClothFace face = mesh->face[f];
-        float e0 = glm_vec3_distance2((float *)mesh->rest[face.a], (float *)mesh->rest[face.b]);
-        float e1 = glm_vec3_distance2((float *)mesh->rest[face.b], (float *)mesh->rest[face.c]);
-        float e2 = glm_vec3_distance2((float *)mesh->rest[face.c], (float *)mesh->rest[face.a]);
-        float max_e2 = fmaxf(e0, fmaxf(e1, e2));
-        if (max_e2 <= bp->min_face_edge2) continue;
+        if (w[face.a] == 0.0F && w[face.b] == 0.0F && w[face.c] == 0.0F) continue;
         const float *pa = s->x[face.a], *pb = s->x[face.b], *pc = s->x[face.c];
         float fmin[3], fmax[3];
-        for (int k = 0; k < 3; ++k) {
-            fmin[k] = fminf(pa[k], fminf(pb[k], pc[k]));
-            fmax[k] = fmaxf(pa[k], fmaxf(pb[k], pc[k]));
+        fmin[1] = fminf(pa[1], fminf(pb[1], pc[1]));
+        fmax[1] = fmaxf(pa[1], fmaxf(pb[1], pc[1]));
+        if (fmax[1] < bp->all_min[1] || fmin[1] > bp->all_max[1]) continue;
+        uint64_t fmask = 0;
+        if (bp->use_y_bins) {
+            int b0 = y_bin_of(bp, fmin[1]);
+            int b1 = y_bin_of(bp, fmax[1]);
+            for (int b = b0; b <= b1; ++b) fmask |= bp->y_mask[b];
+            if (!fmask) continue;
         }
-        if (!box_overlaps(fmin, fmax, bp->all_min, bp->all_max)) continue;
+        fmin[0] = fminf(pa[0], fminf(pb[0], pc[0]));
+        fmax[0] = fmaxf(pa[0], fmaxf(pb[0], pc[0]));
+        if (fmax[0] < bp->all_min[0] || fmin[0] > bp->all_max[0]) continue;
+        fmin[2] = fminf(pa[2], fminf(pb[2], pc[2]));
+        fmax[2] = fmaxf(pa[2], fmaxf(pb[2], pc[2]));
+        if (fmax[2] < bp->all_min[2] || fmin[2] > bp->all_max[2]) continue;
+        const float *ra = mesh->rest[face.a], *rb = mesh->rest[face.b], *rc = mesh->rest[face.c];
+        float d00 = rb[0] - ra[0], d01 = rb[1] - ra[1], d02 = rb[2] - ra[2];
+        float d10 = rc[0] - rb[0], d11 = rc[1] - rb[1], d12 = rc[2] - rb[2];
+        float d20 = ra[0] - rc[0], d21 = ra[1] - rc[1], d22 = ra[2] - rc[2];
+        float e0 = d00 * d00 + d01 * d01 + d02 * d02;
+        float e1 = d10 * d10 + d11 * d11 + d12 * d12;
+        float e2 = d20 * d20 + d21 * d21 + d22 * d22;
+        float max_e2 = fmaxf(e0, fmaxf(e1, e2));
+        if (max_e2 <= bp->min_face_edge2) continue;
         float min_e2 = fminf(e0, fminf(e1, e2));
+        float ab[3], ac[3], fn[3], mid_f[3];
+        float fn2 = 0.0F;
         const int ids[] = {face.a, face.b, face.c};
-        for (int bi = 0; bi < bp->count; ++bi) {
+        bool mid_dirty = true, tri_dirty = true;
+        int bi_iter = 0;
+        while (bp->use_y_bins ? (fmask != 0) : (bi_iter < bp->count)) {
+            int bi;
+            if (bp->use_y_bins) {
+                bi = ctz64(fmask);
+                fmask &= fmask - 1;
+            } else {
+                bi = bi_iter++;
+            }
             const ShapeBox *bx = &bp->boxes[bi];
             if (max_e2 <= bx->face_edge2 || !box_overlaps(fmin, fmax, bx->min, bx->max)) continue;
+            if (mid_dirty) {
+                mid_f[0] = (pa[0] + pb[0] + pc[0]) * (1.0F / 3.0F);
+                mid_f[1] = (pa[1] + pb[1] + pc[1]) * (1.0F / 3.0F);
+                mid_f[2] = (pa[2] + pb[2] + pc[2]) * (1.0F / 3.0F);
+                mid_dirty = false;
+            }
+            /* Exact separating-axis reject along the shortest vector from the cone axis to the triangle centroid:
+               the round cone is conv(sphere(ac, ra), sphere(bc, rb)), so its support along r is
+               max(ra*|r|, axis.r + rb*|r|). If every triangle vertex lies at or beyond that plane, depth is 0. */
+            float ma0 = mid_f[0] - bx->ac[0], ma1 = mid_f[1] - bx->ac[1], ma2 = mid_f[2] - bx->ac[2];
+            float t_ax = bx->inv_len2 > 0.0F ? glm_clamp((ma0 * bx->axis[0] + ma1 * bx->axis[1] + ma2 * bx->axis[2]) * bx->inv_len2, 0.0F, 1.0F) : 0.0F;
+            float rx = ma0 - t_ax * bx->axis[0], ry = ma1 - t_ax * bx->axis[1], rz = ma2 - t_ax * bx->axis[2];
+            float r2 = rx * rx + ry * ry + rz * rz;
+            if (r2 > 1e-12F) {
+                float r_len = sqrtf(r2);
+                float cone_a = bx->ra * r_len;
+                float cone_b = (bx->axis[0] * rx + bx->axis[1] * ry + bx->axis[2] * rz) + bx->rb * r_len;
+                float cone_max = cone_a > cone_b ? cone_a : cone_b;
+                float da = (pa[0] - bx->ac[0]) * rx + (pa[1] - bx->ac[1]) * ry + (pa[2] - bx->ac[2]) * rz;
+                if (da >= cone_max) {
+                    float db = (pb[0] - bx->ac[0]) * rx + (pb[1] - bx->ac[1]) * ry + (pb[2] - bx->ac[2]) * rz;
+                    if (db >= cone_max) {
+                        float dc = (pc[0] - bx->ac[0]) * rx + (pc[1] - bx->ac[1]) * ry + (pc[2] - bx->ac[2]) * rz;
+                        if (dc >= cone_max) continue;
+                    }
+                }
+            }
+            if (tri_dirty) {
+                ab[0] = pb[0] - pa[0]; ab[1] = pb[1] - pa[1]; ab[2] = pb[2] - pa[2];
+                ac[0] = pc[0] - pa[0]; ac[1] = pc[1] - pa[1]; ac[2] = pc[2] - pa[2];
+                fn[0] = ab[1] * ac[2] - ab[2] * ac[1];
+                fn[1] = ab[2] * ac[0] - ab[0] * ac[2];
+                fn[2] = ab[0] * ac[1] - ab[1] * ac[0];
+                fn2 = fn[0] * fn[0] + fn[1] * fn[1] + fn[2] * fn[2];
+                tri_dirty = false;
+            }
             vec3 bary, normal;
-            float depth = cloth_face_contact(pa, pb, pc, bx->a, bx->b, thickness, bary, normal);
+            float depth = box_face_contact(pa, pb, pc, ab, ac, fn, fn2, bx, bary, normal);
             if (depth <= 0.0F) continue;
             float weight = 0.0F, largest = 0.0F;
             for (int i = 0; i < 3; ++i) {
@@ -430,6 +750,8 @@ static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w,
                 if (w[ids[i]] <= 0.0F) continue;
                 glm_vec3_muladds(normal, impulse * bary[i] * w[ids[i]], s->x[ids[i]]);
             }
+            mid_dirty = true;
+            tri_dirty = true;
         }
     }
 }
@@ -588,6 +910,9 @@ void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, fl
     float aero_damp = m->aero_drag > 0.0F ? (1.0F - expf(-m->aero_drag * dt)) : 0.0F;
     if (aero_damp > 0.0F) compute_vertex_normals(mesh, s->x, wk->v_normals);
 
+    const bool has_frame_rot = frame && (frame->angular_vel[0] != 0.0F || frame->angular_vel[1] != 0.0F ||
+                                         frame->angular_vel[2] != 0.0F || frame->angular_accel[0] != 0.0F ||
+                                         frame->angular_accel[1] != 0.0F || frame->angular_accel[2] != 0.0F);
     for (int i = 0; i < mesh->vertices; ++i) {
         glm_vec3_copy(s->x[i], x_prev[i]);
         if (w[i] == 0.0F) {
@@ -597,19 +922,26 @@ void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, fl
         vec3 accel = {0.0F, -9.81F, 0.0F};
         vec3 v_air = {0.0F, 0.0F, 0.0F};
         if (frame) {
-            vec3 omega = {frame->angular_vel[0], frame->angular_vel[1], frame->angular_vel[2]};
-            vec3 alpha = {frame->angular_accel[0], frame->angular_accel[1], frame->angular_accel[2]};
-            vec3 wxr, wxwxr, axr, wxv;
-            glm_vec3_cross(omega, s->x[i], wxr);
-            glm_vec3_cross(omega, wxr, wxwxr);
-            glm_vec3_cross(alpha, s->x[i], axr);
-            glm_vec3_cross(omega, s->velocity[i], wxv);
-            /* Non-inertial frame acceleration: linear, Euler (-alpha x r), centrifugal (-omega x (omega x r)),
-               and Coriolis (-2 * omega x v). Still world air moves at -(linear_vel + omega x r) in sim space. */
-            const float li = frame->linear_inertia, ai = frame->angular_inertia;
+            const float li = frame->linear_inertia;
             for (int k = 0; k < 3; ++k) {
-                accel[k] += -li * frame->linear_accel[k] - ai * (axr[k] + wxwxr[k] + 2.0F * wxv[k]);
-                v_air[k] = frame->linear_vel[k] + wxr[k];
+                accel[k] -= li * frame->linear_accel[k];
+                v_air[k] = frame->linear_vel[k];
+            }
+            if (has_frame_rot) {
+                vec3 omega = {frame->angular_vel[0], frame->angular_vel[1], frame->angular_vel[2]};
+                vec3 alpha = {frame->angular_accel[0], frame->angular_accel[1], frame->angular_accel[2]};
+                vec3 wxr, wxwxr, axr, wxv;
+                glm_vec3_cross(omega, s->x[i], wxr);
+                glm_vec3_cross(omega, wxr, wxwxr);
+                glm_vec3_cross(alpha, s->x[i], axr);
+                glm_vec3_cross(omega, s->velocity[i], wxv);
+                /* Non-inertial frame acceleration: Euler (-alpha x r), centrifugal (-omega x (omega x r)),
+                   and Coriolis (-2 * omega x v). Still world air moves at -(linear_vel + omega x r) in sim space. */
+                const float ai = frame->angular_inertia;
+                for (int k = 0; k < 3; ++k) {
+                    accel[k] -= ai * (axr[k] + wxwxr[k] + 2.0F * wxv[k]);
+                    v_air[k] += wxr[k];
+                }
             }
         }
         glm_vec3_muladds(accel, dt, s->velocity[i]);
@@ -630,8 +962,14 @@ void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, fl
     float weft_s = m->weft_stretch_scale > 0.0F ? m->weft_stretch_scale : 1.0F;
     float diag_s = m->diag_stretch_scale > 0.0F ? m->diag_stretch_scale : 1.0F;
     float weft_b = m->weft_bend_scale > 0.0F ? m->weft_bend_scale : 1.0F;
-    memset(s->stretch_lambda, 0, (size_t)mesh->edges * sizeof(float));
-    memset(s->bend_lambda, 0, (size_t)mesh->edges * sizeof(float));
+    const float stretch_alpha[3] = {m->stretch * scale, m->stretch * weft_s * scale, m->stretch * diag_s * scale};
+    const float cl = m->compression_limit > 0.0F ? m->compression_limit : 0.0F;
+    const float stretch_min[3] = {1.0F - cl, 1.0F - 0.5F * cl, 1.0F - cl};
+    const float bend_alpha[2] = {m->bend * scale, m->bend * weft_b * scale};
+    if (m->iterations > 1) {
+        memset(s->bend_lambda, 0, (size_t)mesh->edges * sizeof(float));
+        memset(s->stretch_lambda, 0, (size_t)mesh->edges * sizeof(float));
+    }
     const float mu = m->friction;
 
     for (int pass = 0; pass < m->iterations; ++pass) {
@@ -641,19 +979,26 @@ void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, fl
             int i = (pass % 2 == 0) ? k : mesh->edges - 1 - k;
             const ClothEdge *e = mesh->edge + i;
             if (e->d >= 0) {
-                float b_scale = (e->kind == CLOTH_EDGE_WARP) ? 1.0F : weft_b;
-                bend(s, e, w, m->bend * b_scale * scale, &s->bend_lambda[i]);
+                bend(s->x, e, w, bend_alpha[e->kind != CLOTH_EDGE_WARP], m->iterations > 1 ? &s->bend_lambda[i] : NULL);
             }
         }
         /* Three alternating XPBD stretch sweeps keep single-iteration fabrics inextensible across multi-ring skirts
            and fast swings without repeating expensive dihedral bend or collision passes. */
         for (int sp = 0; sp < 3; ++sp) {
             const bool rev = ((pass + sp) & 1) != 0;
-            for (int k = 0; k < mesh->edges; ++k) {
-                int i = rev ? mesh->edges - 1 - k : k;
-                const ClothEdge *e = mesh->edge + i;
-                float s_scale = e->kind == CLOTH_EDGE_WEFT ? weft_s : (e->kind == CLOTH_EDGE_DIAG ? diag_s : 1.0F);
-                stretch(s, e, w, m->stretch * s_scale * scale, m->compression_limit, &s->stretch_lambda[i]);
+            if (pass == 0 && sp == 0) {
+                for (int k = 0; k < mesh->edges; ++k) {
+                    const ClothEdge *e = mesh->edge + k;
+                    unsigned kind = (unsigned)e->kind <= CLOTH_EDGE_DIAG ? (unsigned)e->kind : 0U;
+                    stretch_first(s->x, e, w, stretch_alpha[kind], stretch_min[kind], &s->stretch_lambda[k]);
+                }
+            } else {
+                for (int k = 0; k < mesh->edges; ++k) {
+                    int i = rev ? mesh->edges - 1 - k : k;
+                    const ClothEdge *e = mesh->edge + i;
+                    unsigned kind = (unsigned)e->kind <= CLOTH_EDGE_DIAG ? (unsigned)e->kind : 0U;
+                    stretch(s->x, e, w, stretch_alpha[kind], stretch_min[kind], &s->stretch_lambda[i]);
+                }
             }
         }
         /* Re-clamp leash and tethers after fabric relaxation before the single backstop + collision pass. */
@@ -741,22 +1086,48 @@ ClothMetrics cloth_measure(const ClothState *s, const ClothMesh *mesh, const Clo
     build_broadphase(shapes, m->thickness, &wk->bp);
     prepare_convexes(shapes, wk);
     ClothMetrics out = {.finite = true};
+    float max_speed2 = 0.0F;
     for (int i = 0; i < mesh->vertices; ++i) {
         out.finite &= finite_point(s->x[i]) && finite_point(s->velocity[i]);
-        out.speed = fmaxf(out.speed, glm_vec3_norm((float *)s->velocity[i]));
-        out.max_distance_excess_m = fmaxf(out.max_distance_excess_m,
-                                          glm_vec3_distance((float *)s->x[i], (float *)ref[i].x) - r[i]);
+        const float *vi = s->velocity[i];
+        float v2 = vi[0] * vi[0] + vi[1] * vi[1] + vi[2] * vi[2];
+        if (v2 > max_speed2) max_speed2 = v2;
+        float dx = s->x[i][0] - ref[i].x[0], dy = s->x[i][1] - ref[i].x[1], dz = s->x[i][2] - ref[i].x[2];
+        float d2 = dx * dx + dy * dy + dz * dz;
+        float best_r = r[i] + out.max_distance_excess_m;
+        if (d2 > best_r * best_r) out.max_distance_excess_m = sqrtf(d2) - r[i];
         vec3 push;
         if (r[i] > 0.0F)
             out.backstop_depth_m = fmaxf(out.backstop_depth_m, backstop_depth(s->x[i], &ref[i], bs[i], push));
         float held = 0.0F;
-        for (int bi = 0; bi < wk->bp.count; ++bi) {
-            vec3 normal;
-            float t;
-            const ShapeBox *bx = &wk->bp.boxes[bi];
-            if (r[i] > 0.0F && point_in_box(s->x[i], bx->min, bx->max))
-                out.penetration = fmaxf(out.penetration, box_point_contact(s->x[i], bx, normal, &t));
-            if (point_in_box(ref[i].x, bx->min, bx->max)) held = fmaxf(held, box_point_contact(ref[i].x, bx, normal, &t));
+        const bool x_in_all = r[i] > 0.0F && point_in_box(s->x[i], wk->bp.all_min, wk->bp.all_max);
+        const bool ref_in_all = point_in_box(ref[i].x, wk->bp.all_min, wk->bp.all_max);
+        if (x_in_all || ref_in_all) {
+            if (wk->bp.use_y_bins) {
+                uint64_t mask = (x_in_all ? wk->bp.y_mask[y_bin_of(&wk->bp, s->x[i][1])] : 0ULL) |
+                                (ref_in_all ? wk->bp.y_mask[y_bin_of(&wk->bp, ref[i].x[1])] : 0ULL);
+                while (mask) {
+                    int bi = ctz64(mask);
+                    mask &= mask - 1;
+                    vec3 normal;
+                    float t;
+                    const ShapeBox *bx = &wk->bp.boxes[bi];
+                    if (x_in_all && point_in_box(s->x[i], bx->min, bx->max))
+                        out.penetration = fmaxf(out.penetration, box_point_contact(s->x[i], bx, normal, &t));
+                    if (ref_in_all && point_in_box(ref[i].x, bx->min, bx->max))
+                        held = fmaxf(held, box_point_contact(ref[i].x, bx, normal, &t));
+                }
+            } else {
+                for (int bi = 0; bi < wk->bp.count; ++bi) {
+                    vec3 normal;
+                    float t;
+                    const ShapeBox *bx = &wk->bp.boxes[bi];
+                    if (x_in_all && point_in_box(s->x[i], bx->min, bx->max))
+                        out.penetration = fmaxf(out.penetration, box_point_contact(s->x[i], bx, normal, &t));
+                    if (ref_in_all && point_in_box(ref[i].x, bx->min, bx->max))
+                        held = fmaxf(held, box_point_contact(ref[i].x, bx, normal, &t));
+                }
+            }
         }
         if (held > r[i]) {
             ++out.held_vertices;
@@ -769,10 +1140,17 @@ ClothMetrics cloth_measure(const ClothState *s, const ClothMesh *mesh, const Clo
             out.penetration = fmaxf(out.penetration, m->thickness - outside);
         }
     }
+    out.speed = sqrtf(max_speed2);
+    float max_ratio2 = 1.0F;
     for (int i = 0; i < mesh->edges; ++i) {
         const ClothEdge *e = mesh->edge + i;
-        out.stretch = fmaxf(out.stretch, glm_vec3_distance((float *)s->x[e->a], (float *)s->x[e->b]) / e->length - 1.0F);
+        const float *xa = s->x[e->a], *xb = s->x[e->b];
+        float ex = xb[0] - xa[0], ey = xb[1] - xa[1], ez = xb[2] - xa[2];
+        float d2 = ex * ex + ey * ey + ez * ez;
+        float l2 = e->length * e->length;
+        if (d2 > max_ratio2 * l2) max_ratio2 = d2 / l2;
     }
+    out.stretch = sqrtf(max_ratio2) - 1.0F;
     out.finite &= isfinite(out.speed) && isfinite(out.stretch) && isfinite(out.penetration) &&
                   isfinite(out.max_distance_excess_m) && isfinite(out.backstop_depth_m) && isfinite(out.held_depth_m);
     return out;
