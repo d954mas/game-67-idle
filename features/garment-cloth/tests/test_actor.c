@@ -617,6 +617,84 @@ static void test_missing_joint_or_bad_input_is_refused(void) {
     TEST_ASSERT_EQUAL_INT(1, actor->stats.missing_bindings);
 }
 
+/* Constant world translation drags the hanging corner backward (-Z) via world-relative air drag, and 3D pitch about
+   +X drives angular inertia along +Z. */
+static void test_actor_world_relative_drag_and_3d_pitch_inertia(void) {
+    static const GarmentAsset breezy = {.id = "panel", .mesh = &mesh, .skin = skin, .direction = direction,
+                                        .material = {.density = 0.2F, .stretch = 0.03F, .drag = 2.0F, .iterations = 1},
+                                        .linear_inertia = 0.0F, .angular_inertia = 1.0F};
+    static const GarmentSet outfit = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &breezy, .piece_count = 1};
+    GarmentActor *actor = &actors[0];
+    nt_skeletal_mat34_t pose[2];
+    arm(0.0F, pose);
+    float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    GarmentInput in = {.pose = pose, .world = world, .dt = 0.0F, .reset = true, .render = true, .max_distance_scale = 1.0F};
+    TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
+    in.reset = false;
+    in.dt = 1.0F / 60.0F;
+    for (int i = 1; i <= 15; ++i) {
+        world[14] = 4.0F * in.dt * (float)i; /* constant +4 m/s along +Z */
+        TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
+    }
+    const ClothState *state = NULL;
+    TEST_ASSERT_TRUE(garment_actor_piece(actor, 0, &state, NULL));
+    TEST_ASSERT_TRUE_MESSAGE(state->x[2][2] < -0.02F, "world-relative drag must trail cloth backward along -Z");
+
+    /* Pitch around +X from rest with no translation; Euler inertia (-alpha x r) pushes (0, -1, 0) toward +Z. */
+    memcpy(world, identity_world, sizeof world);
+    in.reset = true;
+    in.dt = 0.0F;
+    TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
+    in.reset = false;
+    in.dt = 1.0F / 60.0F;
+    for (int i = 1; i <= 10; ++i) {
+        const float theta = 0.04F * (float)(i * i);
+        const float c = cosf(theta), s = sinf(theta);
+        const float pitched[16] = {1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1};
+        memcpy(world, pitched, sizeof world);
+        TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
+    }
+    TEST_ASSERT_TRUE(garment_actor_piece(actor, 0, &state, NULL));
+    TEST_ASSERT_TRUE_MESSAGE(state->x[2][2] > 0.02F, "3D pitch inertia must swing the hanging corner toward +Z");
+}
+
+/* A frame stall exceeding GARMENT_MAX_SUBSTEPS differentiates velocity over the true elapsed dt and suppresses
+   acceleration across the dropped interval, so steady walking never triggers a fictitious-force spike. */
+static void test_actor_stall_does_not_spike_fictitious_acceleration(void) {
+    static const GarmentAsset inertial = {.id = "panel", .mesh = &mesh, .skin = skin, .direction = direction,
+                                          .material = {.density = 0.2F, .stretch = 0.03F, .drag = 0.0F, .iterations = 1},
+                                          .linear_inertia = 1.0F, .angular_inertia = 1.0F};
+    static const GarmentSet outfit = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &inertial, .piece_count = 1};
+    GarmentActor *actor = &actors[0];
+    nt_skeletal_mat34_t pose[2];
+    arm(0.0F, pose);
+    float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    GarmentInput in = {.pose = pose, .world = world, .dt = 0.0F, .reset = true, .render = true, .max_distance_scale = 1.0F};
+    TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
+    in.reset = false;
+    in.dt = 1.0F / 60.0F;
+    float t = 0.0F;
+    for (int i = 0; i < 4; ++i) {
+        t += in.dt;
+        world[14] = 2.0F * t; /* steady 2 m/s along +Z */
+        TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
+    }
+    /* 0.5 s stall at constant 2 m/s, followed by a normal 60 Hz frame. */
+    in.dt = 0.5F;
+    t += in.dt;
+    world[14] = 2.0F * t;
+    TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
+    const ClothState *state = NULL;
+    TEST_ASSERT_TRUE(garment_actor_piece(actor, 0, &state, NULL));
+    TEST_ASSERT_TRUE_MESSAGE(fabsf(state->velocity[2][2]) < 0.05F, "stall at steady speed must not spike cloth Z velocity");
+    in.dt = 1.0F / 60.0F;
+    t += in.dt;
+    world[14] = 2.0F * t;
+    TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
+    TEST_ASSERT_TRUE(garment_actor_piece(actor, 0, &state, NULL));
+    TEST_ASSERT_TRUE_MESSAGE(fabsf(state->velocity[2][2]) < 0.05F, "post-stall frame must not rebound cloth Z velocity");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_two_joint_arm_turning_90_degrees_puts_its_tip_on_the_arc);
@@ -645,5 +723,7 @@ int main(void) {
     RUN_TEST(test_weights_summing_above_one_are_refused);
     RUN_TEST(test_a_shrinking_bone_blend_turns_the_direction_continuously);
     RUN_TEST(test_cancelling_bone_directions_take_the_heaviest_bone);
+    RUN_TEST(test_actor_world_relative_drag_and_3d_pitch_inertia);
+    RUN_TEST(test_actor_stall_does_not_spike_fictitious_acceleration);
     return UNITY_END();
 }

@@ -43,8 +43,7 @@ typedef struct {
 typedef struct {
     float density, stretch, bend, drag, thickness;
     int iterations;
-    float max_edge_strain;    /* Fractional extension limit for warp edges during strain limiting. */
-    int strain_passes;        /* Zero disables the one-sided projection. */
+    float max_edge_strain;    /* Fractional extension limit for warp edges (tether slack and gate G5). */
     float aero_drag;          /* Normal-to-surface aerodynamic drag (1/s). */
     float weft_stretch_scale; /* 0 defaults to 1.0; >1 softens weft edges relative to stretch. */
     float diag_stretch_scale; /* 0 defaults to 1.0; >1 softens diagonal shear edges. */
@@ -79,11 +78,12 @@ typedef struct {
 
 /* Reference-frame motion over the current substep in simulation (actor-root) space. */
 typedef struct {
-    float linear_accel[3]; /* Root linear acceleration (m/s^2) in simulation space. */
-    float angular_vel_y;   /* Root yaw rate around +Y (rad/s). */
-    float angular_accel_y; /* Root yaw acceleration around +Y (rad/s^2). */
-    float linear_inertia;  /* 0..1 share of root linear inertia applied to cloth. */
-    float angular_inertia; /* 0..1 share of root yaw inertia applied to cloth. */
+    float linear_vel[3];    /* Frame linear velocity (m/s) in simulation space (world-relative air drag). */
+    float linear_accel[3];  /* Frame linear acceleration (m/s^2) in simulation space. */
+    float angular_vel[3];   /* Frame 3D angular velocity omega (rad/s) in simulation space. */
+    float angular_accel[3]; /* Frame 3D angular acceleration alpha (rad/s^2) in simulation space. */
+    float linear_inertia;   /* 0..1 share of frame linear fictitious acceleration applied to cloth. */
+    float angular_inertia;  /* 0..1 share of frame angular (Euler, centrifugal, Coriolis) inertia applied to cloth. */
 } ClothFrame;
 typedef struct {
     const ClothMesh *mesh; /* Immutable cooked mesh accepted by the last reset. */

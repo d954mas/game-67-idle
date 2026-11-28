@@ -9,12 +9,12 @@ import struct
 import numpy as np
 
 MAGIC = int.from_bytes(b"GRMT", "little")
-VERSION = 4
+VERSION = 5
 ALIGN = 16
 OUTFIT = 0xFFFF
 HEADER = struct.Struct("<IHHIIHH")
 SECTION = struct.Struct("<IHHII")
-VERTICES_MAX, EDGES_MAX, STRAIN_PASSES_MAX = 512, 1536, 32
+VERTICES_MAX, EDGES_MAX = 512, 1536
 PIECES_MAX, BONES_MAX, SHAPES_MAX, CORRECTIVES_MAX = 8, 160, 64, 16
 # The runtime blends body directions along the arcs from the rest direction (log maps). A key direction within
 # asin(0.1), about 5.7 degrees, of the opposite of the rest one has no defined arc: the side of the vector the turn
@@ -25,10 +25,10 @@ PI32 = np.float32(math.pi)
 INT32 = (-2 ** 31, 2 ** 31 - 1)
 UINT16, UINT8 = (0, 0xFFFF), (0, 0xFF)
 
-MATERIAL_FIELDS = ("density", "stretch", "bend", "drag", "thickness", "iterations", "max_edge_strain", "strain_passes",
+MATERIAL_FIELDS = ("density", "stretch", "bend", "drag", "thickness", "iterations", "max_edge_strain",
                    "aero_drag", "weft_stretch_scale", "diag_stretch_scale", "weft_bend_scale",
                    "weft_max_strain", "friction", "compression_limit")
-INTEGER_FIELDS = {"iterations", "strain_passes"}
+INTEGER_FIELDS = {"iterations"}
 
 
 def _record(fields, size):
@@ -36,9 +36,9 @@ def _record(fields, size):
     return np.dtype({"names": list(names), "formats": list(formats), "offsets": list(offsets), "itemsize": size})
 
 
-MATERIAL = _record([(n, "<i4" if n in INTEGER_FIELDS else "<f4", 4 * i) for i, n in enumerate(MATERIAL_FIELDS)], 60)
+MATERIAL = _record([(n, "<i4" if n in INTEGER_FIELDS else "<f4", 4 * i) for i, n in enumerate(MATERIAL_FIELDS)], 56)
 PIECE = _record([("id", "<u4", 0), ("render_vertices", "<i4", 4), ("linear_inertia", "<f4", 8),
-                 ("angular_inertia", "<f4", 12), ("material", MATERIAL, 16)], 76)
+                 ("angular_inertia", "<f4", 12), ("material", MATERIAL, 16)], 72)
 BONE = _record([("name", "<u4", 0), ("inverse_bind", ("<f4", (12,)), 4)], 52)
 SPHERE = _record([("bone", "<u2", 0), ("center", ("<f4", (3,)), 4), ("radius", "<f4", 16)], 20)
 CONE = _record([("a", "<u2", 0), ("b", "<u2", 2)], 4)
@@ -128,8 +128,6 @@ def _material(check, material):
             record[name] = single(value)
     check.number(record["density"], "material.density", 0, low_open=True)
     check(int(record["iterations"]) >= 1, "material.iterations", "must be at least 1")
-    check(0 <= int(record["strain_passes"]) <= STRAIN_PASSES_MAX, "material.strain_passes",
-          f"must be in [0, {STRAIN_PASSES_MAX}]")
     highs = {"compression_limit": 0.5}
     for name in MATERIAL_FIELDS[1:]:
         if name not in INTEGER_FIELDS:

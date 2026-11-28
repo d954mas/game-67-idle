@@ -38,7 +38,7 @@ def synthetic():
                       wearable=True, tether_slack=1.05, max_distance=[0, 0, 0.05, 1 / 7],
                       backstop=[[0, 0], [0, 0], [0.004, 0.09], [0.01, 0.2]])
     sash = cook_mesh("sash", [[0, 0, 0], [0.2, 0, 0], [0.1, -0.4, 0.05]], [[0, 1, 2]], [0, 1], wearable=True)
-    material = {name: (i + 1 if name in ("iterations", "strain_passes") else 0.01 * (i + 1) + 1 / 7)
+    material = {name: (i + 1 if name == "iterations" else 0.01 * (i + 1) + 1 / 7)
                 for i, name in enumerate(MATERIAL_FIELDS)}
     material.update(friction=0.6, compression_limit=0.2)
     return dict(outfit_id="synthetic",
@@ -128,7 +128,7 @@ class TestBlob(unittest.TestCase):
             (lambda g, p: p["material"].__setitem__("friction", -0.5), "panel: material.friction"),
             (lambda g, p: p["material"].__setitem__("compression_limit", 0.6), "panel: material.compression_limit"),
             (lambda g, p: p["material"].__setitem__("max_speed_mps", 4.0), "panel: material has unknown fields"),
-            (lambda g, p: p["material"].__setitem__("strain_passes", 33), "panel: material.strain_passes"),
+            (lambda g, p: p["material"].__setitem__("strain_passes", 2), "panel: material has unknown fields"),
             (lambda g, p: p["material"].__setitem__("iterations", 0), "panel: material.iterations"),
             (lambda g, p: p.__setitem__("linear_inertia", 1.5), "panel: linear_inertia"),
             (lambda g, p: p["correctives"].__setitem__((0, 1, 1), 0.01), "panel: correctives[0][1] must not move a kinematic"),

@@ -13,7 +13,8 @@ static bool finite_point(const float p[3]) {
 
 static bool frame_motion_valid(const ClothFrame *frame) {
     if (!frame) return true;
-    return finite_point(frame->linear_accel) && isfinite(frame->angular_vel_y) && isfinite(frame->angular_accel_y) &&
+    return finite_point(frame->linear_vel) && finite_point(frame->linear_accel) &&
+           finite_point(frame->angular_vel) && finite_point(frame->angular_accel) &&
            isfinite(frame->linear_inertia) && frame->linear_inertia >= 0.0F && frame->linear_inertia <= 1.0F &&
            isfinite(frame->angular_inertia) && frame->angular_inertia >= 0.0F && frame->angular_inertia <= 1.0F;
 }
@@ -94,16 +95,47 @@ static void stretch(ClothState *s, const ClothEdge *e, const float *w, float alp
     if (len2 < 1e-16F) return;
     float length = sqrtf(len2);
     float target = e->length;
-    if (compress_limit > 0.0F && length < e->length) {
+    float lam = *lambda;
+    int sign = 0; /* +1 unilateral compression hold, -1 unilateral tension, 0 bilateral */
+    if (compress_limit > 0.0F) {
         /* Tension field: a compressed edge buckles freely down to its limit and is held there. The response is zero
            on both sides of the limit, so an edge crossing it meets no jump in force, which would pump energy into a
            resting drape. WEFT hoops get half the limit, so they keep their girth against radial collapse. */
         float min_len = e->length * (1.0F - (e->kind == CLOTH_EDGE_WEFT ? 0.5F : 1.0F) * compress_limit);
-        if (length >= min_len) return;
-        target = min_len;
+        if (length >= e->length) {
+            target = e->length;
+            sign = -1;
+        } else if (length < min_len) {
+            target = min_len;
+            sign = 1;
+        } else if (lam < 0.0F) {
+            target = e->length;
+            sign = -1;
+        } else if (lam > 0.0F) {
+            target = min_len;
+            sign = 1;
+        } else {
+            return;
+        }
+        /* Unload the prior unilateral impulse if the edge crossed the entire slack band to the opposite limit. */
+        if ((sign > 0 && lam < 0.0F) || (sign < 0 && lam > 0.0F)) {
+            float unload = -lam / length;
+            if (wa > 0.0F) glm_vec3_muladds(dx, -unload * wa, s->x[e->a]);
+            if (wb > 0.0F) glm_vec3_muladds(dx, unload * wb, s->x[e->b]);
+            lam = 0.0F;
+            glm_vec3_sub(s->x[e->b], s->x[e->a], dx);
+            len2 = glm_vec3_norm2(dx);
+            if (len2 < 1e-16F) {
+                *lambda = 0.0F;
+                return;
+            }
+            length = sqrtf(len2);
+        }
     }
-    float dl = (target - length - alpha * *lambda) / (weight + alpha);
-    *lambda += dl;
+    float dl = (target - length - alpha * lam) / (weight + alpha);
+    if (sign > 0 && lam + dl < 0.0F) dl = -lam;
+    else if (sign < 0 && lam + dl > 0.0F) dl = -lam;
+    *lambda = lam + dl;
     float inv_len = dl / length;
     if (wa > 0.0F) glm_vec3_muladds(dx, -inv_len * wa, s->x[e->a]);
     if (wb > 0.0F) glm_vec3_muladds(dx, inv_len * wb, s->x[e->b]);
@@ -180,7 +212,6 @@ typedef struct {
 
 typedef struct {
     float x_prev[CLOTH_VERTICES][3], v_normals[CLOTH_VERTICES][3];
-    float normal[CLOTH_VERTICES][3]; /* Sum of this substep's contact normals, for the strain passes. */
     float w[CLOTH_VERTICES];
     ShapeBroadphase bp;
     ConvexPlanes convex[CLOTH_CONVEXES];
@@ -346,7 +377,7 @@ static void resolve_contact(float x[3], const float x_prev[3], const float n[3],
 }
 
 static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w, const float x_prev[][3],
-                           const ShapeBroadphase *bp, float thickness, float mu, bool faces, float (*normals)[3]) {
+                           const ShapeBroadphase *bp, float thickness, float mu, bool faces) {
     if (bp->count <= 0) return;
     /* Discrete projection to the nearest exit: the reference constraints, not a remembered side, say where the
        cloth belongs. */
@@ -361,7 +392,6 @@ static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w,
             if (depth <= 0.0F) continue;
             shape_motion(bx, t, motion);
             resolve_contact(s->x[i], x_prev[i], normal, depth, motion, mu);
-            if (normals) glm_vec3_add(normals[i], normal, normals[i]);
         }
     }
     if (!faces || mesh->faces <= 0) return;
@@ -399,7 +429,6 @@ static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w,
             for (int i = 0; i < 3; ++i) {
                 if (w[ids[i]] <= 0.0F) continue;
                 glm_vec3_muladds(normal, impulse * bary[i] * w[ids[i]], s->x[ids[i]]);
-                if (normals) glm_vec3_add(normals[ids[i]], normal, normals[ids[i]]);
             }
         }
     }
@@ -416,8 +445,7 @@ static void move_point(const float (*move)[4], const float p[3], float out[3]) {
 /* A vertex inside a convex leaves through the face it entered by, judged from its previous position carried with the
    convex; a vertex already inside at the substep start takes the nearest face. */
 static void project_convexes(ClothState *s, const ClothMesh *mesh, const float *w, const float x_prev[][3],
-                             const StepWork *wk, const float (*move)[4], float thickness, float mu,
-                             float (*normals)[3]) {
+                             const StepWork *wk, const float (*move)[4], float thickness, float mu) {
     for (int c = 0; c < wk->convex_count; ++c) {
         const ConvexPlanes *cv = &wk->convex[c];
         for (int i = 0; i < mesh->vertices; ++i) {
@@ -453,14 +481,12 @@ static void project_convexes(ClothState *s, const ClothMesh *mesh, const float *
             vec3 motion;
             glm_vec3_sub(from, (float *)x_prev[i], motion);
             resolve_contact(s->x[i], x_prev[i], cv->planes[face], depth, motion, mu);
-            if (normals) glm_vec3_add(normals[i], (float *)cv->planes[face], normals[i]);
         }
     }
 }
 
-static bool project_max_distance(ClothState *s, const ClothMesh *mesh, const float *w, const ClothReference *ref,
+static void project_max_distance(ClothState *s, const ClothMesh *mesh, const float *w, const ClothReference *ref,
                                  const float *r) {
-    bool moved = false;
     for (int i = 0; i < mesh->vertices; ++i) {
         if (w[i] == 0.0F) continue;
         vec3 offset;
@@ -468,9 +494,7 @@ static bool project_max_distance(ClothState *s, const ClothMesh *mesh, const flo
         float distance2 = glm_vec3_norm2(offset);
         if (distance2 <= r[i] * r[i]) continue;
         glm_vec3_muladds(offset, r[i] / sqrtf(distance2) - 1.0F, s->x[i]);
-        moved = true;
     }
-    return moved;
 }
 
 /* How deep x lies inside its backstop, and the push back to its surface. An infinite radius is the half-space
@@ -516,47 +540,6 @@ static void project_tethers(ClothState *s, const ClothMesh *mesh, const float *w
     }
 }
 
-static void project_tangent_if_contact(float corr[3], const float normal_sum[3]) {
-    vec3 n;
-    glm_vec3_copy((float *)normal_sum, n);
-    float nlen = glm_vec3_norm(n);
-    if (nlen <= 1e-7F) return;
-    glm_vec3_scale(n, 1.0F / nlen, n);
-    float into = glm_vec3_dot(corr, n);
-    if (into < 0.0F) glm_vec3_muladds(n, -into, corr);
-}
-
-static bool limit_strain_pass(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, const float *w,
-                              const float (*normals)[3], bool reverse) {
-    float warp_ratio = 1.0F + m->max_edge_strain;
-    float weft_ratio = 1.0F + (m->weft_max_strain > 0.0F ? m->weft_max_strain : m->max_edge_strain);
-    bool moved = false;
-    for (int k = 0; k < mesh->edges; ++k) {
-        const ClothEdge *e = &mesh->edge[reverse ? mesh->edges - 1 - k : k];
-        vec3 delta;
-        glm_vec3_sub(s->x[e->b], s->x[e->a], delta);
-        float ratio = (e->kind == CLOTH_EDGE_WARP) ? warp_ratio : weft_ratio;
-        float length = glm_vec3_norm(delta), target = ratio * e->length;
-        float wa = w[e->a], wb = w[e->b];
-        if (length <= target || wa + wb == 0.0F) continue;
-        moved = true;
-        float scale = (length - target) / (length * (wa + wb));
-        if (wa > 0.0F) {
-            vec3 corr;
-            glm_vec3_scale(delta, scale * wa, corr);
-            project_tangent_if_contact(corr, normals[e->a]);
-            glm_vec3_add(s->x[e->a], corr, s->x[e->a]);
-        }
-        if (wb > 0.0F) {
-            vec3 corr;
-            glm_vec3_scale(delta, -scale * wb, corr);
-            project_tangent_if_contact(corr, normals[e->b]);
-            glm_vec3_add(s->x[e->b], corr, s->x[e->b]);
-        }
-    }
-    return moved;
-}
-
 static void compute_vertex_normals(const ClothMesh *mesh, const float pos[][3], float out[][3]) {
     memset(out, 0, (size_t)mesh->vertices * sizeof out[0]);
     for (int f = 0; f < mesh->faces; ++f) {
@@ -580,11 +563,9 @@ static void kinematic_weights(const ClothMesh *mesh, const float *r, float *w) {
     for (int i = 0; i < mesh->vertices; ++i) w[i] = r[i] > 0.0F ? mesh->inv_area[i] : 0.0F;
 }
 
-/* Integrate -> [max distance -> tethers -> bend, stretch -> backstop -> collision] x iterations -> max distance ->
-   strain passes -> backstop -> collision -> velocity from positions. Collision has the last word, since penetration
-   is the visible defect and the backstop pushes the same way. The strain limit comes after max distance: where the
-   constraints cannot all hold, the fabric keeps its limit and the excess beyond max distance, which the measures
-   report, shows the defect instead of a torn triangle. */
+/* Integrate (3D frame inertia + Coriolis + world-relative air drag) -> [max distance -> tethers -> bend, stretch ->
+   max distance -> tethers -> backstop -> collision] x iterations -> velocity from positions. Collision has the last
+   word, since penetration is the visible defect and the backstop pushes the same way. */
 void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, float dt, const ClothFrame *frame,
                 const ClothReference *ref, const float *max_distance, const ClothBackstop *backstop,
                 const ClothShapes *shapes) {
@@ -597,17 +578,14 @@ void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, fl
     StepWork *wk = &work;
     float (*x_prev)[3] = wk->x_prev;
     float *w = wk->w;
-    size_t v_count = (size_t)mesh->vertices;
-    memset(wk->normal, 0, v_count * sizeof wk->normal[0]);
     kinematic_weights(mesh, r, w);
     build_broadphase(shapes, m->thickness, &wk->bp);
     prepare_convexes(shapes, wk);
     const float (*move)[4] = shapes ? shapes->convex_move : NULL;
 
     float inv_dt = 1.0F / dt;
-    float retain = expf(-m->drag * dt);
+    float drag_damp = m->drag > 0.0F ? (1.0F - expf(-m->drag * dt)) : 0.0F;
     float aero_damp = m->aero_drag > 0.0F ? (1.0F - expf(-m->aero_drag * dt)) : 0.0F;
-    const float max_fict = 28.0F; /* m/s^2: a root-acceleration spike must not fling the cloth */
     if (aero_damp > 0.0F) compute_vertex_normals(mesh, s->x, wk->v_normals);
 
     for (int i = 0; i < mesh->vertices; ++i) {
@@ -617,22 +595,31 @@ void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, fl
             continue;
         }
         vec3 accel = {0.0F, -9.81F, 0.0F};
+        vec3 v_air = {0.0F, 0.0F, 0.0F};
         if (frame) {
-            vec3 fict = {-frame->linear_inertia * frame->linear_accel[0], -frame->linear_inertia * frame->linear_accel[1],
-                         -frame->linear_inertia * frame->linear_accel[2]};
-            float w2 = frame->angular_vel_y * frame->angular_vel_y;
-            float ay = frame->angular_accel_y;
-            /* Yaw around +Y in right-handed Y-up: centrifugal (+w^2 * r_xz) and Euler (-ay * (y x r)). */
-            fict[0] += frame->angular_inertia * (w2 * s->x[i][0] - ay * s->x[i][2]);
-            fict[2] += frame->angular_inertia * (w2 * s->x[i][2] + ay * s->x[i][0]);
-            float flen = glm_vec3_norm(fict);
-            if (flen > max_fict) glm_vec3_scale(fict, max_fict / flen, fict);
-            glm_vec3_add(accel, fict, accel);
+            vec3 omega = {frame->angular_vel[0], frame->angular_vel[1], frame->angular_vel[2]};
+            vec3 alpha = {frame->angular_accel[0], frame->angular_accel[1], frame->angular_accel[2]};
+            vec3 wxr, wxwxr, axr, wxv;
+            glm_vec3_cross(omega, s->x[i], wxr);
+            glm_vec3_cross(omega, wxr, wxwxr);
+            glm_vec3_cross(alpha, s->x[i], axr);
+            glm_vec3_cross(omega, s->velocity[i], wxv);
+            /* Non-inertial frame acceleration: linear, Euler (-alpha x r), centrifugal (-omega x (omega x r)),
+               and Coriolis (-2 * omega x v). Still world air moves at -(linear_vel + omega x r) in sim space. */
+            const float li = frame->linear_inertia, ai = frame->angular_inertia;
+            for (int k = 0; k < 3; ++k) {
+                accel[k] += -li * frame->linear_accel[k] - ai * (axr[k] + wxwxr[k] + 2.0F * wxv[k]);
+                v_air[k] = frame->linear_vel[k] + wxr[k];
+            }
         }
         glm_vec3_muladds(accel, dt, s->velocity[i]);
-        glm_vec3_scale(s->velocity[i], retain, s->velocity[i]);
+        vec3 v_rel = {s->velocity[i][0] + v_air[0], s->velocity[i][1] + v_air[1], s->velocity[i][2] + v_air[2]};
+        if (drag_damp > 0.0F) {
+            glm_vec3_muladds(v_rel, -drag_damp, s->velocity[i]);
+            glm_vec3_scale(v_rel, 1.0F - drag_damp, v_rel);
+        }
         if (aero_damp > 0.0F) {
-            float vn = glm_vec3_dot(s->velocity[i], wk->v_normals[i]);
+            float vn = glm_vec3_dot(v_rel, wk->v_normals[i]);
             glm_vec3_muladds(wk->v_normals[i], -aero_damp * vn, s->velocity[i]);
         }
         glm_vec3_muladds(s->velocity[i], dt, s->x[i]);
@@ -658,26 +645,24 @@ void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, fl
                 bend(s, e, w, m->bend * b_scale * scale, &s->bend_lambda[i]);
             }
         }
-        for (int k = 0; k < mesh->edges; ++k) {
-            int i = (pass % 2 == 0) ? k : mesh->edges - 1 - k;
-            const ClothEdge *e = mesh->edge + i;
-            float s_scale = e->kind == CLOTH_EDGE_WEFT ? weft_s : (e->kind == CLOTH_EDGE_DIAG ? diag_s : 1.0F);
-            stretch(s, e, w, m->stretch * s_scale * scale, m->compression_limit, &s->stretch_lambda[i]);
+        /* Three alternating XPBD stretch sweeps keep single-iteration fabrics inextensible across multi-ring skirts
+           and fast swings without repeating expensive dihedral bend or collision passes. */
+        for (int sp = 0; sp < 3; ++sp) {
+            const bool rev = ((pass + sp) & 1) != 0;
+            for (int k = 0; k < mesh->edges; ++k) {
+                int i = rev ? mesh->edges - 1 - k : k;
+                const ClothEdge *e = mesh->edge + i;
+                float s_scale = e->kind == CLOTH_EDGE_WEFT ? weft_s : (e->kind == CLOTH_EDGE_DIAG ? diag_s : 1.0F);
+                stretch(s, e, w, m->stretch * s_scale * scale, m->compression_limit, &s->stretch_lambda[i]);
+            }
         }
+        /* Re-clamp leash and tethers after fabric relaxation before the single backstop + collision pass. */
+        project_max_distance(s, mesh, w, ref, r);
+        if (mesh->tether) project_tethers(s, mesh, w);
         project_backstop(s, mesh, w, ref, bs);
         bool last = pass == m->iterations - 1;
-        project_shapes(s, mesh, w, (const float (*)[3])x_prev, &wk->bp, m->thickness, mu, last, wk->normal);
-        project_convexes(s, mesh, w, (const float (*)[3])x_prev, wk, move, m->thickness, mu, wk->normal);
-    }
-
-    bool moved = project_max_distance(s, mesh, w, ref, r);
-    for (int pass = 0; pass < m->strain_passes; ++pass)
-        if (limit_strain_pass(s, mesh, m, w, (const float (*)[3])wk->normal, pass % 2 != 0)) moved = true;
-        else break;
-    if (moved) {
-        project_backstop(s, mesh, w, ref, bs);
-        project_shapes(s, mesh, w, (const float (*)[3])x_prev, &wk->bp, m->thickness, mu, true, NULL);
-        project_convexes(s, mesh, w, (const float (*)[3])x_prev, wk, move, m->thickness, mu, NULL);
+        project_shapes(s, mesh, w, (const float (*)[3])x_prev, &wk->bp, m->thickness, mu, last);
+        project_convexes(s, mesh, w, (const float (*)[3])x_prev, wk, move, m->thickness, mu);
     }
 
     for (int i = 0; i < mesh->vertices; ++i) {

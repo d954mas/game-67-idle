@@ -121,11 +121,22 @@ static bool normalize(float p[3]) {
     return true;
 }
 
-static float wrap_angle(float a) {
-    const float pi = 3.14159265F;
-    while (a > pi) a -= 2.0F * pi;
-    while (a < -pi) a += 2.0F * pi;
-    return a;
+/* World-space angular velocity turning prev_q into curr_q over 1 / inv_dt seconds (shortest arc). */
+static void quat_angular_velocity(const float prev_q[4], const float curr_q[4], float inv_dt, float out[3]) {
+    versor q0, q1, inv_q0, dq;
+    glm_quat_copy((float *)prev_q, q0);
+    glm_quat_copy((float *)curr_q, q1);
+    if (glm_quat_dot(q0, q1) < 0.0F) glm_vec4_negate(q1);
+    glm_quat_conjugate(q0, inv_q0);
+    glm_quat_mul(q1, inv_q0, dq);
+    float sin_half = sqrtf(dq[0] * dq[0] + dq[1] * dq[1] + dq[2] * dq[2]);
+    if (sin_half <= 1e-7F) {
+        glm_vec3_zero(out);
+        return;
+    }
+    float angle = 2.0F * atan2f(sin_half, dq[3]);
+    float scale = (angle * inv_dt) / sin_half;
+    for (int k = 0; k < 3; ++k) out[k] = dq[k] * scale;
 }
 
 static bool invert(const nt_skeletal_mat34_t *m, nt_skeletal_mat34_t *out) {
@@ -329,6 +340,7 @@ static bool evaluate_reference(const GarmentAsset *g, const Blend *blend, const 
     const int n = g->mesh->vertices;
     const int shapes = g->corrective ? blend->count : 0;
     const float rest_c = rest_coefficient(blend);
+    const bool sole_full = shapes == 1 && rest_c == 0.0F && blend->weight[0] == 1.0F;
     *blended = shapes > 0;
     for (int i = 0; i < n; ++i) {
         const GarmentSkin *v = &g->skin[i];
@@ -336,29 +348,33 @@ static bool evaluate_reference(const GarmentAsset *g, const Blend *blend, const 
         const float *rest = g->mesh->rest[i], *d = g->direction[i];
         float corrected[3], turned[3];
         if (shapes > 0) {
-            const GarmentCorrective *shape[GARMENT_CORRECTIVES_MAX];
-            float axis[3], tangent[3] = {0, 0, 0};
-            memcpy(corrected, rest, sizeof corrected);
-            memcpy(axis, d, sizeof axis);
-            const bool unit = normalize(axis);
-            for (int c = 0; c < shapes; ++c) {
-                shape[c] = &g->corrective[(size_t)blend->index[c] * (size_t)n + (size_t)i];
-                float key[3], arc[3];
+            if (sole_full) {
+                const GarmentCorrective *shape0 = &g->corrective[(size_t)blend->index[0] * (size_t)n + (size_t)i];
                 for (int k = 0; k < 3; ++k) {
-                    corrected[k] += blend->weight[c] * shape[c]->delta[k];
-                    key[k] = d[k] + shape[c]->direction[k];
+                    corrected[k] = rest[k] + shape0->delta[k];
+                    turned[k] = d[k] + shape0->direction[k];
                 }
-                direction_log(axis, key, arc);
-                for (int k = 0; k < 3; ++k) tangent[k] += blend->weight[c] * arc[k];
-            }
-            if (shapes == 1 && rest_c == 0.0F && blend->weight[0] == 1.0F) {
-                for (int k = 0; k < 3; ++k) turned[k] = d[k] + shape[0]->direction[k];
-            } else if (unit) {
-                direction_exp(axis, tangent, turned);
+                backstop[i] = shape0->backstop;
             } else {
-                memcpy(turned, d, sizeof turned);
+                const GarmentCorrective *shape[GARMENT_CORRECTIVES_MAX];
+                float axis[3], tangent[3] = {0, 0, 0};
+                memcpy(corrected, rest, sizeof corrected);
+                memcpy(axis, d, sizeof axis);
+                const bool unit = normalize(axis);
+                for (int c = 0; c < shapes; ++c) {
+                    shape[c] = &g->corrective[(size_t)blend->index[c] * (size_t)n + (size_t)i];
+                    float key[3], arc[3];
+                    for (int k = 0; k < 3; ++k) {
+                        corrected[k] += blend->weight[c] * shape[c]->delta[k];
+                        key[k] = d[k] + shape[c]->direction[k];
+                    }
+                    direction_log(axis, key, arc);
+                    for (int k = 0; k < 3; ++k) tangent[k] += blend->weight[c] * arc[k];
+                }
+                if (unit) direction_exp(axis, tangent, turned);
+                else memcpy(turned, d, sizeof turned);
+                backstop[i] = blend_backstop(g->mesh->backstop[i], rest_c, blend, shape, reach[i]);
             }
-            backstop[i] = blend_backstop(g->mesh->backstop[i], rest_c, blend, shape, reach[i]);
             rest = corrected;
             d = turned;
         }
@@ -481,8 +497,6 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
     if (!set || !skel || !inputs_valid(set, in) || !garment_actor_prepare(a, set, skel)) return false;
     float root_q[4], root_t[3];
     if (!root_of(in->world, root_q, root_t) || !chain_locals(a, skel, in->pose, scratch.current)) return false;
-    const float *world = in->world;
-    float yaw = atan2f(world[8], world[10]);
     const bool reset = in->reset || !a->primed;
     if (reset) {
         memcpy(a->previous, scratch.current, (size_t)a->chain_count * sizeof a->previous[0]);
@@ -496,7 +510,6 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
     }
     static const float none[GARMENT_CORRECTIVES_MAX];
     const float *weights = in->corrective_weight ? in->corrective_weight : none;
-    float dyaw = reset ? 0.0F : wrap_angle(yaw - a->yaw);
     const float step = 1.0F / (float)GARMENT_SIM_HZ;
     float clamped_dt = fminf(in->dt, (float)GARMENT_MAX_SUBSTEPS * step);
     float elapsed = reset ? 0.0F : a->remainder + clamped_dt;
@@ -504,29 +517,28 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
     if (steps > GARMENT_MAX_SUBSTEPS) steps = GARMENT_MAX_SUBSTEPS;
     const bool kinematic = in->max_distance_scale == 0.0F && in->max_distance_bias <= 0.0F;
 
-    /* Gravity-aligned actor-root fictitious acceleration in actor space, from the frame's root motion. */
-    /* An acceleration needs two velocities: none on the first timed frame after a reset, and a frame without time
-       (a pause) keeps the history it had. */
-    float local_accel[3] = {0, 0, 0};
-    float yaw_vel = 0.0F, yaw_accel = 0.0F;
+    /* 3D actor-root kinematics in world space, differentiated over the true frame interval in->dt and rotated into
+       each substep's simulation frame below. A stall that drops time (in->dt > max substep window) resets velocity
+       history and omits acceleration so a dropped frame does not spike fictitious forces; a zero-dt pause keeps the
+       prior velocity history. */
+    float world_vel[3] = {0, 0, 0}, world_accel[3] = {0, 0, 0};
+    float world_omega[3] = {0, 0, 0}, world_alpha[3] = {0, 0, 0};
+    const bool stalled = !reset && in->dt > (float)GARMENT_MAX_SUBSTEPS * step;
     if (reset) {
         a->velocity_known = false;
     } else if (in->dt > 1e-5F) {
         float inv_dt = 1.0F / in->dt;
-        float world_vel[3];
         for (int k = 0; k < 3; ++k) world_vel[k] = (root_t[k] - a->origin[k]) * inv_dt;
-        yaw_vel = dyaw * inv_dt;
-        if (a->velocity_known) {
-            float world_accel[3];
-            for (int k = 0; k < 3; ++k) world_accel[k] = (world_vel[k] - a->prev_vel[k]) * inv_dt;
-            mat3 r;
-            glm_quat_mat3(root_q, r);
-            for (int k = 0; k < 3; ++k) local_accel[k] = glm_vec3_dot(r[k], world_accel);
-            yaw_accel = (yaw_vel - a->prev_yaw_vel) * inv_dt;
+        quat_angular_velocity(a->root_q, root_q, inv_dt, world_omega);
+        if (a->velocity_known && !stalled) {
+            for (int k = 0; k < 3; ++k) {
+                world_accel[k] = (world_vel[k] - a->prev_vel[k]) * inv_dt;
+                world_alpha[k] = (world_omega[k] - a->prev_omega[k]) * inv_dt;
+            }
         }
         memcpy(a->prev_vel, world_vel, sizeof a->prev_vel);
-        a->prev_yaw_vel = yaw_vel;
-        a->velocity_known = true;
+        memcpy(a->prev_omega, world_omega, sizeof a->prev_omega);
+        a->velocity_known = !stalled;
     }
 
     GarmentStats *stats = &a->stats;
@@ -583,8 +595,15 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
         pose_spheres(a, scratch.spheres);
         /* A frame can end between substeps; the next substep sweeps from the last solved centres. */
         for (int i = 0; i < set->sphere_count; ++i) memcpy(scratch.spheres[i].prev, a->spheres[i].c, sizeof scratch.spheres[i].prev);
-        ClothFrame frame = {.linear_accel = {local_accel[0], local_accel[1], local_accel[2]}, .angular_vel_y = yaw_vel,
-                            .angular_accel_y = yaw_accel};
+        mat3 r_sub;
+        glm_quat_mat3(q, r_sub);
+        ClothFrame frame = {0};
+        for (int i = 0; i < 3; ++i) {
+            frame.linear_vel[i] = glm_vec3_dot(r_sub[i], world_vel);
+            frame.linear_accel[i] = glm_vec3_dot(r_sub[i], world_accel);
+            frame.angular_vel[i] = glm_vec3_dot(r_sub[i], world_omega);
+            frame.angular_accel[i] = glm_vec3_dot(r_sub[i], world_alpha);
+        }
         const Blend at_step = blend_at(a, weights, u);
         for (int p = 0; p < set->piece_count; ++p) {
             const GarmentAsset *g = &set->pieces[p];
@@ -617,7 +636,6 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
     a->primed = true;
     stats->steps = (reset ? 0U : stats->steps) + (kinematic ? 0U : (unsigned)steps);
     a->remainder = reset ? 0.0F : fmaxf(0.0F, elapsed - (float)steps * step);
-    a->yaw = yaw;
     memcpy(a->origin, root_t, sizeof a->origin);
     return true;
 }

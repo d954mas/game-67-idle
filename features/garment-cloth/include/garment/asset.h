@@ -12,7 +12,7 @@
 #define GARMENT_BLOB_MAGIC GARMENT_BLOB_TAG('G', 'R', 'M', 'T')
 /* A reader accepts its own version only and rejects a section tag it does not know: a layout change is a new
    version, never an optional section an older reader would misread. */
-enum { GARMENT_BLOB_VERSION = 4, GARMENT_BLOB_ALIGN = 16, GARMENT_BLOB_OUTFIT = 0xFFFF };
+enum { GARMENT_BLOB_VERSION = 5, GARMENT_BLOB_ALIGN = 16, GARMENT_BLOB_OUTFIT = 0xFFFF };
 
 /* Outfit-wide sections carry piece = GARMENT_BLOB_OUTFIT; the others carry their piece index. */
 #define GARMENT_SECTION_STRINGS GARMENT_BLOB_TAG('S', 'T', 'R', 'S')      /* outfit: char, NUL-terminated UTF-8 */

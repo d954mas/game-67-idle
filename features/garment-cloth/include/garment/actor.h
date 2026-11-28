@@ -116,9 +116,8 @@ typedef struct {
     float sim_root_q[4], sim_root_t[3]; /* Root at the last substep. */
     ClothSphere spheres[CLOTH_SHAPES];  /* Actor space at the last substep. */
     float corrective_weight[GARMENT_CORRECTIVES_MAX]; /* Weights of the last update, where the next one blends from. */
-    float remainder, origin[3], prev_vel[3];
-    float yaw, prev_yaw_vel;
-    bool velocity_known; /* prev_vel and prev_yaw_vel come from a timed frame since the last reset */
+    float remainder, origin[3], prev_vel[3], prev_omega[3];
+    bool velocity_known; /* prev_vel and prev_omega come from a timed frame since the last reset */
     bool primed;
     GarmentStats stats;
 } GarmentActor;

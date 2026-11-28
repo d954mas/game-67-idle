@@ -240,10 +240,25 @@ def bake(blob, index, skeleton, rest, key, convexes, body, thicknesses, max_pass
             for p, shape in enumerate(shapes):
                 host.set_corrective(p, index, *shape)
             # The hold the game gives a seated placement: a reset onto the corrected reference, the pose frozen.
+            # Average the last 0.5 s of positions for the next fixed-point update so a lightly damped oscillation
+            # converges to its mean equilibrium instead of re-injecting phase error, and require both endpoints of
+            # that final 0.5 s window to lie within fabric thickness so a trough crossing does not stop early.
             host.step(key, 0.0, reset=True, convexes=fixed + rising, weights=weights)
-            for _ in range(int(round(hold_s * H.POSE_HZ))):
+            steps = max(1, int(round(hold_s * H.POSE_HZ)))
+            tail = max(1, min(steps, int(round(0.5 * H.POSE_HZ))))
+            tail_start = steps - tail + 1
+            mean_pos = [np.zeros_like(host.positions(p)) for p in range(len(host.vertices))]
+            start_drift = None
+            for f in range(1, steps + 1):
                 host.step(key, 1 / H.POSE_HZ, convexes=fixed + rising, weights=weights)
-            measured = np.asarray(drift(host, decoded))
+                if f >= tail_start:
+                    for p in range(len(host.vertices)):
+                        mean_pos[p] += host.positions(p)
+                    if f == tail_start:
+                        start_drift = np.asarray(drift(host, decoded), float)
+            pos = [acc / tail for acc in mean_pos]
+            end_drift = np.asarray(drift(host, decoded), float)
+            measured = np.maximum(end_drift, start_drift if start_drift is not None else end_drift)
             passes.append([round(float(v) * 1000, 2) for v in measured])
             scores.append(float(np.max(measured / thickness)))
             kept.append((shapes, measured, layer_record))
@@ -253,8 +268,8 @@ def bake(blob, index, skeleton, rest, key, convexes, body, thicknesses, max_pass
             # max-distance saturation plateau stays full-step, while a stiff oscillation halves its step until it settles.
             if len(scores) >= 2 and scores[-1] > scores[-2] + 1e-4:
                 step = max(step * 0.5, 0.25)
-            settled = [(1.0 - step) * host.reference(p)[0] + step * host.positions(p) if step < 1.0
-                       else host.positions(p) for p in range(len(host.vertices))]
+            settled = [(1.0 - step) * host.reference(p)[0] + step * pos[p] if step < 1.0
+                       else pos[p] for p in range(len(host.vertices))]
             shapes, layer_record = drape_shapes(decoded, key, skeleton, settled, maps, layers, body=clear,
                                                 thicknesses=thickness, clear_scale=0.5)
     chosen = best_pass(scores)

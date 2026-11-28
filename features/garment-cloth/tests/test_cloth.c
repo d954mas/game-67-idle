@@ -129,8 +129,8 @@ static void test_tethers_hold(void) {
 }
 
 static void test_a_cone_sweeping_a_pinned_panel_at_15_mps_leaves_no_vertex_inside(void) {
-    const ClothMaterial fabric = {.density = 0.2F, .stretch = 1e-5F, .bend = 200.0F, .thickness = 0.004F, .iterations = 2,
-                                  .max_edge_strain = 0.12F, .strain_passes = 4};
+    const ClothMaterial fabric = {.density = 0.2F, .stretch = 1e-5F, .bend = 200.0F, .thickness = 0.004F, .iterations = 1,
+                                  .max_edge_strain = 0.12F};
     const float b[3] = {0, 0, 1};
     reference(&panel, panel.rest, b);
     /* A horizontal limb wider than the panel crosses it at mid-height. */
@@ -161,8 +161,8 @@ static void test_a_cone_sweeping_a_pinned_panel_at_15_mps_leaves_no_vertex_insid
    axis 4 mm in front of the panel. Contact is discrete: the vertices it lands on leave by the nearest exit, backward,
    and the reference constraints keep every vertex within its max distance of where it belongs. */
 static void test_a_thin_cone_at_15_mps_leaves_the_panel_outside_and_within_max_distance(void) {
-    const ClothMaterial fabric = {.density = 0.2F, .stretch = 1e-5F, .bend = 200.0F, .thickness = 0.004F, .iterations = 2,
-                                  .max_edge_strain = 0.12F, .strain_passes = 4};
+    const ClothMaterial fabric = {.density = 0.2F, .stretch = 1e-5F, .bend = 200.0F, .thickness = 0.004F, .iterations = 1,
+                                  .max_edge_strain = 0.12F};
     const float b[3] = {0, 0, 1};
     reference(&panel, panel.rest, b);
     for (int i = 0; i < panel.vertices; ++i) r[i] = panel.max_distance[i] > 0.0F ? 0.1F : 0.0F;
@@ -183,7 +183,7 @@ static void test_a_thin_cone_at_15_mps_leaves_the_panel_outside_and_within_max_d
         for (int v = 0; v < panel.vertices; ++v) {
             float n[3], t;
             TEST_ASSERT_TRUE(cloth_point_cone_contact(cloth.x[v], &limb[0], &limb[1], 0.0F, n, &t) <= 1e-4F);
-            /* Left on the surface, then drawn a little off it by the fabric after the contact pass. */
+            /* Left on the surface after the contact pass, within two thicknesses of the cone. */
             contacts += cloth_point_cone_contact(cloth.x[v], &limb[0], &limb[1], 2.0F * fabric.thickness, n, &t) > 0.0F;
             TEST_ASSERT_TRUE(distance(cloth.x[v], ref[v].x) <= r[v] + 1e-4F);
             pushed = fmaxf(pushed, ref[v].x[2] - cloth.x[v][2]);
@@ -373,25 +373,96 @@ static void test_round_cone_geometry_and_degeneracy(void) {
     TEST_ASSERT_TRUE(fabsf(cloth_point_cone_contact((float[]){0.1F, 0.0F, 0.0F}, &a, &a, 0.0F, n, &t) - 0.1F) < 1e-5F);
 }
 
-static void test_strain_limit_respects_pins_and_slack(void) {
-    ClothMesh mesh = seam;
-    mesh.tether = NULL;
-    ClothMaterial m = stiff;
-    m.stretch = 100.0F;
-    m.iterations = 1;
-    reference(&mesh, mesh.rest, toward_back);
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &mesh, &m, ref, r, NULL, NULL));
-    cloth.x[2][1] *= 2.0F;
-    cloth_step(&cloth, &mesh, &m, dt, NULL, ref, r, NULL, NULL);
-    float initial_strain = cloth_measure(&cloth, &mesh, &m, ref, r, NULL, NULL).stretch;
-    m.max_edge_strain = 0.1F;
-    m.strain_passes = 12;
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &mesh, &m, ref, r, NULL, NULL));
-    cloth.x[2][1] *= 2.0F;
-    cloth_step(&cloth, &mesh, &m, dt, NULL, ref, r, NULL, NULL);
-    ClothMetrics final = cloth_measure(&cloth, &mesh, &m, ref, r, NULL, NULL);
-    TEST_ASSERT_TRUE(final.finite && final.stretch < initial_strain && final.stretch <= m.max_edge_strain + 0.001F);
-    for (int i = 0; i < 2; ++i) TEST_ASSERT_EQUAL_MEMORY(ref[i].x, cloth.x[i], sizeof cloth.x[i]);
+static void test_3d_frame_inertia_euler_centrifugal_coriolis_and_no_clamp(void) {
+    reference(&fold, fold.rest, toward_back);
+    r[3] = 2.0F;
+    /* High linear acceleration (50 m/s^2) applies full un-clamped linear inertia. */
+    const ClothFrame surge = {.linear_accel = {50.0F, 0.0F, 0.0F}, .linear_inertia = 1.0F};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL));
+    cloth_step(&cloth, &fold, &inert, dt, &surge, ref, r, NULL, NULL);
+    TEST_ASSERT_TRUE(cloth.frame_valid);
+    NEAR(1e-3F, -50.0F * dt, cloth.velocity[3][0]);
+
+    /* 3D rotation around +X (pitch) produces centrifugal (+Z) and Euler (+Y) acceleration at r = (0, 0, 1). */
+    const ClothFrame pitch = {.angular_vel = {4.0F, 0.0F, 0.0F}, .angular_accel = {6.0F, 0.0F, 0.0F}, .angular_inertia = 1.0F};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL));
+    cloth.x[3][0] = 0.0F;
+    cloth.x[3][1] = 0.0F;
+    cloth.x[3][2] = 1.0F;
+    cloth_step(&cloth, &fold, &inert, dt, &pitch, ref, r, NULL, NULL);
+    /* Centrifugal: -w x (w x r) = (0, 0, +16); Euler: -alpha x r = (0, +6, 0); gravity = (0, -9.81, 0). */
+    NEAR(2e-3F, 16.0F * dt, cloth.velocity[3][2]);
+    NEAR(2e-3F, (6.0F - 9.81F) * dt, cloth.velocity[3][1]);
+
+    /* Coriolis: omega = (0, 5, 0), v = (2, 0, 0) at origin -> -2*(w x v) = (0, 0, +20). */
+    const ClothFrame spin = {.angular_vel = {0.0F, 5.0F, 0.0F}, .angular_inertia = 1.0F};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL));
+    cloth.x[3][0] = cloth.x[3][1] = cloth.x[3][2] = 0.0F;
+    cloth.velocity[3][0] = 2.0F;
+    cloth_step(&cloth, &fold, &inert, dt, &spin, ref, r, NULL, NULL);
+    NEAR(2e-3F, 20.0F * dt, cloth.velocity[3][2]);
+}
+
+static void test_world_relative_air_drag_trails_constant_frame_velocity(void) {
+    ClothMaterial airy = inert;
+    airy.drag = 2.0F;
+    reference(&fold, fold.rest, toward_back);
+    r[3] = 2.0F;
+    const ClothFrame run_fwd = {.linear_vel = {0.0F, 0.0F, 4.0F}, .linear_inertia = 0.0F, .angular_inertia = 0.0F};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &airy, ref, r, NULL, NULL));
+    cloth_step(&cloth, &fold, &airy, dt, &run_fwd, ref, r, NULL, NULL);
+    TEST_ASSERT_TRUE(cloth.frame_valid);
+    const float expected_vz = -4.0F * (1.0F - expf(-airy.drag * dt));
+    NEAR(1e-4F, expected_vz, cloth.velocity[3][2]);
+
+    /* Rotational air drag: omega = (0, 4, 0) at r = (1, 0, 0) gives v_air = omega x r = (0, 0, -4), trailing +Z. */
+    const ClothFrame spin_air = {.angular_vel = {0.0F, 4.0F, 0.0F}, .linear_inertia = 0.0F, .angular_inertia = 0.0F};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &airy, ref, r, NULL, NULL));
+    cloth.x[3][0] = 1.0F;
+    cloth.x[3][1] = 0.0F;
+    cloth.x[3][2] = 0.0F;
+    cloth_step(&cloth, &fold, &airy, dt, &spin_air, ref, r, NULL, NULL);
+    NEAR(1e-4F, 4.0F * (1.0F - expf(-airy.drag * dt)), cloth.velocity[3][2]);
+
+    /* Normal aero_drag with a moving frame couples multiplicatively with isotropic drag without reversing velocity. */
+    ClothMaterial sail = inert;
+    sail.drag = 2.0F;
+    sail.aero_drag = 3.0F;
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &sail, ref, r, NULL, NULL));
+    cloth.x[3][1] = -1.0F;
+    cloth.x[3][2] = 0.0F; /* place face {1,0,3} in XY so vertex 3 normal is along +-Z */
+    cloth_step(&cloth, &fold, &sail, dt, &run_fwd, ref, r, NULL, NULL);
+    TEST_ASSERT_TRUE(cloth.frame_valid);
+    const float expected_sail = -4.0F * (1.0F - expf(-(sail.drag + sail.aero_drag) * dt));
+    NEAR(2e-4F, expected_sail, cloth.velocity[3][2]);
+}
+
+static void test_unilateral_compression_unloads_continuously_across_iterations(void) {
+    static const float rest3[][3] = {{0, 0, 0}, {1, 0, 0}, {0, 0, -1}};
+    static const ClothFace face3 = {0, 1, 2};
+    static const ClothEdge edges3[] = {{0, 1, 2, -1, 1, 0, CLOTH_EDGE_WARP}, {1, 2, 0, -1, 1.41421356F, 0, CLOTH_EDGE_DIAG},
+                                       {2, 0, 1, -1, 1, 0, CLOTH_EDGE_WARP}};
+    static const float inv_area3[] = {6, 6, 6};
+    static const float r3[] = {0, 2, 0};
+    static const ClothBackstop bs3[3] = {0};
+    static const ClothMesh tri = {3, 1, 3, rest3, inv_area3, &face3, edges3, NULL, r3, bs3};
+    static const ClothMaterial multi = {.density = 0.2F, .stretch = 1e-4F, .bend = 1e6F, .iterations = 4,
+                                        .compression_limit = 0.3F};
+    ClothReference tref[3];
+    for (int i = 0; i < 3; ++i) {
+        memcpy(tref[i].x, rest3[i], sizeof tref[i].x);
+        memcpy(tref[i].b, (float[3]){0, 1, 0}, sizeof tref[i].b);
+    }
+    /* Probe just above and just below rest length with iterations = 4 so multi-pass unilateral unloading is exercised. */
+    float eps = 1e-4F, out[2];
+    for (int k = 0; k < 2; ++k) {
+        TEST_ASSERT_TRUE(cloth_reset(&cloth, &tri, &multi, tref, r3, bs3, NULL));
+        cloth.x[1][0] = 1.0F + (k == 0 ? -eps : eps);
+        cloth_step(&cloth, &tri, &multi, dt, NULL, tref, r3, bs3, NULL);
+        TEST_ASSERT_TRUE(cloth.frame_valid);
+        out[k] = cloth.x[1][0];
+    }
+    TEST_ASSERT_TRUE(fabsf(out[1] - out[0]) < 1e-3F);
 }
 
 static void test_invalid_inputs_are_rejected(void) {
@@ -408,9 +479,13 @@ static void test_invalid_inputs_are_rejected(void) {
     const ClothCone loop = {0, 1};
     ClothShapes shapes = {.spheres = &sphere, .sphere_count = 1, .cones = &loop, .cone_count = 1};
     TEST_ASSERT_FALSE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, &shapes));
-    const ClothFrame spin = {.angular_vel_y = NAN};
+    const ClothFrame bad_spin = {.angular_vel = {0.0F, NAN, 0.0F}};
     TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL));
-    cloth_step(&cloth, &fold, &stiff, dt, &spin, ref, r, NULL, NULL);
+    cloth_step(&cloth, &fold, &stiff, dt, &bad_spin, ref, r, NULL, NULL);
+    TEST_ASSERT_FALSE(cloth.frame_valid);
+    const ClothFrame bad_vel = {.linear_vel = {NAN, 0.0F, 0.0F}};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL));
+    cloth_step(&cloth, &fold, &stiff, dt, &bad_vel, ref, r, NULL, NULL);
     TEST_ASSERT_FALSE(cloth.frame_valid);
 }
 
@@ -432,7 +507,9 @@ int main(void) {
     RUN_TEST(test_material_restores_signed_fold);
     RUN_TEST(test_cone_axis_crosses_face_interior);
     RUN_TEST(test_round_cone_geometry_and_degeneracy);
-    RUN_TEST(test_strain_limit_respects_pins_and_slack);
+    RUN_TEST(test_3d_frame_inertia_euler_centrifugal_coriolis_and_no_clamp);
+    RUN_TEST(test_world_relative_air_drag_trails_constant_frame_velocity);
+    RUN_TEST(test_unilateral_compression_unloads_continuously_across_iterations);
     RUN_TEST(test_invalid_inputs_are_rejected);
     return UNITY_END();
 }

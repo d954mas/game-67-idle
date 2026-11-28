@@ -22,7 +22,7 @@ from garment.outfit import Outfit  # noqa: E402
 LIBRARY = None
 THICKNESS = 0.004
 MATERIAL = dict(density=0.33, stretch=8e-6, bend=450.0, drag=0.4, thickness=THICKNESS, iterations=1, max_edge_strain=0.12,
-                strain_passes=2, aero_drag=0.7, weft_stretch_scale=2.2, diag_stretch_scale=2.8, weft_bend_scale=1.3,
+                aero_drag=0.7, weft_stretch_scale=2.2, diag_stretch_scale=2.8, weft_bend_scale=1.3,
                 weft_max_strain=0.18, friction=0.4, compression_limit=0.25)
 
 

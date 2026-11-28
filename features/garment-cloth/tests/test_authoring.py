@@ -23,7 +23,7 @@ from garment.model import Surface  # noqa: E402
 from garment.outfit import Outfit, overlap  # noqa: E402
 
 FABRIC = dict(density=0.3, stretch=1e-5, bend=200.0, drag=0.4, thickness=0.004, iterations=1, max_edge_strain=0.12,
-              strain_passes=2, aero_drag=0.7, weft_stretch_scale=2.0, diag_stretch_scale=2.5, weft_bend_scale=1.3,
+              aero_drag=0.7, weft_stretch_scale=2.0, diag_stretch_scale=2.5, weft_bend_scale=1.3,
               weft_max_strain=0.18, friction=0.4, compression_limit=0.25)
 JOINTS = ["root", "left", "right"]
 BODY_R, CLOTH_R = 0.10, 0.13

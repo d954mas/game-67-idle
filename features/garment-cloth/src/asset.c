@@ -8,11 +8,11 @@
 
 /* The records are the wire format: these pin their layout on every target. */
 _Static_assert(sizeof(GarmentBlobHeader) == 20 && sizeof(GarmentBlobSection) == 16, "blob header layout");
-_Static_assert(sizeof(ClothMaterial) == 60 && offsetof(ClothMaterial, iterations) == 20 &&
-                   offsetof(ClothMaterial, strain_passes) == 28 && offsetof(ClothMaterial, friction) == 52 &&
-                   offsetof(ClothMaterial, compression_limit) == 56,
+_Static_assert(sizeof(ClothMaterial) == 56 && offsetof(ClothMaterial, iterations) == 20 &&
+                   offsetof(ClothMaterial, aero_drag) == 28 && offsetof(ClothMaterial, friction) == 48 &&
+                   offsetof(ClothMaterial, compression_limit) == 52,
                "material layout");
-_Static_assert(sizeof(GarmentBlobPiece) == 76 && offsetof(GarmentBlobPiece, material) == 16, "piece layout");
+_Static_assert(sizeof(GarmentBlobPiece) == 72 && offsetof(GarmentBlobPiece, material) == 16, "piece layout");
 _Static_assert(sizeof(GarmentBlobBone) == 52, "bone layout");
 _Static_assert(sizeof(ClothFace) == 6 && sizeof(ClothTether) == 8 && sizeof(ClothBackstop) == 8, "face, tether and backstop layout");
 _Static_assert(sizeof(ClothEdge) == 28 && offsetof(ClothEdge, length) == 16 && offsetof(ClothEdge, kind) == 24,
