@@ -21,9 +21,15 @@ RESOLUTION = 1e-6
 ON_BODY_M = 1e-4
 
 
-# Smallest singular value over the largest of a curvature fit's design on steps scaled to its disc: below it the
-# vertices barely span two tangent directions and the fitted curvature is noise.
+# Flat-surface cutoff: a turn of the normal across the disc below this is treated as flat (R = +inf).
 FIT_CONDITION = 1e-3
+# Minimum singular-value ratio of the 2D tangent design matrix: tighter than FIT_CONDITION so nearly-collinear
+# mesh vertices cannot amplify normal noise into a micro-radius backstop sphere.
+DESIGN_CONDITION = 0.2
+# Minimum vertices in the local curvature patch so one coarse crease vertex cannot dominate a 3-parameter fit.
+FIT_MIN_VERTICES = 6
+# Neighbors whose normals turn past ~45 deg leave the linear regime of the shape operator (or cross a mesh crease).
+FIT_NORMAL_COS = 0.7
 
 
 class BodySurface:
@@ -62,7 +68,7 @@ class BodySurface:
         while True:
             reach = dijkstra(self.graph, indices=seeds, limit=limit)
             geodesic = (reach + offset[:, None]).min(0)
-            near = np.flatnonzero(np.isfinite(geodesic) & (self.point_normals @ normal > 0))
+            near = np.flatnonzero(np.isfinite(geodesic) & (self.point_normals @ normal > FIT_NORMAL_COS))
             near = near[np.argsort(geodesic[near], kind="stable")]
             rel, turn = self.points[near] - point, self.point_normals[near]
             x, y = rel @ u, rel @ v
@@ -70,12 +76,12 @@ class BodySurface:
             # Unknowns (s11, s12, s22): rows of dn.u = s11 x + s12 y, then of dn.v = s12 x + s22 y.
             design = np.stack([np.column_stack([x, y, zero]), np.column_stack([zero, x, y])], axis=1)
             target = np.column_stack([turn @ u, turn @ v])
-            for n in range(2, len(x) + 1):
+            for n in range(FIT_MIN_VERTICES, len(x) + 1):
                 rows = design[:n].reshape(-1, 3)
                 # Judged on steps scaled to the disc, so the units do not decide.
                 span = max(float(np.abs(rows).max()), 1e-12)
                 singular = np.linalg.svd(rows / span, compute_uv=False)
-                if singular[-1] > FIT_CONDITION * singular[0]:
+                if singular[-1] > DESIGN_CONDITION * singular[0]:
                     s11, s12, s22 = np.linalg.lstsq(rows, target[:n].reshape(-1), rcond=None)[0]
                     curvature = np.linalg.eigvalsh([[s11, s12], [s12, s22]]).max()
                     # A turn of the normal across the disc below what the fit resolves is a flat body; it also keeps

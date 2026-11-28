@@ -264,6 +264,22 @@ class TestOperations(unittest.TestCase):
         np.testing.assert_allclose(out[mask, 2], 0.005)
         np.testing.assert_array_equal(out[~mask], points[~mask])
 
+    def test_piece_offset_along_custom_directions_marks_mesh_and_preserves_unmasked(self):
+        scene = Scene(cylinder_scene())
+        try:
+            o = scene.outfit()
+            p = o.piece("sheet", 1, "plain")
+            points, faces = grid(0, 1, 0, 1, 0, 4, 4)
+            p.set_mesh(points, faces)
+            mask = p.f.x < 0.5
+            along = np.tile([1.0, 0.0, 0.0], (len(p.x), 1))
+            p.offset(mask, 8.0, along=along)
+            np.testing.assert_allclose(p.x[mask, 0], points[mask, 0] + 0.008)
+            np.testing.assert_array_equal(p.x[~mask], points[~mask])
+            self.assertIn("test_authoring.py", p.why(int(np.flatnonzero(mask)[0]))["mesh"])
+        finally:
+            scene.close()
+
 
 class TestMaps(unittest.TestCase):
     def setUp(self):
@@ -309,6 +325,23 @@ class TestMaps(unittest.TestCase):
         self.assertTrue((free & (p.d >= p.r)).any())
         np.testing.assert_allclose(p.R[free], BODY_R, rtol=0.06)
         self.assertTrue(np.all(p.R[p.pins] == 0))
+
+    def test_backstop_radius_ignores_a_local_normal_crease(self):
+        # One perturbed vertex normal across a crease must not collapse the fitted limb radius to a few millimetres.
+        points, faces = tube(0.0, BODY_R, 0.0, 1.0, around=32, rows=41)
+        normals = points * [1, 0, 1]
+        normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+        mid_face = int(np.argmin(np.linalg.norm(points[faces].mean(1) - [BODY_R, 0.5, 0.0], axis=1)))
+        c0 = int(faces[mid_face, 0])
+        creased = normals.copy()
+        # Tilt one neighbouring corner 75 degrees toward +Y (a fill-seam crease).
+        n1 = int(faces[mid_face, 1])
+        creased[n1] = np.array([0.25, 0.968, 0.0])
+        creased[n1] /= np.linalg.norm(creased[n1])
+        surf = B.BodySurface(points, faces, creased)
+        radius = surf.radius(mid_face, points[c0], normals[c0])
+        self.assertIsNotNone(radius)
+        self.assertAlmostEqual(radius, BODY_R, delta=0.015)
 
     def test_the_backstop_does_not_depend_on_the_order_the_script_wrote_r(self):
         # A backstop measured while r is still small would keep R = 0 where a later gradient lets the cloth reach the
@@ -917,6 +950,33 @@ class TestCook(unittest.TestCase):
             np.testing.assert_array_equal(d, p.d)
             np.testing.assert_array_equal(R, p.R)
             np.testing.assert_array_equal(b, p.b)
+
+    def test_clear_body_projects_sunken_free_backstop_vertices_out_of_complete_body(self):
+        from garment import corrective as K
+        scene = body_scene()
+        try:
+            o = Outfit(None, scene.root, "model.glb", body="body.glb", fabrics={"plain": FABRIC})
+            skirt(o)
+            p = o.resolved_piece("skirt")
+            drape = p.x.copy()
+            free = np.flatnonzero(~p.pins)
+            # Push one free vertex 2 cm inside the cylinder body; pins and R=0 vertices must not move.
+            v_in = free[len(free) // 2]
+            v_off = free[0]
+            radial = drape[v_in] * [1, 0, 1]
+            radial /= np.linalg.norm(radial)
+            drape[v_in] -= radial * (CLOTH_R - BODY_R + 0.02)
+            drape[v_off] -= (drape[v_off] * [1, 0, 1]) / np.linalg.norm(drape[v_off] * [1, 0, 1]) * (CLOTH_R - BODY_R + 0.02)
+            backstop = np.column_stack([p.d, p.R])
+            backstop[v_off, 1] = 0.0
+            decoded = dict(pieces=[dict(mesh=dict(max_distance=p.r, backstop=backstop))])
+            cleared, = K.clear_body([drape], decoded, o.body, [FABRIC["thickness"]])
+            sd = float(B.signed_distance(cleared[v_in:v_in + 1], o.body.points, o.body.faces)[0])
+            self.assertGreaterEqual(sd, 0.5 * FABRIC["thickness"] - 1e-4)
+            np.testing.assert_array_equal(cleared[v_off], drape[v_off])
+            np.testing.assert_array_equal(cleared[p.pins], drape[p.pins])
+        finally:
+            scene.close()
 
     def test_seats_given_as_a_function_are_build_inputs(self):
         (self.scene.root / "seat.json").write_text(json.dumps({"planes": [[0, 1, 0, -0.4]]}), encoding="utf-8")

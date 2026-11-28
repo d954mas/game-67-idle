@@ -264,11 +264,20 @@ class Piece:
         self.x = sim.relax(self.x, self.faces, self._mask(mask), iterations)
         self._mark("mesh", self._mask(mask))
 
-    def offset(self, mask, mm):
-        """Move the masked vertices along their normals, outward for positive mm (a number or one per vertex). Maps
-        stay; the build measures the backstop on the mesh as it ends."""
-        self.x = sim.offset(self.x, self.faces, self._mask(mask), mm / 1000)
-        self._mark("mesh", self._mask(mask))
+    def offset(self, mask, mm, along=None):
+        """Move the masked vertices along their normals (or per-vertex unit vectors `along`), outward for positive mm
+        (a number or one per vertex). Maps stay; the build measures the backstop on the mesh as it ends."""
+        mask = self._mask(mask)
+        if along is None:
+            self.x = sim.offset(self.x, self.faces, mask, mm / 1000)
+        else:
+            direction = np.asarray(along, float)
+            if direction.shape != self.x.shape:
+                raise ValueError(f"{self.id}: along must have shape {self.x.shape}, not {direction.shape}")
+            distance = np.broadcast_to(np.asarray(mm, float) / 1000, (len(self.x),))
+            self.x = self.x.copy()
+            self.x[mask] += distance[mask, None] * direction[mask]
+        self._mark("mesh", mask)
 
     def delete(self, mask):
         """Remove the masked vertices and their triangles."""

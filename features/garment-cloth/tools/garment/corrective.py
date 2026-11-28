@@ -155,11 +155,41 @@ class LayerRoom:
         return out, record
 
 
-def drape_shapes(decoded, key, skeleton, drape, maps, layers=None):
+def clear_body(drape, decoded, body, thicknesses, scale=0.5):
+    """Project any free, backstop-bearing vertex of the drape closer than scale * thickness to the complete posed body
+    out to scale * thickness along the outward body normal. Round-cone colliders can leave narrow gaps at joint
+    creases; projecting sunken vertices onto half thickness keeps them outside the skin while leaving vertices already
+    held cleanly by a body collider untouched."""
+    if body is None or not body.complete:
+        return drape
+    out = []
+    for x, piece, t in zip(drape, decoded["pieces"], thicknesses):
+        pts = np.array(x, float)
+        mesh = piece["mesh"]
+        # Only free vertices whose piece carries an active backstop (R > 0 at rest); floating ribbons/tassels stay put.
+        active = (np.asarray(mesh["max_distance"]) > 0) & (np.asarray(mesh["backstop"])[:, 1] > 0)
+        if active.any():
+            q = pts[active]
+            _, _, distance, closest, normal, _ = body.closest(q)
+            inside = body_maps.winding(q, body.points[body.faces]) > 0.5
+            sd = np.where(inside, -distance, distance)
+            target = scale * t
+            deep = sd < target
+            if deep.any():
+                idx = np.flatnonzero(active)[deep]
+                pts[idx] = closest[deep] + (target + body_maps.RESOLUTION) * normal[deep]
+        out.append(pts)
+    return out
+
+
+def drape_shapes(decoded, key, skeleton, drape, maps, layers=None, body=None, thicknesses=None, clear_scale=0.5):
     """The corrective configuration of a drape in the key pose, [(delta, direction delta, key backstop (d, R))] per
-    piece, with the layer rule's room made at the key (`layers`, a LayerRoom) and its record ({} without layers).
-    maps: (piece index, drape points) -> (b, d, R), the backstop rule on that configuration."""
+    piece, with sunken vertices cleared from the complete posed body (`body`, `thicknesses`) and the layer rule's room
+    made at the key (`layers`, a LayerRoom) and its record ({} without layers). maps: (piece index, drape points) ->
+    (b, d, R), the backstop rule on that configuration."""
     drape = [np.asarray(x, float) for x in drape]
+    if body is not None and thicknesses is not None:
+        drape = clear_body(drape, decoded, body, thicknesses, scale=clear_scale)
     moved = [np.zeros(len(x)) for x in drape]
     for k in range(LayerRoom.PASSES + 1):
         measured = [maps(p, x) for p, x in enumerate(drape)]
@@ -178,15 +208,16 @@ def drape_shapes(decoded, key, skeleton, drape, maps, layers=None):
 
 
 def bake(blob, index, skeleton, rest, key, convexes, body, thicknesses, max_passes=MAX_PASSES, hold_s=2.0,
-         procedure=None, floor=FLOOR, library=None, layers=None):
+         procedure=None, floor=FLOOR, library=None, layers=None, posed=None):
     """Bake corrective `index` of a blob in the key pose (both model-space poses in the skeleton's order) among the
     convexes (plane rows, actor space; the floor stays put, the others rise from below): ([(delta, direction delta,
     key backstop (d, R)) per piece], record). body: the outfit's body posed in the key (body_rule measures the maps),
     or a function (piece index, drape points) -> (b, d, R), the build's own rule on that configuration;
     thicknesses: each piece's fabric thickness, the drift the corrective must reach; procedure: the spec's bake times
     (C.2), each overridable; layers: a LayerRoom the configuration of every pass keeps (its record goes into the
-    bake's `layers`). Every pass stores its drape with its own body direction and backstop, so the hold the drift is
-    measured in is the one the game gives."""
+    bake's `layers`); posed: the posed Body when `body` is a callable rule, used by clear_body on complete bodies.
+    Every pass stores its drape with its own body direction and backstop, so the hold the drift is measured in is the
+    one the game gives."""
     procedure = {**dict(settle_in_s=0.5, ramp_s=1.0, rise_s=0.5, settle_s=2.0, hz=H.POSE_HZ), **(procedure or {})}
     decoded = decode(blob)
     rising = [np.asarray(c, float).reshape(-1, 4) for c in convexes]
@@ -195,14 +226,16 @@ def bake(blob, index, skeleton, rest, key, convexes, body, thicknesses, max_pass
     weights[index] = 1.0
     thickness = np.asarray(thicknesses, float)
     maps = body if callable(body) else body_rule(decoded, body, thickness)
+    clear = posed if callable(body) else body
 
     passes = []
     with H.Host(blob, skeleton, library) as host:
         drape = H.bake(host, rest, key, rising=rising, fixed=fixed, thickness=float(thickness.max()),
                        settle_in_s=procedure["settle_in_s"], ramp_s=procedure["ramp_s"], rise_s=procedure["rise_s"],
                        settle_s=procedure["settle_s"], hz=procedure["hz"])
-        shapes, layer_record = drape_shapes(decoded, key, skeleton, drape, maps, layers)
-        kept, scores = [], []
+        shapes, layer_record = drape_shapes(decoded, key, skeleton, drape, maps, layers, body=clear,
+                                            thicknesses=thickness)
+        kept, scores, step = [], [], 1.0
         for k in range(max_passes):
             for p, shape in enumerate(shapes):
                 host.set_corrective(p, index, *shape)
@@ -216,8 +249,14 @@ def bake(blob, index, skeleton, rest, key, convexes, body, thicknesses, max_pass
             kept.append((shapes, measured, layer_record))
             if scores[-1] <= 1.0:
                 break
-            settled = [host.positions(p) for p in range(len(host.vertices))]
-            shapes, layer_record = drape_shapes(decoded, key, skeleton, settled, maps, layers)
+            # Under-relax the fixed-point step (Mann iteration) when drift bounces upward: a monotonic fall or
+            # max-distance saturation plateau stays full-step, while a stiff oscillation halves its step until it settles.
+            if len(scores) >= 2 and scores[-1] > scores[-2] + 1e-4:
+                step = max(step * 0.5, 0.25)
+            settled = [(1.0 - step) * host.reference(p)[0] + step * host.positions(p) if step < 1.0
+                       else host.positions(p) for p in range(len(host.vertices))]
+            shapes, layer_record = drape_shapes(decoded, key, skeleton, settled, maps, layers, body=clear,
+                                                thicknesses=thickness, clear_scale=0.5)
     chosen = best_pass(scores)
     score, (shapes, measured, layer_record) = scores[chosen], kept[chosen]
     record = dict(passes=len(passes), kept_pass=chosen + 1, converged=score <= 1.0,
@@ -313,7 +352,7 @@ def resolve(outfit, pieces, records, request, committed):
         return outfit.backstop_at(pieces[piece], points, body)
     layers = LayerRoom(sc, outfit.layer_rules, outfit.body, thicknesses, layer_frames(outfit, sc, name, worlds))         if outfit.layer_rules else None
     shapes, record = bake(blob, sc.corrective_names.index(name), skeleton, H.rest_pose(glb, skeleton), key_pose, convexes,
-                          maps, thicknesses, max_passes=request["max_passes"], layers=layers)
+                          maps, thicknesses, max_passes=request["max_passes"], layers=layers, posed=body)
     if not record["converged"]:
         raise ValueError(f"corrective {name!r} did not converge in {record['passes']} passes: drift "
                          f"{record['drift_mm']} mm against fabric thickness {record['thickness_mm']} mm; the drape is "
