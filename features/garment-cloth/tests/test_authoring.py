@@ -211,52 +211,6 @@ class TestOperations(unittest.TestCase):
         self.assertGreater(geo[lip].max(), 0.15)
         self.assertLess(geo[lip].min(), 0.06)
 
-    def test_delete_drops_triangles_and_orphans(self):
-        points, faces = grid(0, 1, 0, 1, 0, 5, 5)
-        x, f, P = sim.delete(points, faces, points[:, 0] > 0.6)
-        self.assertTrue(np.all(x[:, 0] <= 0.6))
-        self.assertEqual(len(np.unique(f)), len(x))
-        np.testing.assert_allclose(P @ points, x)
-
-    def test_density_brings_masked_edges_into_the_band_and_carries_weights(self):
-        scene = Scene(cylinder_scene())
-        try:
-            o = scene.outfit()
-            p = skirt(o, vertices=150)
-            before = p.x[p.pins].copy()
-            lower = p.f.y < 0.6
-            p.density(lower, edge_mm=30)
-            e = sim.edges(p.faces)
-            inside = p.x[:, 1] < 0.6
-            length = np.linalg.norm(p.x[e[:, 0]] - p.x[e[:, 1]], axis=1)
-            self.assertLessEqual(length[inside[e].all(1)].max(), 4 / 3 * 0.030 + 1e-9)
-            np.testing.assert_allclose(p.w.sum(1), 1)
-            self.assertTrue(np.isnan(p.r[~p.pins]).all())
-            # The pins kept their places: the edit was below them.
-            np.testing.assert_allclose(np.sort(p.x[p.pins], axis=0), np.sort(before, axis=0))
-        finally:
-            scene.close()
-
-    def test_density_refuses_to_merge_a_pin_with_a_free_vertex(self):
-        scene = Scene(cylinder_scene())
-        try:
-            p = skirt(scene.outfit(), vertices=150)
-            with self.assertRaisesRegex(ValueError, "merge pins"):
-                p.density(p.f.all, edge_mm=120)
-        finally:
-            scene.close()
-
-    def test_relax_keeps_boundary_and_surface(self):
-        points, faces = grid(0, 1, 0, 1, 0, 7, 7)
-        rng = np.random.default_rng(1)
-        inner = ~sim.boundary(faces, len(points))
-        points[inner, :2] += rng.uniform(-0.04, 0.04, (inner.sum(), 2))
-        out = sim.relax(points, faces, np.ones(len(points), bool), iterations=6)
-        np.testing.assert_array_equal(out[~inner], points[~inner])
-        np.testing.assert_allclose(out[:, 2], 0, atol=1e-12)
-        spread = lambda x: np.ptp(np.linalg.norm(x[sim.edges(faces)[:, 0]] - x[sim.edges(faces)[:, 1]], axis=1))
-        self.assertLess(spread(out), spread(points))
-
     def test_offset_moves_along_the_front_normal(self):
         points, faces = grid(0, 1, 0, 1, 0, 4, 4)
         mask = points[:, 0] < 0.5
@@ -526,47 +480,22 @@ class TestWeights(unittest.TestCase):
         self.assertIn("test_authoring.py", p.why(int(np.argmin(p.f.y)))["w"])
 
 
-class TestWeightsFollowBody(unittest.TestCase):
-    def test_average_within_r_is_a_mean_over_each_vertex_own_disc(self):
-        scene = Scene(cylinder_scene())
-        try:
-            o = scene.outfit()
-            p = o.piece("sheet", 1, "plain")
-            points, faces = grid(-0.2, 0.2, 0.0, 0.4, 0.2, 9, 9)
-            p.set_mesh(points, faces)
-            p.w[:, 1] = p.f.x < 0
-            p.w[:, 2] = p.f.x >= 0
-            before = p.w.copy()
-            p.weights_average(p.f.all, 0.0)
-            np.testing.assert_array_equal(p.w, before)
-            p.weights_average(p.f.all, 10.0)
-            np.testing.assert_allclose(p.w, np.tile(before.mean(0), (len(p.w), 1)))
-            p.w[:] = before
-            p.weights_average(p.f.all, np.where(np.isclose(p.f.x, 0), 0.06, 0.0))
-            middle = np.isclose(p.f.x, 0) & (p.f.y > 0.05) & (p.f.y < 0.35)
-            # Within 6 cm along the mesh: the vertex and its four 5 cm neighbours (the diagonals are 7 cm), one of them on
-            # the left.
-            np.testing.assert_allclose(p.w[middle, 1], 1 / 5, atol=1e-12)
-        finally:
-            scene.close()
-
-    def test_follow_body_takes_the_body_weights_and_keeps_the_final_pins(self):
+class TestFollowBody(unittest.TestCase):
+    def test_follow_body_takes_body_weights_keeps_pins_and_folds_joints(self):
         scene = Scene(cylinder_scene())
         try:
             o = scene.outfit()
             p = skirt(o)
             own = p.w.copy()
-            p.weights_follow_body()
-            with self.assertRaisesRegex(ValueError, "follows the body"):
-                p.weights_set(p.f.all, "left", 1.0)
-            # A pin added after the declaration keeps its own weights too: the build reads the final pins.
-            late = (~p.pins) & (p.f.y < 0.45)
-            p.pin(late)
+            p.follow_body(passes=50, fold_joints={"left": ("right",)})
+            # Body is weighted to root alone, so free vertices follow root while pins keep their seam weights.
+            np.testing.assert_allclose(p.f.w["root"][~p.pins], 1.0, atol=1e-6)
+            np.testing.assert_array_equal(p.w[p.pins], own[p.pins])
+            p.plane_backstop(~p.pins)
+            p.offset(p.pins, 2.0, along=(0.0, 1.0, 0.0))
             got = o.resolved_piece("skirt")
-            # The body is weighted to `root` alone, so every free vertex follows it; the pins keep their weights.
-            np.testing.assert_allclose(got.f.w["root"][~got.pins], 1)
-            np.testing.assert_array_equal(got.w[got.pins], own[got.pins])
-            self.assertTrue(np.any(own[late, 1] > 0.5))
+            np.testing.assert_array_equal(got.d[~got.pins], 0.0)
+            self.assertTrue(np.all(np.isinf(got.R[~got.pins])))
         finally:
             scene.close()
 

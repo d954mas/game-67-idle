@@ -145,7 +145,6 @@ class Piece:
         self.sites = []
         self.f = Fields(self)
         self.correctives = {}
-        self.follows_body = False
         self.x = np.zeros((0, 3))
         self.faces = np.zeros((0, 3), np.int64)
         self._fresh()
@@ -173,11 +172,6 @@ class Piece:
             raise ValueError(f"{self.id}: a mask is a boolean array over the {len(self.x)} sim vertices")
         return mask
 
-    def _weights_authored(self):
-        if self.follows_body:
-            raise ValueError(f"{self.id}: the piece follows the body, so the build derives its weights; author "
-                             "weights before weights_follow_body() or not at all")
-
     def joint(self, name):
         """Index of a joint by its full or short name."""
         for j, full in enumerate(self.joints):
@@ -198,29 +192,6 @@ class Piece:
                              dominant=self.f.dominant[vertex] if self.w[vertex].any() else None)
         return out
 
-    def _topology(self, points, faces, P):
-        """Adopt a new mesh: weights follow by interpolation, a new vertex is a pin when all its sources are, an
-        override covers a new vertex when it covers all its sources, and the other maps are unset until a map rule
-        writes them again."""
-        P = P.tocsr()
-        pin_source = (P @ (~self.pins).astype(float)) == 0
-        w = P @ self.w
-        origin = {k: v[np.asarray(P.argmax(axis=1)).ravel()] for k, v in self.origin.items()}
-        overrides = []
-        for o in self.overrides:
-            moved = dict(o, mask=(P @ (~o["mask"]).astype(float)) == 0)
-            if o["value"] is not None:
-                moved["value"] = P @ np.where(o["mask"], o["value"], 0.0)
-            overrides.append(moved)
-        self.x, self.faces = np.asarray(points, float), np.asarray(faces, np.int64)
-        self._fresh()
-        self.w = w / np.maximum(w.sum(1, keepdims=True), 1e-30)
-        self.origin.update(origin)
-        self.overrides = overrides
-        self.r[pin_source] = 0
-        self._mark("mesh", self.f.all)
-        return P
-
     # Sim mesh ------------------------------------------------------------------------------------------------
     def create(self, source, vertices, outer=None):
         """Make the sim mesh from the render region of this piece's label in the `source` primitive: its outer sewn
@@ -239,53 +210,31 @@ class Piece:
         self._fresh()
         self._mark("mesh", self.f.all)
 
-    def cut(self, path):
-        """Open the mesh along a path of vertex ids joined by edges (see `path`); a path ending inside the mesh
-        leaves its end whole, the tip of a slit."""
-        self._topology(*sim.cut(self.x, self.faces, path))
-
-    def density(self, mask, edge_mm):
-        """Bring the edges inside the mask toward edge_mm by splitting long and collapsing short ones. A collapse
-        that would merge a pin with a free vertex is refused: keep the pins out of the mask, or unpin them first."""
-        pins = self.pins.copy()
-        points, faces, P = sim.density(self.x, self.faces, self._mask(mask), edge_mm / 1000)
-        P = P.tocsr()
-        # A pin survives when some new vertex comes from it alone.
-        alone = np.asarray((P > 0).sum(1)).ravel() == 1
-        kept = np.zeros(len(pins), bool)
-        kept[np.unique(P[alone].indices)] = True
-        lost = np.flatnonzero(pins & ~kept)
-        if len(lost):
-            raise ValueError(f"{self.id}: density would merge pins {lost[:12].tolist()} with free vertices")
-        self._topology(points, faces, P)
-
-    def relax(self, mask, iterations=4):
-        """Even out the masked interior vertices on the surface; boundaries keep their line. Maps stay."""
-        self.x = sim.relax(self.x, self.faces, self._mask(mask), iterations)
-        self._mark("mesh", self._mask(mask))
-
     def offset(self, mask, mm, along=None):
-        """Move the masked vertices along their normals (or per-vertex unit vectors `along`), outward for positive mm
-        (a number or one per vertex). Maps stay; the build measures the backstop on the mesh as it ends."""
+        """Move the masked vertices along their normals (or a unit 3-vector / per-vertex unit vectors `along`),
+        outward for positive mm (a number or one per vertex)."""
         mask = self._mask(mask)
         if along is None:
             self.x = sim.offset(self.x, self.faces, mask, mm / 1000)
         else:
             direction = np.asarray(along, float)
-            if direction.shape != self.x.shape:
-                raise ValueError(f"{self.id}: along must have shape {self.x.shape}, not {direction.shape}")
+            if direction.ndim == 1 and direction.shape == (3,):
+                direction = np.broadcast_to(direction, self.x.shape)
+            elif direction.shape != self.x.shape:
+                raise ValueError(f"{self.id}: along must have shape {self.x.shape} or (3,), not {direction.shape}")
             distance = np.broadcast_to(np.asarray(mm, float) / 1000, (len(self.x),))
             self.x = self.x.copy()
             self.x[mask] += distance[mask, None] * direction[mask]
         self._mark("mesh", mask)
 
-    def delete(self, mask):
-        """Remove the masked vertices and their triangles."""
-        self._topology(*sim.delete(self.x, self.faces, self._mask(mask)))
-
-    def path(self, start, end):
-        """Vertex ids of the shortest edge path between two vertices, for `cut`."""
-        return sim.shortest_path(self.x, self.faces, start, end)
+    def offset_away(self, mask, mm, lift_y=0.0):
+        """Move masked vertices outward along the body direction (optionally lifted along +Y) by mm."""
+        away = -body_maps.directions(self.x, self.faces, self.outfit.body)
+        if lift_y:
+            away = away.copy()
+            away[:, 1] += float(lift_y)
+            away /= np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1e-12)
+        self.offset(mask, mm, along=away)
 
     def nearest(self, points):
         """The sim vertex nearest to each point."""
@@ -355,6 +304,21 @@ class Piece:
         self.r[mask] = np.minimum(base + rate * (geo - start), cap)[mask]
         self._mark("r", mask)
 
+    def hip_gradient(self, upper=(0.15, 0.03), hem_cap=0.10, hip_joints=("LeftUpLeg", "RightUpLeg")):
+        """Two-stage max-distance gradient: tight (`upper=(rate, cap)`) above the hip line, linear to `hem_cap` below."""
+        rate, cap = float(upper[0]), float(upper[1])
+        self.gradient(rate=rate, cap=cap)
+        hip = 0.5 * (self.outfit.joint_rest(hip_joints[0])[1] + self.outfit.joint_rest(hip_joints[1])[1])
+        depth = self.f.geo
+        start = float(np.median(depth[np.abs(self.f.y - hip) < 0.015]))
+        base = min(rate * start, cap)
+        self.gradient(rate=(float(hem_cap) - base) / (depth.max() - start), cap=float(hem_cap), start=start, base=base)
+
+    def plane_backstop(self, mask):
+        """Hold masked vertices flush off the skin with a zero-gap tangent-plane backstop (d=0, R=inf)."""
+        self.paint("d", mask, 0.0)
+        self.paint("R", mask, np.inf)
+
     def paint(self, name, mask, value):
         """Set map `name` to value (a number or a per-vertex array) on the mask. "r" is authored and changes at once;
         "d" and "R" are derived by the build, so painting them is an override the build applies after deriving them,
@@ -409,14 +373,12 @@ class Piece:
 
     def weights_transfer(self, surface, mask=None, nearest=None):
         """Assign the weights of `weights_from(surface, nearest)` on the mask."""
-        self._weights_authored()
         mask = self._mask(mask)
         self.w[mask] = self.weights_from(surface, nearest)[mask]
         self._mark("w", mask)
 
     def weights_set(self, mask, joint, weight):
         """Give `joint` the weight on the mask and scale the vertex's other joints to the rest."""
-        self._weights_authored()
         mask, j = self._mask(mask), self.joint(joint)
         others = self.w[mask].copy()
         others[:, j] = 0
@@ -431,7 +393,6 @@ class Piece:
     def weights_blend(self, mask, a, b, by):
         """w = (1 - by) a + by b on the mask: a and b are weight arrays (from `weights_from` or a copy of `w`), by a
         number or a per-vertex array in [0, 1]."""
-        self._weights_authored()
         mask = self._mask(mask)
         by = np.broadcast_to(np.asarray(by, float), (len(self.x),))[:, None]
         blended = (1 - by) * np.asarray(a, float) + by * np.asarray(b, float)
@@ -440,7 +401,6 @@ class Piece:
 
     def weights_smooth(self, mask, iterations=1):
         """Average the weights with their sim-mesh neighbours on the mask, `iterations` times."""
-        self._weights_authored()
         mask = self._mask(mask)
         adjacency = sim.neighbours(self.faces, len(self.x)).astype(float)
         count = np.maximum(np.asarray(adjacency.sum(1)), 1)
@@ -448,25 +408,35 @@ class Piece:
             self.w[mask] = (0.5 * self.w + 0.5 * (adjacency @ self.w) / count)[mask]
         self._mark("w", mask)
 
-    def weights_average(self, mask, radius):
-        """Replace each masked vertex's weights by the mean of the weights of every vertex within `radius` of it along
-        the sim mesh (itself included): a number in metres, or a per-vertex array such as `r`. Unlike
-        `weights_smooth`, whose one-ring passes blur by the same amount everywhere, this bounds how fast the weights
-        may change across the cloth by each vertex's own radius."""
-        self._weights_authored()
-        mask = self._mask(mask)
-        _average(self, mask, radius)
-        self._mark("w", mask)
-
-    def weights_follow_body(self):
-        """Declare the default weights of a piece with a body behind it; the build applies them once the pins and r
-        are final: every vertex takes the skin weights of the closest point of the outfit's body surface, each free
-        vertex then averages them within its own max distance r (the reference then changes across the cloth no
-        faster than the cloth may move, so two limbs cannot pull an edge apart beyond what its two spheres allow), and
-        the pins keep the weights the script gave them (the seam with the skinned garment). Later weight writes on the
-        piece are refused. A piece with no body behind it (a ribbon) keeps its own weights: do not call this for it."""
-        self.follows_body = True
-        self._mark("w", self.f.all)
+    def follow_body(self, facing_deg=46.0, jump=2.0, passes=3000, include_pins=False, under_fn=None, fold_joints=None):
+        """Transfer body skin weights under directly facing cloth and harmonically fill bridged gaps."""
+        body = self.outfit.body
+        _, _, _, closest, normal, _ = body.closest(self.x)
+        under = np.einsum("ij,ij->i", sim.vertex_normals(self.x, self.faces), normal) >= np.cos(np.radians(facing_deg))
+        e = sim.edges(self.faces)
+        jump_mask = np.linalg.norm(closest[e[:, 0]] - closest[e[:, 1]], axis=1) > (
+            jump * np.linalg.norm(self.x[e[:, 0]] - self.x[e[:, 1]], axis=1))
+        under[e[jump_mask].ravel()] = False
+        if under_fn is not None:
+            under = under_fn(self, under)
+        bw = self.weights_from(Surface(body.points, body.faces, body.weights, body.joints))
+        self.weights_blend(~self.pins, self.w, bw, 1.0)
+        if include_pins:
+            self.weights_blend(self.pins & under, self.w, bw, 1.0)
+        if fold_joints:
+            for target_name, sources in fold_joints.items():
+                try:
+                    tj = self.joint(target_name)
+                except KeyError:
+                    continue
+                for src_name in sources:
+                    try:
+                        sj = self.joint(src_name)
+                    except KeyError:
+                        continue
+                    self.w[~self.pins, tj] += self.w[~self.pins, sj]
+                    self.w[~self.pins, sj] = 0.0
+        self.weights_smooth(~self.pins & ~under, iterations=passes)
 
     # Built form ----------------------------------------------------------------------------------------------
     def built(self):
@@ -510,12 +480,21 @@ def _smooth(piece, target, mask, iterations):
         target[mask] = 0.5 * target[mask] + 0.5 * (adjacency @ target / count)[mask]
 
 
-def _average(piece, mask, radius):
-    radius = np.broadcast_to(np.asarray(radius, float), (len(piece.x),))
-    reach = sim.dijkstra_all(piece.x, piece.faces, limit=float(radius[mask].max(initial=0)))
-    source = piece.w.copy()
-    for i in np.flatnonzero(mask):
-        piece.w[i] = source[reach[i] <= radius[i]].mean(0)
+def _stretch_r(q, e, excess, capped=None):
+    """Raise q.r along edges whose reference span exceeds their rest length and strain limit."""
+    fixed = q.pins if capped is None else (q.pins | capped)
+    r = q.r.copy()
+    a, b = e[:, 0], e[:, 1]
+    while True:
+        deficit = excess - r[a] - r[b]
+        short = (deficit > 1e-6) & ~(fixed[a] & fixed[b])
+        if not short.any():
+            break
+        share = np.where(fixed[a] | fixed[b], 1.0, 0.5)[short] * deficit[short]
+        for end in (a, b):
+            grow = ~fixed[end[short]]
+            np.maximum.at(r, end[short][grow], r[end[short][grow]] + share[grow])
+    return r
 
 
 def layer_rays(outer, inner, reach, sign=1.0):
@@ -835,7 +814,6 @@ class Outfit:
         for p in self.pieces:
             h.update(p.id.encode())
             h.update(p.fabric.encode())
-            h.update(bytes([p.follows_body]))
             for array in (p.x, p.faces, p.r, p.w):
                 h.update(np.ascontiguousarray(array).tobytes())
             for o in p.overrides:
@@ -874,9 +852,6 @@ class Outfit:
                 raise ValueError(f"{p.id}: r unset on {int(np.isnan(p.r).sum())} vertices: author r on every vertex")
             if p.render is not None and p.render.sheet_dropped:
                 findings.append(dict(kind="sheet_dropped", piece=p.id, count=p.render.sheet_dropped, vertices=[]))
-        for p in pieces.values():
-            if p.follows_body:
-                self._follow_body(p)
         for outer, inner in self.separations:
             self._separate(pieces[outer], pieces[inner])
         unfit_by_id = {}
@@ -934,13 +909,78 @@ class Outfit:
         except ValueError:
             return None
 
-    def _follow_body(self, p):
-        own, pins = p.w.copy(), p.pins
+    def fit_room(self, *pieces, near_m=0.06):
+        """Raise each free vertex's r across all shown clips for edge stretch, body clearance, and collider reach."""
+        from .colliders import Rig, reach_need, read as read_colliders
+        built = {q.id: q for q in self.resolve()[0]}
         body = self.body
-        p.w = p.weights_from(Surface(body.points, body.faces, body.weights, body.joints))
-        _average(p, ~pins, p.r)
-        p.w[pins] = own[pins]
-        p._mark("w", p.f.all, "build: weights follow the body")
+        glb = self.model.glb
+        state = {}
+        for p in pieces:
+            q = built[p.id]
+            fabric = self.fabrics[p.fabric]
+            pins = q.pins
+            order, values = top_influences(q.w)
+            w = np.zeros_like(q.w)
+            np.add.at(w, (np.arange(len(w))[:, None], order), values)
+            e = sim.edges(q.faces)
+            e = e[~(pins[e[:, 0]] & pins[e[:, 1]])]
+            length = np.linalg.norm(q.x[e[:, 0]] - q.x[e[:, 1]], axis=1)
+            kinds = sim.classify_edges(q.x, q.faces, np.flatnonzero(pins))
+            weft = fabric["weft_max_strain"] if fabric.get("weft_max_strain", 0) > 0 else fabric["max_edge_strain"]
+            limit = np.array([fabric["max_edge_strain"] if kinds[(int(a), int(b))] == sim.EDGE_WARP else weft
+                              for a, b in e])
+            state[p.id] = dict(q=q, pins=pins, w=w, e=e, length=length, limit=limit,
+                               excess=np.zeros(len(e)), need=np.zeros(len(q.x)))
+        posed_clips = []
+        for clip_name, path in self.clip_paths().items():
+            matrices = self.clip_skin_matrices(path)
+            refs = {}
+            for p in pieces:
+                st = state[p.id]
+                e = st["e"]
+                ref = Mo.skin_points(st["q"].x, st["w"], matrices)
+                span = np.linalg.norm(ref[:, e[:, 0]] - ref[:, e[:, 1]], axis=2).max(0)
+                st["excess"] = np.maximum(st["excess"], span - st["length"] * (1 + st["limit"]))
+                refs[p.id] = ref
+            posed_clips.append((clip_name, matrices, refs))
+        for p in pieces:
+            st = state[p.id]
+            st["r_floor"] = _stretch_r(st["q"], st["e"], st["excess"])
+        shapes = read_colliders(self._input(self.colliders)) if self.colliders and self.colliders.is_file() else None
+        rig = Rig.from_glb(glb) if shapes is not None else None
+        for clip_name, matrices, refs in posed_clips:
+            skin = Mo.skin_points(body.points, body.weights, matrices)
+            trees = [cKDTree(skin[k]) for k in range(len(skin))]
+            for p in pieces:
+                st = state[p.id]
+                free = ~st["pins"]
+                ref = refs[p.id]
+                for k in range(len(ref)):
+                    gap, _ = trees[k].query(ref[k])
+                    floor = np.maximum(st["r_floor"], st["need"])
+                    close = np.flatnonzero(free & (gap < near_m) & (gap + p.thickness > floor))
+                    if len(close):
+                        depth = body_maps.reach_violation(ref[k][close], skin[k], body.faces,
+                                                          np.full(len(close), 1e-9), p.thickness, closed=body.complete)
+                        st["need"][close] = np.maximum(st["need"][close], depth)
+                if shapes is not None and clip_name not in self.seats:
+                    col_need = reach_need(shapes, rig, st["q"].x, st["w"], p.thickness, matrices)
+                    st["need"] = np.where(free, np.maximum(st["need"], col_need), st["need"])
+        passes = 2 if self.layer_rules else 1
+        capped = {p.id: np.zeros(len(p.x), bool) for p in pieces}
+        for pass_idx in range(passes):
+            if pass_idx > 0:
+                built = {q.id: q for q in self.resolve()[0]}
+            for p in pieces:
+                q = built[p.id]
+                st = state[p.id]
+                if passes > 1:
+                    capped[p.id] |= ~q.pins & (q.r < p.r - 1e-6)
+                    r = _stretch_r(q, st["e"], st["excess"], capped[p.id])
+                else:
+                    r = st["r_floor"]
+                p.paint("r", ~q.pins & ~p.pins, np.maximum(r, np.where(st["need"] > 0, st["need"] + 1e-6, 0)))
 
     def _separate(self, o, i):
         t = o.thickness + i.thickness
