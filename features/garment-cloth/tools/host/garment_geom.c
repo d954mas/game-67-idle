@@ -1,6 +1,6 @@
-/* garment_geom: C11 geometry kernels for the offline authoring and collider-fit tools (tools/garment/{body,colliders}.py).
-   Exact double-precision equivalents of the Python reference formulas (Van Oosterom-Strackee winding number,
-   Ericson closest-point-on-triangle with a flat AABB BVH, G4 reach_violation, and round-cone _give_way). */
+/* garment_geom: C11 double-precision geometry kernels for offline authoring, collider fitting, and verification
+   (Van Oosterom-Strackee winding number, Ericson closest-point-on-triangle with a flat AABB BVH, closed-mesh reach and
+   penetration queries, round-cone give-way, and Delaunay/Laplacian sheet quality improvement). */
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -444,6 +444,105 @@ GH_API bool gh_winding(const double *points, int n_points, const double *triangl
     return true;
 }
 
+/* Persistent BVH handle so repeated queries over one posed body build the tree once. */
+GH_API MeshBvh *gh_bvh_create(const double *vertices, int n_verts, const int32_t *faces, int n_faces) {
+    if (n_verts < 0 || n_faces <= 0 || !vertices || !faces) return NULL;
+    MeshBvh *bvh = (MeshBvh *)calloc(1, sizeof *bvh);
+    if (!bvh) return NULL;
+    if (!bvh_init(bvh, vertices, n_verts, faces, n_faces)) {
+        free(bvh);
+        return NULL;
+    }
+    return bvh;
+}
+
+GH_API void gh_bvh_destroy(MeshBvh *bvh) {
+    if (!bvh) return;
+    bvh_free(bvh);
+    free(bvh);
+}
+
+GH_API bool gh_bvh_closest_surface(const MeshBvh *bvh, const double *points, int n_points, int32_t *out_face,
+                                   double *out_bary, double *out_dist) {
+    if (!bvh || n_points < 0) return false;
+    if (n_points == 0) return true;
+    if (!points || !out_face || !out_bary || !out_dist) return false;
+    for (int i = 0; i < n_points; ++i) {
+        int face;
+        double bary[3], dist;
+        bvh_closest(bvh, points + (size_t)3 * (size_t)i, &face, bary, &dist);
+        out_face[i] = (int32_t)face;
+        out_bary[(size_t)3 * (size_t)i + 0] = bary[0];
+        out_bary[(size_t)3 * (size_t)i + 1] = bary[1];
+        out_bary[(size_t)3 * (size_t)i + 2] = bary[2];
+        out_dist[i] = dist;
+    }
+    return true;
+}
+
+GH_API bool gh_bvh_reach_violation(const MeshBvh *bvh, const double *points, int n_points, const double *r,
+                                   double thickness, double *out) {
+    if (!bvh || n_points < 0) return false;
+    if (n_points == 0) return true;
+    if (!points || !r || !out) return false;
+    for (int i = 0; i < n_points; ++i) {
+        const double *p = points + (size_t)3 * (size_t)i;
+        const double ri = r[i];
+        const bool pin = (ri == 0.0);
+        const bool outside_aabb = (p[0] < bvh->lo[0] || p[0] > bvh->hi[0] || p[1] < bvh->lo[1] ||
+                                   p[1] > bvh->hi[1] || p[2] < bvh->lo[2] || p[2] > bvh->hi[2]);
+        if (outside_aabb && !pin && ri >= thickness) {
+            out[i] = 0.0;
+            continue;
+        }
+        int face;
+        double bary[3], dist;
+        bvh_closest(bvh, p, &face, bary, &dist);
+        if (!pin && ri >= thickness && dist <= ri - thickness) {
+            out[i] = 0.0;
+            continue;
+        }
+        bool inside = !outside_aabb && bvh_point_inside_closed(bvh, p);
+        double sd = inside ? -dist : dist;
+        out[i] = pin ? -sd : -(sd - thickness) - ri;
+    }
+    return true;
+}
+
+GH_API bool gh_bvh_body_penetration(const MeshBvh *bvh, const double *points, int n_points, double threshold,
+                                    double *out) {
+    if (!bvh || n_points < 0) return false;
+    if (n_points == 0) return true;
+    if (!points || !out) return false;
+    for (int i = 0; i < n_points; ++i) {
+        const double *p = points + (size_t)3 * (size_t)i;
+        if (p[0] < bvh->lo[0] || p[0] > bvh->hi[0] || p[1] < bvh->lo[1] || p[1] > bvh->hi[1] ||
+            p[2] < bvh->lo[2] || p[2] > bvh->hi[2]) {
+            out[i] = 0.0;
+            continue;
+        }
+        int face;
+        double bary[3], dist;
+        bvh_closest(bvh, p, &face, bary, &dist);
+        if (dist <= threshold) {
+            out[i] = 0.0;
+            continue;
+        }
+        out[i] = bvh_point_inside_closed(bvh, p) ? dist : 0.0;
+    }
+    return true;
+}
+
+GH_API bool gh_bvh_inside_closed(const MeshBvh *bvh, const double *points, int n_points, uint8_t *out) {
+    if (!bvh || n_points < 0) return false;
+    if (n_points == 0) return true;
+    if (!points || !out) return false;
+    for (int i = 0; i < n_points; ++i) {
+        out[i] = bvh_point_inside_closed(bvh, points + (size_t)3 * (size_t)i) ? 1u : 0u;
+    }
+    return true;
+}
+
 GH_API bool gh_closest_surface(const double *points, int n_points, const double *vertices, int n_verts,
                                const int32_t *faces, int n_faces, int32_t *out_face, double *out_bary,
                                double *out_dist) {
@@ -452,26 +551,15 @@ GH_API bool gh_closest_surface(const double *points, int n_points, const double 
     if (!points || !out_face || !out_bary || !out_dist) return false;
     MeshBvh bvh;
     if (!bvh_init(&bvh, vertices, n_verts, faces, n_faces)) return false;
-    for (int i = 0; i < n_points; ++i) {
-        int face;
-        double bary[3], dist;
-        bvh_closest(&bvh, points + (size_t)3 * (size_t)i, &face, bary, &dist);
-        out_face[i] = (int32_t)face;
-        out_bary[(size_t)3 * (size_t)i + 0] = bary[0];
-        out_bary[(size_t)3 * (size_t)i + 1] = bary[1];
-        out_bary[(size_t)3 * (size_t)i + 2] = bary[2];
-        out_dist[i] = dist;
-    }
+    bool ok = gh_bvh_closest_surface(&bvh, points, n_points, out_face, out_bary, out_dist);
     bvh_free(&bvh);
-    return true;
+    return ok;
 }
 
-/* Exact G4 reach_violation for one frame: matches body.py reach_violation on all positive violations (max(v, 0)),
-   returning 0.0 on pruned passing points. When closed is true the mesh is a proven closed body, so points outside
-   its AABB have winding == 0 identically. */
+/* Reach violation against a closed body mesh: positive when a pin is inside the body or a free vertex's reference
+   lies deeper than r - thickness. */
 GH_API bool gh_reach_violation(const double *points, int n_points, const double *vertices, int n_verts,
-                               const int32_t *faces, int n_faces, const double *r, double thickness,
-                               const uint8_t *rim_faces, bool closed, double *out) {
+                               const int32_t *faces, int n_faces, const double *r, double thickness, double *out) {
     if (n_points < 0 || n_verts < 0 || n_faces < 0) return false;
     if (n_points == 0) return true;
     if (!points || !r || !out) return false;
@@ -481,35 +569,9 @@ GH_API bool gh_reach_violation(const double *points, int n_points, const double 
     }
     MeshBvh bvh;
     if (!bvh_init(&bvh, vertices, n_verts, faces, n_faces)) return false;
-    for (int i = 0; i < n_points; ++i) {
-        const double *p = points + (size_t)3 * (size_t)i;
-        const double ri = r[i];
-        const bool pin = (ri == 0.0);
-        const bool outside_aabb = closed && (p[0] < bvh.lo[0] || p[0] > bvh.hi[0] || p[1] < bvh.lo[1] ||
-                                             p[1] > bvh.hi[1] || p[2] < bvh.lo[2] || p[2] > bvh.hi[2]);
-        /* A free vertex with r >= thickness outside a closed body cannot fail G4 (sd >= 0 => violation <= 0). */
-        if (outside_aabb && !pin && ri >= thickness) {
-            out[i] = 0.0;
-            continue;
-        }
-        int face;
-        double bary[3], dist;
-        bvh_closest(&bvh, p, &face, bary, &dist);
-        if (!pin && ri >= thickness && dist <= ri - thickness) {
-            out[i] = 0.0;
-            continue;
-        }
-        bool inside = false;
-        if (!outside_aabb) {
-            inside = closed ? bvh_point_inside_closed(&bvh, p) : (winding_one(p, bvh.tris, bvh.n_tris) > 0.5);
-        }
-        double sd = inside ? -dist : dist;
-        double v = pin ? -sd : -(sd - thickness) - ri;
-        if (rim_faces && rim_faces[face]) v = 0.0;
-        out[i] = v;
-    }
+    bool ok = gh_bvh_reach_violation(&bvh, points, n_points, r, thickness, out);
     bvh_free(&bvh);
-    return true;
+    return ok;
 }
 
 /* Penetration depth inside a closed body mesh: returns max(0, -sd) when deeper than `threshold`, else 0.0.
@@ -525,24 +587,9 @@ GH_API bool gh_body_penetration(const double *points, int n_points, const double
     }
     MeshBvh bvh;
     if (!bvh_init(&bvh, vertices, n_verts, faces, n_faces)) return false;
-    for (int i = 0; i < n_points; ++i) {
-        const double *p = points + (size_t)3 * (size_t)i;
-        if (p[0] < bvh.lo[0] || p[0] > bvh.hi[0] || p[1] < bvh.lo[1] || p[1] > bvh.hi[1] ||
-            p[2] < bvh.lo[2] || p[2] > bvh.hi[2]) {
-            out[i] = 0.0;
-            continue;
-        }
-        int face;
-        double bary[3], dist;
-        bvh_closest(&bvh, p, &face, bary, &dist);
-        if (dist <= threshold) {
-            out[i] = 0.0;
-            continue;
-        }
-        out[i] = bvh_point_inside_closed(&bvh, p) ? dist : 0.0;
-    }
+    bool ok = gh_bvh_body_penetration(&bvh, points, n_points, threshold, out);
     bvh_free(&bvh);
-    return true;
+    return ok;
 }
 
 /* Exact inside-mesh mask for a proven closed, outward-facing mesh (1 inside, 0 outside). */
@@ -557,11 +604,9 @@ GH_API bool gh_inside_closed(const double *points, int n_points, const double *v
     }
     MeshBvh bvh;
     if (!bvh_init(&bvh, vertices, n_verts, faces, n_faces)) return false;
-    for (int i = 0; i < n_points; ++i) {
-        out[i] = bvh_point_inside_closed(&bvh, points + (size_t)3 * (size_t)i) ? 1u : 0u;
-    }
+    bool ok = gh_bvh_inside_closed(&bvh, points, n_points, out);
     bvh_free(&bvh);
-    return true;
+    return ok;
 }
 
 static inline double profile_dist(double y, double x, double length, double ra, double rb) {
@@ -852,7 +897,7 @@ static void eset_del(uint64_t *tbl, size_t mask, uint64_t key) {
     }
 }
 
-/* Exact C11 equivalent of sheet.py improve_mesh_quality: Delaunay edge flips and tangential Laplacian smoothing. */
+/* Delaunay edge flips and tangential Laplacian smoothing for sim-sheet triangle quality. */
 GH_API bool gh_improve_mesh_quality(double *pts, int n_verts, int32_t *tris, int n_tris, const double *src_pts,
                                     int n_src, int iterations, double min_crease_cos) {
     if (n_verts < 0 || n_tris < 0 || n_src < 0 || iterations < 0) return false;

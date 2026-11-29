@@ -21,20 +21,35 @@ THICKNESS = 0.002
 
 
 def limb(a, b, around=48, rows=9):
-    """An open elliptic tube along -Y from the hip (y 0.5) to the knee (y 0.1), semi-axes a (x) and b (z), every
-    vertex on the hip joint."""
+    """A closed elliptic tube along -Y from the hip (y 0.5) to the knee (y 0.1), every vertex on the hip joint."""
     angle = np.linspace(0, 2 * np.pi, around, endpoint=False)
     points = np.array([[a * math.cos(t), y, b * math.sin(t)] for y in np.linspace(Y0, Y1, rows) for t in angle])
+    normals = points * [1 / a ** 2, 0, 1 / b ** 2]
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    n = len(points)
+    points = np.vstack([points, [[0.0, Y0, 0.0], [0.0, Y1, 0.0]]])
+    normals = np.vstack([normals, [[0.0, -1.0, 0.0], [0.0, 1.0, 0.0]]])
     faces = []
     for j in range(rows - 1):
         for i in range(around):
             p, q = j * around + i, j * around + (i + 1) % around
             faces += [(p, q + around, q), (p, p + around, q + around)]
-    normals = points * [1 / a ** 2, 0, 1 / b ** 2]
-    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    top = (rows - 1) * around
+    for i in range(around):
+        faces.append((n, i, (i + 1) % around))
+        faces.append((n + 1, top + (i + 1) % around, top + i))
     weights = np.zeros((len(points), 2))
     weights[:, 0] = 1
-    return Body(points, np.array(faces), normals, weights, JOINTS, complete=False)
+    return Body(points, np.array(faces), normals, weights, JOINTS)
+
+
+def side_proud_mm(shapes, body):
+    """Proud distance (mm) along the limb barrel (excluding round-cone end caps past the flat cylinder ends)."""
+    pts, _ = C.surface_points(shapes, np.stack([s.center for s in shapes.spheres]))
+    side = (pts[:, 1] > Y0 + 1e-3) & (pts[:, 1] < Y1 - 1e-3)
+    pts = pts[side]
+    _, _, dist, cl, n = body.closest(pts)
+    return float(np.where(np.einsum("nj,nj->n", pts - cl, n) > 0, dist, 0.0).max() * 1000)
 
 
 RIG = C.Rig(JOINTS, [(0, Y1, 0), (0, Y0, 0)])
@@ -70,14 +85,14 @@ class CoverTest(unittest.TestCase):
         centres = shapes.posed(RIG, CLIPS[0][2])
         self.assertLessEqual(shapes.distance(body.points[None], centres)[0].max(), 1e-9)
         # The tube's faces are chords of its circle, 0.5 mm inside it at the middle.
-        self.assertLess(C.proud(shapes, body)["all"][2], 1.0)
+        self.assertLess(side_proud_mm(shapes, body), 1.0)
 
     def test_an_elliptic_limb_is_covered_by_its_long_axis_and_stands_proud_by_the_difference(self):
         body = limb(0.08, 0.05)
         shapes = C.fit(body, RIG, SEGMENTS, [], CLIPS)
         for s in shapes.spheres:
             self.assertAlmostEqual(s.radius, 0.08, delta=2e-4)
-        p50, p90, top = C.proud(shapes, body)["all"]
+        top = side_proud_mm(shapes, body)
         self.assertGreater(top, 29.0)
         self.assertLessEqual(top, 30.5)
 
@@ -85,11 +100,12 @@ class CoverTest(unittest.TestCase):
 class ReachTest(unittest.TestCase):
     def test_a_fitted_vertex_near_the_hip_thins_the_hip_end_and_the_cone_keeps_its_length_and_knee(self):
         body = limb(0.06, 0.06)
-        # 2 mm inside the cover near the hip, free by 0.5 mm only; the other two corners stand clear of the leg.
+        # 2 mm inside the cover near the hip, free by 0.5 mm only; explicitly clear of G4 so the cone must give way.
         cloth = [piece([(0.058, Y1 - 0.03, 0.0), (0.2, Y1, 0.0), (0.2, Y1 - 0.1, 0.0)], [0.0005, 0.0, 0.0])]
+        no_g4 = [np.zeros((len(m), 3), bool) for _, _, m in CLIPS]
         whole = C.fit(body, RIG, SEGMENTS, [], CLIPS)
         self.assertEqual(held(whole, cloth), 1)
-        shapes = C.fit(body, RIG, SEGMENTS, cloth, CLIPS)
+        shapes = C.fit(body, RIG, SEGMENTS, cloth, CLIPS, g4=no_g4)
         self.assertEqual(held(shapes, cloth), 0)
         self.assertEqual(shapes.log[1]["decision"], "given way, length kept 1.00")
         hip, knee = shapes.spheres
@@ -140,7 +156,7 @@ class ReachTest(unittest.TestCase):
         weights[len(leg.points):, 2] = 1
         joints = JOINTS + ["arm", "hand"]
         body = Body(points, np.concatenate([leg.faces, arm.faces + len(leg.points)]),
-                    np.concatenate([leg.normals, arm.normals]), weights, joints, complete=False)
+                    np.concatenate([leg.normals, arm.normals]), weights, joints)
         rig = C.Rig(joints, [(0, Y1, 0), (0, Y0, 0), (0.4, Y1 + 0.6, 0), (0.4, Y0 + 0.6, 0)])
         clips = [(C.REST, np.zeros(1), np.stack([np.eye(4)] * 4)[None])]
         shapes = C.fit(body, rig, SEGMENTS, [], clips)

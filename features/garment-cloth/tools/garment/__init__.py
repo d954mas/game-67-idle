@@ -1,1 +1,1 @@
-"""Garment authoring and offline tools: the host of the runtime, its render transfer and static cards."""
+"""Offline cloth authoring, collider fitting, cooking, and verification tools for garment-cloth."""

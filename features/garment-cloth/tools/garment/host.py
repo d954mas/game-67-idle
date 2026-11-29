@@ -1,16 +1,12 @@
-"""The feature's own runtime offline, through the garment_host library (tools/host/garment_host.c).
+"""C11 offline geometry (garment_geom) and runtime host (garment_host), plus shader transfer.
 
-Load a cooked blob on a skeleton, feed model-space joint poses, world convexes and corrective weights, store a
-corrective shape, step, and read positions, references, render records and metrics. Poses come from glTF files
-through the shared GLB library (ai_studio/assets/tools/blender/lib/glb.py). `bake` drapes the cloth into a key pose by
-the procedure of the spec (rest, a ramp by local slerp, the convexes raised from below, a settle with the pose frozen)
-and `deltas` turns a drape into rest-space corrective deltas; garment.corrective repeats them until the drape is an
-equilibrium of the runtime.
-
-Callers put features/garment-cloth/tools on sys.path, as the cook's callers do.
+`garment_geom` is built on every native platform (Windows and Linux) and provides exact double-precision BVH winding,
+closest surface, penetration, mesh quality and collider give-way kernels. `garment_host` steps the shipped cloth
+solver offline for corrective bakes and full-clip G11 verification.
 """
 import ctypes
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -18,32 +14,235 @@ from scipy.optimize import linprog
 
 FEATURE = Path(__file__).resolve().parents[2]
 STUDIO = FEATURE.parents[1]
-# The feature-test consumer builds the library (node ai_studio/feature_testing/run.mjs); GARMENT_HOST names another.
-# Either must carry the stamp of the current runtime sources (check_stamp).
-LIBRARY = STUDIO / "ai_studio/feature_testing/consumer/build/feature-verify/_garment_cloth/garment_host.dll"
-BUILD = "node ai_studio/feature_testing/run.mjs"
-# The runtime sources a library steps, in the order its stamp hashes them (tools/host/runtime_stamp.cmake).
-RUNTIME = [*sorted((FEATURE / "src").glob("*.c")), *sorted((FEATURE / "include/garment").glob("*.h")),
-           FEATURE / "tools/host/garment_host.c"]
-
-
-def runtime_sha256():
-    """One hash of the runtime sources: a corrective is an equilibrium of this solver, so a change of any of them makes
-    every baked corrective stale."""
-    import hashlib
-    from .build import sha256
-    h = hashlib.sha256()
-    for path in RUNTIME:
-        h.update(path.relative_to(STUDIO).as_posix().encode())
-        h.update(sha256(path).encode())
-    return h.hexdigest()
-
+_BUILD_DIR = STUDIO / "ai_studio/feature_testing/consumer/build/feature-verify/_garment_cloth"
+_GEOM_NAME = "garment_geom.dll" if sys.platform == "win32" else ("libgarment_geom.dylib" if sys.platform == "darwin" else "libgarment_geom.so")
+GEOM_LIBRARY = _BUILD_DIR / _GEOM_NAME
+HOST_LIBRARY = _BUILD_DIR / ("garment_host.dll" if sys.platform == "win32" else "libgarment_host.so")
+BUILD_CMD = "node ai_studio/feature_testing/run.mjs"
 
 SIM_HZ = 180
 POSE_HZ = 30
 CONVEX_PLANES = 48
 METRICS = ("finite", "steps", "max_strain", "max_displacement_m", "max_distance_excess_m", "backstop_depth_m",
-           "held_depth_m", "held_vertices")
+           "held_depth_m", "held_vertices", "penetration_m")
+
+_GEOM_LIB = None
+_HOST_LIBS = {}
+
+
+def _geom():
+    global _GEOM_LIB
+    if _GEOM_LIB is not None:
+        return _GEOM_LIB
+    path = Path(os.environ.get("GARMENT_GEOM") or GEOM_LIBRARY)
+    if not path.is_file():
+        raise FileNotFoundError(f"{path}: garment_geom library not built; build with `{BUILD_CMD}` or set GARMENT_GEOM")
+    lib = ctypes.CDLL(str(path))
+    dp = ctypes.POINTER(ctypes.c_double)
+    ip = ctypes.POINTER(ctypes.c_int32)
+    up = ctypes.POINTER(ctypes.c_uint8)
+    vp = ctypes.c_void_p
+    i, b, d = ctypes.c_int, ctypes.c_bool, ctypes.c_double
+    sigs = {
+        "gh_bvh_create": (vp, [dp, i, ip, i]),
+        "gh_bvh_destroy": (None, [vp]),
+        "gh_bvh_closest_surface": (b, [vp, dp, i, ip, dp, dp]),
+        "gh_bvh_reach_violation": (b, [vp, dp, i, dp, d, dp]),
+        "gh_bvh_body_penetration": (b, [vp, dp, i, d, dp]),
+        "gh_bvh_inside_closed": (b, [vp, dp, i, up]),
+        "gh_winding": (b, [dp, i, dp, i, dp]),
+        "gh_closest_surface": (b, [dp, i, dp, i, ip, i, ip, dp, dp]),
+        "gh_reach_violation": (b, [dp, i, dp, i, ip, i, dp, d, dp]),
+        "gh_body_penetration": (b, [dp, i, dp, i, ip, i, d, dp]),
+        "gh_inside_closed": (b, [dp, i, dp, i, ip, i, up]),
+        "gh_improve_mesh_quality": (b, [dp, i, ip, i, dp, i, i, d]),
+        "gh_give_way": (b, [dp, dp, dp, i, dp, dp, dp, i, d, d, d, dp, i, i, dp]),
+    }
+    for name, (restype, argtypes) in sigs.items():
+        fn = getattr(lib, name)
+        fn.restype, fn.argtypes = restype, argtypes
+    _GEOM_LIB = lib
+    return lib
+
+
+class MeshBvh:
+    """Persistent C11 AABB BVH over a triangle mesh so repeated queries amortize the tree build."""
+
+    def __init__(self, vertices, faces):
+        self._lib = _geom()
+        verts = np.ascontiguousarray(vertices, np.float64).reshape(-1, 3)
+        f = np.ascontiguousarray(faces, np.int32).reshape(-1, 3)
+        self._handle = self._lib.gh_bvh_create(verts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(verts),
+                                               f.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(f))
+        if not self._handle:
+            raise ValueError("gh_bvh_create failed (empty or out-of-range faces)")
+
+    def close(self):
+        if getattr(self, "_handle", None):
+            self._lib.gh_bvh_destroy(self._handle)
+            self._handle = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def __del__(self):
+        self.close()
+
+    def closest_surface(self, points):
+        pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+        out_face = np.empty(len(pts), np.int32)
+        out_bary = np.empty((len(pts), 3), np.float64)
+        out_dist = np.empty(len(pts), np.float64)
+        ok = self._lib.gh_bvh_closest_surface(self._handle, pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                                              len(pts), out_face.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+                                              out_bary.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                                              out_dist.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
+        if not ok:
+            raise RuntimeError("gh_bvh_closest_surface failed")
+        return out_face.astype(np.int64), out_bary, out_dist
+
+    def reach_violation(self, points, r, thickness):
+        pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+        rad = np.ascontiguousarray(r, np.float64).reshape(len(pts))
+        out = np.empty(len(pts), np.float64)
+        ok = self._lib.gh_bvh_reach_violation(self._handle, pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                                              len(pts), rad.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                                              float(thickness), out.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
+        if not ok:
+            raise RuntimeError("gh_bvh_reach_violation failed")
+        return out
+
+    def body_penetration(self, points, threshold=0.0):
+        pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+        out = np.empty(len(pts), np.float64)
+        ok = self._lib.gh_bvh_body_penetration(self._handle, pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                                               len(pts), float(threshold),
+                                               out.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
+        if not ok:
+            raise RuntimeError("gh_bvh_body_penetration failed")
+        return out
+
+    def inside_closed(self, points):
+        pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+        out = np.empty(len(pts), np.uint8)
+        ok = self._lib.gh_bvh_inside_closed(self._handle, pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                                            len(pts), out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)))
+        if not ok:
+            raise RuntimeError("gh_bvh_inside_closed failed")
+        return out.astype(bool)
+
+
+def winding(points, triangles):
+    lib = _geom()
+    pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+    tris = np.ascontiguousarray(triangles, np.float64).reshape(-1, 3, 3)
+    out = np.empty(len(pts), np.float64)
+    if not lib.gh_winding(pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(pts),
+                          tris.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(tris),
+                          out.ctypes.data_as(ctypes.POINTER(ctypes.c_double))):
+        raise RuntimeError("gh_winding failed")
+    return out
+
+
+def closest_surface(points, vertices, faces):
+    lib = _geom()
+    pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+    verts = np.ascontiguousarray(vertices, np.float64).reshape(-1, 3)
+    f = np.ascontiguousarray(faces, np.int32).reshape(-1, 3)
+    out_face = np.empty(len(pts), np.int32)
+    out_bary = np.empty((len(pts), 3), np.float64)
+    out_dist = np.empty(len(pts), np.float64)
+    if not lib.gh_closest_surface(pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(pts),
+                                  verts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(verts),
+                                  f.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(f),
+                                  out_face.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)),
+                                  out_bary.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                                  out_dist.ctypes.data_as(ctypes.POINTER(ctypes.c_double))):
+        raise RuntimeError("gh_closest_surface failed")
+    return out_face.astype(np.int64), out_bary, out_dist
+
+
+def reach_violation(points, vertices, faces, r, thickness):
+    lib = _geom()
+    pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+    verts = np.ascontiguousarray(vertices, np.float64).reshape(-1, 3)
+    f = np.ascontiguousarray(faces, np.int32).reshape(-1, 3)
+    rad = np.ascontiguousarray(r, np.float64).reshape(len(pts))
+    out = np.empty(len(pts), np.float64)
+    if not lib.gh_reach_violation(pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(pts),
+                                  verts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(verts),
+                                  f.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(f),
+                                  rad.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), float(thickness),
+                                  out.ctypes.data_as(ctypes.POINTER(ctypes.c_double))):
+        raise RuntimeError("gh_reach_violation failed")
+    return out
+
+
+def body_penetration(points, vertices, faces, threshold=0.0):
+    lib = _geom()
+    pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+    verts = np.ascontiguousarray(vertices, np.float64).reshape(-1, 3)
+    f = np.ascontiguousarray(faces, np.int32).reshape(-1, 3)
+    out = np.empty(len(pts), np.float64)
+    if not lib.gh_body_penetration(pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(pts),
+                                   verts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(verts),
+                                   f.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(f), float(threshold),
+                                   out.ctypes.data_as(ctypes.POINTER(ctypes.c_double))):
+        raise RuntimeError("gh_body_penetration failed")
+    return out
+
+
+def inside_closed(points, vertices, faces):
+    lib = _geom()
+    pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+    verts = np.ascontiguousarray(vertices, np.float64).reshape(-1, 3)
+    f = np.ascontiguousarray(faces, np.int32).reshape(-1, 3)
+    out = np.empty(len(pts), np.uint8)
+    if not lib.gh_inside_closed(pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(pts),
+                                verts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(verts),
+                                f.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(f),
+                                out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8))):
+        raise RuntimeError("gh_inside_closed failed")
+    return out.astype(bool)
+
+
+def improve_mesh_quality(points, faces, source_points=None, iterations=8, min_crease_cos=0.65):
+    lib = _geom()
+    pts = np.ascontiguousarray(points, np.float64).copy().reshape(-1, 3)
+    tris = np.ascontiguousarray(faces, np.int32).copy().reshape(-1, 3)
+    if len(tris) < 2:
+        return pts, tris
+    src = None if source_points is None else np.ascontiguousarray(source_points, np.float64).reshape(-1, 3)
+    src_ptr = None if src is None else src.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+    n_src = 0 if src is None else len(src)
+    if not lib.gh_improve_mesh_quality(pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(pts),
+                                       tris.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(tris),
+                                       src_ptr, n_src, int(iterations), float(min_crease_cos)):
+        raise RuntimeError("gh_improve_mesh_quality failed")
+    return pts, tris
+
+
+def give_way(y_near, x_near, m_near, y_skin, x_skin, area_skin, length, cone_ra, cone_rb, cuts, steps):
+    lib = _geom()
+    yn = np.ascontiguousarray(y_near, np.float64).reshape(-1)
+    xn = np.ascontiguousarray(x_near, np.float64).reshape(-1)
+    mn = np.ascontiguousarray(m_near, np.float64).reshape(-1)
+    ys = np.ascontiguousarray(y_skin, np.float64).reshape(-1)
+    xs = np.ascontiguousarray(x_skin, np.float64).reshape(-1)
+    ar = np.ascontiguousarray(area_skin, np.float64).reshape(-1)
+    ct = np.ascontiguousarray(cuts, np.float64).reshape(-1)
+    if not (len(yn) == len(xn) == len(mn) and len(ys) == len(xs) == len(ar) and len(ct) > 0):
+        return None
+    out = np.empty(4, np.float64)
+    dp = ctypes.POINTER(ctypes.c_double)
+    found = lib.gh_give_way(yn.ctypes.data_as(dp), xn.ctypes.data_as(dp), mn.ctypes.data_as(dp), len(yn),
+                            ys.ctypes.data_as(dp), xs.ctypes.data_as(dp), ar.ctypes.data_as(dp), len(ys),
+                            float(length), float(cone_ra), float(cone_rb), ct.ctypes.data_as(dp), len(ct), int(steps),
+                            out.ctypes.data_as(dp))
+    return tuple(float(v) for v in out) if found else None
 
 
 class Convex(ctypes.Structure):
@@ -154,8 +353,7 @@ def locals_of(pose, skeleton):
 
 
 def ramp(a, b, u, skeleton):
-    """The pose a fraction u from a to b: local rotations slerped, local translations and scales lerped, then forward
-    kinematics, the interpolation the runtime applies between its own samples."""
+    """Pose a fraction u from a to b: local rotations slerped, translations and scales lerped, then FK."""
     out = np.empty_like(a)
     for j, ((ta, qa, sa), (tb, qb, sb)) in enumerate(zip(locals_of(a, skeleton), locals_of(b, skeleton))):
         if np.dot(qa, qb) < 0:
@@ -168,11 +366,34 @@ def ramp(a, b, u, skeleton):
     return out
 
 
+def _host_library(path=None):
+    resolved = Path(path or os.environ.get("GARMENT_HOST") or HOST_LIBRARY).resolve()
+    cached = _HOST_LIBS.get(resolved)
+    if cached is not None:
+        return cached
+    if not resolved.is_file():
+        raise FileNotFoundError(f"{resolved}: garment_host library not built; build with `{BUILD_CMD}` or set GARMENT_HOST")
+    lib = ctypes.CDLL(str(resolved))
+    f, i, b, p = ctypes.POINTER(ctypes.c_float), ctypes.c_int, ctypes.c_bool, ctypes.c_void_p
+    signatures = {
+        "gh_load": (p, [ctypes.c_char_p, ctypes.c_uint32, i, ctypes.POINTER(ctypes.c_char_p), ctypes.POINTER(ctypes.c_uint16)]),
+        "gh_free": (None, [p]), "gh_piece_count": (i, [p]), "gh_piece_vertices": (i, [p, i]),
+        "gh_step": (b, [p, f, f, ctypes.c_float, b, b, b, ctypes.POINTER(Convex), i, ctypes.c_float, ctypes.c_float, f]),
+        "gh_positions": (b, [p, i, f]), "gh_reference": (b, [p, i, f]), "gh_backstop": (b, [p, i, f]),
+        "gh_records": (i, [p, f]), "gh_metrics": (b, [p, f]), "gh_corrective_count": (i, [p]),
+        "gh_corrective": (b, [p, i, i, f]),
+    }
+    for name, (restype, argtypes) in signatures.items():
+        getattr(lib, name).restype, getattr(lib, name).argtypes = restype, argtypes
+    _HOST_LIBS[resolved] = lib
+    return lib
+
+
 class Host:
     """One cooked outfit on one skeleton in the garment_host library."""
 
     def __init__(self, blob, skeleton, library=None):
-        self.lib = _library(library)
+        self.lib = _host_library(library)
         self.skeleton = skeleton
         names = (ctypes.c_char_p * len(skeleton.names))(*[n.encode("utf-8") for n in skeleton.names])
         parents = np.where(skeleton.parents < 0, 0xFFFF, skeleton.parents).astype(np.uint16)
@@ -200,8 +421,6 @@ class Host:
 
     def step(self, pose, dt, reset=False, convexes=(), render=True, measure=True, world=None, scale=1.0, bias=0.0,
              weights=None):
-        """One runtime update: pose (joints, 4, 4) or (joints, 3, 4) model space, dt in s, convexes as plane rows,
-        weights one per corrective of the blob (None: all 0)."""
         rows = np.ascontiguousarray(np.asarray(pose, float)[:, :3, :4], np.float32)
         if rows.shape[0] != len(self.skeleton.names):
             raise ValueError("the pose has another joint count than the skeleton")
@@ -224,21 +443,18 @@ class Host:
         return out.astype(float)
 
     def reference(self, piece):
-        """(x, b) the solver used at the frame pose."""
         out = np.zeros((self.vertices[piece], 6), np.float32)
         if not self.lib.gh_reference(self.handle, piece, out.ctypes.data_as(ctypes.POINTER(ctypes.c_float))):
             raise RuntimeError("no reference before the first update")
         return out[:, :3].astype(float), out[:, 3:].astype(float)
 
     def backstop(self, piece):
-        """(d, R) per vertex the solver used at the frame pose, (vertices, 2): blended by the corrective weights."""
         out = np.zeros((self.vertices[piece], 2), np.float32)
         if not self.lib.gh_backstop(self.handle, piece, out.ctypes.data_as(ctypes.POINTER(ctypes.c_float))):
             raise RuntimeError("no backstop before the first update")
         return out.astype(float)
 
     def records(self):
-        """The shader's transfer records of the last rendered update: (sim vertices, 3, 4)."""
         out = np.zeros((sum(self.vertices), 12), np.float32)
         if self.lib.gh_records(self.handle, out.ctypes.data_as(ctypes.POINTER(ctypes.c_float))) != len(out):
             raise RuntimeError("no records before a rendered update")
@@ -250,8 +466,6 @@ class Host:
         return dict(zip(METRICS, list(out)))
 
     def set_corrective(self, piece, index, delta, direction, backstop):
-        """Store corrective `index` of a piece: rest-space position and body direction deltas (vertices, 3) each and
-        the backstop (d, R) at its key (vertices, 2). The runtime evaluates it with its weight from the next update on."""
         shape = np.ascontiguousarray(np.concatenate([np.reshape(delta, (-1, 3)), np.reshape(direction, (-1, 3)),
                                                      np.reshape(backstop, (-1, 2))], 1), np.float32)
         if shape.shape != (self.vertices[piece], 8):
@@ -260,42 +474,7 @@ class Host:
             raise ValueError(f"no piece {piece} or corrective {index}")
 
 
-def check_stamp(lib, path):
-    """Refuse a loaded library unless its runtime stamp (gh_runtime_sha256, written by its build) is the hash of the
-    current runtime sources: a bake records runtime_sha256 for the solver it ran, so it must run that one."""
-    try:
-        stamp = lib.gh_runtime_sha256
-    except AttributeError:
-        raise ValueError(f"{path} carries no runtime stamp (gh_runtime_sha256): rebuild it with `{BUILD}`") from None
-    stamp.restype, stamp.argtypes = ctypes.c_char_p, []
-    built, current = (stamp() or b"").decode("ascii", "replace"), runtime_sha256()
-    if built != current:
-        raise ValueError(f"{path} was built from other runtime sources (stamp {built[:12]}, the sources are "
-                         f"{current[:12]}): rebuild it with `{BUILD}`")
-
-
-def _library(path=None):
-    path = Path(path or os.environ.get("GARMENT_HOST") or LIBRARY)
-    if not path.is_file():
-        raise FileNotFoundError(f"{path}: the garment_host library (the feature's runtime for offline tools) is not built; "
-                                f"build it with `{BUILD}`, or set GARMENT_HOST")
-    lib = ctypes.CDLL(str(path))
-    check_stamp(lib, path)
-    f, i, b, p = ctypes.POINTER(ctypes.c_float), ctypes.c_int, ctypes.c_bool, ctypes.c_void_p
-    signatures = {
-        "gh_load": (p, [ctypes.c_char_p, ctypes.c_uint32, i, ctypes.POINTER(ctypes.c_char_p), ctypes.POINTER(ctypes.c_uint16)]),
-        "gh_free": (None, [p]), "gh_piece_count": (i, [p]), "gh_piece_vertices": (i, [p, i]),
-        "gh_step": (b, [p, f, f, ctypes.c_float, b, b, b, ctypes.POINTER(Convex), i, ctypes.c_float, ctypes.c_float, f]),
-        "gh_positions": (b, [p, i, f]), "gh_reference": (b, [p, i, f]), "gh_backstop": (b, [p, i, f]),
-        "gh_records": (i, [p, f]),
-        "gh_metrics": (b, [p, f]), "gh_corrective_count": (i, [p]), "gh_corrective": (b, [p, i, i, f])}
-    for name, (restype, argtypes) in signatures.items():
-        getattr(lib, name).restype, getattr(lib, name).argtypes = restype, argtypes
-    return lib
-
-
 def run(host, poses, convexes, dt=1 / POSE_HZ, reset=False, bias=0.0, weights=None):
-    """Step through a sequence of poses, each with its convex list; the first update resets when asked."""
     for k, (pose, shapes) in enumerate(zip(poses, convexes)):
         host.step(pose, 0.0 if reset and k == 0 else dt, reset=reset and k == 0, convexes=shapes, bias=bias,
                   weights=weights)
@@ -303,10 +482,7 @@ def run(host, poses, convexes, dt=1 / POSE_HZ, reset=False, bias=0.0, weights=No
 
 def bake(host, rest, key, rising=(), fixed=(), settle_in_s=0.5, ramp_s=1.0, rise_s=0.5, settle_s=2.0, hz=POSE_HZ,
          thickness=0.0, max_distance_bias=0.0):
-    """The settled cloth of each piece in the key pose (spec C.2): reset at rest and settle, ramp the joints from rest
-    to the key by local slerp, raise the rising convexes from below the lowest cloth vertex to their place, settle
-    with the pose frozen. fixed convexes (a floor) are present throughout. max_distance_bias is the runtime lever
-    (r' = r + bias on free vertices) for a drape the reference does not lead."""
+    """Drape cloth into a key pose: settle at rest, slerp ramp to key, raise rising convexes, settle frozen."""
     bias = max_distance_bias
     fixed = [np.asarray(c, float) for c in fixed]
     frames = lambda seconds: max(1, int(round(seconds * hz)))
@@ -337,16 +513,12 @@ def skin_matrices(decoded, pose, skeleton):
 
 
 def blended(piece, matrices):
-    """Each vertex's linear-blend skinning matrix sum_j w_j S_j, (vertices, 4, 4)."""
     skin = piece["skin"]
     return np.einsum("vk,vkij->vij", skin["weight"].astype(float), matrices[skin["bone"].astype(int)])
 
 
 def deltas(decoded, pose, skeleton, settled, directions):
-    """Per piece the rest-space corrective deltas of a drape (spec B.5), (position (V, 3), body direction (V, 3)):
-    rest + delta = (sum_j w_j S_j)^-1 x_settled, and the direction at rest that the vertex's blended linear part turns
-    into the settled cloth's own direction toward the body (directions: per piece, unit, posed), normalized as the
-    runtime normalizes after skinning. Kinematic vertices keep delta = 0."""
+    """Rest-space corrective deltas (position (V, 3), body direction (V, 3)) per piece; kinematic vertices stay 0."""
     matrices = skin_matrices(decoded, pose, skeleton)
     out = []
     for p, piece in enumerate(decoded["pieces"]):
@@ -359,4 +531,43 @@ def deltas(decoded, pose, skeleton, settled, directions):
         turned = np.einsum("vij,vj->vi", linear, np.asarray(directions[p], float))
         turned /= np.linalg.norm(turned, axis=1, keepdims=True)
         out.append((np.where(free, local - rest, 0.0), np.where(free, turned - direction, 0.0)))
+    return out
+
+
+def _rotate(q, d):
+    x, y, z, w = q.T
+    t = 2.0 * np.column_stack([y * d[:, 2] - z * d[:, 1], z * d[:, 0] - x * d[:, 2], x * d[:, 1] - y * d[:, 0]])
+    return d + w[:, None] * t + np.cross(q[:, :3], t)
+
+
+def render_positions(skinned, rest, binding, records):
+    """Shader transfer in numpy matching shaders/garment/garment.glsl: render positions from sim vertex frames."""
+    out = np.array(skinned, float)
+    if binding is None:
+        return out
+    g = np.asarray(binding).astype(np.uint32)
+    lo, hi = g[:, 0] | (g[:, 1] << 16), g[:, 2] | (g[:, 3] << 16)
+    if np.any((g.any(axis=1)) & ((hi >> 31) == 0)):
+        raise ValueError("_GARMENT rows other than the 3-vertex form are not drawn by this transfer")
+    ids = np.column_stack([lo & 0x7FF, (lo >> 11) & 0x7FF, hi & 0x7FF]).astype(np.intp)
+    weights = np.column_stack([(lo >> 22) & 0x3FF, (hi >> 11) & 0x3FF, (hi >> 21) & 0x3FF]) / 1023.0
+    used = weights.sum(1)
+    rows = np.flatnonzero(used > 0)
+    if not len(rows):
+        return out
+    if ids[rows].max() > len(records):
+        raise ValueError("_GARMENT names a sim vertex outside the records")
+    w = np.where(ids[rows] > 0, weights[rows], 0.0) / used[rows, None]
+    r = records[np.maximum(ids[rows] - 1, 0)]
+    q = np.stack([r[:, :, 0, 3], r[:, :, 1, 3], r[:, :, 2, 0], r[:, :, 2, 1]], axis=2)
+    first = q[np.arange(len(rows)), np.argmax(w > 0, axis=1)]
+    q = q * np.where(np.einsum("nkj,nj->nk", q, first) < 0, -1.0, 1.0)[:, :, None]
+    blend = np.einsum("nk,nkj->nj", w, q)
+    length = np.linalg.norm(blend, axis=1, keepdims=True)
+    blend = np.where(length > 1e-6, blend / np.maximum(length, 1e-6), [0.0, 0.0, 0.0, 1.0])
+    current = np.einsum("nk,nkj->nj", w, r[:, :, 0, :3])
+    bind = np.einsum("nk,nkj->nj", w, r[:, :, 1, :3])
+    cloth = current + _rotate(blend, np.asarray(rest, float)[rows] - bind)
+    share = used[rows, None]
+    out[rows] = share * cloth + np.maximum(0.0, 1.0 - share) * out[rows]
     return out

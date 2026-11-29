@@ -42,7 +42,7 @@ add_test(NAME test_garment_cook COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURR
 add_test(NAME test_garment_blob COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_asset.py")
 add_test(NAME test_garment_authoring COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_authoring.py")
 add_test(NAME test_garment_colliders COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_colliders.py")
-add_test(NAME test_garment_layout_contour COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_layout_and_contour.py")
+add_test(NAME test_garment_record_layout COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_record_layout.py")
 # The host stepped against the solver directly; the blob comes from the Python side of the same test.
 set(host_fixture "${CMAKE_CURRENT_BINARY_DIR}/garment_host_fixture.garment")
 add_custom_command(OUTPUT "${host_fixture}"
@@ -51,15 +51,20 @@ add_custom_command(OUTPUT "${host_fixture}"
 set_source_files_properties("${host_fixture}" PROPERTIES HEADER_FILE_ONLY TRUE)
 add_executable(test_garment_host test_host.c ../tools/host/garment_host.c "${host_fixture}")
 target_compile_definitions(test_garment_host PRIVATE "GARMENT_HOST_FIXTURE=\"${host_fixture}\"" _CRT_SECURE_NO_WARNINGS)
-target_link_libraries(test_garment_host PRIVATE garment_cloth garment_host_stamp nt_hash unity)
+target_link_libraries(test_garment_host PRIVATE garment_cloth nt_hash unity)
 nt_set_warning_flags(test_garment_host)
 nt_set_sanitizer_flags(test_garment_host)
 add_test(NAME test_garment_host COMMAND test_garment_host)
 set(host_tests test_garment_host)
+set(py_tests test_garment_cook test_garment_blob test_garment_authoring test_garment_colliders test_garment_record_layout)
 if(TARGET garment_host)
     add_test(NAME test_garment_host_py COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_host.py"
         "$<TARGET_FILE:garment_host>")
     list(APPEND host_tests test_garment_host_py)
+    list(APPEND py_tests test_garment_host_py)
+endif()
+if(TARGET garment_geom)
+    set_tests_properties(${py_tests} PROPERTIES ENVIRONMENT "GARMENT_GEOM=$<TARGET_FILE:garment_geom>")
 endif()
 set_tests_properties(test_garment_actor test_garment_asset test_garment_blob test_garment_cloth test_garment_cook
-    test_garment_authoring test_garment_colliders test_garment_layout_contour test_garment_render ${host_tests} PROPERTIES LABELS "core")
+    test_garment_authoring test_garment_colliders test_garment_record_layout test_garment_render ${host_tests} PROPERTIES LABELS "core")

@@ -28,7 +28,7 @@ class TestCook(unittest.TestCase):
     def test_author_decides_whether_disconnected_free_parts_are_allowed(self):
         points = [[0, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [0, 1, 1], [1, 1, 1]]
         faces = [[0, 1, 2], [3, 4, 5]]
-        with self.assertRaisesRegex(ValueError, "pin on each"):
+        with self.assertRaisesRegex(ValueError, "pins on each"):
             cook_mesh("arbitrary", points, faces, [0], wearable=True)
         cook_mesh("wearable_by_name_only", points, faces, [])
 
@@ -56,10 +56,10 @@ class TestCook(unittest.TestCase):
                     a, b, c, d = j * around + i, j * around + (i + 1) % around, (j + 1) * around + i, (j + 1) * around + (i + 1) % around
                     f += [(a, c, b), (b, c, d)] if sign > 0 else [(a, b, c), (b, d, c)]
             n = sign * v * [1, 0, 1] / radius
-            return Body(v, np.array(f), n, np.zeros((len(v), 0)), [], complete=True)
+            return Body(v, np.array(f), n, np.zeros((len(v), 0)), [])
 
         def body_maps(points, faces, r, body, thickness):
-            b, d, R, _, unfit = backstop_maps(points, faces, np.asarray(r) == 0, body, thickness)
+            b, d, R, unfit = backstop_maps(points, faces, np.asarray(r) == 0, body, thickness)
             self.assertFalse(unfit.any())
             return b, np.column_stack([d, R])
 

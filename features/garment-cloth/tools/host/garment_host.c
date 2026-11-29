@@ -4,7 +4,6 @@
 #include "garment/asset.h"
 #include "garment/surface_transfer.h"
 #include "hash/nt_hash.h"
-#include "garment_host_runtime.gen.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -40,10 +39,6 @@ GH_API void gh_free(GarmentHost *h) {
     free(h->blob);
     free(h);
 }
-
-/* The hash of the runtime sources this library was compiled from (runtime_stamp.cmake): host.py steps no library
-   whose stamp is not the hash of the current sources. */
-GH_API const char *gh_runtime_sha256(void) { return GH_RUNTIME_SHA256; }
 
 /* The render transfer frames come from the authored rest, as the game's do: a corrective moves the reference, and the
    shader's frames do not move with it. */
@@ -166,12 +161,14 @@ GH_API int gh_records(const GarmentHost *h, float *out) {
     return h->actor.palette_count;
 }
 
-/* finite, steps, max strain, max displacement, max-distance excess, backstop depth, held depth (m), held vertices. */
-GH_API bool gh_metrics(const GarmentHost *h, float out[8]) {
+/* finite, steps, max strain, max displacement, max-distance excess, backstop depth, held depth (m), held vertices,
+   penetration (m). */
+GH_API bool gh_metrics(const GarmentHost *h, float out[9]) {
     if (!h || !out) return false;
     const GarmentStats *s = &h->actor.stats;
-    const float values[8] = {s->finite ? 1.0F : 0.0F, (float)s->steps, s->max_strain, s->max_displacement_m,
-                             s->max_distance_excess_m, s->backstop_depth_m, s->held_depth_m, (float)s->held_vertices};
+    const float values[9] = {s->finite ? 1.0F : 0.0F, (float)s->steps, s->max_strain, s->max_displacement_m,
+                             s->max_distance_excess_m, s->backstop_depth_m, s->held_depth_m, (float)s->held_vertices,
+                             s->penetration_m};
     memcpy(out, values, sizeof values);
     return true;
 }

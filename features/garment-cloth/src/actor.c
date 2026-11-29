@@ -496,6 +496,7 @@ static void record_measure(GarmentStats *stats, const ClothMetrics *mt) {
     stats->max_distance_excess_m = fmaxf(stats->max_distance_excess_m, mt->max_distance_excess_m);
     stats->backstop_depth_m = fmaxf(stats->backstop_depth_m, mt->backstop_depth_m);
     stats->held_depth_m = fmaxf(stats->held_depth_m, mt->held_depth_m);
+    stats->penetration_m = fmaxf(stats->penetration_m, mt->penetration);
     stats->held_vertices += mt->held_vertices;
     stats->max_strain = fmaxf(stats->max_strain, mt->stretch);
     if (!mt->finite) stats->finite = false;
@@ -569,7 +570,7 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
 
     GarmentStats *stats = &a->stats;
     stats->max_strain = stats->max_displacement_m = 0;
-    stats->max_distance_excess_m = stats->backstop_depth_m = stats->held_depth_m = 0;
+    stats->max_distance_excess_m = stats->backstop_depth_m = stats->held_depth_m = stats->penetration_m = 0;
     stats->held_vertices = 0;
     stats->finite = true;
     stats->surface_faces = 0;

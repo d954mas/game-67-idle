@@ -12,9 +12,9 @@ typedef struct {
     int pieces, vertices, render_vertices, missing_bindings, surface_faces;
     unsigned steps;
     float max_displacement_m, max_strain;
-    /* With GarmentInput.measure, after the last substep: strain, the cloth beyond its max distance and inside its
-       backstop, and the reference vertices a shape holds deeper than their max distance (cloth_measure). */
-    float max_distance_excess_m, backstop_depth_m, held_depth_m;
+    /* With GarmentInput.measure, after the last substep: strain, the cloth beyond its max distance, inside its
+       backstop or colliders, and the reference vertices a shape holds deeper than their max distance (cloth_measure). */
+    float max_distance_excess_m, backstop_depth_m, held_depth_m, penetration_m;
     int held_vertices;
 } GarmentStats;
 

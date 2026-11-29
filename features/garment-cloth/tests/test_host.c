@@ -18,7 +18,7 @@ bool gh_step(GarmentHost *h, const float *pose, const float *world, float dt, bo
              const ClothConvex *convexes, int convex_count, float max_distance_scale, float max_distance_bias,
              const float *corrective_weight);
 bool gh_positions(const GarmentHost *h, int piece, float *out);
-bool gh_metrics(const GarmentHost *h, float out[8]);
+bool gh_metrics(const GarmentHost *h, float out[9]);
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -80,7 +80,7 @@ static void test_the_host_steps_the_solver_it_is_built_from(void) {
     TEST_ASSERT_TRUE(cloth_reset(&direct, mesh, &piece->material, ref, NULL, NULL, &shapes));
     shapes.convex_move = still;
     unsigned substeps = 0;
-    float metrics[8];
+    float metrics[9];
     for (int frame_index = 0; frame_index < 30; ++frame_index) {
         TEST_ASSERT_TRUE(gh_step(host, pose, NULL, 1.0F / 30.0F, false, true, true, &floor, 1, 1.0F, 0.0F, NULL));
         TEST_ASSERT_TRUE(gh_metrics(host, metrics));
