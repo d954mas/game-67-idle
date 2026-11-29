@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { basename, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
@@ -9,6 +10,7 @@ const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const slash = (value) => String(value || "").replaceAll("\\", "/");
 const NODE_TEST_CONCURRENCY = 4;
 const PYTHON_TEST_CONCURRENCY = 4;
+const CTEST_CONCURRENCY = String(Math.min(4, Math.max(1, availableParallelism())));
 const DOMAIN_CONCURRENCY = 3;
 const NETWORK_INTEGRATION_TEST = "features/network-core/tests/integration.test.mjs";
 const NETPROXY_TEST = "features/online-room/tools/netproxy/netproxy.test.mjs";
@@ -71,17 +73,17 @@ export function nativeConfigureCommand(platform = process.platform, source = "te
 const NATIVE_COMMANDS = [
   nativeConfigureCommand(),
   ["cmake", "--build", "templates/template/build/native-debug"],
-  ["ctest", "--test-dir", "templates/template/build/native-debug", "--output-on-failure"],
+  ["ctest", "--test-dir", "templates/template/build/native-debug", "--output-on-failure", "--parallel", CTEST_CONCURRENCY],
 ];
 const FEATURE_NATIVE_COMMANDS = [
   nativeConfigureCommand(process.platform, "ai_studio/feature_testing/consumer", "feature-verify"),
   ["cmake", "--build", "ai_studio/feature_testing/consumer/build/feature-verify"],
-  ["ctest", "--test-dir", "ai_studio/feature_testing/consumer/build/feature-verify", "--output-on-failure"],
+  ["ctest", "--test-dir", "ai_studio/feature_testing/consumer/build/feature-verify", "--output-on-failure", "--parallel", CTEST_CONCURRENCY],
   // The DevAPI scene tests need the engine's DevAPI layer, which the plain build leaves out.
   [...nativeConfigureCommand(process.platform, "ai_studio/feature_testing/consumer", "feature-verify-devapi"), "-DGAME_DEVAPI_ENABLED=ON"],
   ["cmake", "--build", "ai_studio/feature_testing/consumer/build/feature-verify-devapi", "--target", "test_scenes_core_devapi"],
   ["ctest", "--test-dir", "ai_studio/feature_testing/consumer/build/feature-verify-devapi", "--output-on-failure",
-    "--no-tests=error", "-R", "^(test_scenes_core_devapi|scenes_core_devapi_runtime_schema)$"],
+    "--parallel", CTEST_CONCURRENCY, "--no-tests=error", "-R", "^(test_scenes_core_devapi|scenes_core_devapi_runtime_schema)$"],
 ];
 // Release code is optimized for speed; a size flag in a template, feature or
 // game tool fails here before any game builds it.

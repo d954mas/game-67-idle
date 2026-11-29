@@ -41,6 +41,11 @@ def _load():
         lib.gh_reach_violation.restype = ctypes.c_bool
         lib.gh_body_penetration.argtypes = [dp, ctypes.c_int, dp, ctypes.c_int, ip, ctypes.c_int, ctypes.c_double, dp]
         lib.gh_body_penetration.restype = ctypes.c_bool
+        lib.gh_inside_closed.argtypes = [dp, ctypes.c_int, dp, ctypes.c_int, ip, ctypes.c_int, up]
+        lib.gh_inside_closed.restype = ctypes.c_bool
+        lib.gh_improve_mesh_quality.argtypes = [dp, ctypes.c_int, ip, ctypes.c_int, dp, ctypes.c_int, ctypes.c_int,
+                                                ctypes.c_double]
+        lib.gh_improve_mesh_quality.restype = ctypes.c_bool
         lib.gh_give_way.argtypes = [dp, dp, dp, ctypes.c_int, dp, dp, dp, ctypes.c_int, ctypes.c_double,
                                     ctypes.c_double, ctypes.c_double, dp, ctypes.c_int, ctypes.c_int, dp]
         lib.gh_give_way.restype = ctypes.c_bool
@@ -121,6 +126,40 @@ def body_penetration(points, vertices, faces, threshold=0.0):
                                  f.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(f), float(threshold),
                                  out.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
     return out if ok else None
+
+
+def inside_closed(points, vertices, faces):
+    """Exact boolean inside mask on a proven closed, outward-facing mesh via C11 BVH ray-winding."""
+    lib = _load()
+    if lib is None:
+        return None
+    pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+    verts = np.ascontiguousarray(vertices, np.float64).reshape(-1, 3)
+    f = np.ascontiguousarray(faces, np.int32).reshape(-1, 3)
+    out = np.empty(len(pts), np.uint8)
+    ok = lib.gh_inside_closed(pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(pts),
+                              verts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(verts),
+                              f.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(f),
+                              out.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)))
+    return out.astype(bool) if ok else None
+
+
+def improve_mesh_quality(points, faces, source_points=None, iterations=8, min_crease_cos=0.65):
+    """Exact C11 equivalent of sheet.py improve_mesh_quality."""
+    lib = _load()
+    if lib is None:
+        return None
+    pts = np.ascontiguousarray(points, np.float64).copy().reshape(-1, 3)
+    tris = np.ascontiguousarray(faces, np.int32).copy().reshape(-1, 3)
+    if len(tris) < 2:
+        return pts, tris
+    src = None if source_points is None else np.ascontiguousarray(source_points, np.float64).reshape(-1, 3)
+    src_ptr = None if src is None else src.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+    n_src = 0 if src is None else len(src)
+    ok = lib.gh_improve_mesh_quality(pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(pts),
+                                     tris.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(tris),
+                                     src_ptr, n_src, int(iterations), float(min_crease_cos))
+    return (pts, tris) if ok else None
 
 
 def give_way(y_near, x_near, m_near, y_skin, x_skin, area_skin, length, cone_ra, cone_rb, cuts, steps):

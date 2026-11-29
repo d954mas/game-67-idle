@@ -41,4 +41,6 @@ if(WIN32 AND NOT EMSCRIPTEN)
     target_link_libraries(garment_host PRIVATE nt_skeletal nt_core nt_math nt_hash)
     nt_set_warning_flags(garment_host)
     target_compile_options(garment_host PRIVATE $<$<NOT:$<CONFIG:Release>>:-O2>)
+    set_source_files_properties(tools/host/garment_geom.c PROPERTIES COMPILE_OPTIONS
+        "$<$<NOT:$<C_COMPILER_ID:MSVC>>:-O3;-fno-math-errno;-fno-trapping-math>")
 endif()

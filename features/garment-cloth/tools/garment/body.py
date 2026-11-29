@@ -111,10 +111,14 @@ class Body:
         self._rim_points[rim.ravel()] = True
         # Per body face: it touches a hole (always False on a complete body).
         self.rim_faces = self._rim_points[self.surface.welded].any(1)
+        self._closest_index = None
 
     def closest(self, points):
         """Per point: (face, barycentrics, distance, closest point, interpolated unit normal, on_rim)."""
-        face, bary, distance = closest_surface_points(np.asarray(points, float).reshape(-1, 3), self.points, self.faces)
+        if self._closest_index is None:
+            self._closest_index = sim.surface_index(self.points, self.faces)
+        face, bary, distance = closest_surface_points(np.asarray(points, float).reshape(-1, 3), self.points, self.faces,
+                                                      index=self._closest_index)
         point = np.einsum("nk,nkj->nj", bary, self.points[self.faces[face]])
         normal = np.einsum("nk,nkj->nj", bary, self.normals[self.faces[face]])
         normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)

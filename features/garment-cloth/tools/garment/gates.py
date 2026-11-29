@@ -54,7 +54,43 @@ ENFORCED_FROM = {"rebuild": 1, "stale": 1, "G1": 1, "G3": 1, "G9": 1, "bake": 1,
 NEEDS_COMPLETE_BODY = ("G4", "G10", "G11")
 # Gates the cook runs from the sidecar and the models alone; the per-frame gates need the body and the clips.
 STATIC = ("G1", "G2", "G3", "bind", "G9")
-CHUNK = 16
+CHUNK = 64
+
+_WORKER_POSE = None
+_WORKER_MODEL = None
+_WORKER_ANIM = None
+
+
+def _file_stamp(path):
+    st = Path(path).stat()
+    return (str(path), st.st_mtime_ns, st.st_size)
+
+
+def _cached_pose(data):
+    """Per-worker single-entry Pose cache so chunked clip_gates calls do not re-parse the model and sidecar."""
+    global _WORKER_POSE
+    key = (_file_stamp(data.model), data.sidecar)
+    if _WORKER_POSE is None or _WORKER_POSE[0] != key:
+        _WORKER_POSE = (key, Pose(data))
+    return _WORKER_POSE[1]
+
+
+def _cached_model(path):
+    """Per-worker single-entry RenderModel cache for G11 clip loops."""
+    global _WORKER_MODEL
+    key = _file_stamp(path)
+    if _WORKER_MODEL is None or _WORKER_MODEL[0] != key:
+        _WORKER_MODEL = (key, M.RenderModel(path))
+    return _WORKER_MODEL[1]
+
+
+def _cached_anim(path):
+    """Per-worker single-entry animation GLB cache across chunks of the same clip."""
+    global _WORKER_ANIM
+    key = _file_stamp(path)
+    if _WORKER_ANIM is None or _WORKER_ANIM[0] != key:
+        _WORKER_ANIM = (key, M.load(path))
+    return _WORKER_ANIM[1]
 
 
 def enforced(gate, stage):
@@ -105,6 +141,7 @@ class GateData:
     stage: int = 1000000
     seat_gap: np.ndarray = None
     clip_correctives: dict = field(default_factory=dict)
+    g11_prep: tuple = None
 
 
 def shapes_from(colliders):
@@ -156,7 +193,7 @@ class Pose:
                 return np.zeros(1), M.skin_matrices(self.glb, self.joints, self.ibm, worlds)
             times = np.array([record["t"]], float)
             return times, M.skin_matrices(self.glb, self.joints, self.ibm, M.clip_worlds(self.glb, M.load(path), times))
-        animation = M.load(path)
+        animation = _cached_anim(path)
         times = animation.key_times()
         if len(clip) == 4:
             times = times[clip[2]:clip[3]]
@@ -289,7 +326,7 @@ def clip_gates(data, clip, gates=PER_FRAME):
     {(gate, piece[, corrective]): record}. A clip the game plays with a corrective is gated on the corrected
     reference at weight 1 (`data.clip_correctives`). Every gate asked for gets a record, so one that has nothing to
     measure here (no body shapes, no layer hit) shows as not run instead of passing."""
-    pose = Pose(data)
+    pose = _cached_pose(data)
     times, matrices = pose.matrices(clip)
     name = clip_name = clip[0]
     at_key = name.startswith(CORRECTIVE)
@@ -811,16 +848,13 @@ def _body_penetration(points, body_points, body_faces, threshold, closed):
     return np.where((w > 0.5) & (dist > threshold), dist, 0.0)
 
 
-def g11_clip(data, clip):
-    """Gate G11 over one clip: step the feature's real C runtime (`garment_host`) with the clip's seat convexes and
-    corrective weight, and measure simulated cloth (free vertices, face centroids, and cloth-driven render vertices
-    after surface transfer) against the posed complete body. Any penetration deeper than half the fabric thickness
-    (the outer surface of a sheet centred on its sim mesh) fails."""
-    from . import cook as C, host as H, transfer as T
-    sc = read(data.sidecar)
-    model = M.RenderModel(data.model)
-    body_points, body_faces, body_weights, complete = data.body[:4]
-    out = {("G11", p.id): _record("G11", p.id) for p in sc.pieces}
+def _g11_prepare(data, sc=None, model=None):
+    """Precompute the cooked runtime blob and outer-surface render bindings once per outfit for G11."""
+    from . import cook as C
+    if sc is None:
+        sc = read(data.sidecar)
+    if model is None:
+        model = M.RenderModel(data.model)
     try:
         colliders = ({"spheres": [{"bone": j, "center": list(c), "radius": float(r)}
                                   for j, c, r in data.shapes["spheres"]],
@@ -828,19 +862,15 @@ def g11_clip(data, clip):
                      if data.shapes["spheres"] else None)
         fabrics = {p.fabric: data.fabrics[p.id] for p in sc.pieces}
         blob, _ = C.cook_blob("g11", sc, model, fabrics, colliders, (0.5, 0.5))
-        skel = H.Skeleton.from_glb(model.glb)
-        runtime = H.Host(blob, skel)
     except Exception as error:
-        for rec in out.values():
-            rec["not_run"] = f"garment_host unavailable: {error}"
-        return out
+        return None, None, str(error)
 
     # Precompute render binding rows and driving sim vertex per outer-surface cloth-driven render vertex.
     # Back-facing interior lining vertices tucked behind the sim sheet (opposite normal and negative rest offset)
     # are hidden behind the outer cloth surface and do not expose skin when the outer sheet stands clear.
     piece_bindings = {p.id: [] for p in sc.pieces}
     v_off = 0
-    for pi, p in enumerate(sc.pieces):
+    for p in sc.pieces:
         kin = p.r <= 0
         sim_pts = p.points.astype(float)
         for pk, label in enumerate(model.labels):
@@ -876,6 +906,31 @@ def g11_clip(data, clip):
                 drivers[idx_r] = int(tri[int(np.argmax(bw))])
             piece_bindings[p.id].append((pk, rvs, rows, drivers))
         v_off += len(p.points)
+    return blob, piece_bindings, None
+
+
+def g11_clip(data, clip):
+    """Gate G11 over one clip: step the feature's real C runtime (`garment_host`) with the clip's seat convexes and
+    corrective weight, and measure simulated cloth (free vertices, face centroids, and cloth-driven render vertices
+    after surface transfer) against the posed complete body. Any penetration deeper than half the fabric thickness
+    (the outer surface of a sheet centred on its sim mesh) fails."""
+    from . import host as H, transfer as T
+    sc = read(data.sidecar)
+    model = _cached_model(data.model)
+    body_points, body_faces, body_weights, complete = data.body[:4]
+    out = {("G11", p.id): _record("G11", p.id) for p in sc.pieces}
+    blob, piece_bindings, prep_err = data.g11_prep if data.g11_prep is not None else _g11_prepare(data, sc, model)
+    if prep_err is not None:
+        for rec in out.values():
+            rec["not_run"] = f"garment_host unavailable: {prep_err}"
+        return out
+    try:
+        skel = H.Skeleton.from_glb(model.glb)
+        runtime = H.Host(blob, skel)
+    except Exception as error:
+        for rec in out.values():
+            rec["not_run"] = f"garment_host unavailable: {error}"
+        return out
 
     name, path = clip[:2]
     corr_name = data.clip_correctives.get(name)
@@ -891,6 +946,8 @@ def g11_clip(data, clip):
     try:
         if name == REST:
             n_frames, sample_fs, anim, dur, loops = 0, {0}, None, 0.0, True
+            times = np.array([0.0], dtype=float)
+            all_worlds = M.rest_worlds(model.glb)
         else:
             anim = M.load(path)
             dur = float(anim.duration(0))
@@ -899,30 +956,39 @@ def g11_clip(data, clip):
             else:
                 # Only wrap time modulo duration when the clip's end pose meets its start pose; wrapping a one-shot
                 # clip without a reset teleports limbs across the seam in a single frame.
-                w0 = M.clip_worlds(model.glb, anim, np.array([0.0]))
-                w1 = M.clip_worlds(model.glb, anim, np.array([dur]))
-                jump = max((float(np.linalg.norm(w1[ni][0, :3, 3] - w0[ni][0, :3, 3])) for ni in w0), default=0.0)
+                w01 = M.clip_worlds(model.glb, anim, np.array([0.0, dur]))
+                jump = max((float(np.linalg.norm(w01[ni][1, :3, 3] - w01[ni][0, :3, 3])) for ni in w01), default=0.0)
                 loops = jump <= 0.05
                 n_frames = min(180, max(60, int(round(dur * 60.0)) + 18) if loops else max(1, int(round(dur * 60.0))))
                 # Sample at least interior thirds on short one-shot clips so peak mid-clip poses are always checked.
                 step = min(18, max(3, n_frames // 3))
                 sample_fs = set(range(step, n_frames, step)) | {n_frames}
-        for f in range(n_frames + 1):
-            if anim is None or f == 0 or dur <= 0.0:
-                t = 0.0
+            fs = np.arange(n_frames + 1, dtype=float)
+            if dur <= 0.0:
+                times = np.zeros(n_frames + 1, dtype=float)
             elif loops:
-                t = (f * dt) % dur
+                times = np.where(fs > 0, (fs * dt) % dur, 0.0)
             else:
-                t = min(f * dt, dur)
-            is_sample = f in sample_fs
-            pose = H.rest_pose(model.glb, skel) if anim is None else H.clip_pose(model.glb, anim, t, skel)
-            runtime.step(pose, dt=dt, reset=(f == 0), convexes=convexes, weights=weights, render=is_sample,
+                times = np.where(fs > 0, np.minimum(fs * dt, dur), 0.0)
+            all_worlds = M.clip_worlds(model.glb, anim, times)
+
+        all_poses = np.stack([all_worlds[n] for n in skel.nodes], axis=1)
+        sample_list = sorted(sample_fs)
+        sample_worlds = {n: w[sample_list] for n, w in all_worlds.items()}
+        sample_sm = M.skin_matrices(model.glb, joints, ibm, sample_worlds)
+        sample_body = M.skin_points(body_points, body_weights, sample_sm)
+        sample_pos = {f: idx for idx, f in enumerate(sample_list)}
+
+        for f in range(n_frames + 1):
+            t = float(times[f])
+            is_sample = f in sample_pos
+            runtime.step(all_poses[f], dt=dt, reset=(f == 0), convexes=convexes, weights=weights, render=is_sample,
                          measure=False)
             if not is_sample:
                 continue
-            worlds = M.rest_worlds(model.glb) if anim is None else M.clip_worlds(model.glb, anim, np.array([t]))
-            sm = M.skin_matrices(model.glb, joints, ibm, worlds)
-            b_pts = M.skin_points(body_points, body_weights, sm)[0]
+            s_idx = sample_pos[f]
+            sm = sample_sm[s_idx:s_idx + 1]
+            b_pts = sample_body[s_idx]
             recs = runtime.records()
             sk_cache = {}
             for pi, p in enumerate(sc.pieces):
@@ -990,8 +1056,12 @@ def run(gd, model, body, sc, wanted, clip_names=None, workers=None):
                   if clip_names is None or c[2].get("clip") in clip_names or "pose" in c[2]]
         fades = crossfade_specs(gd, clip_names) if "crossfade" in wanted else []
         clips += fades
-        with ProcessPoolExecutor(max_workers=workers or min(4, os.cpu_count() or 1)) as pool:
-            parts = list(pool.map(clip_gates, [gd] * len(clips), clips, [per_frame] * len(clips)))
+        n_workers = workers or min(4, os.cpu_count() or 1)
+        if n_workers <= 1 or len(clips) <= 1:
+            parts = [clip_gates(gd, c, per_frame) for c in clips]
+        else:
+            with ProcessPoolExecutor(max_workers=n_workers) as pool:
+                parts = list(pool.map(clip_gates, [gd] * len(clips), clips, [per_frame] * len(clips)))
         merged = merge(parts)
         if "G10" in per_frame and gd.seats and ("G10", "body") not in merged:
             merged[("G10", "body")] = dict(_record("G10", "body"), not_run="no seated clip with a declared seat was run")
@@ -1001,8 +1071,16 @@ def run(gd, model, body, sc, wanted, clip_names=None, workers=None):
         findings += list(merged.values())
     if "G11" in wanted:
         rt_clips = [c for c in gd.clips if clip_names is None or c[0] in clip_names or c[0] == REST]
-        with ProcessPoolExecutor(max_workers=workers or min(4, os.cpu_count() or 1)) as pool:
-            rt_parts = list(pool.map(g11_clip, [gd] * len(rt_clips), rt_clips))
+        gd.g11_prep = _g11_prepare(gd, sc, model)
+        try:
+            n_workers = workers or min(4, os.cpu_count() or 1)
+            if n_workers <= 1 or len(rt_clips) <= 1:
+                rt_parts = [g11_clip(gd, c) for c in rt_clips]
+            else:
+                with ProcessPoolExecutor(max_workers=n_workers) as pool:
+                    rt_parts = list(pool.map(g11_clip, [gd] * len(rt_clips), rt_clips))
+        finally:
+            gd.g11_prep = None
         findings += list(merge(rt_parts).values())
     if "G9" in wanted:
         findings += g9_looks(model, gd.looks)

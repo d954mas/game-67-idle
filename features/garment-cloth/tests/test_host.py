@@ -485,7 +485,7 @@ class TestStamp(unittest.TestCase):
 
     def test_c_geom_kernels_match_python_reference(self):
         import test_authoring as A
-        from garment import body as B, colliders as Col, geom, sim
+        from garment import body as B, colliders as Col, geom, sheet, sim
         if not LIBRARY:
             self.skipTest("needs the built garment_host library as the argument")
         prev_host, prev_noc = os.environ.get("GARMENT_HOST"), os.environ.get("GARMENT_NO_C")
@@ -495,15 +495,26 @@ class TestStamp(unittest.TestCase):
             geom._LIB, geom._TRIED = None, False
             self.assertTrue(geom.available())
             verts, faces = A.closed_cylinder(0.12, 0.0, 1.0, around=24, rows=12)
+            # Overlapping closed parts (winding == 2 in overlap): oriented ray-winding must treat them as inside.
+            ov_v = np.vstack([verts, verts + np.array([0.10, 0.0, 0.0])])
+            ov_f = np.vstack([faces, faces + len(verts)])
             rng = np.random.default_rng(7)
             pts = rng.uniform([-0.25, -0.1, -0.25], [0.25, 1.1, 0.25], (80, 3))
+            ov_pts = np.vstack([[[0.05, 0.5, 0.0], [0.0, 0.5, 0.0], [0.10, 0.5, 0.0], [-0.2, 0.5, 0.0]], pts])
             r = np.where(rng.random(len(pts)) < 0.2, 0.0, rng.uniform(0.002, 0.08, len(pts)))
             rim = np.zeros(len(faces), bool)
             rim[:6] = True
             c_w = B.winding(pts, verts[faces])
+            c_in = geom.inside_closed(pts, verts, faces)
+            c_ov_in = geom.inside_closed(ov_pts, ov_v, ov_f)
+            c_bp = geom.body_penetration(pts, verts, faces, 0.002)
             c_f, c_b, c_d = geom.closest_surface(pts, verts, faces)
             c_rv_closed = B.reach_violation(pts, verts, faces, r, 0.006, None, closed=True)
             c_rv_rim = B.reach_violation(pts, verts, faces, r, 0.006, rim, closed=False)
+            c_imp_p, c_imp_f = sheet.improve_mesh_quality(verts, faces, source_points=verts, iterations=3)
+            c_imp0_p, c_imp0_f = sheet.improve_mesh_quality(verts, faces, source_points=None, iterations=3)
+            open_v, open_f = A.tube(0.0, 0.12, 0.0, 0.8, around=16, rows=8)
+            c_open_p, c_open_f = sheet.improve_mesh_quality(open_v, open_f, source_points=open_v, iterations=3)
             cone = Col.Cone(np.array([0.0, 0.1, 0.0]), np.array([0.0, 0.9, 0.0]), 0.14, 0.12)
             q_sample = rng.uniform([-0.15, 0.0, -0.15], [0.15, 1.0, 0.15], (400, 3))
             m_sample = rng.uniform(-0.004, 0.04, len(q_sample))
@@ -511,6 +522,7 @@ class TestStamp(unittest.TestCase):
             c_gw = Col._give_way(cone, q_sample, m_sample, verts, area)
             # Edge cases: empty inputs, OOB face index, and degenerate (collapsed / collinear) triangles.
             self.assertEqual(len(geom.winding(np.zeros((0, 3)), verts[faces])), 0)
+            self.assertEqual(len(geom.inside_closed(np.zeros((0, 3)), verts, faces)), 0)
             self.assertEqual(len(geom.reach_violation(np.zeros((0, 3)), verts, faces, np.zeros(0), 0.006)), 0)
             np.testing.assert_array_equal(
                 geom.reach_violation(pts[:4], verts, np.zeros((0, 3), int), r[:4], 0.006, np.zeros(0, bool), closed=True),
@@ -530,12 +542,26 @@ class TestStamp(unittest.TestCase):
             geom._LIB, geom._TRIED = None, False
             self.assertFalse(geom.available())
             p_w = B.winding(pts, verts[faces])
+            p_ov_in = B.winding(ov_pts, ov_v[ov_f]) > 0.5
             p_f, p_b, p_d = sim.closest_surface_points(pts, verts, faces)
+            p_bp = np.where((p_w > 0.5) & (p_d > 0.002), p_d, 0.0)
             p_rv_closed = B.reach_violation(pts, verts, faces, r, 0.006, None, closed=True)
             p_rv_rim = B.reach_violation(pts, verts, faces, r, 0.006, rim, closed=False)
+            p_imp_p, p_imp_f = sheet.improve_mesh_quality(verts, faces, source_points=verts, iterations=3)
+            p_imp0_p, p_imp0_f = sheet.improve_mesh_quality(verts, faces, source_points=None, iterations=3)
+            p_open_p, p_open_f = sheet.improve_mesh_quality(open_v, open_f, source_points=open_v, iterations=3)
             p_gw = Col._give_way(cone, q_sample, m_sample, verts, area)
             np.testing.assert_allclose(c_w, p_w, atol=1e-12)
+            np.testing.assert_array_equal(c_in, p_w > 0.5)
+            np.testing.assert_array_equal(c_ov_in, p_ov_in)
+            np.testing.assert_allclose(c_bp, p_bp, atol=1e-12)
             np.testing.assert_allclose(c_d, p_d, atol=1e-12)
+            np.testing.assert_array_equal(c_imp_f, p_imp_f)
+            np.testing.assert_allclose(c_imp_p, p_imp_p, atol=1e-12)
+            np.testing.assert_array_equal(c_imp0_f, p_imp0_f)
+            np.testing.assert_allclose(c_imp0_p, p_imp0_p, atol=1e-12)
+            np.testing.assert_array_equal(c_open_f, p_open_f)
+            np.testing.assert_allclose(c_open_p, p_open_p, atol=1e-12)
             c_pos = np.einsum("nk,nkj->nj", c_b, verts[faces[c_f]])
             p_pos = np.einsum("nk,nkj->nj", p_b, verts[faces[p_f]])
             np.testing.assert_allclose(c_pos, p_pos, atol=1e-11)

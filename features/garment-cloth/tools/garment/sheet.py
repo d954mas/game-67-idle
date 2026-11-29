@@ -203,6 +203,11 @@ def _tri_min_angle_deg(p0, p1, p2):
 
 def improve_mesh_quality(points, faces, *, source_points=None, iterations=8, min_crease_cos=0.65):
     """Improve triangle aspect ratios via quality-driven edge flips and tangential smoothing while preserving boundaries."""
+    from . import geom
+    fast = geom.improve_mesh_quality(points, faces, source_points=source_points, iterations=iterations,
+                                     min_crease_cos=min_crease_cos)
+    if fast is not None:
+        return fast
     pts = np.asarray(points, dtype=np.float64).copy()
     tris = np.asarray(faces, dtype=np.int32).copy()
     if len(tris) < 2:

@@ -657,6 +657,7 @@ class Outfit:
         self.corrective_requests = []
         self.corrective_records = {}
         self._resolved = None
+        self._clip_matrices_cache = {}
         # GARMENT_STAGES=n builds the script's content up to its stage n (`if o.stages >= 2:` blocks), to compare a
         # content fix with what came before it.
         self.stages = stages(script)
@@ -697,6 +698,25 @@ class Outfit:
             return {}
         self._input(self.clips)
         return dict(Mo.shown(self.clips, self.shown))
+
+    def clip_skin_matrices(self, path):
+        """Cached (frames, joints, 4, 4) skin matrices at every key frame of a clip GLB (re-reads if the file changes)."""
+        resolved = Path(path)
+        if not resolved.is_absolute():
+            resolved = self.root / resolved
+        resolved = resolved.resolve()
+        st = resolved.stat()
+        key = (str(resolved), st.st_mtime_ns, st.st_size)
+        cached = self._clip_matrices_cache.get(key)
+        if cached is None:
+            resolved = self._input(path)
+            glb = self.model.glb
+            clip = Mo.load(resolved)
+            cached = Mo.skin_matrices(glb, self.model.joints, glb.inverse_binds(),
+                                      Mo.clip_worlds(glb, clip, clip.key_times()))
+            cached.flags.writeable = False
+            self._clip_matrices_cache[key] = cached
+        return cached
 
     def clip_entries(self):
         if self.clips is None:
@@ -1041,11 +1061,8 @@ class Outfit:
             # Summed, as the runtime skins: an empty lane names the strongest joint with weight 0 and adds nothing.
             np.add.at(w, (np.arange(len(w))[:, None], order), values)
             dense.append(w)
-        glb, joints = self.model.glb, self.model.joints
-        ibm = glb.inverse_binds()
         for _, path in self.clip_paths().items():
-            clip = Mo.load(self._input(path))
-            matrices = Mo.skin_matrices(glb, joints, ibm, Mo.clip_worlds(glb, clip, clip.key_times()))
+            matrices = self.clip_skin_matrices(path)
             pa = Mo.skin_points(a.x[hit], dense[0][hit], matrices)
             da = Mo.skin_directions(a.b[hit], dense[0][hit], matrices)
             corners = b.faces[face[hit]]

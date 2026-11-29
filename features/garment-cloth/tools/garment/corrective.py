@@ -210,7 +210,10 @@ def clear_body(drape, decoded, body, thicknesses, scale=1.0):
         if active.any():
             q = pts[active]
             _, _, distance, closest, normal, _ = body.closest(q)
-            inside = body_maps.winding(q, body.points[body.faces]) > 0.5
+            from . import geom
+            inside = geom.inside_closed(q, body.points, body.faces)
+            if inside is None:
+                inside = body_maps.winding(q, body.points[body.faces]) > 0.5
             sd = np.where(inside, -distance, distance)
             target = scale * t
             deep = sd < target

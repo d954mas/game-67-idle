@@ -247,18 +247,36 @@ def shown(manifest, names):
 def skin_points(points, weights, matrices):
     """Linear blend skinning of rest points (V, 3) with dense weights (V, J) by matrices (frames, J, 4, 4):
     (frames, V, 3)."""
-    used = np.flatnonzero(np.asarray(weights).any(0))
-    w = np.asarray(weights, float)[:, used]
-    m = matrices[:, used]
-    hom = np.c_[points, np.ones(len(points))]
-    blended = np.einsum("vj,fjab->fvab", w, m[:, :, :3, :])
-    return np.einsum("fvab,vb->fva", blended, hom)
+    w_arr = np.asarray(weights, float)
+    f_count, v_count = len(matrices), len(points)
+    used = np.flatnonzero(w_arr.any(0))
+    if not len(used) or not f_count or not v_count:
+        return np.zeros((f_count, v_count, 3), dtype=np.float64)
+    hom = np.empty((v_count, 4), dtype=np.float64)
+    hom[:, :3] = points
+    hom[:, 3] = 1.0
+    out_vf = np.zeros((v_count, f_count * 3), dtype=np.float64)
+    for j in used:
+        wj = w_arr[:, j]
+        vs = np.flatnonzero(wj)
+        mj = np.ascontiguousarray(matrices[:, j, :3, :].transpose(2, 0, 1).reshape(4, f_count * 3))
+        out_vf[vs] += (hom[vs] * wj[vs, None]) @ mj
+    return np.ascontiguousarray(out_vf.reshape(v_count, f_count, 3).transpose(1, 0, 2))
 
 
 def skin_directions(directions, weights, matrices):
     """Unit directions skinned by each vertex's blended rotation, (frames, V, 3)."""
-    used = np.flatnonzero(np.asarray(weights).any(0))
-    w = np.asarray(weights, float)[:, used]
-    blended = np.einsum("vj,fjab->fvab", w, matrices[:, used, :3, :3])
-    out = np.einsum("fvab,vb->fva", blended, directions)
+    w_arr = np.asarray(weights, float)
+    f_count, v_count = len(matrices), len(directions)
+    used = np.flatnonzero(w_arr.any(0))
+    if not len(used) or not f_count or not v_count:
+        return np.zeros((f_count, v_count, 3), dtype=np.float64)
+    d_arr = np.asarray(directions, float)
+    out_vf = np.zeros((v_count, f_count * 3), dtype=np.float64)
+    for j in used:
+        wj = w_arr[:, j]
+        vs = np.flatnonzero(wj)
+        mj = np.ascontiguousarray(matrices[:, j, :3, :3].transpose(2, 0, 1).reshape(3, f_count * 3))
+        out_vf[vs] += (d_arr[vs] * wj[vs, None]) @ mj
+    out = np.ascontiguousarray(out_vf.reshape(v_count, f_count, 3).transpose(1, 0, 2))
     return out / np.maximum(np.linalg.norm(out, axis=2, keepdims=True), 1e-12)

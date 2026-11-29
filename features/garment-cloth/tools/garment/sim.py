@@ -49,14 +49,23 @@ def _closest_on_triangles(p, a, b, c):
     return point, out
 
 
-def closest_surface_points(points, vertices, faces):
-    """Exact closest point on a triangle mesh: (face, barycentrics, distance) per query point."""
-    points, vertices, faces = np.asarray(points, float), np.asarray(vertices, float), np.asarray(faces)
+def surface_index(vertices, faces):
+    """Precomputed triangle AABB/centroid index for repeated closest_surface_points queries on the same mesh."""
+    vertices, faces = np.asarray(vertices, float), np.asarray(faces)
     tri = vertices[faces]
     centers = tri.mean(1)
     radius = np.linalg.norm(tri - centers[:, None], axis=2).max(1)
-    tree = cKDTree(centers)
-    _, near = tree.query(points, k=min(8, len(faces)))
+    return tri, centers, radius, float(radius.max()) if len(radius) else 0.0, cKDTree(centers)
+
+
+def closest_surface_points(points, vertices, faces, index=None):
+    """Exact closest point on a triangle mesh: (face, barycentrics, distance) per query point."""
+    points = np.asarray(points, float)
+    if index is None:
+        tri, centers, radius, rmax, tree = surface_index(vertices, faces)
+    else:
+        tri, centers, radius, rmax, tree = index
+    _, near = tree.query(points, k=min(8, len(tri)))
     near = near.reshape(len(points), -1)
     best_face = np.zeros(len(points), int)
     best_bary = np.zeros((len(points), 3))
@@ -74,7 +83,6 @@ def closest_surface_points(points, vertices, faces):
     for k in range(near.shape[1]):
         consider(every, near[:, k])
     # A triangle can be closer than its centroid suggests: test every one whose bounding sphere reaches the bound.
-    rmax = radius.max()
     for i, cand in enumerate(tree.query_ball_point(points, best + rmax)):
         cand = np.asarray(cand, int)
         cand = cand[np.linalg.norm(centers[cand] - points[i], axis=1) - radius[cand] <= best[i]]
