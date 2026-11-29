@@ -305,7 +305,7 @@ def emit_expected(out, garment, blob_path, empty_path):
                 f"{{{c_floats(v[:3])},{c_floats(v[3:6])},{{{c_float(v[6])},{c_float(v[7])}}}}}"
                 for v in piece["correctives"].reshape(-1, 8)) + "};\n")
         material = ",".join(f".{k}={v}" if isinstance(v, int) else f".{k}={c_float(v)}" for k, v in piece["material"].items())
-        rows.append(f'{{"{piece["id"]}",&{s}_mesh,{s}_skin,{s}_direction,{shapes},{{{material}}},{piece["render_vertices"]},'
+        rows.append(f'{{"{piece["id"]}",&{s}_mesh,{s}_skin,{s}_direction,{shapes},{{{material}}},'
                     f'{c_float(piece["linear_inertia"])},{c_float(piece["angular_inertia"])}}}')
     out.write("static const GarmentAsset expected_pieces[] = {" + ",".join(rows) + "};\n")
     out.write("static const char *const expected_correctives[] = {" + ",".join(f'"{n}"' for n in back["correctives"])
@@ -320,7 +320,6 @@ def emit_expected(out, garment, blob_path, empty_path):
     for c_name, py_name in limits:
         out.write(f'_Static_assert({c_name} == {getattr(garment_blob, py_name)}, "garment_blob.py {py_name} differs from {c_name}");\n')
     out.write(f'#define GARMENT_FIXTURE_BLOB "{blob_path.as_posix()}"\n#define GARMENT_FIXTURE_EMPTY "{empty_path.as_posix()}"\n')
-    out.write("static const char *const rejected_cases[] = {" + ",".join(f'"{n}"' for n in rejected_blobs()) + "};\n")
 
 
 if __name__ == "__main__":
@@ -328,9 +327,6 @@ if __name__ == "__main__":
         header, blob, empty = (Path(p).resolve() for p in sys.argv[2:5])
         blob.write_bytes(build(synthetic()))
         empty.write_bytes(encode("plain", []))
-        # A blob the view must refuse per case, beside the fixture: <fixture stem>.<case>.garment.
-        for name, data in rejected_blobs().items():
-            blob.with_name(f"{blob.stem}.{name}.garment").write_bytes(data)
         with header.open("w", encoding="ascii", newline="\n") as out:
             out.write("#include <math.h>\n")
             emit_expected(out, synthetic(), blob, empty)

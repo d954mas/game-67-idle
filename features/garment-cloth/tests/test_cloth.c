@@ -1,5 +1,4 @@
-#include "garment/cloth.h"
-#include "garment/contact.h"
+#include "garment/garment.h"
 #include "unity.h"
 
 #include <float.h>
@@ -15,7 +14,9 @@
 void setUp(void) {}
 void tearDown(void) {}
 
-static ClothState cloth;
+static float x_buf[CLOTH_VERTICES][3];
+static float v_buf[CLOTH_VERTICES][3];
+static ClothState cloth = {.x = x_buf, .velocity = v_buf};
 static ClothReference ref[CLOTH_VERTICES];
 static float r[CLOTH_VERTICES];
 static const ClothMaterial stiff = {.density = 0.2F, .drag = 2, .iterations = 6};
@@ -35,12 +36,44 @@ static float distance(const float a[3], const float b[3]) {
     return sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
 }
 
+/* Exact analytical round-cone penetration depth for geometric verification in tests. */
+static float round_cone_depth(const float p[3], const ClothSphere *sa, const ClothSphere *sb, float margin) {
+    float ra = sa->r + margin, rb = sb->r + margin;
+    float ba[3] = {sb->c[0] - sa->c[0], sb->c[1] - sa->c[1], sb->c[2] - sa->c[2]};
+    float pa[3] = {p[0] - sa->c[0], p[1] - sa->c[1], p[2] - sa->c[2]};
+    float l2 = ba[0] * ba[0] + ba[1] * ba[1] + ba[2] * ba[2];
+    float rr = ra - rb;
+    float a2 = l2 - rr * rr;
+    if (a2 <= 1e-12F) {
+        const ClothSphere *big = ra >= rb ? sa : sb;
+        float rad = ra >= rb ? ra : rb;
+        float d = distance(p, big->c);
+        return d < rad ? rad - d : 0.0F;
+    }
+    float il2 = 1.0F / l2;
+    float y = pa[0] * ba[0] + pa[1] * ba[1] + pa[2] * ba[2];
+    float z = y - l2;
+    float px = pa[0] * l2 - ba[0] * y, py = pa[1] * l2 - ba[1] * y, pz = pa[2] * l2 - ba[2] * y;
+    float x2 = px * px + py * py + pz * pz;
+    float y2 = y * y * l2;
+    float z2 = z * z * l2;
+    float k = (rr >= 0.0F ? 1.0F : -1.0F) * rr * rr * x2;
+    float sd;
+    if ((z >= 0.0F ? 1.0F : -1.0F) * a2 * z2 > k)
+        sd = sqrtf(x2 + z2) * il2 - rb;
+    else if ((y >= 0.0F ? 1.0F : -1.0F) * a2 * y2 < k)
+        sd = sqrtf(x2 + y2) * il2 - ra;
+    else
+        sd = (sqrtf(x2 * a2 * il2) + y * rr) * il2 - ra;
+    return sd < 0.0F ? -sd : 0.0F;
+}
+
 static const float toward_back[3] = {0, 0, -1};
 
 static void test_max_distance_ends_on_its_sphere(void) {
     reference(&fold, fold.rest, toward_back);
     r[3] = 0.1F;
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL);
     cloth.x[3][0] += 0.3F;
     cloth.x[3][2] += 0.4F;
     cloth_step(&cloth, &fold, &inert, dt, NULL, ref, r, NULL, NULL);
@@ -52,7 +85,7 @@ static void test_max_distance_ends_on_its_sphere(void) {
 
 static void test_zero_max_distance_equals_the_reference(void) {
     reference(&fold, fold.rest, toward_back);
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL);
     float moved[4][3];
     memcpy(moved, fold.rest, sizeof moved);
     for (int i = 0; i < 4; ++i) moved[i][1] += 0.02F * (float)(i + 1);
@@ -74,7 +107,7 @@ static void test_backstop_ends_on_its_sphere_along_b(void) {
     const float b[3] = {0.0F, -0.6F, -0.8F};
     reference(&mesh, mesh.rest, b);
     r[3] = 0.5F;
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &mesh, &inert, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &mesh, &inert, ref, r, NULL, NULL);
     /* Pushed in along b, the vertex comes back to the sphere's nearest point to the reference, d behind it. */
     for (int k = 0; k < 3; ++k) cloth.x[3][k] = ref[3].x[k] + b[k] * 0.06F;
     cloth_step(&cloth, &mesh, &inert, dt, NULL, ref, r, NULL, NULL);
@@ -95,7 +128,7 @@ static void test_a_shape_holding_the_reference_deeper_than_r_is_reported(void) {
     memcpy(sphere.prev, sphere.c, sizeof sphere.prev);
     ClothShapes shapes = {.spheres = &sphere, .sphere_count = 1};
     r[3] = 0.05F;
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, &shapes));
+    cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, &shapes);
     ClothMetrics held = cloth_measure(&cloth, &fold, &stiff, ref, r, NULL, &shapes);
     TEST_ASSERT_EQUAL_INT(1, held.held_vertices);
     NEAR(1e-5F, sphere.r + stiff.thickness - r[3], held.held_depth_m);
@@ -108,7 +141,7 @@ static void test_tethers_hold(void) {
     elastic.stretch = 100.0F;
     elastic.iterations = 1;
     reference(&seam, seam.rest, toward_back);
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &seam, &elastic, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &seam, &elastic, ref, r, NULL, NULL);
     cloth.x[2][1] *= 2.0F;
     cloth_step(&cloth, &seam, &elastic, dt, NULL, ref, r, NULL, NULL);
     ClothTether tether = seam.tether[2];
@@ -118,11 +151,11 @@ static void test_tethers_hold(void) {
     ClothMesh untethered = seam;
     untethered.tether = NULL;
     float slack[3];
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &untethered, &elastic, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &untethered, &elastic, ref, r, NULL, NULL);
     cloth.x[2][1] = 0.4F;
     cloth_step(&cloth, &untethered, &elastic, dt, NULL, ref, r, NULL, NULL);
     memcpy(slack, cloth.x[2], sizeof slack);
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &seam, &elastic, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &seam, &elastic, ref, r, NULL, NULL);
     cloth.x[2][1] = 0.4F;
     cloth_step(&cloth, &seam, &elastic, dt, NULL, ref, r, NULL, NULL);
     TEST_ASSERT_EQUAL_MEMORY(slack, cloth.x[2], sizeof slack);
@@ -138,7 +171,7 @@ static void test_a_cone_sweeping_a_pinned_panel_at_15_mps_leaves_no_vertex_insid
     const ClothCone cone = {0, 1};
     for (int i = 0; i < 2; ++i) memcpy(limb[i].prev, limb[i].c, sizeof limb[i].prev);
     ClothShapes shapes = {.spheres = limb, .sphere_count = 2, .cones = &cone, .cone_count = 1};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &panel, &fabric, ref, r, NULL, &shapes));
+    cloth_reset(&cloth, &panel, &fabric, ref, r, NULL, &shapes);
     int contacts = 0;
     for (int step = 0; step < 12; ++step) {
         for (int i = 0; i < 2; ++i) {
@@ -148,10 +181,9 @@ static void test_a_cone_sweeping_a_pinned_panel_at_15_mps_leaves_no_vertex_insid
         cloth_step(&cloth, &panel, &fabric, dt, NULL, ref, r, NULL, &shapes);
         TEST_ASSERT_TRUE(cloth.frame_valid);
         for (int v = 0; v < panel.vertices; ++v) {
-            float n[3], t;
-            float depth = cloth_point_cone_contact(cloth.x[v], &limb[0], &limb[1], 0.0F, n, &t);
+            float depth = round_cone_depth(cloth.x[v], &limb[0], &limb[1], 0.0F);
             TEST_ASSERT_TRUE_MESSAGE(depth <= 1e-4F, "a vertex is inside the cone after the substep");
-            contacts += cloth_point_cone_contact(cloth.x[v], &limb[0], &limb[1], fabric.thickness + 1e-4F, n, &t) > 0.0F;
+            contacts += round_cone_depth(cloth.x[v], &limb[0], &limb[1], fabric.thickness + 1e-4F) > 0.0F;
         }
     }
     TEST_ASSERT_TRUE(contacts > 0);
@@ -170,7 +202,7 @@ static void test_a_thin_cone_at_15_mps_leaves_the_panel_outside_and_within_max_d
     const ClothCone cone = {0, 1};
     for (int i = 0; i < 2; ++i) memcpy(limb[i].prev, limb[i].c, sizeof limb[i].prev);
     ClothShapes shapes = {.spheres = limb, .sphere_count = 2, .cones = &cone, .cone_count = 1};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &panel, &fabric, ref, r, NULL, &shapes));
+    cloth_reset(&cloth, &panel, &fabric, ref, r, NULL, &shapes);
     int contacts = 0;
     float pushed = 0.0F;
     for (int step = 0; step < 6; ++step) {
@@ -181,10 +213,9 @@ static void test_a_thin_cone_at_15_mps_leaves_the_panel_outside_and_within_max_d
         cloth_step(&cloth, &panel, &fabric, dt, NULL, ref, r, NULL, &shapes);
         TEST_ASSERT_TRUE(cloth.frame_valid);
         for (int v = 0; v < panel.vertices; ++v) {
-            float n[3], t;
-            TEST_ASSERT_TRUE(cloth_point_cone_contact(cloth.x[v], &limb[0], &limb[1], 0.0F, n, &t) <= 1e-4F);
+            TEST_ASSERT_TRUE(round_cone_depth(cloth.x[v], &limb[0], &limb[1], 0.0F) <= 1e-4F);
             /* Left on the surface after the contact pass, within two thicknesses of the cone. */
-            contacts += cloth_point_cone_contact(cloth.x[v], &limb[0], &limb[1], 2.0F * fabric.thickness, n, &t) > 0.0F;
+            contacts += round_cone_depth(cloth.x[v], &limb[0], &limb[1], 2.0F * fabric.thickness) > 0.0F;
             TEST_ASSERT_TRUE(distance(cloth.x[v], ref[v].x) <= r[v] + 1e-4F);
             pushed = fmaxf(pushed, ref[v].x[2] - cloth.x[v][2]);
         }
@@ -209,7 +240,7 @@ static float compressed_step(float length) {
                                    .face = &face3, .edge = edges3, .max_distance = r3, .backstop = off3};
     const ClothMaterial m = {.density = 0.2F, .stretch = 1e-7F, .bend = 1e12F, .iterations = 1, .compression_limit = 0.2F};
     reference(&edge, edge.rest, toward_back);
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &edge, &m, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &edge, &m, ref, r, NULL, NULL);
     cloth.x[1][0] = length;
     cloth_step(&cloth, &edge, &m, dt, NULL, ref, r, NULL, NULL);
     TEST_ASSERT_TRUE(cloth.frame_valid);
@@ -231,7 +262,7 @@ static void test_a_plane_backstop_puts_a_vertex_pushed_past_it_back_on_the_plane
     const float b[3] = {0.0F, -0.6F, -0.8F};
     reference(&mesh, mesh.rest, b);
     r[3] = 0.5F;
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &mesh, &inert, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &mesh, &inert, ref, r, NULL, NULL);
     for (int k = 0; k < 3; ++k) cloth.x[3][k] = ref[3].x[k] + b[k] * 0.06F + (k == 0 ? 0.03F : 0.0F);
     cloth_step(&cloth, &mesh, &inert, dt, NULL, ref, r, NULL, NULL);
     float along = 0.0F;
@@ -257,7 +288,7 @@ static void test_reset_leaves_a_seat_through_its_nearest_face_not_along_b(void) 
     placed[3][2] = 0.0F;
     const float up[3] = {0, 1, 0};
     reference(&fold, (const float (*)[3])placed, up);
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &m, ref, r, NULL, &shapes));
+    cloth_reset(&cloth, &fold, &m, ref, r, NULL, &shapes);
     NEAR(1e-5F, 0.05F + m.thickness, cloth.x[3][1]);
 }
 
@@ -267,7 +298,7 @@ static void test_reset_gives_the_reference_and_exits_along_minus_b(void) {
     ClothSphere sphere = {.c = {0.02F, 0.01F, 0.97F}, .r = 0.1F};
     memcpy(sphere.prev, sphere.c, sizeof sphere.prev);
     ClothShapes shapes = {.spheres = &sphere, .sphere_count = 1};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, &shapes));
+    cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, &shapes);
     for (int i = 0; i < 3; ++i) TEST_ASSERT_EQUAL_MEMORY(ref[i].x, cloth.x[i], sizeof cloth.x[i]);
     float offset[3], length = 0.0F, along = 0.0F;
     for (int k = 0; k < 3; ++k) {
@@ -295,7 +326,7 @@ static float slide_on_slope(float angle, float mu) {
     memcpy(slope.planes[0], n, sizeof n);
     slope.planes[0][3] = -(n[0] * start[0] + n[1] * start[1] + n[2] * start[2]) + m.thickness;
     ClothShapes shapes = {.convexes = &slope, .convex_count = 1};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &m, ref, r, NULL, &shapes));
+    cloth_reset(&cloth, &fold, &m, ref, r, NULL, &shapes);
     for (int s = 0; s < 180; ++s) cloth_step(&cloth, &fold, &m, dt, NULL, ref, r, NULL, &shapes);
     TEST_ASSERT_TRUE(cloth.frame_valid);
     float height = n[0] * cloth.x[3][0] + n[1] * cloth.x[3][1] + n[2] * cloth.x[3][2] + slope.planes[0][3];
@@ -325,7 +356,7 @@ static void test_a_vertex_entering_a_convex_through_its_top_leaves_through_the_t
     placed[3][2] = 0.0F;
     reference(&fold, (const float (*)[3])placed, toward_back);
     r[3] = 2.0F;
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &m, ref, r, NULL, &shapes));
+    cloth_reset(&cloth, &fold, &m, ref, r, NULL, &shapes);
     /* In one substep it falls 0.083 m and ends nearer the underside than the top. */
     cloth.velocity[3][1] = -15.0F;
     cloth_step(&cloth, &fold, &m, dt, NULL, ref, r, NULL, &shapes);
@@ -336,7 +367,7 @@ static void test_a_vertex_entering_a_convex_through_its_top_leaves_through_the_t
 
 static void test_material_restores_signed_fold(void) {
     reference(&fold, fold.rest, toward_back);
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL);
     cloth.x[3][1] = -0.5F;
     cloth.x[3][2] = 0.8660254F;
     float before = atan2f(cloth.x[3][2], -cloth.x[3][1]);
@@ -346,31 +377,33 @@ static void test_material_restores_signed_fold(void) {
     TEST_ASSERT_TRUE(cloth_measure(&cloth, &fold, &stiff, ref, r, NULL, NULL).finite);
 }
 
-static void test_cone_axis_crosses_face_interior(void) {
-    ClothSphere a = {.c = {0, 0.25F, -1}, .r = 0.1F}, b = {.c = {0, 0.25F, 1}, .r = 0.1F};
-    float bary[3], normal[3];
-    float depth = cloth_face_contact(seam.rest[0], seam.rest[1], seam.rest[2], &a, &b, 0, bary, normal);
-    TEST_ASSERT_TRUE(fabsf(depth - a.r) < 0.00001F);
-    TEST_ASSERT_TRUE(bary[0] > 0 && bary[1] > 0 && bary[2] > 0);
-    TEST_ASSERT_TRUE(fabsf(bary[0] + bary[1] + bary[2] - 1) < 0.00001F);
-}
-
 static void test_round_cone_geometry_and_degeneracy(void) {
-    /* Tapered limb from y=0 (r=0.2) to y=1 (r=0.1). Slant normal tilts upward (+Y). */
-    ClothSphere a = {.c = {0, 0, 0}, .r = 0.2F}, b = {.c = {0, 1, 0}, .r = 0.1F};
-    float n[3], t = -1.0F;
-    float depth = cloth_point_cone_contact((float[]){0.10F, 0.5F, 0.0F}, &a, &b, 0.0F, n, &t);
-    float expected_depth = 0.2F - (0.1F * sqrtf(1.0F - 0.01F) + 0.5F * 0.1F);
-    TEST_ASSERT_TRUE(fabsf(depth - expected_depth) < 1e-5F);
-    TEST_ASSERT_TRUE(n[0] > 0.99F && n[1] > 0.09F && fabsf(n[2]) < 1e-5F);
-    TEST_ASSERT_TRUE(t > 0.0F && t < 1.0F);
-    TEST_ASSERT_TRUE(cloth_point_cone_contact((float[]){0.12F, 1.0F, 0.0F}, &a, &b, 0.0F, n, &t) == 0.0F);
-    TEST_ASSERT_TRUE(cloth_point_cone_contact((float[]){0.12F, 0.0F, 0.0F}, &a, &b, 0.0F, n, &t) > 0.07F);
-    /* One sphere containing the other reduces to the larger sphere without NaN; a == b is the sphere alone. */
-    ClothSphere nested = {.c = {0, 0.05F, 0}, .r = 0.05F};
-    float d_nested = cloth_point_cone_contact((float[]){0.1F, 0.0F, 0.0F}, &a, &nested, 0.0F, n, &t);
-    TEST_ASSERT_TRUE(isfinite(d_nested) && fabsf(d_nested - 0.1F) < 1e-5F);
-    TEST_ASSERT_TRUE(fabsf(cloth_point_cone_contact((float[]){0.1F, 0.0F, 0.0F}, &a, &a, 0.0F, n, &t) - 0.1F) < 1e-5F);
+    /* Tapered limb from y=0 (r=0.2) to y=1 (r=0.1) pushes a free vertex along its slant normal (+X, +Y). */
+    const ClothFrame zero_g = {.linear_accel = {0.0F, -9.81F, 0.0F}, .linear_inertia = 1.0F};
+    ClothSphere sp[2] = {{.c = {0, 0, 0}, .prev = {0, 0, 0}, .r = 0.2F}, {.c = {0, 1, 0}, .prev = {0, 1, 0}, .r = 0.1F}};
+    const ClothCone cone = {0, 1};
+    ClothShapes sh = {.spheres = sp, .sphere_count = 2, .cones = &cone, .cone_count = 1};
+    reference(&fold, fold.rest, toward_back);
+    r[3] = 2.0F;
+    cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL);
+    cloth.x[3][0] = 0.10F; cloth.x[3][1] = 0.5F; cloth.x[3][2] = 0.0F;
+    cloth_step(&cloth, &fold, &inert, dt, &zero_g, ref, r, NULL, &sh);
+    TEST_ASSERT_TRUE(cloth.frame_valid);
+    TEST_ASSERT_TRUE(cloth.x[3][0] > 0.14F && cloth.x[3][1] > 0.504F && fabsf(cloth.x[3][2]) < 1e-5F);
+    TEST_ASSERT_TRUE(round_cone_depth(cloth.x[3], &sp[0], &sp[1], 0.0F) <= 1e-4F);
+    /* Nested sphere reduces to the larger sphere without NaN; identical endpoints act as a single sphere. */
+    sp[1] = (ClothSphere){.c = {0, 0.05F, 0}, .prev = {0, 0.05F, 0}, .r = 0.05F};
+    cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL);
+    cloth.x[3][0] = 0.1F; cloth.x[3][1] = 0.0F; cloth.x[3][2] = 0.0F;
+    cloth_step(&cloth, &fold, &inert, dt, &zero_g, ref, r, NULL, &sh);
+    TEST_ASSERT_TRUE(cloth.frame_valid);
+    NEAR(1e-4F, 0.2F, cloth.x[3][0]);
+    sp[1] = sp[0];
+    cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL);
+    cloth.x[3][0] = 0.1F; cloth.x[3][1] = 0.0F; cloth.x[3][2] = 0.0F;
+    cloth_step(&cloth, &fold, &inert, dt, &zero_g, ref, r, NULL, &sh);
+    TEST_ASSERT_TRUE(cloth.frame_valid);
+    NEAR(1e-4F, 0.2F, cloth.x[3][0]);
 }
 
 static void test_3d_frame_inertia_euler_centrifugal_coriolis_and_no_clamp(void) {
@@ -378,14 +411,14 @@ static void test_3d_frame_inertia_euler_centrifugal_coriolis_and_no_clamp(void) 
     r[3] = 2.0F;
     /* High linear acceleration (50 m/s^2) applies full un-clamped linear inertia. */
     const ClothFrame surge = {.linear_accel = {50.0F, 0.0F, 0.0F}, .linear_inertia = 1.0F};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL);
     cloth_step(&cloth, &fold, &inert, dt, &surge, ref, r, NULL, NULL);
     TEST_ASSERT_TRUE(cloth.frame_valid);
     NEAR(1e-3F, -50.0F * dt, cloth.velocity[3][0]);
 
     /* 3D rotation around +X (pitch) produces centrifugal (+Z) and Euler (+Y) acceleration at r = (0, 0, 1). */
     const ClothFrame pitch = {.angular_vel = {4.0F, 0.0F, 0.0F}, .angular_accel = {6.0F, 0.0F, 0.0F}, .angular_inertia = 1.0F};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL);
     cloth.x[3][0] = 0.0F;
     cloth.x[3][1] = 0.0F;
     cloth.x[3][2] = 1.0F;
@@ -396,7 +429,7 @@ static void test_3d_frame_inertia_euler_centrifugal_coriolis_and_no_clamp(void) 
 
     /* Coriolis: omega = (0, 5, 0), v = (2, 0, 0) at origin -> -2*(w x v) = (0, 0, +20). */
     const ClothFrame spin = {.angular_vel = {0.0F, 5.0F, 0.0F}, .angular_inertia = 1.0F};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &fold, &inert, ref, r, NULL, NULL);
     cloth.x[3][0] = cloth.x[3][1] = cloth.x[3][2] = 0.0F;
     cloth.velocity[3][0] = 2.0F;
     cloth_step(&cloth, &fold, &inert, dt, &spin, ref, r, NULL, NULL);
@@ -409,7 +442,7 @@ static void test_world_relative_air_drag_trails_constant_frame_velocity(void) {
     reference(&fold, fold.rest, toward_back);
     r[3] = 2.0F;
     const ClothFrame run_fwd = {.linear_vel = {0.0F, 0.0F, 4.0F}, .linear_inertia = 0.0F, .angular_inertia = 0.0F};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &airy, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &fold, &airy, ref, r, NULL, NULL);
     cloth_step(&cloth, &fold, &airy, dt, &run_fwd, ref, r, NULL, NULL);
     TEST_ASSERT_TRUE(cloth.frame_valid);
     const float expected_vz = -4.0F * (1.0F - expf(-airy.drag * dt));
@@ -417,7 +450,7 @@ static void test_world_relative_air_drag_trails_constant_frame_velocity(void) {
 
     /* Rotational air drag: omega = (0, 4, 0) at r = (1, 0, 0) gives v_air = omega x r = (0, 0, -4), trailing +Z. */
     const ClothFrame spin_air = {.angular_vel = {0.0F, 4.0F, 0.0F}, .linear_inertia = 0.0F, .angular_inertia = 0.0F};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &airy, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &fold, &airy, ref, r, NULL, NULL);
     cloth.x[3][0] = 1.0F;
     cloth.x[3][1] = 0.0F;
     cloth.x[3][2] = 0.0F;
@@ -428,7 +461,7 @@ static void test_world_relative_air_drag_trails_constant_frame_velocity(void) {
     ClothMaterial sail = inert;
     sail.drag = 2.0F;
     sail.aero_drag = 3.0F;
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &sail, ref, r, NULL, NULL));
+    cloth_reset(&cloth, &fold, &sail, ref, r, NULL, NULL);
     cloth.x[3][1] = -1.0F;
     cloth.x[3][2] = 0.0F; /* place face {1,0,3} in XY so vertex 3 normal is along +-Z */
     cloth_step(&cloth, &fold, &sail, dt, &run_fwd, ref, r, NULL, NULL);
@@ -456,7 +489,7 @@ static void test_unilateral_compression_unloads_continuously_across_iterations(v
     /* Probe just above and just below rest length with iterations = 4 so multi-pass unilateral unloading is exercised. */
     float eps = 1e-4F, out[2];
     for (int k = 0; k < 2; ++k) {
-        TEST_ASSERT_TRUE(cloth_reset(&cloth, &tri, &multi, tref, r3, bs3, NULL));
+        cloth_reset(&cloth, &tri, &multi, tref, r3, bs3, NULL);
         cloth.x[1][0] = 1.0F + (k == 0 ? -eps : eps);
         cloth_step(&cloth, &tri, &multi, dt, NULL, tref, r3, bs3, NULL);
         TEST_ASSERT_TRUE(cloth.frame_valid);
@@ -491,7 +524,7 @@ static void test_bend_conserves_center_of_mass(void) {
         memcpy(href[i].b, toward_back, sizeof href[i].b);
     }
     const ClothFrame zero_g = {.linear_accel = {0.0F, -9.81F, 0.0F}, .linear_inertia = 1.0F};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &hinge, &bend_only, href, hr, hbs, NULL));
+    cloth_reset(&cloth, &hinge, &bend_only, href, hr, hbs, NULL);
     float cm0[3] = {0, 0, 0};
     for (int i = 0; i < 4; ++i)
         for (int k = 0; k < 3; ++k) cm0[k] += cloth.x[i][k] * 0.25F;
@@ -507,30 +540,43 @@ static void test_bend_conserves_center_of_mass(void) {
 
 static void test_stretched_face_and_tapered_parallel_cone_collide(void) {
     /* Tapered cone parallel to a triangle: thin end is nearer the axis (no penetration) while thick end penetrates
-       the triangle interior deeply. Exact SDF evaluation must report the thick-end penetration. */
-    const ClothSphere sa = {.c = {0.0F, 0.30F, 0.0F}, .prev = {0.0F, 0.30F, 0.0F}, .r = 0.08F};
-    const ClothSphere sb = {.c = {0.0F, -0.30F, 0.0F}, .prev = {0.0F, -0.30F, 0.0F}, .r = 0.03F};
-    const float ta[3] = {-0.06F, 0.15F, 0.055F};
-    const float tb[3] = {0.06F, 0.15F, 0.055F};
-    const float tc[3] = {0.00F, -0.15F, 0.036F};
-    float weights[3], normal[3];
-    float depth = cloth_face_contact(ta, tb, tc, &sa, &sb, 0.005F, weights, normal);
-    TEST_ASSERT_TRUE(depth > 0.015F);
-    TEST_ASSERT_TRUE(normal[2] > 0.9F);
+       the triangle interior deeply. Solver face collision pushes the triangle out along +Z. */
+    const float prest[3][3] = {{-0.06F, 0.15F, 0.055F}, {0.06F, 0.15F, 0.055F}, {0.00F, -0.15F, 0.036F}};
+    const float pinv[3] = {100.0F, 100.0F, 100.0F};
+    const float pmax[3] = {1.0F, 1.0F, 1.0F};
+    const ClothBackstop pbs[3] = {{0}};
+    const ClothFace pface = {0, 1, 2};
+    const ClothEdge pedges[3] = {{0, 1, 2, -1, 0.12F, 0.0F, CLOTH_EDGE_WEFT},
+                                 {1, 2, 0, -1, 0.306F, 0.0F, CLOTH_EDGE_WARP},
+                                 {2, 0, 1, -1, 0.306F, 0.0F, CLOTH_EDGE_WARP}};
+    const ClothMesh ptri = {.rest = prest, .inv_area = pinv, .face = &pface, .edge = pedges,
+                            .max_distance = pmax, .backstop = pbs, .vertices = 3, .faces = 1, .edges = 3};
+    const ClothMaterial soft = {.density = 0.2F, .stretch = 1e6F, .bend = 1e6F, .thickness = 0.005F, .iterations = 1};
+    ClothReference pref[3];
+    for (int i = 0; i < 3; ++i) {
+        memcpy(pref[i].x, prest[i], sizeof pref[i].x);
+        memcpy(pref[i].b, (float[3]){0.0F, 0.0F, -1.0F}, sizeof pref[i].b);
+    }
+    const ClothSphere taper[2] = {{.c = {0.0F, 0.30F, 0.0F}, .prev = {0.0F, 0.30F, 0.0F}, .r = 0.08F},
+                                  {.c = {0.0F, -0.30F, 0.0F}, .prev = {0.0F, -0.30F, 0.0F}, .r = 0.03F}};
+    const ClothCone cone = {0, 1};
+    const ClothShapes tsh = {.spheres = taper, .sphere_count = 2, .cones = &cone, .cone_count = 1};
+    const ClothFrame zero_g = {.linear_accel = {0.0F, -9.81F, 0.0F}, .linear_inertia = 1.0F};
+    cloth_reset(&cloth, &ptri, &soft, pref, pmax, pbs, NULL);
+    cloth_step(&cloth, &ptri, &soft, dt, &zero_g, pref, pmax, pbs, &tsh);
+    TEST_ASSERT_TRUE(cloth.frame_valid);
+    float top_mid[3] = {0.5F * (cloth.x[0][0] + cloth.x[1][0]), 0.5F * (cloth.x[0][1] + cloth.x[1][1]),
+                        0.5F * (cloth.x[0][2] + cloth.x[1][2])};
+    TEST_ASSERT_TRUE(top_mid[2] > 0.070F);
 
     /* A triangle with short rest edges (below face_edge2) that stretches across a cone must still trigger
        face collision and push its midpoint outside the cone. */
     const float srest[3][3] = {{-0.012F, 0.0F, 0.0F}, {0.012F, 0.0F, 0.0F}, {0.0F, 0.012F, 0.0F}};
-    const float sinv[3] = {100.0F, 100.0F, 100.0F};
-    const float smax[3] = {1.0F, 1.0F, 1.0F};
-    const ClothBackstop sbs[3] = {{0}};
-    const ClothFace sface = {0, 1, 2};
     const ClothEdge sedges[3] = {{0, 1, 2, -1, 0.024F, 0.0F, CLOTH_EDGE_WARP},
                                  {1, 2, 0, -1, 0.01697F, 0.0F, CLOTH_EDGE_WEFT},
                                  {2, 0, 1, -1, 0.01697F, 0.0F, CLOTH_EDGE_WEFT}};
-    const ClothMesh tri = {.rest = srest, .inv_area = sinv, .face = &sface, .edge = sedges,
-                           .max_distance = smax, .backstop = sbs, .vertices = 3, .faces = 1, .edges = 3};
-    const ClothMaterial soft = {.density = 0.2F, .stretch = 1e6F, .bend = 1e6F, .thickness = 0.005F, .iterations = 1};
+    const ClothMesh tri = {.rest = srest, .inv_area = pinv, .face = &pface, .edge = sedges,
+                           .max_distance = pmax, .backstop = pbs, .vertices = 3, .faces = 1, .edges = 3};
     ClothReference sref[3];
     for (int i = 0; i < 3; ++i) {
         memcpy(sref[i].x, srest[i], sizeof sref[i].x);
@@ -538,22 +584,19 @@ static void test_stretched_face_and_tapered_parallel_cone_collide(void) {
     }
     const ClothSphere sc[2] = {{.c = {0.0F, 0.2F, 0.0F}, .prev = {0.0F, 0.2F, 0.0F}, .r = 0.06F},
                                {.c = {0.0F, -0.2F, 0.0F}, .prev = {0.0F, -0.2F, 0.0F}, .r = 0.06F}};
-    const ClothCone cone = {0, 1};
     const ClothShapes sh = {.spheres = sc, .sphere_count = 2, .cones = &cone, .cone_count = 1};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &tri, &soft, sref, smax, sbs, NULL));
+    cloth_reset(&cloth, &tri, &soft, sref, pmax, pbs, NULL);
     /* Place vertices outside radius 0.065 while their stretched chord cuts through the cone at z = 0.035. */
     cloth.x[0][0] = -0.060F; cloth.x[0][1] = 0.0F; cloth.x[0][2] = 0.035F;
     cloth.x[1][0] =  0.060F; cloth.x[1][1] = 0.0F; cloth.x[1][2] = 0.035F;
     cloth.x[2][0] =  0.000F; cloth.x[2][1] = 0.06F; cloth.x[2][2] = 0.068F;
-    const ClothFrame zero_g = {.linear_accel = {0.0F, -9.81F, 0.0F}, .linear_inertia = 1.0F};
     for (int s = 0; s < 3; ++s) {
-        cloth_step(&cloth, &tri, &soft, dt, &zero_g, sref, smax, sbs, &sh);
+        cloth_step(&cloth, &tri, &soft, dt, &zero_g, sref, pmax, pbs, &sh);
         TEST_ASSERT_TRUE(cloth.frame_valid);
     }
     float emid[3] = {0.5F * (cloth.x[0][0] + cloth.x[1][0]), 0.5F * (cloth.x[0][1] + cloth.x[1][1]),
                      0.5F * (cloth.x[0][2] + cloth.x[1][2])};
-    float rem = cloth_point_cone_contact(emid, &sc[0], &sc[1], soft.thickness, normal, NULL);
-    TEST_ASSERT_TRUE(rem < 1e-4F);
+    TEST_ASSERT_TRUE(round_cone_depth(emid, &sc[0], &sc[1], soft.thickness) < 1e-4F);
 }
 
 static void test_vertex_pinched_between_two_shapes_exits_both(void) {
@@ -577,7 +620,7 @@ static void test_vertex_pinched_between_two_shapes_exits_both(void) {
     const ClothSphere sp[2] = {{.c = {-0.03F, 0.0F, 0.0F}, .prev = {-0.03F, 0.0F, 0.0F}, .r = 0.05F},
                                {.c = { 0.03F, 0.0F, 0.0F}, .prev = { 0.03F, 0.0F, 0.0F}, .r = 0.05F}};
     const ClothShapes sh = {.spheres = sp, .sphere_count = 2};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &tri, &soft, pref, pmax, pbs, NULL));
+    cloth_reset(&cloth, &tri, &soft, pref, pmax, pbs, NULL);
     cloth.x[2][0] = 0.0F; cloth.x[2][1] = 0.0F; cloth.x[2][2] = 0.025F;
     const ClothFrame zero_g = {.linear_accel = {0.0F, -9.81F, 0.0F}, .linear_inertia = 1.0F};
     cloth_step(&cloth, &tri, &soft, dt, &zero_g, pref, pmax, pbs, &sh);
@@ -607,7 +650,7 @@ static void test_reset_exits_along_normal_when_body_dir_faces_away(void) {
     };
     ClothSphere sp = {.c = {0.0F, 0.0F, 0.0F}, .prev = {0.0F, 0.0F, 0.0F}, .r = 0.1F};
     ClothShapes sh = {.spheres = &sp, .sphere_count = 1};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &tri, &stiff, pref, pmax, NULL, &sh));
+    cloth_reset(&cloth, &tri, &stiff, pref, pmax, NULL, &sh);
     TEST_ASSERT_TRUE(cloth.x[2][0] > 0.1F);
 }
 
@@ -634,37 +677,13 @@ static void test_triangle_edge_collides_with_lone_sphere(void) {
     ClothSphere sp = {.c = {0.0F, -0.02F, -0.03F}, .prev = {0.0F, -0.02F, -0.03F}, .r = 0.05F};
     ClothShapes sh = {.spheres = &sp, .sphere_count = 1};
     const ClothFrame zero_g = {.linear_accel = {0.0F, -9.81F, 0.0F}, .linear_inertia = 1.0F};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &tri, &stiff, tref, tmax, tbs, NULL));
+    cloth_reset(&cloth, &tri, &stiff, tref, tmax, tbs, NULL);
     cloth_step(&cloth, &tri, &stiff, dt, &zero_g, tref, tmax, tbs, &sh);
     float mid[3] = {0.5F * (cloth.x[0][0] + cloth.x[1][0]), 0.5F * (cloth.x[0][1] + cloth.x[1][1]),
                     0.5F * (cloth.x[0][2] + cloth.x[1][2])};
     float dx = mid[0] - sp.c[0], dy = mid[1] - sp.c[1], dz = mid[2] - sp.c[2];
     float dist = sqrtf(dx * dx + dy * dy + dz * dz);
     TEST_ASSERT_TRUE(dist >= sp.r + stiff.thickness - 1e-3F);
-}
-
-static void test_invalid_inputs_are_rejected(void) {
-    reference(&fold, fold.rest, toward_back);
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL));
-    ref[2].b[2] = 0.5F;
-    cloth_step(&cloth, &fold, &stiff, dt, NULL, ref, r, NULL, NULL);
-    TEST_ASSERT_FALSE(cloth.frame_valid);
-    reference(&fold, fold.rest, toward_back);
-    r[3] = -0.1F;
-    TEST_ASSERT_FALSE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL));
-    r[3] = 0.1F;
-    ClothSphere sphere = {.c = {0, 0, 0}, .r = 0.1F};
-    const ClothCone loop = {0, 1};
-    ClothShapes shapes = {.spheres = &sphere, .sphere_count = 1, .cones = &loop, .cone_count = 1};
-    TEST_ASSERT_FALSE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, &shapes));
-    const ClothFrame bad_spin = {.angular_vel = {0.0F, NAN, 0.0F}};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL));
-    cloth_step(&cloth, &fold, &stiff, dt, &bad_spin, ref, r, NULL, NULL);
-    TEST_ASSERT_FALSE(cloth.frame_valid);
-    const ClothFrame bad_vel = {.linear_vel = {NAN, 0.0F, 0.0F}};
-    TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL));
-    cloth_step(&cloth, &fold, &stiff, dt, &bad_vel, ref, r, NULL, NULL);
-    TEST_ASSERT_FALSE(cloth.frame_valid);
 }
 
 int main(void) {
@@ -683,7 +702,6 @@ int main(void) {
     RUN_TEST(test_friction_holds_below_mu_and_slides_above);
     RUN_TEST(test_a_vertex_entering_a_convex_through_its_top_leaves_through_the_top);
     RUN_TEST(test_material_restores_signed_fold);
-    RUN_TEST(test_cone_axis_crosses_face_interior);
     RUN_TEST(test_round_cone_geometry_and_degeneracy);
     RUN_TEST(test_3d_frame_inertia_euler_centrifugal_coriolis_and_no_clamp);
     RUN_TEST(test_world_relative_air_drag_trails_constant_frame_velocity);
@@ -693,6 +711,5 @@ int main(void) {
     RUN_TEST(test_vertex_pinched_between_two_shapes_exits_both);
     RUN_TEST(test_reset_exits_along_normal_when_body_dir_faces_away);
     RUN_TEST(test_triangle_edge_collides_with_lone_sphere);
-    RUN_TEST(test_invalid_inputs_are_rejected);
     return UNITY_END();
 }

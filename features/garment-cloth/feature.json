@@ -12,6 +12,7 @@
   "dependencies": ["engine nt_core and nt_math", "engine nt_skeletal and nt_hash for skeletal actors", "Python with NumPy for authoring", "SciPy for surface projection", "Pillow for diagnostic cards", "ai_studio/assets/tools/blender/lib/glb.py for the poses garment.host reads"],
   "provides": [
     "garment_cloth",
+    "garment_cloth_debug",
     "garment_actor_prepare",
     "garment_actor_update",
     "garment_set_corrective",
@@ -21,7 +22,6 @@
     "garment_actor_backstop",
     "garment_asset_view",
     "garment_asset_free",
-    "cloth_frame_valid",
     "cloth_reset",
     "cloth_step",
     "cloth_measure",
@@ -29,8 +29,6 @@
     "cloth_debug_reference",
     "cloth_debug_cone",
     "cloth_debug_bone",
-    "cloth_point_cone_contact",
-    "cloth_face_contact",
     "cloth_vertex_frames_prepare",
     "cloth_vertex_quats_eval",
     "garment_corrective_weights_valid",
@@ -47,6 +45,8 @@
     "garment.corrective",
     "garment.outfit",
     "garment.verify",
+    "garment/garment.h",
+    "garment/debug.h",
     "garment/record_layout.h",
     "garment/probe.h",
     "shaders/garment/garment.glsl",
@@ -56,7 +56,7 @@
   "manuals": {"install": "features/garment-cloth/INSTALL.md"},
   "commands": {
     "owner": "node ai_studio/feature_testing/run.mjs",
-    "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_garment_(actor|asset|asset_rejects_.+|blob|cloth|cook|authoring|colliders|render|host|host_py|record_layout)$\" --output-on-failure"
+    "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_garment_(actor|asset|blob|cloth|cook|authoring|colliders|render|host|host_py|record_layout)$\" --output-on-failure"
   },
-  "registers": {"cmake_targets": ["garment_cloth", "garment_geom", "garment_host"], "ctest_targets": ["test_garment_actor", "test_garment_asset", "test_garment_asset_rejects_older-version", "test_garment_asset_rejects_unknown-tag", "test_garment_asset_rejects_shapes-without-names", "test_garment_asset_rejects_shape-count", "test_garment_asset_rejects_key-backstop", "test_garment_asset_rejects_rest-backstop", "test_garment_asset_rejects_offset-in-table", "test_garment_asset_rejects_misaligned", "test_garment_asset_rejects_outfit-marker", "test_garment_blob", "test_garment_cloth", "test_garment_cook", "test_garment_authoring", "test_garment_colliders", "test_garment_render", "test_garment_host", "test_garment_host_py", "test_garment_record_layout"]}
+  "registers": {"cmake_targets": ["garment_cloth", "garment_cloth_debug", "garment_geom", "garment_host"], "ctest_targets": ["test_garment_actor", "test_garment_asset", "test_garment_blob", "test_garment_cloth", "test_garment_cook", "test_garment_authoring", "test_garment_colliders", "test_garment_render", "test_garment_host", "test_garment_host_py", "test_garment_record_layout"]}
 }

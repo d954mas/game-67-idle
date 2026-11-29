@@ -1,5 +1,4 @@
-#include "garment/actor.h"
-#include "garment/contact.h"
+#include "garment/garment.h"
 #include "hash/nt_hash.h"
 #include "unity.h"
 
@@ -55,8 +54,7 @@ static void arm(float angle, nt_skeletal_mat34_t pose[2]) {
 }
 
 static bool update(GarmentActor *actor, const nt_skeletal_mat34_t *pose, const float world[16], float dt, bool reset) {
-    const GarmentInput in = {.pose = pose, .world = world, .dt = dt, .reset = reset, .render = true,
-                             .max_distance_scale = 1.0F, .measure = true};
+    const GarmentInput in = {.pose = pose, .world = world, .dt = dt, .reset = reset, .render = true, .measure = true};
     return garment_actor_update(actor, &set, &rig, &in);
 }
 
@@ -100,8 +98,7 @@ static void test_static_friction_on_a_floor_holds_the_cloth_in_world_space(void)
     /* The corner hangs 1 m below the shoulder; the floor 0.9 m below it holds it with slack in its tether. */
     float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1};
     ClothConvex floor = {.plane_count = 1, .planes = {{0, 1, 0, -1.1F}}};
-    GarmentInput in = {.pose = pose, .world = world, .reset = true, .render = true, .convexes = &floor, .convex_count = 1,
-                       .max_distance_scale = 1.0F};
+    GarmentInput in = {.pose = pose, .world = world, .reset = true, .render = true, .convexes = &floor, .convex_count = 1};
     TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
     in.reset = false;
     in.dt = 1.0F / 30.0F;
@@ -170,8 +167,7 @@ static void test_a_world_convex_holds_the_cloth_in_world_space(void) {
     /* The actor stands at (3, 2, 8), turned a quarter about Y, over a floor at world y = 1.6. */
     const float world[16] = {0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 3, 2, 8, 1};
     ClothConvex floor = {.plane_count = 1, .planes = {{0, 2, 0, -3.2F}}};
-    GarmentInput in = {.pose = pose, .world = world, .reset = true, .render = true, .convexes = &floor, .convex_count = 1,
-                       .max_distance_scale = 1.0F};
+    GarmentInput in = {.pose = pose, .world = world, .reset = true, .render = true, .convexes = &floor, .convex_count = 1};
     TEST_ASSERT_TRUE(garment_actor_update(actor, &set, &rig, &in));
     in.reset = false;
     in.dt = 1.0F / 30.0F;
@@ -179,22 +175,6 @@ static void test_a_world_convex_holds_the_cloth_in_world_space(void) {
     /* The free corner hangs a metre below the shoulder, so it rests on the floor 0.4 m below the shoulder. */
     const float corner_world_y = 2.0F + actor->palette[2].r[0][1];
     NEAR(1e-3F, 1.6F + piece.material.thickness, corner_world_y);
-}
-
-static void test_scale_zero_makes_every_vertex_kinematic(void) {
-    GarmentActor *actor = &actors[0];
-    nt_skeletal_mat34_t pose[2];
-    arm(0.0F, pose);
-    GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .render = true, .max_distance_scale = 1.0F};
-    TEST_ASSERT_TRUE(garment_actor_update(actor, &set, &rig, &in));
-    in.reset = false;
-    in.dt = 1.0F / 30.0F;
-    for (int i = 0; i < 10; ++i) TEST_ASSERT_TRUE(garment_actor_update(actor, &set, &rig, &in));
-    TEST_ASSERT_TRUE(actor->stats.max_displacement_m > 1e-3F);
-    in.max_distance_scale = 0.0F;
-    TEST_ASSERT_TRUE(garment_actor_update(actor, &set, &rig, &in));
-    for (int v = 0; v < 3; ++v)
-        for (int k = 0; k < 3; ++k) NEAR(1e-6F, rest[v][k], actor->palette[v].r[0][k]);
 }
 
 static void test_shared_asset_instances_keep_their_own_state(void) {
@@ -224,7 +204,7 @@ static const GarmentSet corrected = {.id = "arm", .bones = bones, .bone_count = 
 static const ClothReference *reference_at(GarmentActor *actor, const nt_skeletal_mat34_t *pose, float weight, bool reset,
                                           float dt) {
     const GarmentInput in = {.pose = pose, .world = identity_world, .dt = dt, .reset = reset, .render = true,
-                             .max_distance_scale = 1.0F, .corrective_weight = &weight};
+                             .corrective_weight = &weight};
     TEST_ASSERT_TRUE(garment_actor_update(actor, &corrected, &rig, &in));
     const ClothReference *ref = NULL;
     TEST_ASSERT_TRUE(garment_actor_piece(actor, 0, NULL, &ref));
@@ -256,7 +236,7 @@ static void test_a_corrective_at_full_weight_is_the_skinned_corrected_rest(void)
         NEAR(1e-5F, x, ref[2].x[i]);
         NEAR(1e-5F, b, ref[2].b[i]);
     }
-    const GarmentInput plain = {.pose = pose, .world = identity_world, .reset = true, .render = true, .max_distance_scale = 1.0F};
+    const GarmentInput plain = {.pose = pose, .world = identity_world, .reset = true, .render = true};
     TEST_ASSERT_TRUE(garment_actor_update(&actors[1], &set, &rig, &plain));
     const ClothReference *base = NULL;
     TEST_ASSERT_TRUE(garment_actor_piece(&actors[1], 0, NULL, &base));
@@ -301,8 +281,7 @@ static void test_a_corrective_weight_outside_zero_to_one_is_refused(void) {
     arm(0.0F, pose);
     const float weights[] = {1.5F, -0.1F, NAN};
     for (int i = 0; i < 3; ++i) {
-        const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .max_distance_scale = 1.0F,
-                                 .corrective_weight = &weights[i]};
+        const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .corrective_weight = &weights[i]};
         TEST_ASSERT_FALSE(garment_actor_update(&actors[0], &corrected, &rig, &in));
     }
 }
@@ -318,8 +297,7 @@ static const GarmentSet pin_corrected = {.id = "arm", .bones = bones, .bone_coun
                                          .piece_count = 1, .corrective_names = lift_names, .corrective_count = 1};
 
 static float pinned_lift(GarmentActor *actor, const nt_skeletal_mat34_t *pose, const float *weight, bool reset, float dt) {
-    const GarmentInput in = {.pose = pose, .world = identity_world, .dt = dt, .reset = reset, .max_distance_scale = 1.0F,
-                             .corrective_weight = weight};
+    const GarmentInput in = {.pose = pose, .world = identity_world, .dt = dt, .reset = reset, .corrective_weight = weight};
     TEST_ASSERT_TRUE(garment_actor_update(actor, &pin_corrected, &rig, &in));
     const ClothState *cloth = NULL;
     TEST_ASSERT_TRUE(garment_actor_piece(actor, 0, &cloth, NULL));
@@ -358,7 +336,7 @@ static void test_an_outfit_switch_resets_the_weights(void) {
     arm(0.0F, pose);
     const float full = 1.0F;
     NEAR(1e-6F, 1.0F, pinned_lift(&actors[0], pose, &full, true, 0.0F));
-    const GarmentInput in = {.pose = pose, .world = identity_world, .dt = 13.0F / 360.0F, .max_distance_scale = 1.0F};
+    const GarmentInput in = {.pose = pose, .world = identity_world, .dt = 13.0F / 360.0F};
     TEST_ASSERT_TRUE(garment_actor_update(&actors[0], &other, &rig, &in));
     TEST_ASSERT_EQUAL_UINT(0, actors[0].stats.steps);
     TEST_ASSERT_TRUE(actors[0].corrective_weight[0] == 0.0F);
@@ -387,8 +365,7 @@ static const GarmentSet two = {.id = "arm", .bones = bones, .bone_count = 2, .pi
 static const ClothReference *two_at(const float weights[2], const ClothBackstop **used) {
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
-    const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .max_distance_scale = 1.0F,
-                             .corrective_weight = weights};
+    const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .corrective_weight = weights};
     TEST_ASSERT_TRUE(garment_actor_update(&actors[0], &two, &rig, &in));
     const ClothReference *ref = NULL;
     TEST_ASSERT_TRUE(garment_actor_piece(&actors[0], 0, NULL, &ref));
@@ -431,15 +408,13 @@ static void test_a_key_without_a_body_behind_weighs_as_a_body_beyond_reach(void)
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     const float weight = 0.2F;
-    const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .max_distance_scale = 1.0F,
-                             .corrective_weight = &weight};
+    const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .corrective_weight = &weight};
     TEST_ASSERT_TRUE(garment_actor_update(&actors[0], &one, &rig, &in));
     const ClothBackstop partial = garment_actor_backstop(&actors[0], 0)[2];
     NEAR(1e-6F, 0.8F * 0.01F + 0.2F * 0.5F, partial.d);
     NEAR(1e-4F, 0.2F / 0.8F, partial.R);
     const float full = 1.0F;
-    const GarmentInput all = {.pose = pose, .world = identity_world, .reset = true, .max_distance_scale = 1.0F,
-                              .corrective_weight = &full};
+    const GarmentInput all = {.pose = pose, .world = identity_world, .reset = true, .corrective_weight = &full};
     TEST_ASSERT_TRUE(garment_actor_update(&actors[0], &one, &rig, &all));
     TEST_ASSERT_TRUE(garment_actor_backstop(&actors[0], 0)[2].R == 0.0F);
 }
@@ -501,8 +476,7 @@ static void fade_backstop_continuously(const GarmentSet *outfit) {
     float depth[STEPS + 1], curvature[STEPS + 1];
     for (int k = 0; k <= STEPS; ++k) {
         const float w = (float)k / (float)STEPS;
-        const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .max_distance_scale = 1.0F,
-                                 .corrective_weight = &w};
+        const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .corrective_weight = &w};
         TEST_ASSERT_TRUE(garment_actor_update(&actors[0], outfit, &rig, &in));
         const ClothBackstop bs = garment_actor_backstop(&actors[0], 0)[2];
         depth[k] = reached_depth(bs, reach);
@@ -547,8 +521,7 @@ static void test_weights_summing_above_one_are_refused(void) {
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     const float over[2] = {0.6F, 0.6F}, rounded[2] = {0.7F, 0.3000001F};
-    GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .max_distance_scale = 1.0F,
-                       .corrective_weight = over};
+    GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .corrective_weight = over};
     TEST_ASSERT_FALSE(garment_actor_update(&actors[0], &two, &rig, &in));
     in.corrective_weight = rounded;
     TEST_ASSERT_TRUE(garment_actor_update(&actors[0], &two, &rig, &in));
@@ -568,7 +541,7 @@ static void test_a_shrinking_bone_blend_turns_the_direction_continuously(void) {
         nt_skeletal_mat34_t pose[2];
         arm(0.0F, pose);
         pose[1] = (nt_skeletal_mat34_t){.r = {{c, -s, 0, 1}, {s, c, 0, 0}, {0, 0, 1, 0}}};
-        const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .max_distance_scale = 1.0F};
+        const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true};
         TEST_ASSERT_TRUE(garment_actor_update(&actors[0], &outfit, &rig, &in));
         const ClothReference *ref = NULL;
         TEST_ASSERT_TRUE(garment_actor_piece(&actors[0], 0, NULL, &ref));
@@ -594,7 +567,7 @@ static void test_cancelling_bone_directions_take_the_heaviest_bone(void) {
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     pose[1] = (nt_skeletal_mat34_t){.r = {{-1, 0, 0, 1}, {0, -1, 0, 0}, {0, 0, 1, 0}}};
-    const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .max_distance_scale = 1.0F};
+    const GarmentInput in = {.pose = pose, .world = identity_world, .reset = true};
     TEST_ASSERT_TRUE(garment_actor_update(&actors[0], &outfit, &rig, &in));
     const ClothReference *ref = NULL;
     TEST_ASSERT_TRUE(garment_actor_piece(&actors[0], 0, NULL, &ref));
@@ -605,10 +578,7 @@ static void test_missing_joint_or_bad_input_is_refused(void) {
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     GarmentActor *actor = &actors[0];
-    GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .max_distance_scale = -1.0F};
-    TEST_ASSERT_FALSE(garment_actor_update(actor, &set, &rig, &in));
-    in.max_distance_scale = 1.0F;
-    in.convex_count = 1;
+    GarmentInput in = {.pose = pose, .world = identity_world, .reset = true, .convex_count = 1};
     TEST_ASSERT_FALSE(garment_actor_update(actor, &set, &rig, &in));
     const uint32_t other[] = {nt_hash32_str("shoulder").value, nt_hash32_str("wrist").value};
     const nt_skeletal_skeleton_t partial = {.parent = parents, .joint_id = other, .joint_count = 2};
@@ -628,7 +598,7 @@ static void test_actor_world_relative_drag_and_3d_pitch_inertia(void) {
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    GarmentInput in = {.pose = pose, .world = world, .dt = 0.0F, .reset = true, .render = true, .max_distance_scale = 1.0F};
+    GarmentInput in = {.pose = pose, .world = world, .dt = 0.0F, .reset = true, .render = true};
     TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
     in.reset = false;
     in.dt = 1.0F / 60.0F;
@@ -669,7 +639,7 @@ static void test_actor_stall_does_not_spike_fictitious_acceleration(void) {
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    GarmentInput in = {.pose = pose, .world = world, .dt = 0.0F, .reset = true, .render = true, .max_distance_scale = 1.0F};
+    GarmentInput in = {.pose = pose, .world = world, .dt = 0.0F, .reset = true, .render = true};
     TEST_ASSERT_TRUE(garment_actor_update(actor, &outfit, &rig, &in));
     in.reset = false;
     in.dt = 1.0F / 60.0F;
@@ -703,7 +673,6 @@ int main(void) {
     RUN_TEST(test_palette_follows_the_reference_before_the_first_substep);
     RUN_TEST(test_reset_puts_the_cloth_on_the_reference_after_a_teleport);
     RUN_TEST(test_a_world_convex_holds_the_cloth_in_world_space);
-    RUN_TEST(test_scale_zero_makes_every_vertex_kinematic);
     RUN_TEST(test_shared_asset_instances_keep_their_own_state);
     RUN_TEST(test_missing_joint_or_bad_input_is_refused);
     RUN_TEST(test_a_corrective_is_found_by_name);

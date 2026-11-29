@@ -1,15 +1,16 @@
-#include "garment/surface_transfer.h"
-#include "garment/contact.h"
+#include "garment/garment.h"
 #include "garment/debug.h"
 #include "unity.h"
+
+#include <math.h>
 #include <string.h>
 
 void setUp(void) {}
 void tearDown(void) {}
 
-static const ClothFace faces[] = {{0,1,2}, {1,0,3}};
-static const float rest[][3] = {{0,0,0}, {1,0,0}, {0,1,0}, {0,-2,0}};
-static const ClothMesh panel = {.vertices=4, .faces=2, .rest=rest, .face=faces};
+static const ClothFace faces[] = {{0, 1, 2}, {1, 0, 3}};
+static const float rest[][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, -2, 0}};
+static const ClothMesh panel = {.vertices = 4, .faces = 2, .rest = rest, .face = faces};
 
 static void quat_rotate_vec(const float q[4], const float v[3], float out[3]) {
     float tx = 2.0F * (q[1] * v[2] - q[2] * v[1]);
@@ -20,17 +21,49 @@ static void quat_rotate_vec(const float q[4], const float v[3], float out[3]) {
     out[2] = v[2] + q[3] * tz + (q[0] * ty - q[1] * tx);
 }
 
+static float round_cone_sdf(const float p[3], const ClothSphere *sa, const ClothSphere *sb) {
+    float ba[3] = {sb->c[0] - sa->c[0], sb->c[1] - sa->c[1], sb->c[2] - sa->c[2]};
+    float pa[3] = {p[0] - sa->c[0], p[1] - sa->c[1], p[2] - sa->c[2]};
+    float l2 = ba[0] * ba[0] + ba[1] * ba[1] + ba[2] * ba[2];
+    float rr = sa->r - sb->r;
+    float a2 = l2 - rr * rr;
+    if (a2 <= 1e-12F) {
+        const ClothSphere *big = sa->r >= sb->r ? sa : sb;
+        float dx = p[0] - big->c[0], dy = p[1] - big->c[1], dz = p[2] - big->c[2];
+        return sqrtf(dx * dx + dy * dy + dz * dz) - big->r;
+    }
+    float il2 = 1.0F / l2;
+    float y = pa[0] * ba[0] + pa[1] * ba[1] + pa[2] * ba[2];
+    float z = y - l2;
+    float px = pa[0] * l2 - ba[0] * y, py = pa[1] * l2 - ba[1] * y, pz = pa[2] * l2 - ba[2] * y;
+    float x2 = px * px + py * py + pz * pz;
+    float y2 = y * y * l2;
+    float z2 = z * z * l2;
+    float k = (rr >= 0.0F ? 1.0F : -1.0F) * rr * rr * x2;
+    if ((z >= 0.0F ? 1.0F : -1.0F) * a2 * z2 > k) return sqrtf(x2 + z2) * il2 - sb->r;
+    if ((y >= 0.0F ? 1.0F : -1.0F) * a2 * y2 < k) return sqrtf(x2 + y2) * il2 - sa->r;
+    return (sqrtf(x2 * a2 * il2) + y * rr) * il2 - sa->r;
+}
+
+static void rec_quat(const nt_skeletal_mat34_t *r, float q[4]) {
+    q[0] = r->r[0][3];
+    q[1] = r->r[1][3];
+    q[2] = r->r[2][0];
+    q[3] = r->r[2][1];
+}
+
 static void test_vertex_quats_preserve_rest_rigid_and_thickness_on_hairpin_fold(void) {
     ClothVertexBasis basis[CLOTH_VERTICES];
-    float rec[4][12];
+    nt_skeletal_mat34_t rec[4];
     TEST_ASSERT_TRUE(cloth_vertex_frames_prepare(&panel, basis));
     TEST_ASSERT_TRUE(cloth_vertex_quats_eval(&panel, basis, rest, rec));
     /* Rest pose: exact identity quaternion (0,0,0,1) and P_curr == P_rest. */
     for (int v = 0; v < 4; ++v) {
-        TEST_ASSERT_TRUE(fabsf(rec[v][0] - rest[v][0]) < 1e-6F);
-        TEST_ASSERT_TRUE(fabsf(rec[v][4] - rest[v][0]) < 1e-6F);
-        TEST_ASSERT_TRUE(fabsf(rec[v][3]) < 1e-6F && fabsf(rec[v][7]) < 1e-6F &&
-                         fabsf(rec[v][8]) < 1e-6F && fabsf(rec[v][9] - 1.0F) < 1e-6F);
+        float q[4];
+        rec_quat(&rec[v], q);
+        TEST_ASSERT_TRUE(fabsf(rec[v].r[0][0] - rest[v][0]) < 1e-6F);
+        TEST_ASSERT_TRUE(fabsf(rec[v].r[1][0] - rest[v][0]) < 1e-6F);
+        TEST_ASSERT_TRUE(fabsf(q[0]) < 1e-6F && fabsf(q[1]) < 1e-6F && fabsf(q[2]) < 1e-6F && fabsf(q[3] - 1.0F) < 1e-6F);
     }
     /* Rigid 90-deg rotation + translation: each record carries exactly that motion for points near its vertex. */
     float moved[4][3];
@@ -42,13 +75,14 @@ static void test_vertex_quats_preserve_rest_rigid_and_thickness_on_hairpin_fold(
     TEST_ASSERT_TRUE(cloth_vertex_quats_eval(&panel, basis, moved, rec));
     const float p_rest[3] = {0.25F, 0.25F, 0.02F};
     for (int v = 0; v < 4; ++v) {
-        const float q[4] = {rec[v][3], rec[v][7], rec[v][8], rec[v][9]};
-        const float local[3] = {p_rest[0] - rec[v][4], p_rest[1] - rec[v][5], p_rest[2] - rec[v][6]};
+        float q[4];
+        rec_quat(&rec[v], q);
+        const float local[3] = {p_rest[0] - rec[v].r[1][0], p_rest[1] - rec[v].r[1][1], p_rest[2] - rec[v].r[1][2]};
         float out[3];
         quat_rotate_vec(q, local, out);
-        TEST_ASSERT_TRUE(fabsf(out[0] + rec[v][0] - (p_rest[2] + 3.0F)) < 1e-5F);
-        TEST_ASSERT_TRUE(fabsf(out[1] + rec[v][1] - (p_rest[1] - 1.5F)) < 1e-5F);
-        TEST_ASSERT_TRUE(fabsf(out[2] + rec[v][2] - (-p_rest[0] + 0.5F)) < 1e-5F);
+        TEST_ASSERT_TRUE(fabsf(out[0] + rec[v].r[0][0] - (p_rest[2] + 3.0F)) < 1e-5F);
+        TEST_ASSERT_TRUE(fabsf(out[1] + rec[v].r[0][1] - (p_rest[1] - 1.5F)) < 1e-5F);
+        TEST_ASSERT_TRUE(fabsf(out[2] + rec[v].r[0][2] - (-p_rest[0] + 0.5F)) < 1e-5F);
     }
     /* Extreme 160-deg hairpin fold: inner and outer shell offset stays rigidly separated (no collapse!). */
     float bent[4][3];
@@ -58,26 +92,23 @@ static void test_vertex_quats_preserve_rest_rigid_and_thickness_on_hairpin_fold(
     TEST_ASSERT_TRUE(cloth_vertex_quats_eval(&panel, basis, bent, rec));
     /* Blend vertices (0, 1, 2) with hemisphere alignment. */
     float w[3] = {0.4F, 0.4F, 0.2F};
-    float q0[4] = {rec[0][3], rec[0][7], rec[0][8], rec[0][9]};
-    float qb[4] = {0}, pc[3] = {0}, pr[3] = {0};
+    float q0[4];
+    rec_quat(&rec[0], q0);
+    float qb[4] = {0};
     for (int k = 0; k < 3; ++k) {
-        float qk[4] = {rec[k][3], rec[k][7], rec[k][8], rec[k][9]};
-        float s = (q0[0]*qk[0] + q0[1]*qk[1] + q0[2]*qk[2] + q0[3]*qk[3]) < 0.0F ? -1.0F : 1.0F;
+        float qk[4];
+        rec_quat(&rec[k], qk);
+        float s = (q0[0] * qk[0] + q0[1] * qk[1] + q0[2] * qk[2] + q0[3] * qk[3]) < 0.0F ? -1.0F : 1.0F;
         for (int j = 0; j < 4; ++j) qb[j] += w[k] * s * qk[j];
-        for (int j = 0; j < 3; ++j) {
-            pc[j] += w[k] * rec[k][j];
-            pr[j] += w[k] * rec[k][4 + j];
-        }
     }
-    float qlen = sqrtf(qb[0]*qb[0] + qb[1]*qb[1] + qb[2]*qb[2] + qb[3]*qb[3]);
+    float qlen = sqrtf(qb[0] * qb[0] + qb[1] * qb[1] + qb[2] * qb[2] + qb[3] * qb[3]);
     TEST_ASSERT_TRUE(qlen > 0.5F);
     for (int j = 0; j < 4; ++j) qb[j] /= qlen;
     float thick_rest[3] = {0.0F, 0.0F, 0.004F}, thick_rot[3];
     quat_rotate_vec(qb, thick_rest, thick_rot);
     /* Rigid quaternion rotation preserves 100% of shell thickness (4.0mm) without collapse! */
-    float thick_len = sqrtf(thick_rot[0]*thick_rot[0] + thick_rot[1]*thick_rot[1] + thick_rot[2]*thick_rot[2]);
+    float thick_len = sqrtf(thick_rot[0] * thick_rot[0] + thick_rot[1] * thick_rot[1] + thick_rot[2] * thick_rot[2]);
     TEST_ASSERT_TRUE(fabsf(thick_len - 0.004F) < 1e-6F);
-    (void)pc; (void)pr;
 }
 
 static void rot_vec_zyx(float ax, float ay, float az, const float v[3], float out[3]) {
@@ -99,7 +130,7 @@ static void test_degenerate_fold_frames_are_world_axis_invariant_and_continuous(
     ClothMesh base_mesh = {.vertices = 4, .faces = 2, .rest = sym_rest, .face = sym_faces};
 
     ClothVertexBasis base_basis[CLOTH_VERTICES], rot_basis[CLOTH_VERTICES];
-    float base_rec[4][12], rot_rec[4][12];
+    nt_skeletal_mat34_t base_rec[4], rot_rec[4];
     TEST_ASSERT_TRUE(cloth_vertex_frames_prepare(&base_mesh, base_basis));
     TEST_ASSERT_TRUE(cloth_vertex_quats_eval(&base_mesh, base_basis, sym_folded, base_rec));
 
@@ -116,8 +147,9 @@ static void test_degenerate_fold_frames_are_world_axis_invariant_and_continuous(
     float q_probe[3];
     rot_vec_zyx(0.73F, -1.12F, 0.41F, probe, q_probe);
     for (int v = 0; v < 4; ++v) {
-        float qb[4] = {base_rec[v][3], base_rec[v][7], base_rec[v][8], base_rec[v][9]};
-        float qr[4] = {rot_rec[v][3], rot_rec[v][7], rot_rec[v][8], rot_rec[v][9]};
+        float qb[4], qr[4];
+        rec_quat(&base_rec[v], qb);
+        rec_quat(&rot_rec[v], qr);
         float a[3], qa[3], b[3];
         quat_rotate_vec(qb, probe, a);
         rot_vec_zyx(0.73F, -1.12F, 0.41F, a, qa);
@@ -136,21 +168,20 @@ static void test_degenerate_fold_frames_are_world_axis_invariant_and_continuous(
     float prev_q[4] = {0, 0, 0, 1};
     bool has_prev = false;
     for (int step = 0; step <= 40; ++step) {
-        float angle = -0.3F + 2.2F * ((float)step / 40.0F); /* sweeps normal across +X (|n.x| > 0.9) */
+        float angle = -0.3F + 2.2F * ((float)step / 40.0F);
         float posed[4][3];
         for (int i = 0; i < 4; ++i) rot_vec_zyx(0.0F, angle, 0.0F, sweep_rest[i], posed[i]);
-        /* Collapse ref_neighbor onto vertex 0 so tangential projection vanishes and transport_orthogonal drives T. */
         posed[nb][0] = posed[0][0];
         posed[nb][1] = posed[0][1];
         posed[nb][2] = posed[0][2];
-        /* Keep remaining face non-degenerate with the swept normal. */
-        float rec[4][12];
+        nt_skeletal_mat34_t rec[4];
         TEST_ASSERT_TRUE(cloth_vertex_quats_eval(&sweep_mesh, sweep_basis, posed, rec));
-        float q[4] = {rec[0][3], rec[0][7], rec[0][8], rec[0][9]};
-        float qlen = sqrtf(q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]);
+        float q[4];
+        rec_quat(&rec[0], q);
+        float qlen = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
         TEST_ASSERT_TRUE(fabsf(qlen - 1.0F) < 1e-5F);
         if (has_prev) {
-            float dot = fabsf(q[0]*prev_q[0] + q[1]*prev_q[1] + q[2]*prev_q[2] + q[3]*prev_q[3]);
+            float dot = fabsf(q[0] * prev_q[0] + q[1] * prev_q[1] + q[2] * prev_q[2] + q[3] * prev_q[3]);
             TEST_ASSERT_TRUE(dot > 0.99F);
         }
         memcpy(prev_q, q, sizeof prev_q);
@@ -174,10 +205,9 @@ static void inspect_line(void *user, unsigned layer, const float a[3], const flo
         memcpy(capture->tether_color, rgb, sizeof capture->tether_color);
         TEST_ASSERT_TRUE(a[0] == 1 && b[0] == 0);
     } else if (layer == CLOTH_DEBUG_SHAPES) {
-        float normal[3];
         ++capture->shapes;
-        TEST_ASSERT_TRUE(fabsf(0.002F - cloth_point_cone_contact(a, capture->a, capture->b, 0.002F, normal, NULL)) < 1e-5F);
-        TEST_ASSERT_TRUE(fabsf(0.002F - cloth_point_cone_contact(b, capture->a, capture->b, 0.002F, normal, NULL)) < 1e-5F);
+        TEST_ASSERT_TRUE(fabsf(round_cone_sdf(a, capture->a, capture->b)) < 1e-5F);
+        TEST_ASSERT_TRUE(fabsf(round_cone_sdf(b, capture->a, capture->b)) < 1e-5F);
     } else if (layer == CLOTH_DEBUG_SKELETON) {
         ++capture->bones;
         TEST_ASSERT_TRUE(a[0] == 0 && b[0] == 1);
@@ -188,10 +218,14 @@ static void inspect_line(void *user, unsigned layer, const float a[3], const flo
 
 static void test_debug_draw_uses_selected_weights_live_tether_and_round_cone_surface(void) {
     const float inv[] = {1, 1, 1, 1}, r[] = {0, 0.3F, 0.01F, 0.01F}, selected[] = {1, 0, 0, 0};
-    const ClothEdge edge = {.a=0,.b=1};
-    const ClothTether tether[] = {{0,0}, {0,0.8F}, {-1,0}, {-1,0}};
+    const ClothEdge edge = {.a = 0, .b = 1};
+    const ClothTether tether[] = {{0, 0}, {0, 0.8F}, {-1, 0}, {-1, 0}};
     ClothMesh m = panel;
-    m.edges = 1; m.edge = &edge; m.inv_area = inv; m.max_distance = r; m.tether = tether;
+    m.edges = 1;
+    m.edge = &edge;
+    m.inv_area = inv;
+    m.max_distance = r;
+    m.tether = tether;
     DebugLines lines = {0};
     cloth_debug_mesh(&m, rest, NULL, 0, inspect_line, &lines);
     TEST_ASSERT_EQUAL_INT(0, lines.weights + lines.tethers);
@@ -204,7 +238,7 @@ static void test_debug_draw_uses_selected_weights_live_tether_and_round_cone_sur
     cloth_debug_bone(rest[0], rest[1], inspect_line, &lines);
     TEST_ASSERT_EQUAL_INT(1, lines.bones);
 
-    ClothSphere sa = {.c={0.1F,0.3F,0.1F},.r=0.18F}, sb = {.c={0.2F,0.7F,0.4F},.r=0.09F};
+    ClothSphere sa = {.c = {0.1F, 0.3F, 0.1F}, .r = 0.18F}, sb = {.c = {0.2F, 0.7F, 0.4F}, .r = 0.09F};
     lines.a = &sa;
     lines.b = &sb;
     cloth_debug_cone(&sa, &sb, inspect_line, &lines);

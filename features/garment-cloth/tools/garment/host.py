@@ -378,7 +378,7 @@ def _host_library(path=None):
     signatures = {
         "gh_load": (p, [ctypes.c_char_p, ctypes.c_uint32, i, ctypes.POINTER(ctypes.c_char_p), ctypes.POINTER(ctypes.c_uint16)]),
         "gh_free": (None, [p]), "gh_piece_count": (i, [p]), "gh_piece_vertices": (i, [p, i]),
-        "gh_step": (b, [p, f, f, ctypes.c_float, b, b, b, ctypes.POINTER(Convex), i, ctypes.c_float, ctypes.c_float, f]),
+        "gh_step": (b, [p, f, f, ctypes.c_float, b, b, b, ctypes.POINTER(Convex), i, f]),
         "gh_positions": (b, [p, i, f]), "gh_reference": (b, [p, i, f]), "gh_backstop": (b, [p, i, f]),
         "gh_records": (i, [p, f]), "gh_metrics": (b, [p, f]), "gh_corrective_count": (i, [p]),
         "gh_corrective": (b, [p, i, i, f]),
@@ -419,8 +419,7 @@ class Host:
     def corrective_count(self):
         return self.lib.gh_corrective_count(self.handle)
 
-    def step(self, pose, dt, reset=False, convexes=(), render=True, measure=True, world=None, scale=1.0, bias=0.0,
-             weights=None):
+    def step(self, pose, dt, reset=False, convexes=(), render=True, measure=True, world=None, weights=None):
         rows = np.ascontiguousarray(np.asarray(pose, float)[:, :3, :4], np.float32)
         if rows.shape[0] != len(self.skeleton.names):
             raise ValueError("the pose has another joint count than the skeleton")
@@ -432,7 +431,7 @@ class Host:
                 raise ValueError(f"the blob has {self.corrective_count} correctives, not {weights.shape} weights")
         pointer = lambda a: None if a is None else a.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
         ok = self.lib.gh_step(self.handle, pointer(rows), pointer(frame), float(dt), bool(reset), bool(render),
-                              bool(measure), shapes, len(convexes), float(scale), float(bias), pointer(weights))
+                              bool(measure), shapes, len(convexes), pointer(weights))
         if not ok:
             raise RuntimeError("garment_host: the update failed (non-finite state or invalid input)")
 
@@ -474,30 +473,28 @@ class Host:
             raise ValueError(f"no piece {piece} or corrective {index}")
 
 
-def run(host, poses, convexes, dt=1 / POSE_HZ, reset=False, bias=0.0, weights=None):
+def run(host, poses, convexes, dt=1 / POSE_HZ, reset=False, weights=None):
     for k, (pose, shapes) in enumerate(zip(poses, convexes)):
-        host.step(pose, 0.0 if reset and k == 0 else dt, reset=reset and k == 0, convexes=shapes, bias=bias,
-                  weights=weights)
+        host.step(pose, 0.0 if reset and k == 0 else dt, reset=reset and k == 0, convexes=shapes, weights=weights)
 
 
 def bake(host, rest, key, rising=(), fixed=(), settle_in_s=0.5, ramp_s=1.0, rise_s=0.5, settle_s=2.0, hz=POSE_HZ,
-         thickness=0.0, max_distance_bias=0.0):
+         thickness=0.0):
     """Drape cloth into a key pose: settle at rest, slerp ramp to key, raise rising convexes, settle frozen."""
-    bias = max_distance_bias
     fixed = [np.asarray(c, float) for c in fixed]
     frames = lambda seconds: max(1, int(round(seconds * hz)))
-    run(host, [rest] * (frames(settle_in_s) + 1), [fixed] * (frames(settle_in_s) + 1), 1 / hz, reset=True, bias=bias)
+    run(host, [rest] * (frames(settle_in_s) + 1), [fixed] * (frames(settle_in_s) + 1), 1 / hz, reset=True)
     n = frames(ramp_s)
-    run(host, [ramp(rest, key, (k + 1) / n, host.skeleton) for k in range(n)], [fixed] * n, 1 / hz, bias=bias)
+    run(host, [ramp(rest, key, (k + 1) / n, host.skeleton) for k in range(n)], [fixed] * n, 1 / hz)
     if rising:
         lowest = min(host.positions(p)[:, 1].min() for p in range(len(host.vertices)))
         drop = [max(0.0, top(c) - lowest + thickness) for c in rising]
         n = frames(rise_s)
         for k in range(n):
             u = (k + 1) / n
-            host.step(key, 1 / hz, convexes=fixed + [raised(c, -(1 - u) * d) for c, d in zip(rising, drop)], bias=bias)
+            host.step(key, 1 / hz, convexes=fixed + [raised(c, -(1 - u) * d) for c, d in zip(rising, drop)])
     n = frames(settle_s)
-    run(host, [key] * n, [fixed + [np.asarray(c, float) for c in rising]] * n, 1 / hz, bias=bias)
+    run(host, [key] * n, [fixed + [np.asarray(c, float) for c in rising]] * n, 1 / hz)
     return [host.positions(p) for p in range(len(host.vertices))]
 
 
