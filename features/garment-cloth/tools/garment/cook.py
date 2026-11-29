@@ -400,7 +400,7 @@ def cook_blob(outfit_id, sc, model, fabrics, colliders, inertia):
         shapes_of = (np.stack([np.concatenate(p.correctives[k], axis=1) for k in names]).astype(np.float64)
                      if names else None)
         records.append(dict(id=p.id, mesh=mesh, skin=dict(bone=lanes, weight=p.weights.astype(np.float64)),
-                            direction=p.b.astype(np.float64), material=material, render_vertices=render,
+                            direction=p.b.astype(np.float64), material=material,
                             linear_inertia=inertia[0], angular_inertia=inertia[1], correctives=shapes_of))
         report.append(dict(id=p.id, sim_vertices=len(points), pins=len(pins), render_vertices=render,
                            correctives=list(p.correctives)))

@@ -23,26 +23,25 @@ static uint8_t *read_file(const char *path, uint32_t *size, size_t shift) {
     return data;
 }
 
-static void same_edges(const ClothEdge *a, const ClothEdge *b, int count) {
-    for (int i = 0; i < count; ++i) {
-        TEST_ASSERT_TRUE(a[i].a == b[i].a && a[i].b == b[i].b && a[i].c == b[i].c && a[i].d == b[i].d && a[i].kind == b[i].kind);
-        TEST_ASSERT_EQUAL_MEMORY(&a[i].length, &b[i].length, 2 * sizeof(float));
-    }
-}
-
 static void same_piece(const GarmentAsset *e, const GarmentAsset *v) {
     TEST_ASSERT_EQUAL_STRING(e->id, v->id);
     const ClothMesh *em = e->mesh, *vm = v->mesh;
     const size_t n = (size_t)em->vertices;
-    TEST_ASSERT_TRUE(em->vertices == vm->vertices && em->faces == vm->faces && em->edges == vm->edges);
+    TEST_ASSERT_TRUE(em->vertices == vm->vertices && em->kinematic_count == vm->kinematic_count &&
+                     em->faces == vm->faces && em->edges == vm->edges &&
+                     em->warp_edges == vm->warp_edges && em->weft_edges == vm->weft_edges &&
+                     em->hinges == vm->hinges && em->warp_hinges == vm->warp_hinges);
     TEST_ASSERT_EQUAL_MEMORY(em->rest, vm->rest, n * sizeof em->rest[0]);
     TEST_ASSERT_EQUAL_MEMORY(em->inv_area, vm->inv_area, n * sizeof em->inv_area[0]);
     TEST_ASSERT_EQUAL_MEMORY(em->face, vm->face, (size_t)em->faces * sizeof em->face[0]);
-    same_edges(em->edge, vm->edge, em->edges);
+    TEST_ASSERT_EQUAL_MEMORY(em->edge, vm->edge, (size_t)em->edges * sizeof em->edge[0]);
+    TEST_ASSERT_EQUAL(em->hinge == NULL, vm->hinge == NULL);
+    if (em->hinge) TEST_ASSERT_EQUAL_MEMORY(em->hinge, vm->hinge, (size_t)em->hinges * sizeof em->hinge[0]);
     TEST_ASSERT_EQUAL(em->tether == NULL, vm->tether == NULL);
     if (em->tether) TEST_ASSERT_EQUAL_MEMORY(em->tether, vm->tether, n * sizeof em->tether[0]);
     TEST_ASSERT_EQUAL_MEMORY(em->max_distance, vm->max_distance, n * sizeof(float));
     TEST_ASSERT_EQUAL_MEMORY(em->backstop, vm->backstop, n * sizeof em->backstop[0]);
+    TEST_ASSERT_EQUAL_MEMORY(em->basis, vm->basis, n * sizeof em->basis[0]);
     for (size_t i = 0; i < n; ++i) {
         TEST_ASSERT_EQUAL_MEMORY(e->skin[i].bone, v->skin[i].bone, sizeof e->skin[i].bone);
         TEST_ASSERT_EQUAL_MEMORY(e->skin[i].weight, v->skin[i].weight, sizeof e->skin[i].weight);
@@ -59,8 +58,8 @@ static void same_piece(const GarmentAsset *e, const GarmentAsset *v) {
 static void same_outfit(const GarmentSet *e, const GarmentSet *v) {
     TEST_ASSERT_EQUAL_INT(e->bone_count, v->bone_count);
     for (int i = 0; i < e->bone_count; ++i) {
-        TEST_ASSERT_EQUAL_STRING(e->bones[i].name, v->bones[i].name);
-        TEST_ASSERT_EQUAL_MEMORY(e->bones[i].inverse_bind, v->bones[i].inverse_bind, sizeof e->bones[i].inverse_bind);
+        TEST_ASSERT_EQUAL_STRING(e->bone_names[i], v->bone_names[i]);
+        TEST_ASSERT_EQUAL_MEMORY(&e->inverse_binds[i], &v->inverse_binds[i], sizeof e->inverse_binds[i]);
     }
     TEST_ASSERT_EQUAL_INT(e->sphere_count, v->sphere_count);
     for (int i = 0; i < e->sphere_count; ++i) {
@@ -78,9 +77,11 @@ static void same_outfit(const GarmentSet *e, const GarmentSet *v) {
 
 /* shift 4 leaves the blob only 4-byte aligned, the least the format promises to work with. */
 static void check_view(size_t shift) {
+    static GarmentView view;
     uint32_t size = 0;
     uint8_t *data = read_file(GARMENT_FIXTURE_BLOB, &size, shift);
-    const GarmentSet *set = garment_asset_view(data + shift, size);
+    const GarmentSet *set = garment_view(data + shift, size, &view);
+    TEST_ASSERT_NOT_NULL(set);
     TEST_ASSERT_EQUAL_STRING(expected_set.id, set->id);
     TEST_ASSERT_EQUAL_INT(expected_set.piece_count, set->piece_count);
     same_outfit(&expected_set, set);
@@ -90,7 +91,6 @@ static void check_view(size_t shift) {
         const uint8_t *rest = (const uint8_t *)set->pieces[p].mesh->rest;
         TEST_ASSERT_TRUE(rest >= data + shift && rest < data + shift + size);
     }
-    garment_asset_free(set);
     free(data);
 }
 
@@ -103,11 +103,11 @@ static void test_view_needs_only_four_byte_alignment(void) {
 }
 
 static void test_outfit_without_cloth_views_as_null(void) {
+    static GarmentView view;
     uint32_t size = 0;
     uint8_t *data = read_file(GARMENT_FIXTURE_EMPTY, &size, 0);
-    const GarmentSet *set = garment_asset_view(data, size);
+    const GarmentSet *set = garment_view(data, size, &view);
     TEST_ASSERT_NULL(set);
-    garment_asset_free(set);
     free(data);
 }
 

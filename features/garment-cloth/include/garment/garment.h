@@ -14,34 +14,33 @@ enum {
     CLOTH_CONVEX_PLANES = 48
 };
 
-enum {
-    CLOTH_EDGE_WARP = 0,
-    CLOTH_EDGE_WEFT = 1,
-    CLOTH_EDGE_DIAG = 2
-};
-
 typedef struct { uint16_t a, b, c; } ClothFace;
-/* c,d are opposite vertices of an interior hinge; d < 0 marks a boundary. */
-typedef struct {
-    int a, b, c, d;
-    float length, angle;
-    uint8_t kind;
-} ClothEdge;
-/* pin is a vertex with max distance 0, or -1 on an island without one. */
-typedef struct { int pin; float max_length; } ClothTether;
-/* A sphere of radius R whose centre stands d + R behind the reference along the body direction (m). R = 0 is off;
-   R = +INFINITY is the half-space behind the plane at d, the form a flat or concave body takes. */
-typedef struct { float d, R; } ClothBackstop;
+/* Stretch edges are packed in three contiguous slices: [WARP | WEFT | DIAG]. */
+typedef struct { uint16_t a, b; float length; } ClothStretchEdge;
+/* Interior dihedral hinges packed in two contiguous slices: [WARP | OTHER].
+   rest_geom is the Grinspun Discrete Shells factor clamp((A1 + A2) / (3 * L^2), 0.15, 2.0). */
+typedef struct { uint16_t a, b, c, d; float rest_angle, rest_geom; } ClothBendHinge;
+/* pin is a kinematic vertex index, or -1 on an island without one. */
+typedef struct { int32_t pin; float max_length; } ClothTether;
+/* Curvature backstop behind the reference along body direction b:
+   k < 0 is off, k == 0 is a half-space plane at depth d, k > 0 is a sphere of radius 1/k at depth d. */
+typedef struct { float d, k; } ClothBackstop;
+/* Prebaked inverse rest-frame quaternion q0_inv (conjugate of unit xyzw rest frame [T0, B0, N0]) and tangent neighbor. */
+typedef struct { float q0_inv[4]; uint16_t ref_neighbor, pad; } ClothRestBasis;
 
 typedef struct {
-    int vertices, faces, edges;
+    int vertices, kinematic_count, faces;
+    int edges, warp_edges, weft_edges;
+    int hinges, warp_hinges;
     const float (*rest)[3];
-    const float *inv_area;
+    const float *inv_area; /* 0.0F for [0..kinematic_count), positive 1/area for free vertices. */
     const ClothFace *face;
-    const ClothEdge *edge;
+    const ClothStretchEdge *edge;
+    const ClothBendHinge *hinge;
     const ClothTether *tether; /* Optional. */
-    const float *max_distance; /* r (m): how far a vertex may leave its reference; 0 is kinematic. */
+    const float *max_distance; /* r (m): 0.0F for [0..kinematic_count), positive for free vertices. */
     const ClothBackstop *backstop;
+    const ClothRestBasis *basis;
 } ClothMesh;
 
 typedef struct {
@@ -108,13 +107,8 @@ typedef struct {
     bool finite;
 } ClothMetrics;
 
-typedef struct {
-    float r0_t[3][3]; /* Transpose of orthonormal rest frame R_0 = [T_0, B_0, N_0]. */
-    float p0[3];      /* Rest vertex position in local/actor space (m). */
-    int ref_neighbor; /* Neighbor vertex index defining tangent orientation. */
-} ClothVertexBasis;
-
-/* Solver entry points. All points are in one Y-up meter space sampled at the substep end. */
+/* Solver entry points. All points are in one Y-up meter space sampled at the substep end.
+ * A non-NULL max_distance override may tighten or pin free vertices, but baked kinematic pins keep inv_area == 0. */
 void cloth_reset(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, const ClothReference *ref,
                  const float *max_distance, const ClothBackstop *backstop, const ClothShapes *shapes);
 void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, float dt, const ClothFrame *frame,
@@ -123,10 +117,8 @@ void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, fl
 ClothMetrics cloth_measure(const ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, const ClothReference *ref,
                            const float *max_distance, const ClothBackstop *backstop, const ClothShapes *shapes);
 
-/* Surface transfer: rest-pose orthonormal frames and packed 12-float vertex transfer records. */
-bool cloth_vertex_frames_prepare(const ClothMesh *mesh, ClothVertexBasis *out);
-bool cloth_vertex_quats_eval(const ClothMesh *mesh, const ClothVertexBasis *basis,
-                             const float posed[][3], nt_skeletal_mat34_t *out_palette);
+/* Surface transfer: packed 12-float vertex transfer records from prebaked mesh->basis. */
+bool cloth_vertex_quats_eval(const ClothMesh *mesh, const float posed[][3], nt_skeletal_mat34_t *out_palette);
 
 typedef struct {
     const char *id;
@@ -141,11 +133,6 @@ typedef struct {
 enum { GARMENT_PIECES_MAX = 8, GARMENT_BONES_MAX = 160, GARMENT_JOINTS_MAX = 128, GARMENT_CORRECTIVES_MAX = 16 };
 
 typedef struct {
-    const char *name;
-    float inverse_bind[12];
-} GarmentBone;
-
-typedef struct {
     uint16_t bone[4];
     float weight[4];
 } GarmentSkin;
@@ -155,10 +142,6 @@ typedef struct {
     float center[3];
     float radius;
 } GarmentSphere;
-
-typedef struct {
-    uint16_t a, b;
-} GarmentCone;
 
 typedef struct {
     float delta[3], direction[3];
@@ -177,11 +160,12 @@ typedef struct GarmentAsset {
 
 typedef struct {
     const char *id;
-    const GarmentBone *bones;
+    const char *const *bone_names;
+    const nt_skeletal_mat34_t *inverse_binds;
     int bone_count;
     const GarmentSphere *spheres;
     int sphere_count;
-    const GarmentCone *cones;
+    const ClothCone *cones;
     int cone_count;
     const GarmentAsset *pieces;
     int piece_count;
@@ -212,10 +196,8 @@ typedef struct {
     const GarmentSet *set;
     void *arena;
     struct GarmentPiece *pieces;
-    ClothVertexBasis *vertex_basis;
     nt_skeletal_mat34_t *palette;
     int palette_count;
-    bool frames_ready;
     uint64_t rig;
     int joint[GARMENT_BONES_MAX];
     uint16_t chain[GARMENT_JOINTS_MAX];
@@ -241,56 +223,59 @@ bool garment_actor_update(GarmentActor *actor, const GarmentSet *set, const nt_s
 bool garment_actor_piece(const GarmentActor *actor, int piece, const ClothState **cloth, const ClothReference **reference);
 const ClothBackstop *garment_actor_backstop(const GarmentActor *actor, int piece);
 
-/* Cooked outfit blob format (version 5). */
-#define GARMENT_BLOB_TAG(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
-#define GARMENT_BLOB_MAGIC GARMENT_BLOB_TAG('G', 'R', 'M', 'T')
-enum { GARMENT_BLOB_VERSION = 5, GARMENT_BLOB_ALIGN = 16, GARMENT_BLOB_OUTFIT = 0xFFFF };
-
-#define GARMENT_SECTION_STRINGS GARMENT_BLOB_TAG('S', 'T', 'R', 'S')
-#define GARMENT_SECTION_BONES GARMENT_BLOB_TAG('B', 'O', 'N', 'E')
-#define GARMENT_SECTION_SPHERES GARMENT_BLOB_TAG('S', 'P', 'H', 'R')
-#define GARMENT_SECTION_CONES GARMENT_BLOB_TAG('C', 'O', 'N', 'E')
-#define GARMENT_SECTION_CORRECTIVE_NAMES GARMENT_BLOB_TAG('C', 'N', 'A', 'M')
-#define GARMENT_SECTION_PIECE GARMENT_BLOB_TAG('P', 'I', 'E', 'C')
-#define GARMENT_SECTION_REST GARMENT_BLOB_TAG('R', 'E', 'S', 'T')
-#define GARMENT_SECTION_INV_AREA GARMENT_BLOB_TAG('I', 'N', 'V', 'A')
-#define GARMENT_SECTION_FACES GARMENT_BLOB_TAG('F', 'A', 'C', 'E')
-#define GARMENT_SECTION_EDGES GARMENT_BLOB_TAG('E', 'D', 'G', 'E')
-#define GARMENT_SECTION_TETHERS GARMENT_BLOB_TAG('T', 'E', 'T', 'H')
-#define GARMENT_SECTION_SKIN GARMENT_BLOB_TAG('S', 'K', 'I', 'N')
-#define GARMENT_SECTION_MAX_DISTANCE GARMENT_BLOB_TAG('M', 'A', 'X', 'D')
-#define GARMENT_SECTION_BACKSTOP GARMENT_BLOB_TAG('B', 'K', 'S', 'T')
-#define GARMENT_SECTION_DIRECTION GARMENT_BLOB_TAG('B', 'D', 'I', 'R')
-#define GARMENT_SECTION_CORRECTIVES GARMENT_BLOB_TAG('C', 'O', 'R', 'R')
+/* Cooked outfit blob format (version 6): fixed header with direct offsets, zero heap allocations on view. */
+#define GARMENT_BLOB_MAGIC ((uint32_t)'G' | ((uint32_t)'R' << 8) | ((uint32_t)'M' << 16) | ((uint32_t)'T' << 24))
+enum { GARMENT_BLOB_VERSION = 6, GARMENT_BLOB_ALIGN = 16 };
 
 typedef struct {
     uint32_t magic;
     uint16_t version, header_size;
     uint32_t size;
-    uint32_t id;
-    uint16_t piece_count, section_count;
+    uint32_t id_off;
+    uint16_t piece_count, bone_count;
+    uint16_t sphere_count, cone_count;
+    uint16_t corrective_count, pad;
+    uint32_t strings_off, strings_size;
+    uint32_t bone_names_off;
+    uint32_t inverse_binds_off;
+    uint32_t spheres_off;
+    uint32_t cones_off;
+    uint32_t corrective_names_off;
+    uint32_t pieces_off;
+    uint32_t reserved;
 } GarmentBlobHeader;
 
 typedef struct {
-    uint32_t tag;
-    uint16_t piece;
-    uint16_t stride;
-    uint32_t offset, count;
-} GarmentBlobSection;
-
-typedef struct {
-    uint32_t id;
-    int32_t reserved;
+    uint32_t id_off;
+    uint16_t vertices, kinematic_count;
+    uint16_t faces, edges;
+    uint16_t warp_edges, weft_edges;
+    uint16_t hinges, warp_hinges;
     float linear_inertia, angular_inertia;
     ClothMaterial material;
+    uint32_t rest_off;
+    uint32_t inv_area_off;
+    uint32_t faces_off;
+    uint32_t edges_off;
+    uint32_t hinges_off;
+    uint32_t tethers_off;
+    uint32_t max_distance_off;
+    uint32_t backstop_off;
+    uint32_t basis_off;
+    uint32_t skin_off;
+    uint32_t direction_off;
+    uint32_t corrective_off;
 } GarmentBlobPiece;
 
+/* Caller-owned view storage populated in place by garment_view(); pointers target the blob directly. */
 typedef struct {
-    uint32_t name;
-    float inverse_bind[12];
-} GarmentBlobBone;
+    GarmentSet set;
+    GarmentAsset pieces[GARMENT_PIECES_MAX];
+    ClothMesh meshes[GARMENT_PIECES_MAX];
+    const char *corrective_names[GARMENT_CORRECTIVES_MAX];
+    const char *bone_names[GARMENT_BONES_MAX];
+} GarmentView;
 
-const GarmentSet *garment_asset_view(const void *blob, uint32_t size);
-void garment_asset_free(const GarmentSet *set);
+const GarmentSet *garment_view(const void *blob, uint32_t size, GarmentView *out);
 
 #endif

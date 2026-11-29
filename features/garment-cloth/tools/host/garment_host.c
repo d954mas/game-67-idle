@@ -14,7 +14,7 @@
 
 typedef struct GarmentHost {
     void *blob; /* the view points into it */
-    const GarmentSet *view;
+    GarmentView view;
     /* The actor's set: a copy of the view whose pieces read their correctives from the host's own, writable copy, so a
        bake can store a shape and step on it through the runtime's own evaluation. */
     GarmentSet set;
@@ -31,7 +31,6 @@ typedef struct GarmentHost {
 GH_API void gh_free(GarmentHost *h) {
     if (!h) return;
     garment_actor_clear(&h->actor);
-    garment_asset_free(h->view);
     for (int p = 0; p < GARMENT_PIECES_MAX; ++p) free(h->corrective[p]);
     free(h->parent);
     free(h->joint_id);
@@ -59,19 +58,19 @@ GH_API GarmentHost *gh_load(const void *blob, uint32_t size, int joint_count, co
     h->skel = (nt_skeletal_skeleton_t){.rig_compat_id = {1}, .parent = h->parent, .joint_id = h->joint_id,
                                        .joint_count = (uint16_t)joint_count};
     memcpy(h->blob, blob, size);
-    h->view = garment_asset_view(h->blob, size);
-    if (!h->view) goto fail;
-    h->set = *h->view;
+    const GarmentSet *viewed = garment_view(h->blob, size, &h->view);
+    if (!viewed) goto fail;
+    h->set = *viewed;
     const size_t shapes = (size_t)h->set.corrective_count;
     for (int p = 0; p < h->set.piece_count; ++p) {
-        h->pieces[p] = h->view->pieces[p];
-        h->meshes[p] = *h->view->pieces[p].mesh;
+        h->pieces[p] = viewed->pieces[p];
+        h->meshes[p] = *viewed->pieces[p].mesh;
         h->pieces[p].mesh = &h->meshes[p];
         if (!shapes) continue;
         const size_t records = shapes * (size_t)h->meshes[p].vertices;
         if (!(h->corrective[p] = calloc(records, sizeof *h->corrective[p]))) goto fail;
-        if (h->view->pieces[p].corrective) {
-            memcpy(h->corrective[p], h->view->pieces[p].corrective, records * sizeof *h->corrective[p]);
+        if (viewed->pieces[p].corrective) {
+            memcpy(h->corrective[p], viewed->pieces[p].corrective, records * sizeof *h->corrective[p]);
         } else {
             /* A piece no corrective changes: zero deltas, and at every key the body behind it is the rest one. */
             for (size_t r = 0; r < records; ++r)
@@ -125,7 +124,7 @@ GH_API bool gh_reference(const GarmentHost *h, int piece, float *out) {
     return true;
 }
 
-/* The backstop the solver used at the frame pose: d and R per vertex, vertices x 2. */
+/* The backstop the solver used at the frame pose: d and k per vertex, vertices x 2. */
 GH_API bool gh_backstop(const GarmentHost *h, int piece, float *out) {
     const ClothBackstop *bs = h ? garment_actor_backstop(&h->actor, piece) : NULL;
     if (!bs || !out) return false;
@@ -154,7 +153,7 @@ GH_API bool gh_metrics(const GarmentHost *h, float out[9]) {
 }
 
 /* Store a piece's corrective shape `index` (vertices x 8: position delta, body direction delta, rest space, and the
-   backstop d, R at its key); it takes effect at the next update and lasts until the host is freed. */
+   backstop d, k at its key); it takes effect at the next update and lasts until the host is freed. */
 GH_API bool gh_corrective(GarmentHost *h, int piece, int index, const float *shape) {
     if (!h || !shape || piece < 0 || piece >= h->set.piece_count || index < 0 || index >= h->set.corrective_count) return false;
     const size_t n = (size_t)h->meshes[piece].vertices;

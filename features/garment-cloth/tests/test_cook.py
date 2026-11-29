@@ -95,25 +95,54 @@ class TestCook(unittest.TestCase):
 
 def emit(out, name, mesh):
     """C initializers for the solver tests, which build no blob."""
+    from garment_blob import _rest_geom, backstop_to_k, build_rest_basis
+
     def vector(values):
         return "{" + ",".join(f"{float(x):.9e}F" for x in values) + "}"
 
     def array(decl, rows):
         out.write(f"static const {decl} = {{\n" + ",\n".join(rows) + "\n};\n")
 
-    array(f"float {name}_rest[][3]", map(vector, mesh["rest"]))
+    rest = np.asarray(mesh["rest"], dtype=np.float64)
+    r = np.asarray(mesh["max_distance"], dtype=np.float64)
+    kin = int(np.count_nonzero(r == 0))
+    assert np.all(r[:kin] == 0) and np.all(r[kin:] > 0), f"{name}: pins must precede free vertices"
+    inv = np.asarray(mesh["inv_area"], dtype=np.float64).copy()
+    inv[:kin] = 0.0
+    edges = list(mesh["edges"])
+    warp = [e for e in edges if e[6] == 0]
+    weft = [e for e in edges if e[6] == 1]
+    diag = [e for e in edges if e[6] == 2]
+    ordered_e = warp + weft + diag
+    hinges_w = [e for e in edges if e[3] >= 0 and e[6] == 0]
+    hinges_o = [e for e in edges if e[3] >= 0 and e[6] != 0]
+    ordered_h = hinges_w + hinges_o
+    dk = backstop_to_k(mesh["backstop"])
+    st_arr = np.array([(e[0], e[1], e[4]) for e in ordered_e], dtype=[("a", "<u2"), ("b", "<u2"), ("length", "<f4")])
+    basis = build_rest_basis(rest, mesh["faces"], st_arr, len(warp))
+
+    array(f"float {name}_rest[][3]", map(vector, rest))
     array(f"ClothFace {name}_faces[]", ("{%d,%d,%d}" % tuple(f) for f in mesh["faces"]))
-    array(f"ClothEdge {name}_edges[]", (f"{{{a},{b},{c},{d},{length:.9e}F,{angle:.9e}F,{kind}}}"
-                                        for a, b, c, d, length, angle, kind in mesh["edges"]))
-    out.write(f"static const float {name}_inv[] = {vector(mesh['inv_area'])};\n")
-    out.write(f"static const float {name}_r[] = {vector(mesh['max_distance'])};\n")
-    array(f"ClothBackstop {name}_backstop[]", (f"{{{d:.9e}F,{r:.9e}F}}" for d, r in mesh["backstop"]))
+    array(f"ClothStretchEdge {name}_edges[]", (f"{{{e[0]},{e[1]},{e[4]:.9e}F}}" for e in ordered_e))
+    hinge_ref = "0"
+    if ordered_h:
+        hinge_ref = f"{name}_hinges"
+        array(f"ClothBendHinge {hinge_ref}[]",
+              (f"{{{e[0]},{e[1]},{e[2]},{e[3]},{e[5]:.9e}F,{_rest_geom(rest, e[0], e[1], e[2], e[3]):.9e}F}}"
+               for e in ordered_h))
+    out.write(f"static const float {name}_inv[] = {vector(inv)};\n")
+    out.write(f"static const float {name}_r[] = {vector(r)};\n")
+    array(f"ClothBackstop {name}_backstop[]", (f"{{{float(d):.9e}F,{float(k):.9e}F}}" for d, k in dk))
+    array(f"ClothRestBasis {name}_basis[]",
+          (f"{{{{{float(b['q0_inv'][0]):.9e}F,{float(b['q0_inv'][1]):.9e}F,{float(b['q0_inv'][2]):.9e}F,{float(b['q0_inv'][3]):.9e}F}},{int(b['ref_neighbor'])},0}}"
+           for b in basis))
     tethers = "0"
     if mesh["tethers"] is not None:
         tethers = name + "_tethers"
         array(f"ClothTether {tethers}[]", (f"{{{pin},{length:.9e}F}}" for pin, length in mesh["tethers"]))
-    out.write(f"static const ClothMesh {name} = {{{len(mesh['rest'])}, {len(mesh['faces'])}, {len(mesh['edges'])}, "
-              f"{name}_rest, {name}_inv, {name}_faces, {name}_edges, {tethers}, {name}_r, {name}_backstop}};\n")
+    out.write(f"static const ClothMesh {name} = {{{len(rest)}, {kin}, {len(mesh['faces'])}, "
+              f"{len(ordered_e)}, {len(warp)}, {len(weft)}, {len(ordered_h)}, {len(hinges_w)}, "
+              f"{name}_rest, {name}_inv, {name}_faces, {name}_edges, {hinge_ref}, {tethers}, {name}_r, {name}_backstop, {name}_basis}};\n")
 
 
 if __name__ == "__main__":
@@ -122,12 +151,11 @@ if __name__ == "__main__":
             emit(out, "fold", cook_mesh("fold", POINTS, FACES, [0, 1, 2], wearable=True))
             emit(out, "seam", cook_mesh("seam", POINTS[:3], FACES[:1], [0, 1], wearable=True, tether_slack=1.0))
             emit(out, "small_seam", cook_mesh("small_seam", np.asarray(POINTS[:3]) * 0.055, FACES[:1], [0, 1], wearable=True))
-            # A 0.4 m square hanging in the XY plane, its top row pinned.
+            # A 0.4 m square hanging in the XY plane, its top row (j=0) pinned at indices 0..n-1.
             n = 9
-            grid = [(-0.2 + 0.4 * i / (n - 1), 0.4 * j / (n - 1), 0.0) for j in range(n) for i in range(n)]
+            grid = [(-0.2 + 0.4 * i / (n - 1), 0.4 * (n - 1 - j) / (n - 1), 0.0) for j in range(n) for i in range(n)]
             cells = [(j * n + i, j * n + i + 1, (j + 1) * n + i, (j + 1) * n + i + 1) for j in range(n - 1) for i in range(n - 1)]
-            tris = [t for a, b, c, d in cells for t in ((a, b, d), (a, d, c))]
-            emit(out, "panel", cook_mesh("panel", grid, tris, list(range(n * (n - 1), n * n)), wearable=True,
-                                         tether_slack=1.05))
+            tris = [t for a, b, c, d in cells for t in ((a, c, d), (a, d, b))]
+            emit(out, "panel", cook_mesh("panel", grid, tris, list(range(n)), wearable=True, tether_slack=1.05))
     else:
         unittest.main()

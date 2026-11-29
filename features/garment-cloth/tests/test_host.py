@@ -14,7 +14,7 @@ import numpy as np
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path[:0] = [str(TOOLS), str(Path(__file__).resolve().parent)]
-from garment_blob import decode, encode  # noqa: E402
+from garment_blob import backstop_to_R, decode, encode  # noqa: E402
 from garment import body as B  # noqa: E402
 from garment import colliders as Col  # noqa: E402
 from garment import cook as CK  # noqa: E402
@@ -37,10 +37,18 @@ def sheet_over_cylinder(correctives=(), rate=0.5):
     n = 9
     xs = np.linspace(-0.2, 0.2, n)
     points = np.array([(x, 0.11, z) for z in xs for x in xs])
-    faces = [t for j in range(n - 1) for i in range(n - 1)
-             for a, b, c, d in [(j * n + i, j * n + i + 1, (j + 1) * n + i, (j + 1) * n + i + 1)]
-             for t in ((a, c, d), (a, d, b))]
-    pins = [j * n + n // 2 for j in range(n)]
+    faces = np.array([t for j in range(n - 1) for i in range(n - 1)
+                      for a, b, c, d in [(j * n + i, j * n + i + 1, (j + 1) * n + i, (j + 1) * n + i + 1)]
+                      for t in ((a, c, d), (a, d, b))], dtype=int)
+    pin_mask = np.zeros(len(points), bool)
+    pin_mask[[j * n + n // 2 for j in range(n)]] = True
+    # Permute into canonical [kinematic | free] order required by Blob v6.
+    order = np.concatenate([np.flatnonzero(pin_mask), np.flatnonzero(~pin_mask)])
+    inv = np.empty_like(order)
+    inv[order] = np.arange(len(order))
+    points = points[order]
+    faces = inv[faces].tolist()
+    pins = list(range(int(pin_mask.sum())))
     r = rate * np.abs(points[:, 0])
     toward = -points * [1, 1, 0]
     direction = toward / np.linalg.norm(toward, axis=1, keepdims=True)
@@ -48,7 +56,7 @@ def sheet_over_cylinder(correctives=(), rate=0.5):
     backstop = np.where((r > 0)[:, None], np.column_stack([gap, np.full(len(r), 0.1)]), 0.0)
     mesh = CK.cook_mesh("sheet", points, faces, pins, wearable=True, tether_slack=1.12, max_distance=r, backstop=backstop)
     skin = dict(bone=np.zeros((len(points), 4), int), weight=np.tile([1.0, 0, 0, 0], (len(points), 1)))
-    piece = dict(id="sheet", mesh=mesh, skin=skin, direction=direction, material=MATERIAL, render_vertices=len(points),
+    piece = dict(id="sheet", mesh=mesh, skin=skin, direction=direction, material=MATERIAL,
                  linear_inertia=0.45, angular_inertia=0.35,
                  correctives=np.concatenate([np.zeros((len(correctives), len(points), 6)),
                                              np.broadcast_to(backstop, (len(correctives), len(points), 2))], 2))
@@ -127,19 +135,20 @@ class TestHost(unittest.TestCase):
         free = (piece["mesh"]["max_distance"] > 0)[:, None]
         delta = np.where(free, [0.0, 0.05, 0.0], 0.0)
         pose = turned(0.3)
-        key_backstop = np.asarray(piece["mesh"]["backstop"], float) * [2.0, 1.0]
+        rest_bs = backstop_to_R(piece["mesh"]["backstop"])
+        key_backstop = rest_bs * [2.0, 1.0]
         with Host(blob, self.skeleton, LIBRARY) as host:
             self.assertEqual(host.corrective_count, 1)
             host.set_corrective(0, 0, delta, np.zeros_like(delta), key_backstop)
             host.step(pose, 0.0, reset=True, weights=[1.0])
             x, b = host.reference(0)
             np.testing.assert_allclose(x, (piece["mesh"]["rest"] + delta) @ pose[0, :3, :3].T, atol=1e-6)
-            np.testing.assert_allclose(b, piece["direction"] @ pose[0, :3, :3].T, atol=1e-6)
-            np.testing.assert_array_equal(host.backstop(0), key_backstop.astype(np.float32))
+            np.testing.assert_allclose(b[free[:, 0]], piece["direction"][free[:, 0]] @ pose[0, :3, :3].T, atol=1e-6)
+            np.testing.assert_allclose(host.backstop(0)[free[:, 0]], key_backstop[free[:, 0]], rtol=1e-6, atol=1e-7)
             np.testing.assert_allclose(host.positions(0), x, atol=1e-6)
             host.step(pose, 0.0, reset=True, weights=[0.0])
             np.testing.assert_allclose(host.reference(0)[0], piece["mesh"]["rest"] @ pose[0, :3, :3].T, atol=1e-6)
-            np.testing.assert_array_equal(host.backstop(0), piece["mesh"]["backstop"])
+            np.testing.assert_allclose(host.backstop(0), rest_bs, rtol=1e-6, atol=1e-7)
 
     def test_a_drape_stored_as_a_corrective_is_the_reference_at_its_key(self):
         blob = sheet_over_cylinder(["drape"])
@@ -149,7 +158,7 @@ class TestHost(unittest.TestCase):
             drape = bake(host, turned(0.0), key, fixed=[[0, 1, 0, 0.3]], settle_s=1.0)
             shapes = deltas(decoded, key, self.skeleton, drape, [B.directions(drape[0],
                             decoded["pieces"][0]["mesh"]["faces"], cylinder_body(key))])
-            host.set_corrective(0, 0, *shapes[0], decoded["pieces"][0]["mesh"]["backstop"])
+            host.set_corrective(0, 0, *shapes[0], backstop_to_R(decoded["pieces"][0]["mesh"]["backstop"]))
             host.step(key, 0.0, reset=True, weights=[1.0])
             np.testing.assert_allclose(host.reference(0)[0], drape[0], atol=1e-5)
             np.testing.assert_allclose(host.positions(0), drape[0], atol=1e-5)
@@ -170,7 +179,7 @@ class TestHost(unittest.TestCase):
         with Host(blob, self.skeleton, LIBRARY) as host:
             host.set_corrective(0, 0, *shapes[0])
             host.step(key, 0.0, reset=True, convexes=[[[0, 1, 0, 0.3]]], weights=[1.0])
-            np.testing.assert_array_equal(host.backstop(0), shapes[0][2].astype(np.float32))
+            np.testing.assert_allclose(host.backstop(0)[free], shapes[0][2][free], rtol=1e-6, atol=1e-7)
             for _ in range(120):
                 host.step(key, 1 / 30, convexes=[[[0, 1, 0, 0.3]]], weights=[1.0])
             gap = np.linalg.norm(host.positions(0) - host.reference(0)[0], axis=1)

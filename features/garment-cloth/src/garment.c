@@ -51,203 +51,156 @@ static inline int ctz64(uint64_t mask) {
 
 // #region view
 
-_Static_assert(sizeof(GarmentBlobHeader) == 20 && sizeof(GarmentBlobSection) == 16, "blob header layout");
+_Static_assert(sizeof(GarmentBlobHeader) == 64 && offsetof(GarmentBlobHeader, pieces_off) == 56, "blob header layout");
 _Static_assert(sizeof(ClothMaterial) == 56 && offsetof(ClothMaterial, iterations) == 20 &&
                    offsetof(ClothMaterial, aero_drag) == 28 && offsetof(ClothMaterial, friction) == 48 &&
                    offsetof(ClothMaterial, compression_limit) == 52,
                "material layout");
-_Static_assert(sizeof(GarmentBlobPiece) == 72 && offsetof(GarmentBlobPiece, material) == 16, "piece layout");
-_Static_assert(sizeof(GarmentBlobBone) == 52, "bone layout");
+_Static_assert(sizeof(GarmentBlobPiece) == 132 && offsetof(GarmentBlobPiece, material) == 28 &&
+                   offsetof(GarmentBlobPiece, rest_off) == 84,
+               "piece layout");
 _Static_assert(sizeof(ClothFace) == 6 && sizeof(ClothTether) == 8 && sizeof(ClothBackstop) == 8,
                "face, tether and backstop layout");
-_Static_assert(sizeof(ClothEdge) == 28 && offsetof(ClothEdge, length) == 16 && offsetof(ClothEdge, kind) == 24,
-               "edge layout");
+_Static_assert(sizeof(ClothStretchEdge) == 8 && offsetof(ClothStretchEdge, length) == 4, "stretch edge layout");
+_Static_assert(sizeof(ClothBendHinge) == 16 && offsetof(ClothBendHinge, rest_angle) == 8 &&
+                   offsetof(ClothBendHinge, rest_geom) == 12,
+               "bend hinge layout");
+_Static_assert(sizeof(ClothRestBasis) == 20 && offsetof(ClothRestBasis, ref_neighbor) == 16, "rest basis layout");
 _Static_assert(sizeof(GarmentSkin) == 24 && offsetof(GarmentSkin, weight) == 8, "skin layout");
 _Static_assert(sizeof(GarmentSphere) == 20 && offsetof(GarmentSphere, center) == 4 && offsetof(GarmentSphere, radius) == 16,
                "sphere layout");
-_Static_assert(sizeof(GarmentCone) == 4, "cone layout");
+_Static_assert(sizeof(ClothCone) == 2, "cone layout");
 _Static_assert(sizeof(GarmentCorrective) == 32 && offsetof(GarmentCorrective, direction) == 12 &&
                    offsetof(GarmentCorrective, backstop) == 24,
                "corrective layout");
 
-enum {
-    SEC_STRINGS, SEC_BONES, SEC_SPHERES, SEC_CONES, SEC_CORRECTIVE_NAMES, SEC_PIECE, SEC_REST, SEC_INV_AREA,
-    SEC_FACES, SEC_EDGES, SEC_TETHERS, SEC_SKIN, SEC_MAX_DISTANCE, SEC_BACKSTOP, SEC_DIRECTION, SEC_CORRECTIVES,
-    SEC_KINDS
-};
-
-static const struct {
-    uint32_t tag;
-    uint16_t stride, align;
-    bool outfit;
-} k_kinds[SEC_KINDS] = {
-    [SEC_STRINGS] = {GARMENT_SECTION_STRINGS, 1, 1, true},
-    [SEC_BONES] = {GARMENT_SECTION_BONES, sizeof(GarmentBlobBone), _Alignof(GarmentBlobBone), true},
-    [SEC_SPHERES] = {GARMENT_SECTION_SPHERES, sizeof(GarmentSphere), _Alignof(GarmentSphere), true},
-    [SEC_CONES] = {GARMENT_SECTION_CONES, sizeof(GarmentCone), _Alignof(GarmentCone), true},
-    [SEC_CORRECTIVE_NAMES] = {GARMENT_SECTION_CORRECTIVE_NAMES, sizeof(uint32_t), _Alignof(uint32_t), true},
-    [SEC_PIECE] = {GARMENT_SECTION_PIECE, sizeof(GarmentBlobPiece), _Alignof(GarmentBlobPiece), false},
-    [SEC_REST] = {GARMENT_SECTION_REST, 3 * sizeof(float), _Alignof(float), false},
-    [SEC_INV_AREA] = {GARMENT_SECTION_INV_AREA, sizeof(float), _Alignof(float), false},
-    [SEC_FACES] = {GARMENT_SECTION_FACES, sizeof(ClothFace), _Alignof(ClothFace), false},
-    [SEC_EDGES] = {GARMENT_SECTION_EDGES, sizeof(ClothEdge), _Alignof(ClothEdge), false},
-    [SEC_TETHERS] = {GARMENT_SECTION_TETHERS, sizeof(ClothTether), _Alignof(ClothTether), false},
-    [SEC_SKIN] = {GARMENT_SECTION_SKIN, sizeof(GarmentSkin), _Alignof(GarmentSkin), false},
-    [SEC_MAX_DISTANCE] = {GARMENT_SECTION_MAX_DISTANCE, sizeof(float), _Alignof(float), false},
-    [SEC_BACKSTOP] = {GARMENT_SECTION_BACKSTOP, sizeof(ClothBackstop), _Alignof(ClothBackstop), false},
-    [SEC_DIRECTION] = {GARMENT_SECTION_DIRECTION, 3 * sizeof(float), _Alignof(float), false},
-    [SEC_CORRECTIVES] = {GARMENT_SECTION_CORRECTIVES, sizeof(GarmentCorrective), _Alignof(GarmentCorrective), false},
-};
-
-typedef struct {
-    GarmentSet set;
-    GarmentAsset pieces[GARMENT_PIECES_MAX];
-    ClothMesh meshes[GARMENT_PIECES_MAX];
-    const char *corrective_names[GARMENT_CORRECTIVES_MAX];
-    GarmentBone bones[];
-} AssetView;
-
-typedef struct {
-    const uint8_t *base;
-    const GarmentBlobSection *at[GARMENT_PIECES_MAX + 1][SEC_KINDS];
-    const char *strings;
-    uint32_t string_bytes;
-} Blob;
-
-static const GarmentBlobSection *blob_section(const Blob *b, int piece, int kind, bool required) {
-    const GarmentBlobSection *s = b->at[piece][kind];
-    NT_ASSERT(s || !required);
-    return s;
+static inline const void *blob_ptr(const uint8_t *base, uint32_t size, uint32_t off, uint32_t bytes, uint32_t align) {
+    NT_ASSERT(off >= sizeof(GarmentBlobHeader) && (off % align) == 0 && bytes <= size && off <= size - bytes);
+    return base + off;
 }
 
-static const void *blob_records(const Blob *b, const GarmentBlobSection *s) {
-    return s ? b->base + s->offset : NULL;
+static inline const char *blob_string(const char *strings, uint32_t strings_size, uint32_t off) {
+    NT_ASSERT(off < strings_size);
+    return strings + off;
 }
 
-static const char *blob_string(const Blob *b, uint32_t offset) {
-    NT_ASSERT(offset < b->string_bytes);
-    return b->strings + offset;
-}
-
-static uint32_t blob_count(const GarmentBlobSection *s) {
-    return s ? s->count : 0U;
-}
-
-const GarmentSet *garment_asset_view(const void *blob, uint32_t size) {
-    Blob b = {.base = blob};
-    NT_ASSERT(b.base && ((uintptr_t)b.base & 3U) == 0 && size >= sizeof(GarmentBlobHeader));
-    const GarmentBlobHeader *h = blob;
-    NT_ASSERT(h->magic == GARMENT_BLOB_MAGIC && h->version == GARMENT_BLOB_VERSION && h->header_size == sizeof *h &&
-              h->size == size && h->piece_count <= GARMENT_PIECES_MAX &&
-              h->section_count <= (size - sizeof *h) / sizeof(GarmentBlobSection));
-    const GarmentBlobSection *table = (const GarmentBlobSection *)(b.base + h->header_size);
-    const uint32_t payload = h->header_size + (uint32_t)h->section_count * (uint32_t)sizeof *table;
-    for (int i = 0; i < h->section_count; ++i) {
-        const GarmentBlobSection *s = &table[i];
-        int kind = 0;
-        while (kind < SEC_KINDS && k_kinds[kind].tag != s->tag) ++kind;
-        NT_ASSERT(kind < SEC_KINDS);
-        const bool outfit = s->piece == GARMENT_BLOB_OUTFIT;
-        NT_ASSERT(outfit == k_kinds[kind].outfit && (outfit || s->piece < h->piece_count) && s->stride == k_kinds[kind].stride &&
-                  s->offset % GARMENT_BLOB_ALIGN == 0 && s->offset >= payload && s->offset <= size &&
-                  s->count <= (size - s->offset) / s->stride && ((uintptr_t)(b.base + s->offset) % k_kinds[kind].align) == 0);
-        const GarmentBlobSection **slot = &b.at[outfit ? GARMENT_PIECES_MAX : s->piece][kind];
-        NT_ASSERT(*slot == NULL);
-        *slot = s;
-    }
-    const int outfit = GARMENT_PIECES_MAX;
-    const GarmentBlobSection *strings = blob_section(&b, outfit, SEC_STRINGS, true);
-    b.strings = blob_records(&b, strings);
-    b.string_bytes = strings->count;
-    NT_ASSERT(b.string_bytes > 0 && b.strings[b.string_bytes - 1] == '\0');
+const GarmentSet *garment_view(const void *blob, uint32_t size, GarmentView *out) {
+    NT_ASSERT(blob && out && ((uintptr_t)blob & 3U) == 0 && size >= sizeof(GarmentBlobHeader));
+    const uint8_t *base = blob;
+    const GarmentBlobHeader *h = (const GarmentBlobHeader *)base;
+    NT_ASSERT(h->magic == GARMENT_BLOB_MAGIC && h->version == GARMENT_BLOB_VERSION &&
+              h->header_size == sizeof(GarmentBlobHeader) && h->size == size);
+    NT_ASSERT(h->piece_count <= GARMENT_PIECES_MAX && h->bone_count <= GARMENT_BONES_MAX &&
+              h->sphere_count <= CLOTH_SHAPES && h->cone_count <= CLOTH_SHAPES &&
+              h->corrective_count <= GARMENT_CORRECTIVES_MAX);
+    memset(out, 0, sizeof *out);
     if (h->piece_count == 0) return NULL;
-
-    const GarmentBlobSection *bone_section = blob_section(&b, outfit, SEC_BONES, true);
-    const uint32_t bones = bone_section->count;
-    NT_ASSERT(bones >= 1 && bones <= GARMENT_BONES_MAX);
-    const GarmentBlobSection *sphere_section = blob_section(&b, outfit, SEC_SPHERES, false);
-    const GarmentBlobSection *cone_section = blob_section(&b, outfit, SEC_CONES, false);
-    const uint32_t spheres = blob_count(sphere_section), cones = blob_count(cone_section);
-    NT_ASSERT(spheres <= CLOTH_SHAPES && cones <= CLOTH_SHAPES);
-    const GarmentSphere *sphere = blob_records(&b, sphere_section);
-    for (uint32_t i = 0; i < spheres; ++i) NT_ASSERT(sphere[i].bone < bones);
-    const GarmentCone *cone = blob_records(&b, cone_section);
-    for (uint32_t i = 0; i < cones; ++i) NT_ASSERT(cone[i].a < spheres && cone[i].b < spheres);
-    const GarmentBlobSection *name_section = blob_section(&b, outfit, SEC_CORRECTIVE_NAMES, false);
-    const uint32_t correctives = blob_count(name_section);
-    NT_ASSERT(correctives <= GARMENT_CORRECTIVES_MAX);
-
-    AssetView *view = calloc(1, sizeof *view + bones * sizeof(GarmentBone));
-    NT_ASSERT(view);
-    const GarmentBlobBone *source_bones = blob_records(&b, bone_section);
-    for (uint32_t i = 0; i < bones; ++i) {
-        view->bones[i].name = blob_string(&b, source_bones[i].name);
-        memcpy(view->bones[i].inverse_bind, source_bones[i].inverse_bind, sizeof view->bones[i].inverse_bind);
+    NT_ASSERT(h->bone_count > 0 && h->strings_size > 0);
+    const char *strings = blob_ptr(base, size, h->strings_off, h->strings_size, 1);
+    NT_ASSERT(strings[h->strings_size - 1] == '\0');
+    const uint32_t *bone_name_offs = blob_ptr(base, size, h->bone_names_off, (uint32_t)h->bone_count * 4U, 4);
+    for (int i = 0; i < h->bone_count; ++i) out->bone_names[i] = blob_string(strings, h->strings_size, bone_name_offs[i]);
+    out->set.id = blob_string(strings, h->strings_size, h->id_off);
+    out->set.bone_names = out->bone_names;
+    out->set.inverse_binds =
+        blob_ptr(base, size, h->inverse_binds_off, (uint32_t)h->bone_count * sizeof(nt_skeletal_mat34_t), 4);
+    out->set.bone_count = h->bone_count;
+    if (h->sphere_count > 0) {
+        out->set.spheres = blob_ptr(base, size, h->spheres_off, (uint32_t)h->sphere_count * sizeof(GarmentSphere), 4);
+        out->set.sphere_count = h->sphere_count;
+        for (int i = 0; i < h->sphere_count; ++i) NT_ASSERT(out->set.spheres[i].bone < h->bone_count);
     }
-    const uint32_t *name_offset = blob_records(&b, name_section);
-    for (uint32_t i = 0; i < correctives; ++i) {
-        view->corrective_names[i] = blob_string(&b, name_offset[i]);
-        for (uint32_t j = 0; j < i; ++j) NT_ASSERT(strcmp(view->corrective_names[i], view->corrective_names[j]) != 0);
+    if (h->cone_count > 0) {
+        out->set.cones = blob_ptr(base, size, h->cones_off, (uint32_t)h->cone_count * sizeof(ClothCone), 1);
+        out->set.cone_count = h->cone_count;
+        for (int i = 0; i < h->cone_count; ++i)
+            NT_ASSERT(out->set.cones[i].a < h->sphere_count && out->set.cones[i].b < h->sphere_count);
     }
-    view->set = (GarmentSet){.id = blob_string(&b, h->id), .bones = view->bones, .bone_count = (int)bones,
-                             .spheres = sphere, .sphere_count = (int)spheres, .cones = cone, .cone_count = (int)cones,
-                             .pieces = view->pieces, .piece_count = h->piece_count,
-                             .corrective_names = view->corrective_names, .corrective_count = (int)correctives};
-    for (int p = 0; p < h->piece_count; ++p) {
-        const GarmentBlobSection *piece_section = blob_section(&b, p, SEC_PIECE, true);
-        NT_ASSERT(piece_section->count == 1);
-        const GarmentBlobPiece *piece = blob_records(&b, piece_section);
-        const uint32_t n = blob_section(&b, p, SEC_REST, true)->count;
-        const GarmentBlobSection *face_section = blob_section(&b, p, SEC_FACES, true);
-        const GarmentBlobSection *edge_section = blob_section(&b, p, SEC_EDGES, true);
-        const GarmentBlobSection *tethers = blob_section(&b, p, SEC_TETHERS, false);
-        const GarmentBlobSection *shapes = blob_section(&b, p, SEC_CORRECTIVES, false);
-        const uint32_t edges = edge_section->count, faces = face_section->count;
-        NT_ASSERT(n >= 3 && n <= CLOTH_VERTICES && edges >= 3 && edges <= CLOTH_EDGES && faces >= 1 && faces <= 2 * edges / 3 &&
-                  blob_section(&b, p, SEC_INV_AREA, true)->count == n && blob_section(&b, p, SEC_SKIN, true)->count == n &&
-                  blob_section(&b, p, SEC_MAX_DISTANCE, true)->count == n && blob_section(&b, p, SEC_BACKSTOP, true)->count == n &&
-                  blob_section(&b, p, SEC_DIRECTION, true)->count == n && (!tethers || tethers->count == n) &&
-                  (!shapes || (correctives > 0 && shapes->count == correctives * n)));
-        const ClothFace *face = blob_records(&b, face_section);
-        for (uint32_t i = 0; i < faces; ++i) NT_ASSERT(face[i].a < n && face[i].b < n && face[i].c < n);
-        const ClothEdge *edge = blob_records(&b, edge_section);
-        for (uint32_t i = 0; i < edges; ++i) {
-            const ClothEdge *e = &edge[i];
-            NT_ASSERT(e->a >= 0 && (uint32_t)e->a < n && e->b >= 0 && (uint32_t)e->b < n && e->c >= 0 && (uint32_t)e->c < n &&
-                      e->d >= -1 && e->d < (int)n);
+    if (h->corrective_count > 0) {
+        const uint32_t *cn_offs = blob_ptr(base, size, h->corrective_names_off, (uint32_t)h->corrective_count * 4U, 4);
+        for (int i = 0; i < h->corrective_count; ++i) {
+            out->corrective_names[i] = blob_string(strings, h->strings_size, cn_offs[i]);
+            for (int j = 0; j < i; ++j) NT_ASSERT(strcmp(out->corrective_names[i], out->corrective_names[j]) != 0);
         }
-        const ClothBackstop *rest_backstop = blob_records(&b, blob_section(&b, p, SEC_BACKSTOP, true));
-        for (uint32_t i = 0; i < n; ++i)
-            NT_ASSERT(isfinite(rest_backstop[i].d) && rest_backstop[i].d >= 0.0F && rest_backstop[i].R >= 0.0F);
-        const GarmentCorrective *shape = blob_records(&b, shapes);
-        for (uint32_t i = 0; i < blob_count(shapes); ++i)
-            NT_ASSERT(isfinite(shape[i].backstop.d) && shape[i].backstop.d >= 0.0F && shape[i].backstop.R >= 0.0F);
-        const ClothTether *tether = blob_records(&b, tethers);
-        for (uint32_t i = 0; i < blob_count(tethers); ++i) NT_ASSERT(tether[i].pin >= -1 && tether[i].pin < (int)n);
-        const GarmentSkin *skin = blob_records(&b, blob_section(&b, p, SEC_SKIN, true));
-        for (uint32_t i = 0; i < n; ++i)
-            for (int j = 0; j < 4; ++j) NT_ASSERT(skin[i].bone[j] < bones);
-
-        view->meshes[p] = (ClothMesh){
-            .vertices = (int)n, .faces = (int)faces, .edges = (int)edges,
-            .rest = blob_records(&b, blob_section(&b, p, SEC_REST, true)),
-            .inv_area = blob_records(&b, blob_section(&b, p, SEC_INV_AREA, true)),
-            .face = face, .edge = edge, .tether = tether,
-            .max_distance = blob_records(&b, blob_section(&b, p, SEC_MAX_DISTANCE, true)),
-            .backstop = rest_backstop,
+        out->set.corrective_names = out->corrective_names;
+        out->set.corrective_count = h->corrective_count;
+    }
+    const GarmentBlobPiece *bp = blob_ptr(base, size, h->pieces_off, (uint32_t)h->piece_count * sizeof(GarmentBlobPiece), 4);
+    for (int p = 0; p < h->piece_count; ++p) {
+        const GarmentBlobPiece *s = &bp[p];
+        const uint32_t nv = s->vertices;
+        NT_ASSERT(nv >= 3 && nv <= CLOTH_VERTICES && s->kinematic_count <= nv && s->faces >= 1 &&
+                  s->edges >= 3 && s->edges <= CLOTH_EDGES &&
+                  (uint32_t)s->warp_edges + (uint32_t)s->weft_edges <= s->edges &&
+                  s->hinges <= s->edges && s->warp_hinges <= s->hinges &&
+                  (s->corrective_off == 0 || h->corrective_count > 0));
+        const float *inv_area = blob_ptr(base, size, s->inv_area_off, nv * sizeof(float), 4);
+        const ClothFace *face = blob_ptr(base, size, s->faces_off, (uint32_t)s->faces * sizeof(ClothFace), 2);
+        const ClothStretchEdge *edge = blob_ptr(base, size, s->edges_off, (uint32_t)s->edges * sizeof(ClothStretchEdge), 4);
+        const ClothBendHinge *hinge =
+            s->hinges ? blob_ptr(base, size, s->hinges_off, (uint32_t)s->hinges * sizeof(ClothBendHinge), 4) : NULL;
+        const ClothTether *tether =
+            s->tethers_off ? blob_ptr(base, size, s->tethers_off, nv * sizeof(ClothTether), 4) : NULL;
+        const float *max_distance = blob_ptr(base, size, s->max_distance_off, nv * sizeof(float), 4);
+        const ClothBackstop *backstop = blob_ptr(base, size, s->backstop_off, nv * sizeof(ClothBackstop), 4);
+        const ClothRestBasis *basis = blob_ptr(base, size, s->basis_off, nv * sizeof(ClothRestBasis), 4);
+        const GarmentSkin *skin = blob_ptr(base, size, s->skin_off, nv * sizeof(GarmentSkin), 4);
+        const GarmentCorrective *corrective =
+            s->corrective_off
+                ? blob_ptr(base, size, s->corrective_off,
+                           (uint32_t)h->corrective_count * nv * sizeof(GarmentCorrective), 4)
+                : NULL;
+        for (uint32_t i = 0; i < nv; ++i) {
+            if (i < s->kinematic_count) NT_ASSERT(max_distance[i] == 0.0F && inv_area[i] == 0.0F);
+            else NT_ASSERT(max_distance[i] > 0.0F && isfinite(inv_area[i]) && inv_area[i] > 0.0F);
+            NT_ASSERT(isfinite(backstop[i].d) && backstop[i].d >= 0.0F && isfinite(backstop[i].k));
+            NT_ASSERT(basis[i].ref_neighbor < nv && isfinite(basis[i].q0_inv[0]) && isfinite(basis[i].q0_inv[1]) &&
+                      isfinite(basis[i].q0_inv[2]) && isfinite(basis[i].q0_inv[3]));
+            for (int j = 0; j < 4; ++j) NT_ASSERT(skin[i].bone[j] < h->bone_count);
+            if (tether) NT_ASSERT(tether[i].pin >= -1 && tether[i].pin < (int)s->kinematic_count);
+        }
+        for (uint32_t i = 0; i < s->faces; ++i) NT_ASSERT(face[i].a < nv && face[i].b < nv && face[i].c < nv);
+        for (uint32_t i = 0; i < s->edges; ++i) NT_ASSERT(edge[i].a < nv && edge[i].b < nv);
+        for (uint32_t i = 0; i < s->hinges; ++i)
+            NT_ASSERT(hinge[i].a < nv && hinge[i].b < nv && hinge[i].c < nv && hinge[i].d < nv);
+        if (corrective) {
+            for (uint32_t i = 0; i < (uint32_t)h->corrective_count * nv; ++i)
+                NT_ASSERT(isfinite(corrective[i].backstop.d) && corrective[i].backstop.d >= 0.0F &&
+                          isfinite(corrective[i].backstop.k));
+        }
+        out->meshes[p] = (ClothMesh){
+            .vertices = (int)nv,
+            .kinematic_count = (int)s->kinematic_count,
+            .faces = (int)s->faces,
+            .edges = (int)s->edges,
+            .warp_edges = (int)s->warp_edges,
+            .weft_edges = (int)s->weft_edges,
+            .hinges = (int)s->hinges,
+            .warp_hinges = (int)s->warp_hinges,
+            .rest = blob_ptr(base, size, s->rest_off, nv * 3U * sizeof(float), 4),
+            .inv_area = inv_area,
+            .face = face,
+            .edge = edge,
+            .hinge = hinge,
+            .tether = tether,
+            .max_distance = max_distance,
+            .backstop = backstop,
+            .basis = basis,
         };
-        view->pieces[p] = (GarmentAsset){
-            .id = blob_string(&b, piece->id), .mesh = &view->meshes[p], .skin = skin,
-            .direction = blob_records(&b, blob_section(&b, p, SEC_DIRECTION, true)), .corrective = shape,
-            .material = piece->material,
-            .linear_inertia = piece->linear_inertia, .angular_inertia = piece->angular_inertia,
+        out->pieces[p] = (GarmentAsset){
+            .id = blob_string(strings, h->strings_size, s->id_off),
+            .mesh = &out->meshes[p],
+            .skin = skin,
+            .direction = blob_ptr(base, size, s->direction_off, nv * 3U * sizeof(float), 4),
+            .corrective = corrective,
+            .material = s->material,
+            .linear_inertia = s->linear_inertia,
+            .angular_inertia = s->angular_inertia,
         };
     }
-    return &view->set;
-}
-
-void garment_asset_free(const GarmentSet *set) {
-    free((void *)set);
+    out->set.pieces = out->pieces;
+    out->set.piece_count = h->piece_count;
+    return &out->set;
 }
 
 // #endregion
@@ -312,7 +265,6 @@ static _Thread_local struct {
     ClothBackstop backstop[CLOTH_VERTICES];
     ClothSphere spheres[CLOTH_SHAPES];
     ClothSphere frame_spheres[CLOTH_SHAPES];
-    ClothCone cones[CLOTH_SHAPES];
     ClothConvex convexes[CLOTH_CONVEXES];
     float move[3][4];
     SubstepShapes sub;
@@ -333,8 +285,6 @@ static _Thread_local struct {
         struct {
             float dressed[CLOTH_VERTICES][3];
             float normals[CLOTH_VERTICES][3];
-            int best_neighbor[CLOTH_VERTICES];
-            float best_score[CLOTH_VERTICES];
         } xfer;
     } u;
 } scratch;
@@ -357,7 +307,7 @@ static inline float fast_atan2f(float y, float x) {
 }
 
 /* First stretch sweep of a substep: lambda starts at 0, so no prior impulse exists to unload or clamp. */
-static inline void stretch_first(float (*restrict x)[3], const ClothEdge *e, const float *restrict w, float alpha,
+static inline void stretch_first(float (*restrict x)[3], const ClothStretchEdge *e, const float *restrict w, float alpha,
                                  float min_scale, float *lambda) {
     float wa = w[e->a], wb = w[e->b];
     float weight = wa + wb;
@@ -397,7 +347,7 @@ static inline void stretch_first(float (*restrict x)[3], const ClothEdge *e, con
     xb[2] += dx2 * fb;
 }
 
-static inline void stretch(float (*restrict x)[3], const ClothEdge *e, const float *restrict w, float alpha,
+static inline void stretch(float (*restrict x)[3], const ClothStretchEdge *e, const float *restrict w, float alpha,
                            float min_scale, float *lambda) {
     float wa = w[e->a], wb = w[e->b];
     float weight = wa + wb;
@@ -472,10 +422,11 @@ static inline void stretch(float (*restrict x)[3], const ClothEdge *e, const flo
     xb[2] += dx2 * fb;
 }
 
-static inline void bend(float (*restrict x)[3], const ClothEdge *e, const float *restrict w, float alpha, float *lambda) {
-    const float wa = w[e->a], wb = w[e->b], wc = w[e->c], wd = w[e->d];
+static inline void bend(float (*restrict x)[3], const ClothBendHinge *h, const float *restrict w, float alpha,
+                        float *lambda) {
+    const float wa = w[h->a], wb = w[h->b], wc = w[h->c], wd = w[h->d];
     if (wa + wb + wc + wd <= 0.0F) return;
-    float *xa = x[e->a], *xb = x[e->b], *xc = x[e->c], *xd = x[e->d];
+    float *xa = x[h->a], *xb = x[h->b], *xc = x[h->c], *xd = x[h->d];
     const float e0 = xb[0] - xa[0], e1 = xb[1] - xa[1], e2 = xb[2] - xa[2];
     const float ac0 = xc[0] - xa[0], ac1 = xc[1] - xa[1], ac2 = xc[2] - xa[2];
     const float ad0 = xd[0] - xa[0], ad1 = xd[1] - xa[1], ad2 = xd[2] - xa[2];
@@ -498,7 +449,7 @@ static inline void bend(float (*restrict x)[3], const ClothEdge *e, const float 
     const float dot12 = n1x * n2x + n1y * n2y + n1z * n2z;
     const float cx = n1y * n2z - n1z * n2y, cy = n1z * n2x - n1x * n2z, cz = n1x * n2y - n1y * n2x;
     const float angle = fast_atan2f((e0 * cx + e1 * cy + e2 * cz) * inv_length, dot12);
-    float error = angle - e->angle;
+    float error = angle - h->rest_angle;
     if (error > NT_PI) error -= 2.0F * NT_PI;
     if (error < -NT_PI) error += 2.0F * NT_PI;
     const float inv_ab = -length / (a2_reg * b2_reg);
@@ -510,9 +461,7 @@ static inline void bend(float (*restrict x)[3], const ClothEdge *e, const float 
     const float weight = wa * (um1 * um1 * g22 + um1 * vm1 * g23_2 + vm1 * vm1 * g33) +
                          wb * (u * u * g22 + u * v * g23_2 + v * v * g33) + wc * g22 + wd * g33;
     if (weight <= 0.0F) return;
-    /* Grinspun Discrete Shells geometric compliance factor: (A1 + A2) / (3 * L^2). */
-    const float geom = fast_maxf(0.15F, fast_minf(2.0F, (sqrtf(a2) + sqrtf(b2)) * (inv_edge2 * (1.0F / 6.0F))));
-    const float alpha_e = alpha * geom;
+    const float alpha_e = alpha * h->rest_geom;
     const float lam = lambda ? *lambda : 0.0F;
     const float dl = (-error - alpha_e * lam) / (weight + alpha_e);
     if (lambda) *lambda = lam + dl;
@@ -994,11 +943,11 @@ static void project_vertex_pinch(float x[3], const ShapeBroadphase *bp, uint64_t
     }
 }
 
-static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w, const float x_prev[][3],
+static void project_shapes(ClothState *s, const ClothMesh *mesh, int kin, const float *w, const float x_prev[][3],
                            const ShapeBroadphase *bp, float mu, bool faces) {
     if (bp->count <= 0) return;
     if (bp->use_y_bins) {
-        for (int i = 0; i < mesh->vertices; ++i) {
+        for (int i = kin; i < mesh->vertices; ++i) {
             if (w[i] == 0.0F || !point_in_box(s->x[i], bp->all_min, bp->all_max)) continue;
             uint64_t mask = point_bin_mask(bp, s->x[i], NULL);
             uint64_t visited = 0;
@@ -1023,7 +972,7 @@ static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w,
             if (hits >= 2) project_vertex_pinch(s->x[i], bp, 0);
         }
     } else {
-        for (int i = 0; i < mesh->vertices; ++i) {
+        for (int i = kin; i < mesh->vertices; ++i) {
             if (w[i] == 0.0F || !point_in_box(s->x[i], bp->all_min, bp->all_max)) continue;
             int hits = 0;
             for (int bi = 0; bi < bp->count; ++bi) {
@@ -1229,7 +1178,7 @@ static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w,
             }
         }
         if (!pass_moved) break;
-        for (int i = 0; i < mesh->vertices; ++i)
+        for (int i = kin; i < mesh->vertices; ++i)
             if (face_cone[i]) project_vertex_pinch(s->x[i], bp, face_cone[i]);
     }
 }
@@ -1242,11 +1191,11 @@ static inline void move_point(const float (*move)[4], const float p[3], float ou
     for (int r = 0; r < 3; ++r) out[r] = move[r][0] * p[0] + move[r][1] * p[1] + move[r][2] * p[2] + move[r][3];
 }
 
-static void project_convexes(ClothState *s, const ClothMesh *mesh, const float *w, const float x_prev[][3],
+static void project_convexes(ClothState *s, const ClothMesh *mesh, int kin, const float *w, const float x_prev[][3],
                              const SubstepShapes *sub, const float (*move)[4], float thickness, float mu) {
     for (int c = 0; c < sub->convex_count; ++c) {
         const ConvexPlanes *cv = &sub->convex[c];
-        for (int i = 0; i < mesh->vertices; ++i) {
+        for (int i = kin; i < mesh->vertices; ++i) {
             if (w[i] == 0.0F) continue;
             int nearest = -1;
             float nearest_d = -FLT_MAX;
@@ -1283,30 +1232,40 @@ static void project_convexes(ClothState *s, const ClothMesh *mesh, const float *
     }
 }
 
+/* Rationalized curvature backstop: k < 0 off, k == 0 plane, k > 0 sphere (1/R). Zero isinf, 1/R or miss sqrtf. */
 static inline float backstop_depth(const float x[3], const ClothReference *ref, ClothBackstop bs, float push[3]) {
-    if (bs.R <= 0.0F) return 0.0F;
-    vec3 offset;
-    glm_vec3_sub((float *)x, (float *)ref->x, offset);
-    if (isinf(bs.R)) {
-        float depth = glm_vec3_dot(offset, (float *)ref->b) - bs.d;
-        glm_vec3_scale((float *)ref->b, -depth, push);
-        return depth;
+    if (!(bs.k >= 0.0F)) return 0.0F;
+    const float *b = ref->b;
+    float wx = x[0] - ref->x[0] - bs.d * b[0];
+    float wy = x[1] - ref->x[1] - bs.d * b[1];
+    float wz = x[2] - ref->x[2] - bs.d * b[2];
+    float wb = wx * b[0] + wy * b[1] + wz * b[2];
+    float w2 = wx * wx + wy * wy + wz * wz;
+    float g = 2.0F * wb - bs.k * w2;
+    if (!(g > 0.0F)) return 0.0F;
+    float dx = bs.k * wx - b[0];
+    float dy = bs.k * wy - b[1];
+    float dz = bs.k * wz - b[2];
+    float s = sqrtf(dx * dx + dy * dy + dz * dz);
+    float depth = g / (1.0F + s);
+    if (s > 1e-7F) {
+        float scale = depth / s;
+        push[0] = dx * scale;
+        push[1] = dy * scale;
+        push[2] = dz * scale;
+    } else {
+        push[0] = -b[0] * depth;
+        push[1] = -b[1] * depth;
+        push[2] = -b[2] * depth;
     }
-    glm_vec3_muladds((float *)ref->b, -(bs.d + bs.R), offset);
-    float dist2 = glm_vec3_norm2(offset);
-    if (dist2 >= bs.R * bs.R) return 0.0F;
-    float distance = sqrtf(dist2);
-    float depth = bs.R - distance;
-    if (distance > 1e-7F) glm_vec3_scale(offset, depth / distance, push);
-    else glm_vec3_scale((float *)ref->b, -depth, push);
     return depth;
 }
 
 /* Fused max-distance, tether and optional backstop projection; pins are kinematic so tether targets stay fixed. */
-static void project_leash(ClothState *s, const ClothMesh *mesh, const float *w, const ClothReference *ref,
+static void project_leash(ClothState *s, const ClothMesh *mesh, int kin, const float *w, const ClothReference *ref,
                           const float *r, const ClothBackstop *bs) {
     const ClothTether *tether = mesh->tether;
-    for (int i = 0; i < mesh->vertices; ++i) {
+    for (int i = kin; i < mesh->vertices; ++i) {
         if (w[i] == 0.0F) continue;
         float *xi = s->x[i];
         float ox = xi[0] - ref[i].x[0], oy = xi[1] - ref[i].x[1], oz = xi[2] - ref[i].x[2];
@@ -1338,7 +1297,7 @@ static void project_leash(ClothState *s, const ClothMesh *mesh, const float *w, 
     }
 }
 
-static void compute_vertex_normals(const ClothMesh *mesh, const float pos[][3], float out[][3]) {
+static void compute_vertex_normals(const ClothMesh *mesh, int kin, const float pos[][3], float out[][3]) {
     memset(out, 0, (size_t)mesh->vertices * sizeof out[0]);
     for (int f = 0; f < mesh->faces; ++f) {
         ClothFace face = mesh->face[f];
@@ -1350,7 +1309,7 @@ static void compute_vertex_normals(const ClothMesh *mesh, const float pos[][3], 
         glm_vec3_add(out[face.b], n, out[face.b]);
         glm_vec3_add(out[face.c], n, out[face.c]);
     }
-    for (int i = 0; i < mesh->vertices; ++i) {
+    for (int i = kin; i < mesh->vertices; ++i) {
         float len = glm_vec3_norm(out[i]);
         if (len > 1e-8F) glm_vec3_scale(out[i], 1.0F / len, out[i]);
         else glm_vec3_zero(out[i]);
@@ -1364,18 +1323,27 @@ static void cloth_step_prepared(ClothState *s, const ClothMesh *mesh, const Clot
     const float *r = max_distance ? max_distance : mesh->max_distance;
     const ClothBackstop *bs = backstop ? backstop : mesh->backstop;
     float (*x_prev)[3] = scratch.u.solve.x_prev;
-    float *w = scratch.u.solve.w;
-    for (int i = 0; i < mesh->vertices; ++i) w[i] = r[i] > 0.0F ? mesh->inv_area[i] : 0.0F;
+    const float *w = mesh->inv_area;
+    int kin = mesh->kinematic_count;
+    if (max_distance) {
+        for (int i = 0; i < mesh->vertices; ++i) scratch.u.solve.w[i] = r[i] > 0.0F ? mesh->inv_area[i] : 0.0F;
+        w = scratch.u.solve.w;
+        kin = 0;
+    }
 
     float inv_dt = 1.0F / dt;
     float drag_damp = m->drag > 0.0F ? (1.0F - expf(-m->drag * dt)) : 0.0F;
     float aero_damp = m->aero_drag > 0.0F ? (1.0F - expf(-m->aero_drag * dt)) : 0.0F;
-    if (aero_damp > 0.0F) compute_vertex_normals(mesh, (const float (*)[3])s->x, scratch.u.solve.v_normals);
+    if (aero_damp > 0.0F) compute_vertex_normals(mesh, kin, (const float (*)[3])s->x, scratch.u.solve.v_normals);
 
     const bool has_frame_rot = frame && (frame->angular_vel[0] != 0.0F || frame->angular_vel[1] != 0.0F ||
                                          frame->angular_vel[2] != 0.0F || frame->angular_accel[0] != 0.0F ||
                                          frame->angular_accel[1] != 0.0F || frame->angular_accel[2] != 0.0F);
-    for (int i = 0; i < mesh->vertices; ++i) {
+    for (int i = 0; i < kin; ++i) {
+        glm_vec3_copy(s->x[i], x_prev[i]);
+        glm_vec3_copy((float *)ref[i].x, s->x[i]);
+    }
+    for (int i = kin; i < mesh->vertices; ++i) {
         glm_vec3_copy(s->x[i], x_prev[i]);
         if (w[i] == 0.0F) {
             glm_vec3_copy((float *)ref[i].x, s->x[i]);
@@ -1425,42 +1393,60 @@ static void cloth_step_prepared(ClothState *s, const ClothMesh *mesh, const Clot
     const float cl = m->compression_limit > 0.0F ? m->compression_limit : 0.0F;
     const float stretch_min[3] = {1.0F - cl, 1.0F - 0.5F * cl, 1.0F - cl};
     const float bend_alpha[2] = {m->bend * scale, m->bend * weft_b * scale};
+    const int e_end[4] = {0, mesh->warp_edges, mesh->warp_edges + mesh->weft_edges, mesh->edges};
+    const int h_end[3] = {0, mesh->warp_hinges, mesh->hinges};
     float *stretch_lambda = scratch.u.solve.stretch_lambda;
     float *bend_lambda = scratch.u.solve.bend_lambda;
     if (m->iterations > 1) {
-        memset(bend_lambda, 0, (size_t)mesh->edges * sizeof(float));
+        if (mesh->hinges > 0) memset(bend_lambda, 0, (size_t)mesh->hinges * sizeof(float));
         memset(stretch_lambda, 0, (size_t)mesh->edges * sizeof(float));
     }
     const float mu = m->friction;
 
     for (int pass = 0; pass < m->iterations; ++pass) {
-        project_leash(s, mesh, w, ref, r, NULL);
-        for (int k = 0; k < mesh->edges; ++k) {
-            int i = (pass % 2 == 0) ? k : mesh->edges - 1 - k;
-            const ClothEdge *e = mesh->edge + i;
-            if (e->d >= 0) {
-                bend(s->x, e, w, bend_alpha[e->kind != CLOTH_EDGE_WARP], m->iterations > 1 ? &bend_lambda[i] : NULL);
+        project_leash(s, mesh, kin, w, ref, r, NULL);
+        if (mesh->hinges > 0) {
+            const bool rev_h = (pass & 1) != 0;
+            for (int grp = 0; grp < 2; ++grp) {
+                const int g = rev_h ? (1 - grp) : grp;
+                const int lo = h_end[g], hi = h_end[g + 1];
+                const float ba = bend_alpha[g];
+                if (!rev_h) {
+                    for (int i = lo; i < hi; ++i)
+                        bend(s->x, mesh->hinge + i, w, ba, m->iterations > 1 ? &bend_lambda[i] : NULL);
+                } else {
+                    for (int i = hi - 1; i >= lo; --i)
+                        bend(s->x, mesh->hinge + i, w, ba, m->iterations > 1 ? &bend_lambda[i] : NULL);
+                }
             }
         }
         for (int sp = 0; sp < 3; ++sp) {
             const bool rev = ((pass + sp) & 1) != 0;
             if (pass == 0 && sp == 0) {
-                for (int k = 0; k < mesh->edges; ++k) {
-                    const ClothEdge *e = mesh->edge + k;
-                    unsigned kind = (unsigned)e->kind <= CLOTH_EDGE_DIAG ? (unsigned)e->kind : 0U;
-                    stretch_first(s->x, e, w, stretch_alpha[kind], stretch_min[kind], &stretch_lambda[k]);
+                for (int grp = 0; grp < 3; ++grp) {
+                    const int g = 2 - grp;
+                    const int lo = e_end[g], hi = e_end[g + 1];
+                    const float sa = stretch_alpha[g], sm = stretch_min[g];
+                    for (int i = lo; i < hi; ++i)
+                        stretch_first(s->x, mesh->edge + i, w, sa, sm, &stretch_lambda[i]);
                 }
             } else {
-                for (int k = 0; k < mesh->edges; ++k) {
-                    int i = rev ? mesh->edges - 1 - k : k;
-                    const ClothEdge *e = mesh->edge + i;
-                    unsigned kind = (unsigned)e->kind <= CLOTH_EDGE_DIAG ? (unsigned)e->kind : 0U;
-                    stretch(s->x, e, w, stretch_alpha[kind], stretch_min[kind], &stretch_lambda[i]);
+                for (int grp = 0; grp < 3; ++grp) {
+                    const int g = rev ? grp : (2 - grp);
+                    const int lo = e_end[g], hi = e_end[g + 1];
+                    const float sa = stretch_alpha[g], sm = stretch_min[g];
+                    if (!rev) {
+                        for (int i = lo; i < hi; ++i)
+                            stretch(s->x, mesh->edge + i, w, sa, sm, &stretch_lambda[i]);
+                    } else {
+                        for (int i = hi - 1; i >= lo; --i)
+                            stretch(s->x, mesh->edge + i, w, sa, sm, &stretch_lambda[i]);
+                    }
                 }
             }
         }
-        project_leash(s, mesh, w, ref, r, bs);
-        project_convexes(s, mesh, w, (const float (*)[3])x_prev, sub, move, m->thickness, mu);
+        project_leash(s, mesh, kin, w, ref, r, bs);
+        project_convexes(s, mesh, kin, w, (const float (*)[3])x_prev, sub, move, m->thickness, mu);
         float mesh_min[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, mesh_max[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
         for (int i = 0; i < mesh->vertices; ++i) {
             for (int k = 0; k < 3; ++k) {
@@ -1474,7 +1460,7 @@ static void cloth_step_prepared(ClothState *s, const ClothMesh *mesh, const Clot
         }
         build_broadphase(sub, m->thickness, mesh_min, mesh_max, &scratch.u.solve.bp);
         bool last = pass == m->iterations - 1;
-        project_shapes(s, mesh, w, (const float (*)[3])x_prev, &scratch.u.solve.bp, mu, last);
+        project_shapes(s, mesh, kin, w, (const float (*)[3])x_prev, &scratch.u.solve.bp, mu, last);
     }
 
     s->frame_valid = true;
@@ -1616,7 +1602,7 @@ static ClothMetrics cloth_measure_prepared(const ClothState *s, const ClothMesh 
     out.speed = sqrtf(max_speed2);
     float max_ratio2 = 1.0F;
     for (int i = 0; i < mesh->edges; ++i) {
-        const ClothEdge *e = mesh->edge + i;
+        const ClothStretchEdge *e = mesh->edge + i;
         const float *xa = s->x[e->a], *xb = s->x[e->b];
         float ex = xb[0] - xa[0], ey = xb[1] - xa[1], ez = xb[2] - xa[2];
         float d2 = ex * ex + ey * ey + ez * ez;
@@ -1655,83 +1641,6 @@ static void transport_orthogonal(const float a[3], const float b[3], const float
     }
 }
 
-static void rest_fallback_tangent(const float n[3], float t[3]) {
-    vec3 ref = {1.0F, 0.0F, 0.0F};
-    if (fabsf(n[0]) > 0.9F) {
-        ref[0] = 0.0F;
-        ref[1] = 1.0F;
-    }
-    glm_vec3_cross((float *)n, ref, t);
-    if (!normalize3(t)) {
-        t[0] = 1.0F; t[1] = t[2] = 0.0F;
-    }
-}
-
-static void build_rest_frame(const float p[3], const float neighbor_p[3], const float n_in[3], float r[3][3]) {
-    vec3 n = {n_in[0], n_in[1], n_in[2]};
-    if (!normalize3(n)) { n[0] = 0.0F; n[1] = 0.0F; n[2] = 1.0F; }
-    vec3 e = {neighbor_p[0] - p[0], neighbor_p[1] - p[1], neighbor_p[2] - p[2]};
-    float proj = glm_vec3_dot(e, n);
-    vec3 t = {e[0] - proj * n[0], e[1] - proj * n[1], e[2] - proj * n[2]};
-    if (!normalize3(t)) rest_fallback_tangent(n, t);
-    vec3 b;
-    glm_vec3_cross(n, t, b);
-    if (!normalize3(b)) {
-        rest_fallback_tangent(n, t);
-        glm_vec3_cross(n, t, b);
-        normalize3(b);
-    }
-    for (int row = 0; row < 3; ++row) {
-        r[row][0] = t[row];
-        r[row][1] = b[row];
-        r[row][2] = n[row];
-    }
-}
-
-static void build_eval_frame(const float p[3], const float neighbor_p[3], const float n_in[3],
-                             const ClothVertexBasis *basis, float r[3][3]) {
-    const float *t0 = basis->r0_t[0], *b0 = basis->r0_t[1], *n0 = basis->r0_t[2];
-    vec3 e = {neighbor_p[0] - p[0], neighbor_p[1] - p[1], neighbor_p[2] - p[2]};
-    float e_len = length3(e);
-    vec3 n = {n_in[0], n_in[1], n_in[2]}, t;
-    if (!normalize3(n)) {
-        if (e_len > 1e-8F) {
-            vec3 e_hat = {e[0] / e_len, e[1] / e_len, e[2] / e_len};
-            transport_orthogonal(t0, e_hat, n0, n);
-            glm_vec3_copy(e_hat, t);
-        } else {
-            for (int row = 0; row < 3; ++row) {
-                r[row][0] = t0[row];
-                r[row][1] = b0[row];
-                r[row][2] = n0[row];
-            }
-            return;
-        }
-    } else {
-        float proj = glm_vec3_dot(e, n);
-        t[0] = e[0] - proj * n[0]; t[1] = e[1] - proj * n[1]; t[2] = e[2] - proj * n[2];
-        float t_len = length3(t);
-        if (t_len > 1e-6F * e_len && t_len > 1e-8F) {
-            float inv = 1.0F / t_len;
-            t[0] *= inv; t[1] *= inv; t[2] *= inv;
-        } else {
-            transport_orthogonal(n0, n, t0, t);
-        }
-    }
-    vec3 b;
-    glm_vec3_cross(n, t, b);
-    if (!normalize3(b)) {
-        transport_orthogonal(n0, n, t0, t);
-        glm_vec3_cross(n, t, b);
-        normalize3(b);
-    }
-    for (int row = 0; row < 3; ++row) {
-        r[row][0] = t[row];
-        r[row][1] = b[row];
-        r[row][2] = n[row];
-    }
-}
-
 static bool transfer_normals(const ClothMesh *mesh, const float pos[][3], float out[][3]) {
     for (int i = 0; i < mesh->vertices; ++i) {
         if (!finite_point(pos[i])) return false;
@@ -1751,72 +1660,71 @@ static bool transfer_normals(const ClothMesh *mesh, const float pos[][3], float 
     return true;
 }
 
-bool cloth_vertex_frames_prepare(const ClothMesh *mesh, ClothVertexBasis *out) {
-    if (!mesh || !out || !mesh->rest || !mesh->face ||
-        mesh->vertices < 3 || mesh->vertices > CLOTH_VERTICES || mesh->faces < 1) return false;
-    float (*normals)[3] = scratch.u.xfer.normals;
-    if (!transfer_normals(mesh, mesh->rest, normals)) return false;
-    int *best_neighbor = scratch.u.xfer.best_neighbor;
-    float *best_score = scratch.u.xfer.best_score;
-    for (int i = 0; i < mesh->vertices; ++i) {
-        best_neighbor[i] = -1;
-        best_score[i] = -1.0F;
-    }
-    if (mesh->edge && mesh->edges > 0) {
-        for (int i = 0; i < mesh->edges; ++i) {
-            const ClothEdge *e = mesh->edge + i;
-            NT_ASSERT(e->a >= 0 && e->a < mesh->vertices && e->b >= 0 && e->b < mesh->vertices);
-            float score = ((e->kind == CLOTH_EDGE_WARP) ? 10.0F : 0.0F) + e->length;
-            if (score > best_score[e->a]) { best_score[e->a] = score; best_neighbor[e->a] = e->b; }
-            if (score > best_score[e->b]) { best_score[e->b] = score; best_neighbor[e->b] = e->a; }
-        }
-    } else {
-        for (int f = 0; f < mesh->faces; ++f) {
-            int ids[3] = {mesh->face[f].a, mesh->face[f].b, mesh->face[f].c};
-            for (int k = 0; k < 3; ++k) {
-                int u = ids[k], v = ids[(k + 1) % 3];
-                vec3 d;
-                glm_vec3_sub((float *)mesh->rest[v], (float *)mesh->rest[u], d);
-                float len = glm_vec3_norm(d);
-                if (len > best_score[u]) { best_score[u] = len; best_neighbor[u] = v; }
-                if (len > best_score[v]) { best_score[v] = len; best_neighbor[v] = u; }
-            }
-        }
-    }
-    for (int i = 0; i < mesh->vertices; ++i) {
-        if (best_neighbor[i] < 0) return false;
-        float r0[3][3];
-        build_rest_frame(mesh->rest[i], mesh->rest[best_neighbor[i]], normals[i], r0);
-        for (int r = 0; r < 3; ++r) {
-            out[i].p0[r] = mesh->rest[i][r];
-            for (int c = 0; c < 3; ++c) out[i].r0_t[r][c] = r0[c][r];
-        }
-        out[i].ref_neighbor = best_neighbor[i];
-    }
-    return true;
-}
-
-bool cloth_vertex_quats_eval(const ClothMesh *mesh, const ClothVertexBasis *basis,
-                             const float posed[][3], nt_skeletal_mat34_t *out_palette) {
-    NT_ASSERT(mesh && basis && posed && out_palette && mesh->vertices >= 3 && mesh->vertices <= CLOTH_VERTICES);
+bool cloth_vertex_quats_eval(const ClothMesh *mesh, const float posed[][3], nt_skeletal_mat34_t *out_palette) {
+    NT_ASSERT(mesh && mesh->basis && posed && out_palette && mesh->vertices >= 3 && mesh->vertices <= CLOTH_VERTICES);
     float (*normals)[3] = scratch.u.xfer.normals;
     if (!transfer_normals(mesh, posed, normals)) return false;
+    const ClothRestBasis *basis = mesh->basis;
     for (int i = 0; i < mesh->vertices; ++i) {
         int nb = basis[i].ref_neighbor;
         NT_ASSERT(nb >= 0 && nb < mesh->vertices);
-        float r_curr[3][3];
-        build_eval_frame(posed[i], posed[nb], normals[i], &basis[i], r_curr);
-        /* cglm mat3 is column-major (m[col][row]). */
-        mat3 rot;
-        for (int col = 0; col < 3; ++col) {
-            for (int row = 0; row < 3; ++row) {
-                rot[col][row] = r_curr[row][0] * basis[i].r0_t[0][col] +
-                                r_curr[row][1] * basis[i].r0_t[1][col] +
-                                r_curr[row][2] * basis[i].r0_t[2][col];
+        vec3 e = {posed[nb][0] - posed[i][0], posed[nb][1] - posed[i][1], posed[nb][2] - posed[i][2]};
+        float e_len = length3(e);
+        vec3 n = {normals[i][0], normals[i][1], normals[i][2]}, t, b;
+        mat3 m_curr;
+        bool built = false;
+        if (normalize3(n)) {
+            float proj = glm_vec3_dot(e, n);
+            t[0] = e[0] - proj * n[0]; t[1] = e[1] - proj * n[1]; t[2] = e[2] - proj * n[2];
+            float t_len = length3(t);
+            if (t_len > 1e-6F * e_len && t_len > 1e-8F) {
+                float inv = 1.0F / t_len;
+                t[0] *= inv; t[1] *= inv; t[2] *= inv;
+                glm_vec3_cross(n, t, b);
+                if (normalize3(b)) {
+                    glm_vec3_copy(t, m_curr[0]);
+                    glm_vec3_copy(b, m_curr[1]);
+                    glm_vec3_copy(n, m_curr[2]);
+                    built = true;
+                }
             }
         }
         versor q;
-        glm_mat3_quat(rot, q);
+        if (built) {
+            versor q_curr;
+            glm_mat3_quat(m_curr, q_curr);
+            glm_quat_mul(q_curr, (float *)basis[i].q0_inv, q);
+        } else {
+            /* Degenerate fold: recover rest basis columns [T0, B0, N0] from conj(q0_inv) for axis-invariant transport. */
+            versor q0 = {-basis[i].q0_inv[0], -basis[i].q0_inv[1], -basis[i].q0_inv[2], basis[i].q0_inv[3]};
+            mat3 r0;
+            glm_quat_mat3(q0, r0);
+            vec3 n_d = {normals[i][0], normals[i][1], normals[i][2]};
+            if (!normalize3(n_d)) {
+                if (e_len > 1e-8F) {
+                    vec3 e_hat = {e[0] / e_len, e[1] / e_len, e[2] / e_len};
+                    transport_orthogonal(r0[0], e_hat, r0[2], n_d);
+                    glm_vec3_copy(e_hat, t);
+                    glm_vec3_cross(n_d, t, b);
+                    normalize3(b);
+                    glm_vec3_copy(t, m_curr[0]);
+                    glm_vec3_copy(b, m_curr[1]);
+                    glm_vec3_copy(n_d, m_curr[2]);
+                } else {
+                    glm_mat3_copy(r0, m_curr);
+                }
+            } else {
+                transport_orthogonal(r0[2], n_d, r0[0], t);
+                glm_vec3_cross(n_d, t, b);
+                normalize3(b);
+                glm_vec3_copy(t, m_curr[0]);
+                glm_vec3_copy(b, m_curr[1]);
+                glm_vec3_copy(n_d, m_curr[2]);
+            }
+            versor q_curr;
+            glm_mat3_quat(m_curr, q_curr);
+            glm_quat_mul(q_curr, (float *)basis[i].q0_inv, q);
+        }
         float len = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
         if (isfinite(len) && len > 1e-8F) {
             float scale = (q[3] < 0.0F ? -1.0F : 1.0F) / len;
@@ -1830,9 +1738,9 @@ bool cloth_vertex_quats_eval(const ClothMesh *mesh, const ClothVertexBasis *basi
         rec[GARMENT_REC_PCURR_OFF + 1] = posed[i][1];
         rec[GARMENT_REC_PCURR_OFF + 2] = posed[i][2];
         rec[GARMENT_REC_QX] = q[0];
-        rec[GARMENT_REC_PREST_OFF + 0] = basis[i].p0[0];
-        rec[GARMENT_REC_PREST_OFF + 1] = basis[i].p0[1];
-        rec[GARMENT_REC_PREST_OFF + 2] = basis[i].p0[2];
+        rec[GARMENT_REC_PREST_OFF + 0] = mesh->rest[i][0];
+        rec[GARMENT_REC_PREST_OFF + 1] = mesh->rest[i][1];
+        rec[GARMENT_REC_PREST_OFF + 2] = mesh->rest[i][2];
         rec[GARMENT_REC_QY] = q[1];
         rec[GARMENT_REC_QZ] = q[2];
         rec[GARMENT_REC_QW] = q[3];
@@ -1965,11 +1873,8 @@ static void interpolate_joints(const GarmentActor *a, const nt_skeletal_mat34_t 
 
 static void skin_matrices(const GarmentActor *a) {
     const GarmentSet *set = a->set;
-    for (int i = 0; i < set->bone_count; ++i) {
-        nt_skeletal_mat34_t inverse;
-        memcpy(&inverse, set->bones[i].inverse_bind, sizeof inverse);
-        nt_skeletal_mat34_mul(&scratch.model[a->joint[i]], &inverse, &scratch.skin[i]);
-    }
+    for (int i = 0; i < set->bone_count; ++i)
+        nt_skeletal_mat34_mul(&scratch.model[a->joint[i]], &set->inverse_binds[i], &scratch.skin[i]);
 }
 
 typedef struct {
@@ -2001,7 +1906,7 @@ static ClothBackstop blend_backstop(ClothBackstop rest, float rest_c, const Blen
                                     const GarmentCorrective *const *shape, float reach) {
     int counted = 0, on = 0;
     ClothBackstop only = rest;
-    float d = 0.0F, curvature = 0.0F, sole = 0.0F;
+    float d = 0.0F, k = 0.0F, sole = 0.0F;
     for (int c = -1; c < blend->count; ++c) {
         const float w = c < 0 ? rest_c : blend->weight[c];
         const ClothBackstop bs = c < 0 ? rest : shape[c]->backstop;
@@ -2009,17 +1914,17 @@ static ClothBackstop blend_backstop(ClothBackstop rest, float rest_c, const Blen
         ++counted;
         only = bs;
         sole = w;
-        if (bs.R <= 0.0F) {
+        if (bs.k < 0.0F) {
             d += w * reach;
             continue;
         }
         ++on;
         d += w * bs.d;
-        curvature += w * (isinf(bs.R) ? 0.0F : 1.0F / bs.R);
+        k += w * bs.k;
     }
     if (counted == 1 && sole == 1.0F) return only;
-    if (on == 0) return (ClothBackstop){only.d, 0.0F};
-    return (ClothBackstop){fmaxf(d, 0.0F), curvature > 0.0F ? 1.0F / curvature : INFINITY};
+    if (on == 0) return (ClothBackstop){only.d, -1.0F};
+    return (ClothBackstop){fmaxf(d, 0.0F), fmaxf(k, 0.0F)};
 }
 
 static void direction_log(const float rest[3], const float key[3], float out[3]) {
@@ -2044,12 +1949,34 @@ static void direction_exp(const float rest[3], const float v[3], float out[3]) {
 static bool evaluate_reference(const GarmentAsset *g, const Blend *blend, ClothReference *out,
                                ClothBackstop *backstop, bool *blended) {
     const int n = g->mesh->vertices;
+    const int kin = g->mesh->kinematic_count;
     const float *reach = g->mesh->max_distance;
     const int shapes = g->corrective ? blend->count : 0;
     const float rest_c = rest_coefficient(blend);
     const bool sole_full = shapes == 1 && rest_c == 0.0F && blend->weight[0] == 1.0F;
     *blended = shapes > 0;
-    for (int i = 0; i < n; ++i) {
+    /* Kinematic vertices never have corrective deltas or collide, so only skin their position x. */
+    for (int i = 0; i < kin; ++i) {
+        const GarmentSkin *v = &g->skin[i];
+        float *x = out[i].x;
+        const float *rest = g->mesh->rest[i];
+        if (v->weight[0] == 1.0F) {
+            transform_point(&scratch.skin[v->bone[0]], rest, x);
+        } else {
+            x[0] = x[1] = x[2] = 0.0F;
+            for (int j = 0; j < 4; ++j) {
+                const float wj = v->weight[j];
+                if (wj == 0.0F) continue;
+                float influenced[3];
+                transform_point(&scratch.skin[v->bone[j]], rest, influenced);
+                for (int k = 0; k < 3; ++k) x[k] += wj * influenced[k];
+            }
+        }
+        out[i].b[0] = out[i].b[1] = 0.0F;
+        out[i].b[2] = -1.0F;
+        if (shapes > 0) backstop[i] = g->mesh->backstop[i];
+    }
+    for (int i = kin; i < n; ++i) {
         const GarmentSkin *v = &g->skin[i];
         float *x = out[i].x, *b = out[i].b;
         const float *rest = g->mesh->rest[i], *d = g->direction[i];
@@ -2224,7 +2151,6 @@ static bool bind_actor(GarmentActor *a, const GarmentSet *set, const nt_skeletal
     size_t off_frame = sz; sz = align_up(sz + (size_t)total_verts * sizeof(ClothReference), 16);
     size_t off_step = sz; sz = align_up(sz + (size_t)total_verts * sizeof(float[3]), 16);
     size_t off_bs = sz; sz = align_up(sz + (size_t)total_verts * sizeof(ClothBackstop), 16);
-    size_t off_basis = sz; sz = align_up(sz + (size_t)total_verts * sizeof(ClothVertexBasis), 16);
     size_t off_palette = sz; sz = align_up(sz + (size_t)total_verts * sizeof(nt_skeletal_mat34_t), 16);
 
     uint8_t *buf = calloc(1, sz);
@@ -2234,8 +2160,8 @@ static bool bind_actor(GarmentActor *a, const GarmentSet *set, const nt_skeletal
     }
     a->arena = buf;
     a->pieces = (GarmentPiece *)(buf + off_pieces);
-    a->vertex_basis = (ClothVertexBasis *)(buf + off_basis);
     a->palette = (nt_skeletal_mat34_t *)(buf + off_palette);
+    a->palette_count = total_verts;
     float (*all_x)[3] = (float (*)[3])(buf + off_x);
     float (*all_vel)[3] = (float (*)[3])(buf + off_vel);
     ClothReference *all_frame = (ClothReference *)(buf + off_frame);
@@ -2254,7 +2180,7 @@ static bool bind_actor(GarmentActor *a, const GarmentSet *set, const nt_skeletal
     uint8_t *used = calloc(skel->joint_count, 1);
     if (!used) return false;
     for (int i = 0; i < set->bone_count; ++i) {
-        uint32_t id = nt_hash32_str(set->bones[i].name).value;
+        uint32_t id = nt_hash32_str(set->bone_names[i]).value;
         int j = 0;
         while (j < skel->joint_count && skel->joint_id[j] != id) ++j;
         if (j == skel->joint_count) {
@@ -2371,8 +2297,7 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
     stats->held_vertices = 0;
     stats->finite = true;
     stats->palette_count = 0;
-    for (int i = 0; i < set->cone_count; ++i) scratch.cones[i] = (ClothCone){(uint8_t)set->cones[i].a, (uint8_t)set->cones[i].b};
-    ClothShapes shapes = {.spheres = scratch.spheres, .sphere_count = set->sphere_count, .cones = scratch.cones,
+    ClothShapes shapes = {.spheres = scratch.spheres, .sphere_count = set->sphere_count, .cones = set->cones,
                           .cone_count = set->cone_count, .convexes = scratch.convexes, .convex_count = in->convex_count};
 
     interpolate_joints(a, in->pose, 1.0F);
@@ -2480,19 +2405,6 @@ static bool simulate(GarmentActor *a, const GarmentSet *set, const nt_skeletal_s
     return true;
 }
 
-static bool prepare_vertex_frames(GarmentActor *a) {
-    if (a->frames_ready) return true;
-    int offset = 0;
-    for (int p = 0; p < a->set->piece_count; ++p) {
-        const ClothMesh *m = a->set->pieces[p].mesh;
-        if (!cloth_vertex_frames_prepare(m, a->vertex_basis + offset)) return false;
-        offset += m->vertices;
-    }
-    a->palette_count = offset;
-    a->frames_ready = true;
-    return true;
-}
-
 bool garment_actor_update(GarmentActor *a, const GarmentSet *set, const nt_skeletal_skeleton_t *skel,
                           const GarmentInput *in) {
     if (!a) return false;
@@ -2501,7 +2413,6 @@ bool garment_actor_update(GarmentActor *a, const GarmentSet *set, const nt_skele
         return false;
     }
     if (!in->render) return true;
-    if (!prepare_vertex_frames(a)) return false;
     int offset = 0;
     float max_d2 = 0.0F;
     const bool measure = in->measure;
@@ -2520,9 +2431,7 @@ bool garment_actor_update(GarmentActor *a, const GarmentSet *set, const nt_skele
                 if (disp2 > max_d2) max_d2 = disp2;
             }
         }
-        if (!cloth_vertex_quats_eval(m, a->vertex_basis + offset, (const float (*)[3])scratch.u.xfer.dressed,
-                                     a->palette + offset))
-            return false;
+        if (!cloth_vertex_quats_eval(m, (const float (*)[3])scratch.u.xfer.dressed, a->palette + offset)) return false;
         offset += m->vertices;
     }
     a->stats.palette_count = a->palette_count;

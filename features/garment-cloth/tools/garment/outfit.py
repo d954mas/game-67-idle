@@ -419,6 +419,34 @@ def load_body(model, body_path):
     return B.Body(pts, tri, np.concatenate(normals), np.concatenate(weights), source.joints)
 
 
+def _canonicalize_piece(p):
+    """Permute piece vertices into canonical [kinematic (r == 0) | free (r > 0)] order in place."""
+    order = np.concatenate([np.flatnonzero(p.pins), np.flatnonzero(~p.pins)])
+    if np.array_equal(order, np.arange(len(order))):
+        return
+    inv = np.empty_like(order)
+    inv[order] = np.arange(len(order))
+    p.x = p.x[order]
+    p.r = p.r[order]
+    p.d = p.d[order]
+    p.R = p.R[order]
+    p.b = p.b[order]
+    p.w = p.w[order]
+    p.faces = inv[p.faces]
+    if p.layer_d is not None:
+        hit, values = p.layer_d
+        # values was stored only for hit vertices; reconstruct dense array to permute cleanly.
+        full = np.zeros(len(order), float)
+        full[hit] = values
+        hit_p = hit[order]
+        p.layer_d = (hit_p, full[order][hit_p])
+    p.overrides = [
+        dict(ov, mask=ov["mask"][order], value=None if ov["value"] is None else ov["value"][order])
+        for ov in p.overrides
+    ]
+    p.f = Fields(p)
+
+
 class Outfit:
     """One outfit model, its closed body, and its authored cloth pieces."""
 
@@ -577,11 +605,11 @@ class Outfit:
         h.update(json.dumps([self.layers, self.separations, self.layer_rules, self.corrective_requests]).encode())
         return h.hexdigest()
 
-    def resolve(self):
+    def resolve(self, *, canonicalize=False):
         """Resolve derived maps in fixed dependency order:
-        1. layer separation; 2. backstop from closed body; 3. layer rule; 4. d/R overrides; 5. correctives.
+        1. layer separation; 2. backstop from closed body; 3. layer rule; 4. d/R overrides; 5. canonical order (when built); 6. correctives.
         """
-        digest = self._digest() + os.environ.get("GARMENT_CORRECTIVES", "")
+        digest = f"{self._digest()}:{int(canonicalize)}:{os.environ.get('GARMENT_CORRECTIVES', '')}"
         if self._resolved is not None and self._resolved[0] == digest:
             return self._resolved[1]
         pieces = {p.id: copy.copy(p) for p in self.pieces}
@@ -603,8 +631,11 @@ class Outfit:
         for p in pieces.values():
             _overrides(p, p.d, p.R)
         ordered = [pieces[p.id] for p in self.pieces]
+        if canonicalize:
+            for p in ordered:
+                _canonicalize_piece(p)
         records = []
-        if self.corrective_requests and os.environ.get("GARMENT_CORRECTIVES") != "0":
+        if canonicalize and self.corrective_requests and os.environ.get("GARMENT_CORRECTIVES") != "0":
             from . import corrective as C
             committed = self._committed()
             for request in self.corrective_requests:
@@ -623,7 +654,7 @@ class Outfit:
         return b, d, R
 
     def resolved_piece(self, piece_id):
-        return next(p for p in self.resolve()[0] if p.id == piece_id)
+        return next(p for p in self.resolve(canonicalize=False)[0] if p.id == piece_id)
 
     def _committed(self):
         path = self._committed_path()
@@ -637,7 +668,7 @@ class Outfit:
     def fit_room(self, *pieces, near_m=0.06):
         """Raise each free vertex's r across all shown clips for edge stretch, body clearance, and collider reach."""
         from .colliders import Rig, reach_need, read as read_colliders
-        built = {q.id: q for q in self.resolve()[0]}
+        built = {q.id: q for q in self.resolve(canonicalize=False)[0]}
         body = self.body
         glb = self.model.glb
         state = {}
@@ -704,7 +735,7 @@ class Outfit:
         capped = {p.id: np.zeros(len(p.x), bool) for p in pieces}
         for pass_idx in range(passes):
             if pass_idx > 0:
-                built = {q.id: q for q in self.resolve()[0]}
+                built = {q.id: q for q in self.resolve(canonicalize=False)[0]}
             for p in pieces:
                 q = built[p.id]
                 st = state[p.id]
@@ -812,7 +843,7 @@ class Outfit:
                           layers=list(self.layers), correctives=list(records))
 
     def built(self):
-        pieces, records = self.resolve()
+        pieces, records = self.resolve(canonicalize=True)
         return self.sidecar(pieces, records)
 
     def write(self, path=None):

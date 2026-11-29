@@ -100,7 +100,8 @@ static void test_zero_max_distance_equals_the_reference(void) {
 }
 
 static void test_backstop_ends_on_its_sphere_along_b(void) {
-    const ClothBackstop off = {0, 0}, behind = {0.01F, 0.1F};
+    const float R = 0.1F;
+    const ClothBackstop off = {0.0F, -1.0F}, behind = {0.01F, 1.0F / R};
     ClothBackstop backstop[4] = {off, off, off, behind};
     ClothMesh mesh = fold;
     mesh.backstop = backstop;
@@ -113,10 +114,10 @@ static void test_backstop_ends_on_its_sphere_along_b(void) {
     cloth_step(&cloth, &mesh, &inert, dt, NULL, ref, r, NULL, NULL);
     float center[3], surface[3];
     for (int k = 0; k < 3; ++k) {
-        center[k] = ref[3].x[k] + b[k] * (behind.d + behind.R);
+        center[k] = ref[3].x[k] + b[k] * (behind.d + R);
         surface[k] = ref[3].x[k] + b[k] * behind.d;
     }
-    NEAR(1e-5F, behind.R, distance(cloth.x[3], center));
+    NEAR(1e-5F, R, distance(cloth.x[3], center));
     TEST_ASSERT_TRUE(distance(cloth.x[3], surface) < 1e-3F);
     TEST_ASSERT_TRUE(cloth_measure(&cloth, &mesh, &inert, ref, r, NULL, NULL).backstop_depth_m < 1e-5F);
 }
@@ -229,22 +230,22 @@ static void test_a_thin_cone_at_15_mps_leaves_the_panel_outside_and_within_max_d
    limit. Compressed inside the limit the edge is free; past it, it is held at the limit. The response is continuous
    at the limit, since a jump there keeps a resting drape in motion. */
 static float compressed_step(float length) {
-    static const float rest3[][3] = {{0, 0, 0}, {1, 0, 0}, {0, 0, -1}};
-    static const ClothFace face3 = {0, 1, 2};
-    static const ClothEdge edges3[] = {{0, 1, 2, -1, 1, 0, CLOTH_EDGE_WARP}, {1, 2, 0, -1, 1.41421356F, 0, CLOTH_EDGE_DIAG},
-                                       {2, 0, 1, -1, 1, 0, CLOTH_EDGE_WARP}};
-    static const float inv_area3[] = {6, 6, 6};
-    static const float r3[] = {0, 0.5F, 0};
-    static const ClothBackstop off3[] = {{0, 0}, {0, 0}, {0, 0}};
-    static const ClothMesh edge = {.vertices = 3, .faces = 1, .edges = 3, .rest = rest3, .inv_area = inv_area3,
-                                   .face = &face3, .edge = edges3, .max_distance = r3, .backstop = off3};
+    static const float rest3[][3] = {{0, 0, 0}, {0, 0, -1}, {1, 0, 0}};
+    static const ClothFace face3 = {0, 2, 1};
+    static const ClothStretchEdge edges3[] = {{0, 2, 1}, {1, 0, 1}, {2, 1, 1.41421356F}};
+    static const float inv_area3[] = {0, 0, 6};
+    static const float r3[] = {0, 0, 0.5F};
+    static const ClothBackstop off3[] = {{0, -1}, {0, -1}, {0, -1}};
+    static const ClothMesh edge = {.vertices = 3, .kinematic_count = 2, .faces = 1, .edges = 3, .warp_edges = 2,
+                                   .rest = rest3, .inv_area = inv_area3, .face = &face3, .edge = edges3,
+                                   .max_distance = r3, .backstop = off3};
     const ClothMaterial m = {.density = 0.2F, .stretch = 1e-7F, .bend = 1e12F, .iterations = 1, .compression_limit = 0.2F};
     reference(&edge, edge.rest, toward_back);
     cloth_reset(&cloth, &edge, &m, ref, r, NULL, NULL);
-    cloth.x[1][0] = length;
+    cloth.x[2][0] = length;
     cloth_step(&cloth, &edge, &m, dt, NULL, ref, r, NULL, NULL);
     TEST_ASSERT_TRUE(cloth.frame_valid);
-    return cloth.x[1][0];
+    return cloth.x[2][0];
 }
 
 static void test_a_compressed_edge_is_free_inside_its_limit_and_held_at_it(void) {
@@ -255,7 +256,7 @@ static void test_a_compressed_edge_is_free_inside_its_limit_and_held_at_it(void)
 }
 
 static void test_a_plane_backstop_puts_a_vertex_pushed_past_it_back_on_the_plane(void) {
-    const ClothBackstop off = {0, 0}, plane = {0.01F, INFINITY};
+    const ClothBackstop off = {0.0F, -1.0F}, plane = {0.01F, 0.0F};
     ClothBackstop backstop[4] = {off, off, off, plane};
     ClothMesh mesh = fold;
     mesh.backstop = backstop;
@@ -471,14 +472,15 @@ static void test_world_relative_air_drag_trails_constant_frame_velocity(void) {
 }
 
 static void test_unilateral_compression_unloads_continuously_across_iterations(void) {
-    static const float rest3[][3] = {{0, 0, 0}, {1, 0, 0}, {0, 0, -1}};
-    static const ClothFace face3 = {0, 1, 2};
-    static const ClothEdge edges3[] = {{0, 1, 2, -1, 1, 0, CLOTH_EDGE_WARP}, {1, 2, 0, -1, 1.41421356F, 0, CLOTH_EDGE_DIAG},
-                                       {2, 0, 1, -1, 1, 0, CLOTH_EDGE_WARP}};
-    static const float inv_area3[] = {6, 6, 6};
-    static const float r3[] = {0, 2, 0};
-    static const ClothBackstop bs3[3] = {0};
-    static const ClothMesh tri = {3, 1, 3, rest3, inv_area3, &face3, edges3, NULL, r3, bs3};
+    static const float rest3[][3] = {{0, 0, 0}, {0, 0, -1}, {1, 0, 0}};
+    static const ClothFace face3 = {0, 2, 1};
+    static const ClothStretchEdge edges3[] = {{0, 2, 1}, {1, 0, 1}, {2, 1, 1.41421356F}};
+    static const float inv_area3[] = {0, 0, 6};
+    static const float r3[] = {0, 0, 2};
+    static const ClothBackstop bs3[3] = {{0, -1}, {0, -1}, {0, -1}};
+    static const ClothMesh tri = {.vertices = 3, .kinematic_count = 2, .faces = 1, .edges = 3, .warp_edges = 2,
+                                  .rest = rest3, .inv_area = inv_area3, .face = &face3, .edge = edges3,
+                                  .max_distance = r3, .backstop = bs3};
     static const ClothMaterial multi = {.density = 0.2F, .stretch = 1e-4F, .bend = 1e6F, .iterations = 4,
                                         .compression_limit = 0.3F};
     ClothReference tref[3];
@@ -490,10 +492,10 @@ static void test_unilateral_compression_unloads_continuously_across_iterations(v
     float eps = 1e-4F, out[2];
     for (int k = 0; k < 2; ++k) {
         cloth_reset(&cloth, &tri, &multi, tref, r3, bs3, NULL);
-        cloth.x[1][0] = 1.0F + (k == 0 ? -eps : eps);
+        cloth.x[2][0] = 1.0F + (k == 0 ? -eps : eps);
         cloth_step(&cloth, &tri, &multi, dt, NULL, tref, r3, bs3, NULL);
         TEST_ASSERT_TRUE(cloth.frame_valid);
-        out[k] = cloth.x[1][0];
+        out[k] = cloth.x[2][0];
     }
     TEST_ASSERT_TRUE(fabsf(out[1] - out[0]) < 1e-3F);
 }
@@ -504,18 +506,13 @@ static void test_bend_conserves_center_of_mass(void) {
     const float hrest[4][3] = {{0.0F, 0.0F, 0.0F}, {1.0F, 0.3F, 0.0F}, {0.2F, 0.9F, 0.4F}, {0.8F, -0.7F, 0.3F}};
     const float hinv_area[4] = {4.0F, 4.0F, 4.0F, 4.0F};
     const float hmax[4] = {10.0F, 10.0F, 10.0F, 10.0F};
-    const ClothBackstop hbs[4] = {{0}};
+    const ClothBackstop hbs[4] = {{0, -1}, {0, -1}, {0, -1}, {0, -1}};
     const ClothFace hfaces[2] = {{0, 1, 2}, {0, 3, 1}};
-    const ClothEdge hedge[1] = {{.a = 0, .b = 1, .c = 2, .d = 3, .length = 1.04403F, .angle = 0.0F, .kind = CLOTH_EDGE_WARP}};
-    const ClothMesh hinge = {.rest = hrest,
-                             .inv_area = hinv_area,
-                             .face = hfaces,
-                             .max_distance = hmax,
-                             .backstop = hbs,
-                             .edge = hedge,
-                             .vertices = 4,
-                             .faces = 2,
-                             .edges = 1};
+    const ClothStretchEdge hedge[1] = {{.a = 0, .b = 1, .length = 1.04403F}};
+    const ClothBendHinge hhinge[1] = {{.a = 0, .b = 1, .c = 2, .d = 3, .rest_angle = 0.0F, .rest_geom = 0.3F}};
+    const ClothMesh hinge = {.vertices = 4, .kinematic_count = 0, .faces = 2, .edges = 1, .warp_edges = 1,
+                             .hinges = 1, .warp_hinges = 1, .rest = hrest, .inv_area = hinv_area, .face = hfaces,
+                             .edge = hedge, .hinge = hhinge, .max_distance = hmax, .backstop = hbs};
     const ClothMaterial bend_only = {.density = 1.0F, .stretch = 1e12F, .bend = 1e-3F, .iterations = 4};
     ClothReference href[4];
     float hr[4] = {10.0F, 10.0F, 10.0F, 10.0F};
@@ -544,13 +541,12 @@ static void test_stretched_face_and_tapered_parallel_cone_collide(void) {
     const float prest[3][3] = {{-0.06F, 0.15F, 0.055F}, {0.06F, 0.15F, 0.055F}, {0.00F, -0.15F, 0.036F}};
     const float pinv[3] = {100.0F, 100.0F, 100.0F};
     const float pmax[3] = {1.0F, 1.0F, 1.0F};
-    const ClothBackstop pbs[3] = {{0}};
+    const ClothBackstop pbs[3] = {{0, -1}, {0, -1}, {0, -1}};
     const ClothFace pface = {0, 1, 2};
-    const ClothEdge pedges[3] = {{0, 1, 2, -1, 0.12F, 0.0F, CLOTH_EDGE_WEFT},
-                                 {1, 2, 0, -1, 0.306F, 0.0F, CLOTH_EDGE_WARP},
-                                 {2, 0, 1, -1, 0.306F, 0.0F, CLOTH_EDGE_WARP}};
-    const ClothMesh ptri = {.rest = prest, .inv_area = pinv, .face = &pface, .edge = pedges,
-                            .max_distance = pmax, .backstop = pbs, .vertices = 3, .faces = 1, .edges = 3};
+    const ClothStretchEdge pedges[3] = {{1, 2, 0.306F}, {2, 0, 0.306F}, {0, 1, 0.12F}};
+    const ClothMesh ptri = {.vertices = 3, .kinematic_count = 0, .faces = 1, .edges = 3, .warp_edges = 2, .weft_edges = 1,
+                            .rest = prest, .inv_area = pinv, .face = &pface, .edge = pedges,
+                            .max_distance = pmax, .backstop = pbs};
     const ClothMaterial soft = {.density = 0.2F, .stretch = 1e6F, .bend = 1e6F, .thickness = 0.005F, .iterations = 1};
     ClothReference pref[3];
     for (int i = 0; i < 3; ++i) {
@@ -572,11 +568,10 @@ static void test_stretched_face_and_tapered_parallel_cone_collide(void) {
     /* A triangle with short rest edges (below face_edge2) that stretches across a cone must still trigger
        face collision and push its midpoint outside the cone. */
     const float srest[3][3] = {{-0.012F, 0.0F, 0.0F}, {0.012F, 0.0F, 0.0F}, {0.0F, 0.012F, 0.0F}};
-    const ClothEdge sedges[3] = {{0, 1, 2, -1, 0.024F, 0.0F, CLOTH_EDGE_WARP},
-                                 {1, 2, 0, -1, 0.01697F, 0.0F, CLOTH_EDGE_WEFT},
-                                 {2, 0, 1, -1, 0.01697F, 0.0F, CLOTH_EDGE_WEFT}};
-    const ClothMesh tri = {.rest = srest, .inv_area = pinv, .face = &pface, .edge = sedges,
-                           .max_distance = pmax, .backstop = pbs, .vertices = 3, .faces = 1, .edges = 3};
+    const ClothStretchEdge sedges[3] = {{0, 1, 0.024F}, {1, 2, 0.01697F}, {2, 0, 0.01697F}};
+    const ClothMesh tri = {.vertices = 3, .kinematic_count = 0, .faces = 1, .edges = 3, .warp_edges = 1, .weft_edges = 2,
+                           .rest = srest, .inv_area = pinv, .face = &pface, .edge = sedges,
+                           .max_distance = pmax, .backstop = pbs};
     ClothReference sref[3];
     for (int i = 0; i < 3; ++i) {
         memcpy(sref[i].x, srest[i], sizeof sref[i].x);
@@ -602,15 +597,14 @@ static void test_stretched_face_and_tapered_parallel_cone_collide(void) {
 static void test_vertex_pinched_between_two_shapes_exits_both(void) {
     /* A free vertex inside two overlapping spheres must exit both after the follow-up pass. */
     const float prest[3][3] = {{0.0F, 0.1F, 0.0F}, {0.1F, 0.1F, 0.0F}, {0.0F, 0.0F, 0.0F}};
-    const float pinv[3] = {100.0F, 100.0F, 100.0F};
+    const float pinv[3] = {0.0F, 0.0F, 100.0F};
     const float pmax[3] = {0.0F, 0.0F, 1.0F};
-    const ClothBackstop pbs[3] = {{0}};
+    const ClothBackstop pbs[3] = {{0, -1}, {0, -1}, {0, -1}};
     const ClothFace pface = {0, 1, 2};
-    const ClothEdge pedges[3] = {{0, 1, 2, -1, 0.1F, 0.0F, CLOTH_EDGE_WARP},
-                                 {1, 2, 0, -1, 0.141421F, 0.0F, CLOTH_EDGE_DIAG},
-                                 {2, 0, 1, -1, 0.1F, 0.0F, CLOTH_EDGE_WARP}};
-    const ClothMesh tri = {.rest = prest, .inv_area = pinv, .face = &pface, .edge = pedges,
-                           .max_distance = pmax, .backstop = pbs, .vertices = 3, .faces = 1, .edges = 3};
+    const ClothStretchEdge pedges[3] = {{0, 1, 0.1F}, {2, 0, 0.1F}, {1, 2, 0.141421F}};
+    const ClothMesh tri = {.vertices = 3, .kinematic_count = 2, .faces = 1, .edges = 3, .warp_edges = 2,
+                           .rest = prest, .inv_area = pinv, .face = &pface, .edge = pedges,
+                           .max_distance = pmax, .backstop = pbs};
     const ClothMaterial soft = {.density = 0.2F, .stretch = 1e6F, .bend = 1e6F, .thickness = 0.005F, .iterations = 1};
     ClothReference pref[3];
     for (int i = 0; i < 3; ++i) {
@@ -633,16 +627,12 @@ static void test_reset_exits_along_normal_when_body_dir_faces_away(void) {
     /* A vertex inside a sphere whose authored outward -b points back through the sphere center exits along the
        sphere's outward normal rather than shooting through the far side of the sphere. */
     const float rest[3][3] = {{0.0F, 0.2F, 0.0F}, {0.2F, 0.2F, 0.0F}, {0.08F, 0.0F, 0.0F}};
-    const float inv_area[3] = {1.0F, 1.0F, 1.0F};
+    const float inv_area[3] = {0.0F, 0.0F, 1.0F};
     const ClothFace faces[1] = {{0, 1, 2}};
-    const ClothEdge edges[3] = {
-        {0, 1, 2, -1, 0.2F, 0.0F, CLOTH_EDGE_WEFT},
-        {1, 2, 0, -1, 0.2332F, 0.0F, CLOTH_EDGE_WARP},
-        {2, 0, 1, -1, 0.2154F, 0.0F, CLOTH_EDGE_WARP},
-    };
+    const ClothStretchEdge edges[3] = {{1, 2, 0.2332F}, {2, 0, 0.2154F}, {0, 1, 0.2F}};
     const float pmax[3] = {0.0F, 0.0F, 0.2F};
-    const ClothMesh tri = {.vertices = 3, .faces = 1, .edges = 3, .rest = rest, .inv_area = inv_area,
-                           .face = faces, .edge = edges, .max_distance = pmax};
+    const ClothMesh tri = {.vertices = 3, .kinematic_count = 2, .faces = 1, .edges = 3, .warp_edges = 2, .weft_edges = 1,
+                           .rest = rest, .inv_area = inv_area, .face = faces, .edge = edges, .max_distance = pmax};
     ClothReference pref[3] = {
         {.x = {0.0F, 0.2F, 0.0F}, .b = {0.0F, 0.0F, -1.0F}},
         {.x = {0.2F, 0.2F, 0.0F}, .b = {0.0F, 0.0F, -1.0F}},
@@ -660,15 +650,12 @@ static void test_triangle_edge_collides_with_lone_sphere(void) {
     const float rest[3][3] = {{-0.15F, 0.0F, 0.0F}, {0.15F, 0.0F, 0.0F}, {0.0F, 0.30F, 0.0F}};
     const float inv_area[3] = {1.0F, 1.0F, 1.0F};
     const ClothFace faces[1] = {{0, 1, 2}};
-    const ClothEdge edges[3] = {
-        {0, 1, 2, -1, 0.30F, 0.0F, CLOTH_EDGE_WEFT},
-        {1, 2, 0, -1, 0.3354F, 0.0F, CLOTH_EDGE_WARP},
-        {2, 0, 1, -1, 0.3354F, 0.0F, CLOTH_EDGE_WARP},
-    };
+    const ClothStretchEdge edges[3] = {{1, 2, 0.3354F}, {2, 0, 0.3354F}, {0, 1, 0.30F}};
     const float tmax[3] = {0.2F, 0.2F, 0.2F};
-    const ClothBackstop tbs[3] = {{0}};
-    const ClothMesh tri = {.vertices = 3, .faces = 1, .edges = 3, .rest = rest, .inv_area = inv_area,
-                           .face = faces, .edge = edges, .max_distance = tmax, .backstop = tbs};
+    const ClothBackstop tbs[3] = {{0, -1}, {0, -1}, {0, -1}};
+    const ClothMesh tri = {.vertices = 3, .kinematic_count = 0, .faces = 1, .edges = 3, .warp_edges = 2, .weft_edges = 1,
+                           .rest = rest, .inv_area = inv_area, .face = faces, .edge = edges,
+                           .max_distance = tmax, .backstop = tbs};
     ClothReference tref[3] = {
         {.x = {-0.15F, 0.0F, 0.0F}, .b = {0.0F, 0.0F, -1.0F}},
         {.x = {0.15F, 0.0F, 0.0F}, .b = {0.0F, 0.0F, -1.0F}},

@@ -95,7 +95,7 @@ void cloth_debug_reference(const ClothMesh *mesh, const float positions[][3], co
             emit(user, CLOTH_DEBUG_MAX_DISTANCE, ref[i].x, positions[i], rgb);
         }
         const ClothBackstop bs = backstops[i];
-        if ((layers & CLOTH_DEBUG_BACKSTOP) && bs.R > 0.0F && r[i] > 0.0F) {
+        if ((layers & CLOTH_DEBUG_BACKSTOP) && bs.k >= 0.0F && r[i] > 0.0F) {
             float surface[3];
             for (int k = 0; k < 3; ++k) surface[k] = ref[i].x[k] + ref[i].b[k] * fmaxf(bs.d, 0.003F);
             emit(user, CLOTH_DEBUG_BACKSTOP, ref[i].x, surface, backstop_color);

@@ -1,7 +1,8 @@
-"""Write and read the garment asset blob laid out in include/garment/asset.h.
+"""Write and read the version-6 garment asset blob laid out in include/garment/garment.h.
 
-The writer is where cooked values are checked: the runtime asserts the blob's structure and trusts
-its values. Errors name the outfit, the piece and the field.
+The writer validates every cooked value and prebakes stretch slices, bend hinges with rest_geom,
+curvature backstops (d, k), and rest-frame inverse quaternions; the C runtime views the blob in
+place with zero heap allocations.
 """
 import math
 import struct
@@ -9,18 +10,15 @@ import struct
 import numpy as np
 
 MAGIC = int.from_bytes(b"GRMT", "little")
-VERSION = 5
+VERSION = 6
 ALIGN = 16
-OUTFIT = 0xFFFF
-HEADER = struct.Struct("<IHHIIHH")
-SECTION = struct.Struct("<IHHII")
+# 64-byte GarmentBlobHeader: magic, version, header_size, size, id_off, 6 x uint16 counts/pad, 9 x uint32 offsets/reserved
+HEADER = struct.Struct("<IHHIIHHHHHHIIIIIIIII")
+assert HEADER.size == 64
 VERTICES_MAX, EDGES_MAX = 512, 1536
 PIECES_MAX, BONES_MAX, SHAPES_MAX, CORRECTIVES_MAX = 8, 160, 64, 16
-# The runtime blends body directions along the arcs from the rest direction (log maps). A key direction within
-# asin(0.1), about 5.7 degrees, of the opposite of the rest one has no defined arc: the side of the vector the turn
-# takes, shorter than this, says nothing about which way it goes.
 ARC_SIDE_MIN = 0.1
-MAX_DISTANCE_MAX = 1.0  # m: a larger r is no longer a garment's motion around its reference
+MAX_DISTANCE_MAX = 1.0
 PI32 = np.float32(math.pi)
 INT32 = (-2 ** 31, 2 ** 31 - 1)
 UINT16, UINT8 = (0, 0xFFFF), (0, 0xFF)
@@ -37,41 +35,133 @@ def _record(fields, size):
 
 
 MATERIAL = _record([(n, "<i4" if n in INTEGER_FIELDS else "<f4", 4 * i) for i, n in enumerate(MATERIAL_FIELDS)], 56)
-PIECE = _record([("id", "<u4", 0), ("render_vertices", "<i4", 4), ("linear_inertia", "<f4", 8),
-                 ("angular_inertia", "<f4", 12), ("material", MATERIAL, 16)], 72)
-BONE = _record([("name", "<u4", 0), ("inverse_bind", ("<f4", (12,)), 4)], 52)
+PIECE = _record([
+    ("id_off", "<u4", 0),
+    ("vertices", "<u2", 4), ("kinematic_count", "<u2", 6),
+    ("faces", "<u2", 8), ("edges", "<u2", 10),
+    ("warp_edges", "<u2", 12), ("weft_edges", "<u2", 14),
+    ("hinges", "<u2", 16), ("warp_hinges", "<u2", 18),
+    ("linear_inertia", "<f4", 20), ("angular_inertia", "<f4", 24),
+    ("material", MATERIAL, 28),
+    ("rest_off", "<u4", 84), ("inv_area_off", "<u4", 88), ("faces_off", "<u4", 92),
+    ("edges_off", "<u4", 96), ("hinges_off", "<u4", 100), ("tethers_off", "<u4", 104),
+    ("max_distance_off", "<u4", 108), ("backstop_off", "<u4", 112), ("basis_off", "<u4", 116),
+    ("skin_off", "<u4", 120), ("direction_off", "<u4", 124), ("corrective_off", "<u4", 128),
+], 132)
+INVERSE_BIND = np.dtype(("<f4", (12,)))
 SPHERE = _record([("bone", "<u2", 0), ("center", ("<f4", (3,)), 4), ("radius", "<f4", 16)], 20)
-CONE = _record([("a", "<u2", 0), ("b", "<u2", 2)], 4)
+CONE = _record([("a", "u1", 0), ("b", "u1", 1)], 2)
 REST = np.dtype(("<f4", (3,)))
 FACE = np.dtype(("<u2", (3,)))
-EDGE = _record([("a", "<i4", 0), ("b", "<i4", 4), ("c", "<i4", 8), ("d", "<i4", 12), ("length", "<f4", 16),
-                ("angle", "<f4", 20), ("kind", "u1", 24)], 28)
+STRETCH_EDGE = _record([("a", "<u2", 0), ("b", "<u2", 2), ("length", "<f4", 4)], 8)
+BEND_HINGE = _record([("a", "<u2", 0), ("b", "<u2", 2), ("c", "<u2", 4), ("d", "<u2", 6),
+                      ("rest_angle", "<f4", 8), ("rest_geom", "<f4", 12)], 16)
 TETHER = _record([("pin", "<i4", 0), ("max_length", "<f4", 4)], 8)
 SKIN = _record([("bone", ("<u2", (4,)), 0), ("weight", ("<f4", (4,)), 8)], 24)
-BACKSTOP = _record([("d", "<f4", 0), ("R", "<f4", 4)], 8)
+BACKSTOP = _record([("d", "<f4", 0), ("k", "<f4", 4)], 8)
+REST_BASIS = _record([("q0_inv", ("<f4", (4,)), 0), ("ref_neighbor", "<u2", 16), ("pad", "<u2", 18)], 20)
 CORRECTIVE = _record([("delta", ("<f4", (3,)), 0), ("direction", ("<f4", (3,)), 12), ("backstop", BACKSTOP, 24)], 32)
-
-# name: (tag, record, outfit-wide)
-SECTIONS = {
-    "strings": (b"STRS", np.dtype("u1"), True), "bones": (b"BONE", BONE, True),
-    "spheres": (b"SPHR", SPHERE, True), "cones": (b"CONE", CONE, True),
-    "corrective_names": (b"CNAM", np.dtype("<u4"), True),
-    "piece": (b"PIEC", PIECE, False), "rest": (b"REST", REST, False),
-    "inv_area": (b"INVA", np.dtype("<f4"), False), "faces": (b"FACE", FACE, False), "edges": (b"EDGE", EDGE, False),
-    "tethers": (b"TETH", TETHER, False), "skin": (b"SKIN", SKIN, False),
-    "max_distance": (b"MAXD", np.dtype("<f4"), False), "backstop": (b"BKST", BACKSTOP, False),
-    "direction": (b"BDIR", REST, False), "correctives": (b"CORR", CORRECTIVE, False),
-}
-TAGS = {int.from_bytes(tag, "little"): name for name, (tag, _, _) in SECTIONS.items()}
 
 
 def single(values):
-    """Single precision through 10-significant-digit decimal rounding, which keeps blobs bit-equal to the
-    recorded baseline."""
+    """Single precision through 10-significant-digit decimal rounding for deterministic blobs."""
     array = np.asarray(values, dtype=np.float64)
-    # Rounding through double equals direct decimal-to-single rounding here: 2**24 * 5**9 < 2**53.
     rounded = np.fromiter((float(f"{v:.9e}") for v in array.ravel()), np.float64, array.size)
     return rounded.reshape(array.shape).astype(np.float32)
+
+
+def backstop_to_k(values):
+    """Convert authored (d, R) pairs (R=0 off, R=+inf plane, R>0 sphere) to wire (d, k) (k<0 off, k=0 plane, k=1/R)."""
+    arr = np.asarray(values, dtype=np.float64).reshape(-1, 2)
+    d = single(arr[:, 0])
+    r = arr[:, 1]
+    k = np.where(r <= 0.0, -1.0, np.where(np.isinf(r), 0.0, 1.0 / np.where(r > 0.0, r, 1.0)))
+    return np.column_stack([d, single(k)]).astype(np.float32)
+
+
+def backstop_to_R(values):
+    """Inverse of backstop_to_k: wire (d, k) -> authored (d, R)."""
+    arr = np.asarray(values, dtype=np.float64).reshape(-1, 2)
+    k = arr[:, 1]
+    r = np.where(k < 0.0, 0.0, np.where(k == 0.0, np.inf, 1.0 / np.where(k > 0.0, k, 1.0)))
+    return np.column_stack([arr[:, 0], r])
+
+
+def _mat3_to_quat(m):
+    trace = float(m[0, 0] + m[1, 1] + m[2, 2])
+    if trace > 0.0:
+        s = 2.0 * math.sqrt(trace + 1.0)
+        q = np.array([(m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, 0.25 * s])
+    else:
+        i = int(np.argmax([m[0, 0], m[1, 1], m[2, 2]]))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = 2.0 * math.sqrt(max(0.0, 1.0 + m[i, i] - m[j, j] - m[k, k]))
+        q = np.zeros(4)
+        q[3] = (m[k, j] - m[j, k]) / s
+        q[i], q[j], q[k] = 0.25 * s, (m[j, i] + m[i, j]) / s, (m[k, i] + m[i, k]) / s
+    n = float(np.linalg.norm(q))
+    return q / n if n > 1e-12 else np.array([0.0, 0.0, 0.0, 1.0])
+
+
+def build_rest_basis(points, faces, stretch_edges=None, warp_edges=0):
+    """Prebake ClothRestBasis (q0_inv, ref_neighbor) matching the runtime orthonormal vertex frame."""
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    tris = np.asarray(faces, dtype=np.int64).reshape(-1, 3)
+    n = len(pts)
+    fn = np.cross(pts[tris[:, 1]] - pts[tris[:, 0]], pts[tris[:, 2]] - pts[tris[:, 0]])
+    normals = np.zeros_like(pts)
+    for k in range(3):
+        np.add.at(normals, tris[:, k], fn)
+    best_nb = np.full(n, -1, np.int64)
+    best_score = np.full(n, -1.0, np.float64)
+    if stretch_edges is not None and len(stretch_edges) > 0:
+        for idx, e in enumerate(stretch_edges):
+            a, b, length = int(e["a"]), int(e["b"]), float(e["length"])
+            score = (10.0 if idx < warp_edges else 0.0) + length
+            if score > best_score[a]:
+                best_score[a], best_nb[a] = score, b
+            if score > best_score[b]:
+                best_score[b], best_nb[b] = score, a
+    else:
+        for a, b, c in tris:
+            for u, v in ((int(a), int(b)), (int(b), int(c)), (int(c), int(a))):
+                length = float(np.linalg.norm(pts[v] - pts[u]))
+                if length > best_score[u]:
+                    best_score[u], best_nb[u] = length, v
+                if length > best_score[v]:
+                    best_score[v], best_nb[v] = length, u
+    out = np.zeros(n, REST_BASIS)
+    for i in range(n):
+        nb = int(best_nb[i])
+        if nb < 0:
+            raise ValueError(f"vertex {i} has no adjacent neighbor for rest basis")
+        nv = normals[i].copy()
+        nlen = float(np.linalg.norm(nv))
+        nv = nv / nlen if nlen > 1e-8 else np.array([0.0, 0.0, 1.0])
+        edge = pts[nb] - pts[i]
+        tv = edge - float(np.dot(edge, nv)) * nv
+        tlen = float(np.linalg.norm(tv))
+        if tlen > 1e-8:
+            tv /= tlen
+        else:
+            ref = np.array([0.0, 1.0, 0.0]) if abs(nv[0]) > 0.9 else np.array([1.0, 0.0, 0.0])
+            tv = np.cross(nv, ref)
+            tlen = float(np.linalg.norm(tv))
+            tv = tv / tlen if tlen > 1e-8 else np.array([1.0, 0.0, 0.0])
+        bv = np.cross(nv, tv)
+        blen = float(np.linalg.norm(bv))
+        if blen > 1e-8:
+            bv /= blen
+        else:
+            ref = np.array([0.0, 1.0, 0.0]) if abs(nv[0]) > 0.9 else np.array([1.0, 0.0, 0.0])
+            tv = np.cross(nv, ref)
+            tv /= max(float(np.linalg.norm(tv)), 1e-12)
+            bv = np.cross(nv, tv)
+            bv /= max(float(np.linalg.norm(bv)), 1e-12)
+        q0 = _mat3_to_quat(np.column_stack([tv, bv, nv]))
+        out["q0_inv"][i] = single([-q0[0], -q0[1], -q0[2], q0[3]])
+        out["ref_neighbor"][i] = nb
+    return out
 
 
 class _Check:
@@ -92,7 +182,6 @@ class _Check:
         self(ok, field, f"must be finite in {bound}, {high}]: {value}")
 
     def integers(self, values, field, bounds):
-        """Integer input in the record's range, checked before the cast so nothing truncates or wraps."""
         array = np.asarray(values)
         self(array.dtype.kind in "iu", field, f"must be integers, got {array.dtype}")
         self.each((array >= bounds[0]) & (array <= bounds[1]), field, f"must be in [{bounds[0]}, {bounds[1]}]")
@@ -135,53 +224,87 @@ def _material(check, material):
     return record
 
 
+def _rest_geom(rest, a, b, c, d):
+    e = rest[b] - rest[a]
+    edge2 = float(np.dot(e, e))
+    if edge2 <= 1e-12:
+        return 0.15
+    n1 = np.cross(e, rest[c] - rest[a])
+    n2 = np.cross(rest[d] - rest[a], e)
+    g = (float(np.linalg.norm(n1)) + float(np.linalg.norm(n2))) / (6.0 * edge2)
+    return float(max(0.15, min(2.0, g)))
+
+
 def _mesh(check, mesh, records):
     rest = single(mesh["rest"])
     n = len(rest)
     check(rest.shape == (n, 3) and 3 <= n <= VERTICES_MAX, "mesh.rest", f"needs 3 to {VERTICES_MAX} points, got {rest.shape}")
     check.each(np.isfinite(rest), "mesh.rest", "must be finite")
-    inv = single(mesh["inv_area"])
-    check(inv.shape == (n,), "mesh.inv_area", "needs one value per vertex")
-    check.each(np.isfinite(inv) & (inv > 0), "mesh.inv_area", "must be finite and positive")
-    source = list(mesh["edges"])
-    check(3 <= len(source) <= EDGES_MAX, "mesh.edges", f"needs 3 to {EDGES_MAX} edges, got {len(source)}")
-    edges = np.zeros(len(source), EDGE)
-    for key in "abcd":
-        edges[key] = check.integers([e["abcd".index(key)] for e in source], f"mesh.edges.{key}", INT32)
-    edges["length"] = single([e[4] for e in source])
-    edges["angle"] = single([e[5] for e in source])
-    kinds = check.integers([e[6] for e in source], "mesh.edges.kind", UINT8)
-    check.each((kinds >= 0) & (kinds <= 2), "mesh.edges.kind", "must be warp, weft or diagonal (0..2)")
-    edges["kind"] = kinds
-    abc = np.stack([edges[k] for k in "abc"], axis=1)
-    d = edges["d"]
-    distinct = ((abc[:, 0] != abc[:, 1]) & (abc[:, 0] != abc[:, 2]) & (abc[:, 1] != abc[:, 2]) &
-                (abc[:, 0] != d) & (abc[:, 1] != d) & (abc[:, 2] != d))
-    check.each(((abc >= 0) & (abc < n)).all(axis=1) & (d >= -1) & (d < n) & distinct, "mesh.edges",
-               "must name distinct vertices; d is -1 on a boundary")
-    check.each(np.isfinite(edges["length"]) & (edges["length"] > 0), "mesh.edges.length", "must be finite and positive")
-    check.each(np.isfinite(edges["angle"]) & (np.abs(edges["angle"]) <= PI32), "mesh.edges.angle", "must be finite in [-pi, pi]")
-    faces = check.integers(mesh["faces"], "mesh.faces", UINT16).reshape(-1, 3)
-    check(1 <= len(faces) <= 2 * len(edges) // 3, "mesh.faces", f"needs 1 to {2 * len(edges) // 3} triangles")
-    check.each(((faces >= 0) & (faces < n)).all(axis=1) & (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) &
-               (faces[:, 2] != faces[:, 0]), "mesh.faces", "must name three distinct vertices")
     r = single(mesh["max_distance"])
     check(r.shape == (n,), "mesh.max_distance", "needs one value per vertex")
     check.each(np.isfinite(r) & (r >= 0) & (r <= MAX_DISTANCE_MAX), "mesh.max_distance",
                f"must be finite in [0, {MAX_DISTANCE_MAX}] m")
-    values = single(mesh["backstop"])
-    check(values.shape == (n, 2), "mesh.backstop", "needs (d, R) per vertex")
-    check.each(np.isfinite(values[:, 0]) & (values[:, 0] >= 0) & ((values[:, 1] >= 0) & ~np.isnan(values[:, 1])),
+    kin = int(np.count_nonzero(r == 0))
+    check(bool(np.all(r[:kin] == 0) and np.all(r[kin:] > 0)), "mesh.max_distance",
+          "kinematic vertices (r == 0) must form a contiguous prefix [0..kinematic_count)")
+    inv = single(mesh["inv_area"]).copy()
+    check(inv.shape == (n,), "mesh.inv_area", "needs one value per vertex")
+    check.each(np.isfinite(inv[kin:]) & (inv[kin:] > 0), "mesh.inv_area", "must be finite and positive on free vertices")
+    check.each(np.isfinite(inv[:kin]) & (inv[:kin] >= 0), "mesh.inv_area", "must be finite and non-negative on pins")
+    inv[:kin] = np.float32(0.0)
+    source = list(mesh["edges"])
+    check(3 <= len(source) <= EDGES_MAX, "mesh.edges", f"needs 3 to {EDGES_MAX} edges, got {len(source)}")
+    ea = check.integers([e[0] for e in source], "mesh.edges.a", INT32)
+    eb = check.integers([e[1] for e in source], "mesh.edges.b", INT32)
+    ec = check.integers([e[2] for e in source], "mesh.edges.c", INT32)
+    ed = check.integers([e[3] for e in source], "mesh.edges.d", INT32)
+    elength = single([e[4] for e in source])
+    eangle = single([e[5] for e in source])
+    ekind = check.integers([e[6] for e in source], "mesh.edges.kind", UINT8)
+    check.each((ekind >= 0) & (ekind <= 2), "mesh.edges.kind", "must be warp, weft or diagonal (0..2)")
+    distinct = ((ea != eb) & (ea != ec) & (eb != ec) & (ea != ed) & (eb != ed) & (ec != ed))
+    check.each((ea >= 0) & (ea < n) & (eb >= 0) & (eb < n) & (ec >= 0) & (ec < n) & (ed >= -1) & (ed < n) & distinct,
+               "mesh.edges", "must name distinct vertices; d is -1 on a boundary")
+    check.each(np.isfinite(elength) & (elength > 0), "mesh.edges.length", "must be finite and positive")
+    check.each(np.isfinite(eangle) & (np.abs(eangle) <= PI32), "mesh.edges.angle", "must be finite in [-pi, pi]")
+    # Pack stretch edges into [WARP | WEFT | DIAG] and interior hinges into [WARP | OTHER].
+    order_e = np.concatenate([np.flatnonzero(ekind == 0), np.flatnonzero(ekind == 1), np.flatnonzero(ekind == 2)])
+    warp_edges = int(np.count_nonzero(ekind == 0))
+    weft_edges = int(np.count_nonzero(ekind == 1))
+    stretch = np.zeros(len(source), STRETCH_EDGE)
+    stretch["a"], stretch["b"], stretch["length"] = ea[order_e], eb[order_e], elength[order_e]
+    rest64 = rest.astype(np.float64)
+    interior = ed >= 0
+    order_h = np.concatenate([np.flatnonzero(interior & (ekind == 0)), np.flatnonzero(interior & (ekind != 0))])
+    warp_hinges = int(np.count_nonzero(interior & (ekind == 0)))
+    hinges = np.zeros(len(order_h), BEND_HINGE)
+    if len(order_h):
+        hinges["a"], hinges["b"] = ea[order_h], eb[order_h]
+        hinges["c"], hinges["d"] = ec[order_h], ed[order_h]
+        hinges["rest_angle"] = eangle[order_h]
+        hinges["rest_geom"] = single([_rest_geom(rest64, int(ea[i]), int(eb[i]), int(ec[i]), int(ed[i])) for i in order_h])
+    faces = check.integers(mesh["faces"], "mesh.faces", UINT16).reshape(-1, 3)
+    check(1 <= len(faces) <= 2 * len(source) // 3, "mesh.faces", f"needs 1 to {2 * len(source) // 3} triangles")
+    check.each(((faces >= 0) & (faces < n)).all(axis=1) & (faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) &
+               (faces[:, 2] != faces[:, 0]), "mesh.faces", "must name three distinct vertices")
+    raw_bs = np.asarray(mesh["backstop"], dtype=np.float64)
+    check(raw_bs.shape == (n, 2), "mesh.backstop", "needs (d, R) per vertex")
+    check.each(np.isfinite(raw_bs[:, 0]) & (raw_bs[:, 0] >= 0) & (raw_bs[:, 1] >= 0) & ~np.isnan(raw_bs[:, 1]),
                "mesh.backstop", "needs a finite non-negative d and R >= 0 (+inf is the plane form)")
+    dk = backstop_to_k(raw_bs)
+    check.each(np.isfinite(dk[:, 1]), "mesh.backstop", "curvature 1/R must stay finite in float32")
     backstop = np.zeros(n, BACKSTOP)
-    backstop["d"], backstop["R"] = values[:, 0], values[:, 1]
-    records.update(rest=rest, inv_area=inv, faces=faces.astype("<u2"), edges=edges, max_distance=r, backstop=backstop)
+    backstop["d"], backstop["k"] = dk[:, 0], dk[:, 1]
+    basis = build_rest_basis(rest64, faces, stretch, warp_edges)
+    records.update(rest=rest, inv_area=inv, faces=faces.astype("<u2"), edges=stretch, hinges=hinges,
+                   max_distance=r, backstop=backstop, basis=basis, kinematic_count=kin,
+                   warp_edges=warp_edges, weft_edges=weft_edges, warp_hinges=warp_hinges)
     if mesh.get("tethers") is not None:
-        source = list(mesh["tethers"])
-        check(len(source) == n, "mesh.tethers", "needs one tether per vertex")
+        tsrc = list(mesh["tethers"])
+        check(len(tsrc) == n, "mesh.tethers", "needs one tether per vertex")
         tethers = np.zeros(n, TETHER)
-        tethers["pin"] = check.integers([t[0] for t in source], "mesh.tethers.pin", INT32)
-        tethers["max_length"] = single([t[1] for t in source])
+        tethers["pin"] = check.integers([t[0] for t in tsrc], "mesh.tethers.pin", INT32)
+        tethers["max_length"] = single([t[1] for t in tsrc])
         pin = tethers["pin"]
         check.each((pin >= -1) & (pin < n), "mesh.tethers.pin", "must name a vertex or be -1")
         check.each((pin < 0) | (r[np.maximum(pin, 0)] == 0), "mesh.tethers.pin", "must name a kinematic vertex")
@@ -192,23 +315,24 @@ def _mesh(check, mesh, records):
 
 
 def _correctives(check, shapes, count, n, kinematic, direction, backstop):
-    """The CORR records of one piece: per corrective and vertex the position and body direction deltas and the
-    backstop (d, R) at the key. None where no corrective changes the piece (every delta zero, every key backstop the
-    rest one): the runtime then skips it. A failure names the corrective and the vertex."""
     if shapes is None or count == 0:
         check(shapes is None or not np.size(shapes), "correctives", "need corrective names on the outfit")
         return None
-    shapes = single(shapes)
-    check(shapes.shape == (count, n, 8), "correctives", f"need shape {(count, n, 8)} (delta, direction, d, R), got "
-                                                        f"{shapes.shape}")
+    raw = np.asarray(shapes, dtype=np.float64)
+    check(raw.shape == (count, n, 8), "correctives", f"need shape {(count, n, 8)} (delta, direction, d, R), got {raw.shape}")
+    out = np.zeros((count, n), CORRECTIVE)
     for k in range(count):
-        delta, turn, key = shapes[k, :, :3], shapes[k, :, 3:6], shapes[k, :, 6:]
+        delta = single(raw[k, :, :3])
+        turn = single(raw[k, :, 3:6])
+        key_bs = raw[k, :, 6:]
         field = f"correctives[{k}]"
-        check.each(np.isfinite(shapes[k, :, :7]), field, "must be finite (R may be +inf, the plane form)")
+        check.each(np.isfinite(delta) & np.isfinite(turn), field, "deltas must be finite")
+        check.each(np.isfinite(key_bs[:, 0]) & (key_bs[:, 0] >= 0) & (key_bs[:, 1] >= 0) & ~np.isnan(key_bs[:, 1]),
+                   f"{field}.backstop", "needs a finite non-negative d and R >= 0 (+inf is the plane form)")
         check.each(~kinematic | ((delta == 0).all(1) & (turn == 0).all(1)), field,
                    "must not move a kinematic vertex (max distance 0)")
         rest = direction.astype(np.float64)
-        corrected = rest + turn
+        corrected = rest + turn.astype(np.float64)
         length = np.linalg.norm(corrected, axis=1)
         check.each(np.abs(length - 1) <= 1e-3, f"{field}.direction", "must keep the corrected body direction a unit vector")
         towards = corrected / np.maximum(length, 1e-12)[:, None]
@@ -217,15 +341,15 @@ def _correctives(check, shapes, count, n, kinematic, direction, backstop):
         side = np.linalg.norm(towards - along[:, None] * axis, axis=1)
         check.each((along >= 0) | (side >= ARC_SIDE_MIN), f"{field}.direction",
                    "must not point directly away from the rest body direction (no defined arc toward it)")
-        check.each((key[:, 0] >= 0) & (key[:, 1] >= 0) & ~np.isnan(key[:, 1]), f"{field}.backstop",
-                   "needs a finite non-negative d and R >= 0 (+inf is the plane form)")
-    rest = np.stack([backstop["d"], backstop["R"]], axis=1)
-    if not shapes[:, :, :6].any() and (shapes[:, :, 6:] == rest[None]).all():
+        dk = backstop_to_k(key_bs)
+        check.each(np.isfinite(dk[:, 1]), f"{field}.backstop", "curvature 1/R must stay finite in float32")
+        out[k]["delta"], out[k]["direction"] = delta, turn
+        out[k]["backstop"]["d"], out[k]["backstop"]["k"] = dk[:, 0], dk[:, 1]
+    if (not out["delta"].any() and not out["direction"].any() and
+            (out["backstop"]["d"] == backstop["d"][None]).all() and
+            (out["backstop"]["k"] == backstop["k"][None]).all()):
         return None
-    out = np.zeros(count * n, CORRECTIVE)
-    out["delta"], out["direction"] = shapes[:, :, :3].reshape(-1, 3), shapes[:, :, 3:6].reshape(-1, 3)
-    out["backstop"]["d"], out["backstop"]["R"] = shapes[:, :, 6].ravel(), shapes[:, :, 7].ravel()
-    return out
+    return out.reshape(-1)
 
 
 def _piece(check, piece, strings, bone_count, corrective_count=0):
@@ -248,212 +372,238 @@ def _piece(check, piece, strings, bone_count, corrective_count=0):
     check.each(np.isfinite(direction).all(axis=1) & (np.abs(np.linalg.norm(direction, axis=1) - 1) <= 1e-3),
                "direction", "must be a finite unit vector")
     records["direction"] = direction
-    shapes = _correctives(check, piece.get("correctives"), corrective_count, n, records["max_distance"] == 0, direction,
-                          records["backstop"])
+    shapes = _correctives(check, piece.get("correctives"), corrective_count, n,
+                          records["max_distance"] == 0, direction, records["backstop"])
     if shapes is not None:
         records["correctives"] = shapes
-    head = np.zeros(1, PIECE)
-    head["id"] = strings.add(piece["id"], check, "id")
-    render = piece.get("render_vertices", 0)
-    check(isinstance(render, (int, np.integer)) and not isinstance(render, bool) and 0 <= render <= INT32[1],
-          "render_vertices", "must be a non-negative 32-bit integer")
-    head["render_vertices"] = render
-    for key in ("linear_inertia", "angular_inertia"):
-        head[key] = single(piece.get(key, 0.0))
-        check.number(head[key][0], key, 0, 1)
+    head = np.zeros((), PIECE)
+    head["id_off"] = strings.add(piece["id"], check, "id")
+    head["vertices"] = n
+    head["kinematic_count"] = records["kinematic_count"]
+    head["faces"] = len(records["faces"])
+    head["edges"] = len(records["edges"])
+    head["warp_edges"] = records["warp_edges"]
+    head["weft_edges"] = records["weft_edges"]
+    head["hinges"] = len(records["hinges"])
+    head["warp_hinges"] = records["warp_hinges"]
+    head["linear_inertia"] = single(piece.get("linear_inertia", 0.0))
+    head["angular_inertia"] = single(piece.get("angular_inertia", 0.0))
+    check.number(head["linear_inertia"], "linear_inertia", 0, 1)
+    check.number(head["angular_inertia"], "angular_inertia", 0, 1)
     head["material"] = _material(check, piece["material"])
-    records["piece"] = head
+    records["head"] = head
     return records
 
 
-def _outfit(check, strings, bones, spheres, cones, correctives=()):
-    records = {}
-    names = list(correctives)
-    check(len(names) <= CORRECTIVES_MAX and len(set(names)) == len(names), "correctives",
-          f"need at most {CORRECTIVES_MAX} unique names")
-    if names:
-        records["corrective_names"] = np.array([strings.add(n, check, f"correctives[{i}]") for i, n in enumerate(names)],
-                                               "<u4")
-    bones = list(bones)
+def _bones(check, bones, strings):
     check(1 <= len(bones) <= BONES_MAX, "bones", f"needs 1 to {BONES_MAX} bones, got {len(bones)}")
-    bone = np.zeros(len(bones), BONE)
-    bone["name"] = [strings.add(name, check, f"bones[{i}].name") for i, (name, _) in enumerate(bones)]
-    bone["inverse_bind"] = single([matrix for _, matrix in bones]).reshape(-1, 12)
-    check.each(np.isfinite(bone["inverse_bind"]), "bones.inverse_bind", "must be finite")
-    records["bones"] = bone
-    spheres, cones = list(spheres), list(cones)
-    check(len(spheres) <= SHAPES_MAX and len(cones) <= SHAPES_MAX, "shapes", f"exceed {SHAPES_MAX} spheres or cones")
-    if spheres:
-        sphere = np.zeros(len(spheres), SPHERE)
-        sphere["bone"] = check.integers([s[0] for s in spheres], "spheres.bone", UINT16)
-        check.each(sphere["bone"] < len(bones), "spheres.bone", "must name an outfit bone")
-        sphere["center"] = single([s[1] for s in spheres]).reshape(-1, 3)
-        sphere["radius"] = single([s[2] for s in spheres])
-        check.each(np.isfinite(sphere["center"]), "spheres.center", "must be finite")
-        check.each(np.isfinite(sphere["radius"]) & (sphere["radius"] >= 0), "spheres.radius",
-                   "must be finite and non-negative")
-        records["spheres"] = sphere
-    if cones:
-        cone = np.zeros(len(cones), CONE)
-        for i, key in enumerate("ab"):
-            cone[key] = check.integers([c[i] for c in cones], f"cones.{key}", UINT16)
-        check.each((cone["a"] < len(spheres)) & (cone["b"] < len(spheres)) & (cone["a"] != cone["b"]), "cones",
-                   "must join two different spheres")
-        records["cones"] = cone
-    return records
+    names = np.zeros(len(bones), "<u4")
+    inv_binds = np.zeros((len(bones), 12), "<f4")
+    seen = set()
+    for i, (name, inverse) in enumerate(bones):
+        check(name not in seen, f"bones[{i}].name", f"duplicate bone {name!r}")
+        seen.add(name)
+        names[i] = strings.add(name, check, f"bones[{i}].name")
+        matrix = single(inverse)
+        check(matrix.shape == (12,) and np.isfinite(matrix).all(), f"bones[{i}].inverse_bind", "needs 12 finite floats")
+        inv_binds[i] = matrix
+    return names, inv_binds
+
+
+def _shapes(check, spheres, cones, bone_count):
+    check(len(spheres) <= SHAPES_MAX, "spheres", f"at most {SHAPES_MAX}, got {len(spheres)}")
+    check(len(cones) <= SHAPES_MAX, "cones", f"at most {SHAPES_MAX}, got {len(cones)}")
+    s = np.zeros(len(spheres), SPHERE)
+    if len(spheres):
+        s["bone"] = check.integers([item[0] for item in spheres], "spheres.bone", UINT16)
+        check.each(s["bone"] < bone_count, "spheres.bone", "must name an outfit bone")
+        s["center"] = single([item[1] for item in spheres]).reshape(len(spheres), 3)
+        s["radius"] = single([item[2] for item in spheres])
+        check.each(np.isfinite(s["center"]).all(axis=1), "spheres.center", "must be finite")
+        check.each(np.isfinite(s["radius"]) & (s["radius"] > 0), "spheres.radius", "must be finite and positive")
+    c = np.zeros(len(cones), CONE)
+    if len(cones):
+        c["a"] = check.integers([item[0] for item in cones], "cones.a", UINT8)
+        c["b"] = check.integers([item[1] for item in cones], "cones.b", UINT8)
+        check.each((c["a"] < len(spheres)) & (c["b"] < len(spheres)) & (c["a"] != c["b"]), "cones",
+                   "must name two distinct outfit spheres")
+    return s, c
+
+
+def _corrective_names(check, names, strings):
+    names = list(names)
+    check(len(names) <= CORRECTIVES_MAX, "correctives", f"at most {CORRECTIVES_MAX}, got {len(names)}")
+    offsets = np.zeros(len(names), "<u4")
+    seen = set()
+    for i, name in enumerate(names):
+        check(name not in seen, f"correctives[{i}]", f"duplicate corrective {name!r}")
+        seen.add(name)
+        offsets[i] = strings.add(name, check, f"correctives[{i}]")
+    return offsets
 
 
 def encode(outfit_id, pieces, bones=(), spheres=(), cones=(), correctives=()):
-    """Return the blob for one outfit. bones are (name, inverse bind 3x4), spheres (bone, center in bone space,
-    radius) and cones (sphere a, sphere b), shared by every piece; correctives the names of the outfit's corrective
-    shapes; a piece is a dict of id, mesh (rest, inv_area, faces, edges, tethers, max_distance, backstop as (d, R)),
-    skin (bone, weight), direction, material, render_vertices, inertia weights and, with corrective names,
-    "correctives": (names, vertices, 8) rest-space position and body direction deltas and the backstop (d, R) at each
-    key (None: no corrective changes the piece). An outfit without cloth has no pieces and no bones."""
+    """Validate and encode one outfit into a version-6 zero-alloc blob."""
+    check = _Check(outfit_id if isinstance(outfit_id, str) and outfit_id else "<outfit>")
     strings = _Strings()
-    outfit = _Check(str(outfit_id))
-    header_id = strings.add(outfit_id, outfit, "id")
-    outfit(len(pieces) <= PIECES_MAX, "pieces", f"exceed {PIECES_MAX}")
-    names = [piece.get("id") for piece in pieces]
-    outfit(len(set(names)) == len(names), "pieces", "need unique ids")
-    sections = []
-    if pieces:
-        for name, array in _outfit(outfit, strings, bones, spheres, cones, correctives).items():
-            sections.append((name, OUTFIT, array))
-    for index, piece in enumerate(pieces):
-        check = _Check(f"{outfit_id}/{piece.get('id', index)}")
-        for name, array in _piece(check, piece, strings, len(bones), len(correctives)).items():
-            sections.append((name, index, array))
-    sections.insert(0, ("strings", OUTFIT, np.frombuffer(bytes(strings.data), "u1")))
-    offset = HEADER.size + SECTION.size * len(sections)
-    table, body = bytearray(), bytearray()
-    for name, piece, array in sections:
-        tag, record, _ = SECTIONS[name]
-        assert array.dtype.base == record.base, name
-        data = np.ascontiguousarray(array).tobytes()
-        start = -(-(offset + len(body)) // ALIGN) * ALIGN
-        body += bytes(start - offset - len(body)) + data
-        table += SECTION.pack(int.from_bytes(tag, "little"), piece, record.itemsize, start, len(data) // record.itemsize)
-    size = offset + len(body)
-    return HEADER.pack(MAGIC, VERSION, HEADER.size, size, header_id, len(pieces), len(sections)) + table + body
+    outfit_offset = strings.add(outfit_id, check, "outfit_id")
+    pieces = list(pieces)
+    check(len(pieces) <= PIECES_MAX, "pieces", f"at most {PIECES_MAX} pieces, got {len(pieces)}")
+    if not pieces:
+        check(not bones and not spheres and not cones and not correctives, "outfit",
+              "an outfit without cloth carries no bones, shapes or correctives")
+        buf = bytearray(HEADER.size)
+        pad = (ALIGN - len(buf) % ALIGN) % ALIGN
+        buf += bytes(pad)
+        str_off = len(buf)
+        buf += strings.data
+        buf += bytes((ALIGN - len(buf) % ALIGN) % ALIGN)
+        HEADER.pack_into(buf, 0, MAGIC, VERSION, HEADER.size, len(buf), outfit_offset,
+                         0, 0, 0, 0, 0, 0, str_off, len(strings.data), 0, 0, 0, 0, 0, 0, 0)
+        return bytes(buf)
 
+    bone_names, inv_binds = _bones(check, list(bones), strings)
+    sphere_rec, cone_rec = _shapes(check, list(spheres), list(cones), len(bone_names))
+    corr_names = _corrective_names(check, correctives, strings)
+    seen_ids, piece_recs = set(), []
+    for piece in pieces:
+        pcheck = _Check(f"{outfit_id}/{piece.get('id', '?')}")
+        pcheck(piece.get("id") not in seen_ids, "id", "duplicate piece id")
+        seen_ids.add(piece["id"])
+        piece_recs.append(_piece(pcheck, piece, strings, len(bone_names), len(corr_names)))
 
-def _sections(data):
-    """{(name, piece): records} of a blob, refusing every header and section-table defect the C view asserts on."""
-    if len(data) < HEADER.size:
-        raise ValueError(f"not a garment blob of version {VERSION}")
-    magic, version, header_size, size, outfit_id, piece_count, count = HEADER.unpack_from(data)
-    if magic != MAGIC or version != VERSION or header_size != HEADER.size or size != len(data):
-        raise ValueError(f"not a garment blob of version {VERSION}")
-    if piece_count > PIECES_MAX or count > (size - header_size) // SECTION.size:
-        raise ValueError(f"garment blob of {piece_count} pieces and {count} sections exceeds the format")
-    payload = header_size + count * SECTION.size
-    found = {}
-    for i in range(count):
-        tag, piece, stride, start, length = SECTION.unpack_from(data, header_size + i * SECTION.size)
-        name = TAGS.get(tag)
-        if name is None or stride != SECTIONS[name][1].itemsize:
-            raise ValueError(f"invalid garment blob section {tag:#x}")
-        if (piece == OUTFIT) != SECTIONS[name][2] or (piece != OUTFIT and piece >= piece_count):
-            raise ValueError(f"garment blob section {name} names piece {piece:#x}, not "
-                             f"{'the outfit' if SECTIONS[name][2] else f'one of {piece_count} pieces'}")
-        if start % ALIGN or start < payload or start > size or length > (size - start) // stride:
-            raise ValueError(f"garment blob section {name} of piece {piece} lies at {start} (+{length} records), not "
-                             f"{ALIGN}-aligned within the payload [{payload}, {size}]")
-        if (name, piece) in found:
-            raise ValueError(f"garment blob section {name} of piece {piece} appears twice")
-        found[name, piece] = np.frombuffer(data, SECTIONS[name][1], length, start)
-    return found, outfit_id, piece_count
+    buf = bytearray(HEADER.size)
 
+    def write_chunk(raw_bytes):
+        if not len(raw_bytes):
+            return 0
+        rem = len(buf) % ALIGN
+        if rem:
+            buf.extend(bytes(ALIGN - rem))
+        off = len(buf)
+        buf.extend(raw_bytes)
+        return off
 
-def _validate(found, outfit_id, piece_count):
-    """Refuse the values and counts the C view asserts on (src/asset.c), so decode accepts what it accepts."""
-    def need(ok, problem):
-        if not ok:
-            raise ValueError(problem)
+    pieces_off = write_chunk(bytes(len(piece_recs) * PIECE.itemsize))
+    bone_names_off = write_chunk(bone_names.tobytes())
+    inv_binds_off = write_chunk(inv_binds.tobytes())
+    spheres_off = write_chunk(sphere_rec.tobytes()) if len(sphere_rec) else 0
+    cones_off = write_chunk(cone_rec.tobytes()) if len(cone_rec) else 0
+    corr_names_off = write_chunk(corr_names.tobytes()) if len(corr_names) else 0
 
-    strings = found.get(("strings", OUTFIT))
-    need(strings is not None and len(strings) > 0 and strings[-1] == 0, "the blob's strings need a terminated section")
-    string_bytes = len(strings)
-    need(outfit_id < string_bytes, "the outfit id is not in the strings")
-    if piece_count == 0:
-        return
-    bones = found.get(("bones", OUTFIT))
-    need(bones is not None and 1 <= len(bones) <= BONES_MAX, f"an outfit with pieces needs 1 to {BONES_MAX} bones")
-    need((bones["name"] < string_bytes).all(), "a bone name is not in the strings")
-    spheres = found.get(("spheres", OUTFIT), np.zeros(0, SPHERE))
-    cones = found.get(("cones", OUTFIT), np.zeros(0, CONE))
-    need(len(spheres) <= SHAPES_MAX and len(cones) <= SHAPES_MAX, f"more than {SHAPES_MAX} spheres or cones")
-    need((spheres["bone"] < len(bones)).all(), "a sphere names no outfit bone")
-    need(((cones["a"] < len(spheres)) & (cones["b"] < len(spheres))).all(), "a cone names no sphere")
-    names = found.get(("corrective_names", OUTFIT), np.zeros(0, "<u4"))
-    need(len(names) <= CORRECTIVES_MAX and (names < string_bytes).all(), "invalid corrective names")
-    text = strings.tobytes()
-    labels = [text[o:text.index(b"\0", o)] for o in names.tolist()]
-    need(len(set(labels)) == len(labels), "corrective names repeat")
-    for p in range(piece_count):
-        where = f"piece {p}"
-        for name in ("piece", "rest", "faces", "edges", "inv_area", "skin", "max_distance", "backstop", "direction"):
-            need((name, p) in found, f"{where}: no {name} section")
-        n, edges, faces = len(found["rest", p]), len(found["edges", p]), len(found["faces", p])
-        need(len(found["piece", p]) == 1, f"{where}: one piece record")
-        need(3 <= n <= VERTICES_MAX and 3 <= edges <= EDGES_MAX and 1 <= faces <= 2 * edges // 3,
-             f"{where}: {n} vertices, {edges} edges and {faces} faces exceed the format")
-        for name in ("inv_area", "skin", "max_distance", "backstop", "direction"):
-            need(len(found[name, p]) == n, f"{where}: {name} needs one record per vertex")
-        tethers, shapes = found.get(("tethers", p)), found.get(("correctives", p))
-        need(tethers is None or len(tethers) == n, f"{where}: tethers need one record per vertex")
-        need(shapes is None or (len(names) > 0 and len(shapes) == len(names) * n),
-             f"{where}: corrective shapes need {len(names)} corrective names x {n} vertices, got "
-             f"{0 if shapes is None else len(shapes)} records")
-        need((found["faces", p] < n).all(), f"{where}: a face names no vertex")
-        e = found["edges", p]
-        need(((e["a"] >= 0) & (e["a"] < n) & (e["b"] >= 0) & (e["b"] < n) & (e["c"] >= 0) & (e["c"] < n) &
-              (e["d"] >= -1) & (e["d"] < n)).all(), f"{where}: an edge names no vertex")
-        for label, backstop in (("rest", found["backstop", p]), ("key", None if shapes is None else shapes["backstop"])):
-            if backstop is not None:
-                need((np.isfinite(backstop["d"]) & (backstop["d"] >= 0) & (backstop["R"] >= 0)).all(),
-                     f"{where}: a {label} backstop needs a finite d >= 0 and R >= 0")
-        need(tethers is None or ((tethers["pin"] >= -1) & (tethers["pin"] < n)).all(), f"{where}: a tether names no pin")
-        need((found["skin", p]["bone"] < len(bones)).all(), f"{where}: a skin influence names no outfit bone")
-        head = found["piece", p][0]
-        need(head["render_vertices"] >= 0 and head["id"] < string_bytes, f"{where}: invalid piece record")
+    heads = np.zeros(len(piece_recs), PIECE)
+    for p, rec in enumerate(piece_recs):
+        h = rec["head"]
+        h["rest_off"] = write_chunk(rec["rest"].tobytes())
+        h["inv_area_off"] = write_chunk(rec["inv_area"].tobytes())
+        h["faces_off"] = write_chunk(rec["faces"].tobytes())
+        h["edges_off"] = write_chunk(rec["edges"].tobytes())
+        h["hinges_off"] = write_chunk(rec["hinges"].tobytes()) if len(rec["hinges"]) else 0
+        h["tethers_off"] = write_chunk(rec["tethers"].tobytes()) if "tethers" in rec else 0
+        h["max_distance_off"] = write_chunk(rec["max_distance"].tobytes())
+        h["backstop_off"] = write_chunk(rec["backstop"].tobytes())
+        h["basis_off"] = write_chunk(rec["basis"].tobytes())
+        h["skin_off"] = write_chunk(rec["skin"].tobytes())
+        h["direction_off"] = write_chunk(rec["direction"].tobytes())
+        h["corrective_off"] = write_chunk(rec["correctives"].tobytes()) if "correctives" in rec else 0
+        heads[p] = h
+
+    strings_off = write_chunk(bytes(strings.data))
+    rem = len(buf) % ALIGN
+    if rem:
+        buf.extend(bytes(ALIGN - rem))
+    buf[pieces_off:pieces_off + len(piece_recs) * PIECE.itemsize] = heads.tobytes()
+    HEADER.pack_into(buf, 0, MAGIC, VERSION, HEADER.size, len(buf), outfit_offset,
+                     len(piece_recs), len(bone_names), len(sphere_rec), len(cone_rec), len(corr_names), 0,
+                     strings_off, len(strings.data), bone_names_off, inv_binds_off, spheres_off, cones_off,
+                     corr_names_off, pieces_off, 0)
+    return bytes(buf)
 
 
 def decode(data):
-    """Read a blob back into numpy records: the inverse of encode, for tools and tests. It refuses what the C view
-    asserts on (src/asset.c): another version, a section table entry that is unknown, repeated, marked for the wrong
-    owner or placed outside the aligned payload, a missing section, a count beyond the format or unlike its vertices',
-    an index naming nothing, and a rest or key backstop the solver cannot take."""
-    data = bytes(data)
-    found, outfit_id, piece_count = _sections(data)
-    _validate(found, outfit_id, piece_count)
-    names = found.get(("corrective_names", OUTFIT), np.zeros(0, "<u4"))
-    strings = found["strings", OUTFIT].tobytes()
+    """Read a version-6 garment blob back to Python/NumPy values, checking structural bounds."""
+    def need(ok, message):
+        if not ok:
+            raise ValueError(message)
 
-    def text(offset):
-        return strings[offset:strings.index(b"\0", offset)].decode("utf-8")
+    need(len(data) >= HEADER.size, "blob shorter than header")
+    (magic, version, header_size, size, id_off, piece_count, bone_count, sphere_count, cone_count,
+     corrective_count, _, strings_off, strings_size, bone_names_off, inv_binds_off, spheres_off,
+     cones_off, corr_names_off, pieces_off, _) = HEADER.unpack_from(data, 0)
+    need(magic == MAGIC and version == VERSION and header_size == HEADER.size and size == len(data),
+         f"bad garment blob header (version {version}, size {size})")
+    need(piece_count <= PIECES_MAX and bone_count <= BONES_MAX and sphere_count <= SHAPES_MAX and
+         cone_count <= SHAPES_MAX and corrective_count <= CORRECTIVES_MAX, "counts out of bounds")
+    need(strings_off >= HEADER.size and strings_size > 0 and strings_off + strings_size <= size, "bad string table")
+    strings = data[strings_off:strings_off + strings_size]
+    need(strings[-1] == 0, "unterminated string table")
 
+    def string(offset):
+        need(offset < len(strings), "string offset out of range")
+        return strings[offset:strings.index(0, offset)].decode("utf-8")
+
+    def view(off, count, dtype, align=4):
+        need(off >= HEADER.size and off % align == 0 and off + count * dtype.itemsize <= size, "array out of bounds")
+        return np.frombuffer(data, dtype=dtype, count=count, offset=off).copy()
+
+    outfit_id = string(id_off)
+    if piece_count == 0:
+        return dict(outfit_id=outfit_id, bones=[], spheres=[], cones=[], correctives=[], pieces=[])
+
+    need(bone_count > 0, "clothed outfit needs bones")
+    bname_offs = view(bone_names_off, bone_count, np.dtype("<u4"))
+    inv_binds = view(inv_binds_off, bone_count, INVERSE_BIND)
+    bones = [(string(int(o)), inv_binds[i]) for i, o in enumerate(bname_offs)]
+    sp = view(spheres_off, sphere_count, SPHERE) if sphere_count else np.zeros(0, SPHERE)
+    cn = view(cones_off, cone_count, CONE, align=1) if cone_count else np.zeros(0, CONE)
+    cnames = ([string(int(o)) for o in view(corr_names_off, corrective_count, np.dtype("<u4"))]
+              if corrective_count else [])
+    heads = view(pieces_off, piece_count, PIECE)
     pieces = []
     for p in range(piece_count):
-        head = found["piece", p][0]
-        backstop = found["backstop", p]
-        shapes = found.get(("correctives", p))
-        n = len(found["rest", p])
+        h = heads[p]
+        nv, nf, ne, nh = int(h["vertices"]), int(h["faces"]), int(h["edges"]), int(h["hinges"])
+        kin = int(h["kinematic_count"])
+        need(3 <= nv <= VERTICES_MAX and kin <= nv and nf >= 1 and 3 <= ne <= EDGES_MAX and nh <= ne and
+             int(h["warp_edges"]) + int(h["weft_edges"]) <= ne and int(h["warp_hinges"]) <= nh and
+             (int(h["corrective_off"]) == 0 or corrective_count > 0), "bad piece counts")
+        bs = view(int(h["backstop_off"]), nv, BACKSTOP)
+        corr = (view(int(h["corrective_off"]), corrective_count * nv, CORRECTIVE).reshape(corrective_count, nv)
+                if int(h["corrective_off"]) else None)
+        corr_arr = None
+        if corr is not None:
+            corr_arr = np.concatenate(
+                [corr["delta"], corr["direction"], corr["backstop"]["d"][:, :, None], corr["backstop"]["k"][:, :, None]],
+                axis=2)
         pieces.append(dict(
-            correctives=None if shapes is None else np.concatenate(
-                [shapes["delta"], shapes["direction"], shapes["backstop"]["d"][:, None], shapes["backstop"]["R"][:, None]],
-                1).reshape(-1, n, 8),
-            id=text(int(head["id"])),
-            mesh=dict(rest=found["rest", p], inv_area=found["inv_area", p], faces=found["faces", p],
-                      edges=found["edges", p], tethers=found.get(("tethers", p)), max_distance=found["max_distance", p],
-                      backstop=np.stack([backstop["d"], backstop["R"]], axis=1)),
-            skin=found["skin", p], direction=found["direction", p],
-            material={name: head["material"][name].item() for name in MATERIAL_FIELDS},
-            render_vertices=int(head["render_vertices"]), linear_inertia=head["linear_inertia"].item(),
-            angular_inertia=head["angular_inertia"].item()))
-    bones = found.get(("bones", OUTFIT), np.zeros(0, BONE))
-    return dict(id=text(outfit_id), bones=[(text(int(b["name"])), b["inverse_bind"].copy()) for b in bones],
-                correctives=[text(int(n)) for n in names],
-                spheres=found.get(("spheres", OUTFIT), np.zeros(0, SPHERE)),
-                cones=found.get(("cones", OUTFIT), np.zeros(0, CONE)), pieces=pieces)
+            id=string(int(h["id_off"])),
+            mesh=dict(
+                rest=view(int(h["rest_off"]), nv, REST),
+                inv_area=view(int(h["inv_area_off"]), nv, np.dtype("<f4")),
+                faces=view(int(h["faces_off"]), nf, FACE, align=2),
+                edges=view(int(h["edges_off"]), ne, STRETCH_EDGE),
+                hinges=view(int(h["hinges_off"]), nh, BEND_HINGE) if nh else np.zeros(0, BEND_HINGE),
+                warp_edges=int(h["warp_edges"]),
+                weft_edges=int(h["weft_edges"]),
+                warp_hinges=int(h["warp_hinges"]),
+                kinematic_count=kin,
+                tethers=view(int(h["tethers_off"]), nv, TETHER) if int(h["tethers_off"]) else None,
+                max_distance=view(int(h["max_distance_off"]), nv, np.dtype("<f4")),
+                backstop=np.stack([bs["d"], bs["k"]], axis=1),
+                basis=view(int(h["basis_off"]), nv, REST_BASIS),
+            ),
+            skin=view(int(h["skin_off"]), nv, SKIN),
+            direction=view(int(h["direction_off"]), nv, REST),
+            correctives=corr_arr,
+            material={k: h["material"][k].item() for k in MATERIAL_FIELDS},
+            linear_inertia=h["linear_inertia"].item(),
+            angular_inertia=h["angular_inertia"].item(),
+        ))
+    return dict(
+        outfit_id=outfit_id,
+        bones=bones,
+        spheres=[dict(bone=int(s["bone"]), center=s["center"], radius=s["radius"].item()) for s in sp],
+        cones=[dict(a=int(c["a"]), b=int(c["b"])) for c in cn],
+        correctives=cnames,
+        pieces=pieces,
+    )

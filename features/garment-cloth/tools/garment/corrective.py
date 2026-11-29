@@ -174,7 +174,7 @@ def clear_body(drape, decoded, body, thicknesses, scale=1.0):
     for x, piece, t in zip(drape, decoded["pieces"], thicknesses):
         pts = np.array(x, float)
         mesh = piece["mesh"]
-        active = (np.asarray(mesh["max_distance"]) > 0) & (np.asarray(mesh["backstop"])[:, 1] > 0)
+        active = (np.asarray(mesh["max_distance"]) > 0) & (np.asarray(mesh["backstop"])[:, 1] >= 0)
         if active.any():
             q = pts[active]
             _, _, distance, closest, normal = body.closest(q)
@@ -229,7 +229,9 @@ def bake(blob, index, skeleton, rest, key, convexes, body, thicknesses, max_pass
                        settle_s=procedure["settle_s"], hz=procedure["hz"])
         shapes, layer_record = drape_shapes(decoded, key, skeleton, drape, maps, layers, body=clear,
                                             thicknesses=thickness)
-        kept, scores, step = [], [], 1.0
+        kept, scores = [], []
+        prev_diff = None
+        vstep = [np.ones((n, 1)) for n in host.vertices]
         for _ in range(max_passes):
             for p, shape in enumerate(shapes):
                 host.set_corrective(p, index, *shape)
@@ -254,12 +256,15 @@ def bake(blob, index, skeleton, rest, key, convexes, body, thicknesses, max_pass
             kept.append((shapes, measured, layer_record))
             if scores[-1] <= 1.0:
                 break
-            if len(scores) >= 2 and scores[-1] > scores[-2] + 1e-4:
-                step = max(step * 0.5, 0.125)
-            elif len(scores) >= 4 and scores[-1] < scores[-2] < scores[-3] < scores[-4]:
-                step = min(step * 1.5, 0.5)
-            settled = [(1.0 - step) * host.reference(p)[0] + step * pos[p] if step < 1.0
-                       else pos[p] for p in range(len(host.vertices))]
+            cur_ref = [host.reference(p)[0].copy() for p in range(len(host.vertices))]
+            diff = [pos[p] - cur_ref[p] for p in range(len(host.vertices))]
+            if prev_diff is not None:
+                for p in range(len(host.vertices)):
+                    rev = np.einsum("ij,ij->i", diff[p], prev_diff[p]) < 0.0
+                    vstep[p][rev] = np.maximum(vstep[p][rev] * 0.5, 0.0625)
+                    vstep[p][~rev] = np.minimum(vstep[p][~rev] * 1.1, 1.0)
+            prev_diff = diff
+            settled = [cur_ref[p] + vstep[p] * diff[p] for p in range(len(host.vertices))]
             shapes, layer_record = drape_shapes(decoded, key, skeleton, settled, maps, layers, body=clear,
                                                 thicknesses=thickness, clear_scale=1.0)
     chosen = best_pass(scores)

@@ -458,43 +458,6 @@ def _closest_on_triangles(p, a, b, c):
     return point, out
 
 
-def surface_index(vertices, faces):
-    """Precomputed triangle centroid index for repeated closest_surface_points queries on one mesh."""
-    vertices, faces = np.asarray(vertices, float), np.asarray(faces)
-    tri = vertices[faces]
-    centers = tri.mean(1)
-    radius = np.linalg.norm(tri - centers[:, None], axis=2).max(1)
-    return tri, centers, radius, float(radius.max()) if len(radius) else 0.0, cKDTree(centers)
-
-
-def closest_surface_points(points, vertices, faces, index=None):
-    """Exact closest point on a triangle mesh: (face, barycentrics, distance) per query point."""
-    points = np.asarray(points, float)
-    tri, centers, radius, rmax, tree = surface_index(vertices, faces) if index is None else index
-    _, near = tree.query(points, k=min(8, len(tri)))
-    near = near.reshape(len(points), -1)
-    best_face = np.zeros(len(points), int)
-    best_bary = np.zeros((len(points), 3))
-    best = np.full(len(points), np.inf)
-
-    def consider(rows, cand):
-        q, bary = _closest_on_triangles(points[rows], tri[cand, 0], tri[cand, 1], tri[cand, 2])
-        d = np.linalg.norm(points[rows] - q, axis=1)
-        better = d < best[rows]
-        r = rows[better]
-        best[r], best_face[r], best_bary[r] = d[better], cand[better], bary[better]
-
-    every = np.arange(len(points))
-    for k in range(near.shape[1]):
-        consider(every, near[:, k])
-    for i, cand in enumerate(tree.query_ball_point(points, best + rmax)):
-        cand = np.asarray(cand, int)
-        cand = cand[np.linalg.norm(centers[cand] - points[i], axis=1) - radius[cand] <= best[i]]
-        if len(cand):
-            consider(np.full(len(cand), i), cand)
-    return best_face, best_bary, best
-
-
 def edges(faces):
     f = np.asarray(faces, np.int64).reshape(-1, 3)
     return np.unique(np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1), axis=0)
@@ -599,7 +562,8 @@ def vertex_normals(points, faces):
 
 
 def closest(points, surface_points, surface_faces):
-    return closest_surface_points(np.asarray(points, float).reshape(-1, 3), surface_points, surface_faces)
+    from . import host as H
+    return H.closest_surface(points, surface_points, surface_faces)
 
 
 def ray_hits(origins, directions, points, faces, max_t=np.inf):

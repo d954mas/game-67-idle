@@ -50,7 +50,8 @@ static void test_the_host_steps_the_solver_it_is_built_from(void) {
     const uint16_t parents[] = {UINT16_MAX};
     GarmentHost *host = gh_load(blob, size, 1, names, parents);
     TEST_ASSERT_NOT_NULL(host);
-    const GarmentSet *set = garment_asset_view(blob, size);
+    static GarmentView view;
+    const GarmentSet *set = garment_view(blob, size, &view);
     TEST_ASSERT_NOT_NULL(set);
     const GarmentAsset *piece = &set->pieces[0];
     const ClothMesh *mesh = piece->mesh;
@@ -96,7 +97,6 @@ static void test_the_host_steps_the_solver_it_is_built_from(void) {
     float lowest = 1.0F;
     for (int i = 0; i < mesh->vertices; ++i) lowest = fminf(lowest, host_x[i][1]);
     TEST_ASSERT_TRUE(lowest < 0.05F);
-    garment_asset_free(set);
     gh_free(host);
     free(blob);
 }

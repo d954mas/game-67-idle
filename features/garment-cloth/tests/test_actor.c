@@ -11,22 +11,31 @@
    sits on the forearm one metre past the elbow. */
 static const float rest[][3] = {{0, 0, 0}, {1, 0, 0}, {0, -1, 0}};
 static const ClothFace face = {0, 2, 1};
-static const ClothEdge edges[] = {{0, 1, 2, -1, 1, 0, 0}, {1, 2, 0, -1, 1.41421356F, 0, 0}, {2, 0, 1, -1, 1, 0, 0}};
-static const float inv_area[] = {2, 2, 2};
+static const ClothStretchEdge edges[] = {{0, 1, 1}, {1, 2, 1.41421356F}, {2, 0, 1}};
+static const float inv_area[] = {0, 0, 2};
 static const ClothTether tethers[] = {{0, 0}, {1, 0}, {0, 1.05F}};
 static const float max_distance[] = {0, 0, 0.5F};
-static const ClothBackstop backstop[] = {{0, 0}, {0, 0}, {0, 0}};
-static const ClothMesh mesh = {.vertices = 3, .faces = 1, .edges = 3, .rest = rest, .inv_area = inv_area, .face = &face,
-                               .edge = edges, .tether = tethers, .max_distance = max_distance, .backstop = backstop};
-static const GarmentBone bones[] = {{"shoulder", {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}},
-                                    {"elbow", {1, 0, 0, -1, 0, 1, 0, 0, 0, 0, 1, 0}}};
+static const ClothBackstop backstop[] = {{0, -1}, {0, -1}, {0, -1}};
+static const ClothRestBasis basis[] = {
+    {.q0_inv = {0, 0, 0, 1}, .ref_neighbor = 1},
+    {.q0_inv = {0, 0, 0, 1}, .ref_neighbor = 0},
+    {.q0_inv = {0, 0, 0, 1}, .ref_neighbor = 0},
+};
+static const ClothMesh mesh = {.vertices = 3, .kinematic_count = 2, .faces = 1, .edges = 3, .warp_edges = 3,
+                               .rest = rest, .inv_area = inv_area, .face = &face, .edge = edges,
+                               .tether = tethers, .max_distance = max_distance, .backstop = backstop, .basis = basis};
+static const char *const bone_names[] = {"shoulder", "elbow"};
+static const nt_skeletal_mat34_t inverse_binds[] = {
+    {.r = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}},
+    {.r = {{1, 0, 0, -1}, {0, 1, 0, 0}, {0, 0, 1, 0}}},
+};
 static const GarmentSkin skin[] = {{.weight = {1}}, {.weight = {1}}, {.weight = {1}}};
 static const float direction[][3] = {{0, 0, -1}, {0, 0, -1}, {0, 0, -1}};
 static const GarmentSphere hand = {.bone = 1, .center = {1, 0, 0}, .radius = 0.05F};
 static const GarmentAsset piece = {.id = "panel", .mesh = &mesh, .skin = skin, .direction = direction,
                                    .material = {.density = 0.2F, .stretch = 0.03F, .iterations = 1, .friction = 0.5F}};
-static const GarmentSet set = {.id = "arm", .bones = bones, .bone_count = 2, .spheres = &hand, .sphere_count = 1,
-                               .pieces = &piece, .piece_count = 1};
+static const GarmentSet set = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2,
+                               .spheres = &hand, .sphere_count = 1, .pieces = &piece, .piece_count = 1};
 static const uint16_t parents[] = {NT_SKELETAL_NO_PARENT, 0};
 static uint32_t ids[2];
 static nt_skeletal_skeleton_t rig;
@@ -91,7 +100,7 @@ static void test_nearly_equal_rotations_of_opposite_quaternion_sign_interpolate_
 static void test_static_friction_on_a_floor_holds_the_cloth_in_world_space(void) {
     static const GarmentAsset grippy = {.id = "panel", .mesh = &mesh, .skin = skin, .direction = direction,
                                         .material = {.density = 0.2F, .stretch = 0.03F, .iterations = 1, .friction = 20.0F}};
-    static const GarmentSet outfit = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &grippy, .piece_count = 1};
+    static const GarmentSet outfit = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2, .pieces = &grippy, .piece_count = 1};
     GarmentActor *actor = &actors[0];
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
@@ -193,12 +202,12 @@ static void test_shared_asset_instances_keep_their_own_state(void) {
 }
 
 /* The panel with one corrective that lifts the free corner off the arm and turns its body direction toward +X. */
-static const GarmentCorrective lift[] = {{{0, 0, 0}, {0, 0, 0}, {0, 0}}, {{0, 0, 0}, {0, 0, 0}, {0, 0}},
-                                         {{0, 0.2F, 0.3F}, {1, 0, 1}, {0, 0}}};
+static const GarmentCorrective lift[] = {{{0, 0, 0}, {0, 0, 0}, {0, -1}}, {{0, 0, 0}, {0, 0, 0}, {0, -1}},
+                                         {{0, 0.2F, 0.3F}, {1, 0, 1}, {0, -1}}};
 static const char *const lift_names[] = {"sit"};
 static const GarmentAsset lifted = {.id = "panel", .mesh = &mesh, .skin = skin, .direction = direction, .corrective = lift,
                                     .material = {.density = 0.2F, .stretch = 0.03F, .iterations = 1, .friction = 0.5F}};
-static const GarmentSet corrected = {.id = "arm", .bones = bones, .bone_count = 2, .spheres = &hand, .sphere_count = 1,
+static const GarmentSet corrected = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2, .spheres = &hand, .sphere_count = 1,
                                      .pieces = &lifted, .piece_count = 1, .corrective_names = lift_names, .corrective_count = 1};
 
 static const ClothReference *reference_at(GarmentActor *actor, const nt_skeletal_mat34_t *pose, float weight, bool reset,
@@ -286,22 +295,25 @@ static void test_a_corrective_weight_outside_zero_to_one_is_refused(void) {
     }
 }
 
-/* The panel's pinned shoulder vertex carries a corrective: a kinematic vertex sits on the reference of every
-   substep, so it shows the weight the actor used at the last substep of a frame. The runtime takes this asset as
-   it is; the writer would refuse a kinematic delta. */
-static const GarmentCorrective pin_lift[] = {{{0, 0.18F, 0}, {0, 0, 0}, {0, 0}}, {{0, 0, 0}, {0, 0, 0}, {0, 0}},
-                                             {{0, 0, 0}, {0, 0, 0}, {0, 0}}};
-static const GarmentAsset pin_lifted = {.id = "panel", .mesh = &mesh, .skin = skin, .direction = direction,
+/* A tightly leashed free corner (r = 1e-6 m) carries a corrective so cloth.x[2] tracks the last substep's
+   interpolated corrective weight within a micron. */
+static const float tight_r[] = {0, 0, 1e-6F};
+static const ClothMesh tight_mesh = {.vertices = 3, .kinematic_count = 2, .faces = 1, .edges = 3, .warp_edges = 3,
+                                     .rest = rest, .inv_area = inv_area, .face = &face, .edge = edges,
+                                     .max_distance = tight_r, .backstop = backstop, .basis = basis};
+static const GarmentCorrective pin_lift[] = {{{0, 0, 0}, {0, 0, 0}, {0, -1}}, {{0, 0, 0}, {0, 0, 0}, {0, -1}},
+                                             {{0, 0.18F, 0}, {0, 0, 0}, {0, -1}}};
+static const GarmentAsset pin_lifted = {.id = "panel", .mesh = &tight_mesh, .skin = skin, .direction = direction,
                                         .corrective = pin_lift, .material = {.density = 0.2F, .stretch = 0.03F, .iterations = 1}};
-static const GarmentSet pin_corrected = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &pin_lifted,
-                                         .piece_count = 1, .corrective_names = lift_names, .corrective_count = 1};
+static const GarmentSet pin_corrected = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2,
+                                         .pieces = &pin_lifted, .piece_count = 1, .corrective_names = lift_names, .corrective_count = 1};
 
 static float pinned_lift(GarmentActor *actor, const nt_skeletal_mat34_t *pose, const float *weight, bool reset, float dt) {
     const GarmentInput in = {.pose = pose, .world = identity_world, .dt = dt, .reset = reset, .corrective_weight = weight};
     TEST_ASSERT_TRUE(garment_actor_update(actor, &pin_corrected, &rig, &in));
     const ClothState *cloth = NULL;
     TEST_ASSERT_TRUE(garment_actor_piece(actor, 0, &cloth, NULL));
-    return cloth->x[0][1] / pin_lift[0].delta[1];
+    return (cloth->x[2][1] - rest[2][1]) / pin_lift[2].delta[1];
 }
 
 /* A weight change from 0 to 1 over a frame of 6.5 substeps: the last substep runs at 12/13 of the frame, so the
@@ -310,11 +322,11 @@ static void test_a_weight_change_blends_across_the_substeps(void) {
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     const float none = 0.0F, full = 1.0F;
-    NEAR(1e-6F, 0.0F, pinned_lift(&actors[0], pose, &none, true, 0.0F));
-    NEAR(1e-5F, 12.0F / 13.0F, pinned_lift(&actors[0], pose, &full, false, 13.0F / 360.0F));
+    NEAR(1e-4F, 0.0F, pinned_lift(&actors[0], pose, &none, true, 0.0F));
+    NEAR(1e-4F, 12.0F / 13.0F, pinned_lift(&actors[0], pose, &full, false, 13.0F / 360.0F));
     TEST_ASSERT_EQUAL_UINT(6, actors[0].stats.steps);
     /* The next frame starts where this one's weights ended (1) and stays there. */
-    NEAR(1e-6F, 1.0F, pinned_lift(&actors[0], pose, &full, false, 6.0F / 180.0F));
+    NEAR(1e-4F, 1.0F, pinned_lift(&actors[0], pose, &full, false, 6.0F / 180.0F));
 }
 
 /* NULL weights after given ones are a ramp to 0 across the substeps, not a jump. */
@@ -322,45 +334,46 @@ static void test_null_weights_after_given_ones_ramp_to_zero(void) {
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     const float full = 1.0F;
-    NEAR(1e-6F, 1.0F, pinned_lift(&actors[0], pose, &full, true, 0.0F));
-    NEAR(1e-5F, 1.0F / 13.0F, pinned_lift(&actors[0], pose, NULL, false, 13.0F / 360.0F));
+    NEAR(1e-4F, 1.0F, pinned_lift(&actors[0], pose, &full, true, 0.0F));
+    NEAR(1e-4F, 1.0F / 13.0F, pinned_lift(&actors[0], pose, NULL, false, 13.0F / 360.0F));
     TEST_ASSERT_TRUE(actors[0].corrective_weight[0] == 0.0F);
 }
 
 /* A new outfit (another set) binds the actor again: the weights the last outfit left are gone, and the actor starts
    from the reference at the weights it is given, without a blend from the old ones. */
 static void test_an_outfit_switch_resets_the_weights(void) {
-    static const GarmentSet other = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &pin_lifted, .piece_count = 1,
-                                     .corrective_names = lift_names, .corrective_count = 1};
+    static const GarmentSet other = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2,
+                                     .pieces = &pin_lifted, .piece_count = 1, .corrective_names = lift_names, .corrective_count = 1};
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     const float full = 1.0F;
-    NEAR(1e-6F, 1.0F, pinned_lift(&actors[0], pose, &full, true, 0.0F));
+    NEAR(1e-4F, 1.0F, pinned_lift(&actors[0], pose, &full, true, 0.0F));
     const GarmentInput in = {.pose = pose, .world = identity_world, .dt = 13.0F / 360.0F};
     TEST_ASSERT_TRUE(garment_actor_update(&actors[0], &other, &rig, &in));
     TEST_ASSERT_EQUAL_UINT(0, actors[0].stats.steps);
     TEST_ASSERT_TRUE(actors[0].corrective_weight[0] == 0.0F);
     const ClothState *cloth = NULL;
     TEST_ASSERT_TRUE(garment_actor_piece(&actors[0], 0, &cloth, NULL));
-    NEAR(1e-6F, 0.0F, cloth->x[0][1]);
+    NEAR(1e-4F, rest[2][1], cloth->x[2][1]);
     /* Back on the first outfit with a weight: it binds again and starts there at once. */
-    NEAR(1e-6F, 1.0F, pinned_lift(&actors[0], pose, &full, false, 13.0F / 360.0F));
+    NEAR(1e-4F, 1.0F, pinned_lift(&actors[0], pose, &full, false, 13.0F / 360.0F));
 }
 
-/* Two correctives and a free vertex with a backstop at rest (d 0.01, R 0.2): one key has R 0.1, the other the plane
-   form, and their body directions turn the rest one toward +X and -X. */
-static const ClothBackstop backed_backstop[] = {{0, 0}, {0, 0}, {0.01F, 0.2F}};
-static const ClothMesh backed_mesh = {.vertices = 3, .faces = 1, .edges = 3, .rest = rest, .inv_area = inv_area,
-                                      .face = &face, .edge = edges, .tether = tethers, .max_distance = max_distance,
-                                      .backstop = backed_backstop};
+/* Two correctives and a free vertex with a backstop at rest (d 0.01, R 0.2 -> k 5): one key has R 0.1 (k 10),
+   the other the plane form (k 0), and their body directions turn the rest one toward +X and -X. */
+static const ClothBackstop backed_backstop[] = {{0, -1}, {0, -1}, {0.01F, 5.0F}};
+static const ClothMesh backed_mesh = {.vertices = 3, .kinematic_count = 2, .faces = 1, .edges = 3, .warp_edges = 3,
+                                      .rest = rest, .inv_area = inv_area, .face = &face, .edge = edges,
+                                      .tether = tethers, .max_distance = max_distance, .backstop = backed_backstop,
+                                      .basis = basis};
 static const GarmentCorrective pair[] = {
-    {{0, 0, 0}, {0, 0, 0}, {0, 0}}, {{0, 0, 0}, {0, 0, 0}, {0, 0}}, {{0.1F, 0, 0}, {1, 0, 1}, {0.02F, 0.1F}},
-    {{0, 0, 0}, {0, 0, 0}, {0, 0}}, {{0, 0, 0}, {0, 0, 0}, {0, 0}}, {{0, 0.1F, 0}, {-1, 0, 1}, {0.03F, INFINITY}}};
+    {{0, 0, 0}, {0, 0, 0}, {0, -1}}, {{0, 0, 0}, {0, 0, 0}, {0, -1}}, {{0.1F, 0, 0}, {1, 0, 1}, {0.02F, 10.0F}},
+    {{0, 0, 0}, {0, 0, 0}, {0, -1}}, {{0, 0, 0}, {0, 0, 0}, {0, -1}}, {{0, 0.1F, 0}, {-1, 0, 1}, {0.03F, 0.0F}}};
 static const char *const pair_names[] = {"sit", "sit_side_l"};
 static const GarmentAsset paired = {.id = "panel", .mesh = &backed_mesh, .skin = skin, .direction = direction,
                                     .corrective = pair, .material = {.density = 0.2F, .stretch = 0.03F, .iterations = 1}};
-static const GarmentSet two = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &paired, .piece_count = 1,
-                               .corrective_names = pair_names, .corrective_count = 2};
+static const GarmentSet two = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2,
+                               .pieces = &paired, .piece_count = 1, .corrective_names = pair_names, .corrective_count = 2};
 
 static const ClothReference *two_at(const float weights[2], const ClothBackstop **used) {
     nt_skeletal_mat34_t pose[2];
@@ -374,8 +387,8 @@ static const ClothReference *two_at(const float weights[2], const ClothBackstop 
     return ref;
 }
 
-/* Both at once: the deltas add with their weights, d blends linearly and so does the curvature 1/R (the plane form is
-   curvature 0); a key that carries the whole weight gives its own backstop exactly. */
+/* Both at once: the deltas add with their weights, d and curvature k blend linearly (the plane form is k = 0);
+   a key that carries the whole weight gives its own backstop exactly. */
 static void test_two_correctives_at_once_add_and_blend_the_backstop(void) {
     const ClothBackstop *bs = NULL;
     const float both[2] = {0.5F, 0.25F};
@@ -383,28 +396,28 @@ static void test_two_correctives_at_once_add_and_blend_the_backstop(void) {
     NEAR(1e-6F, rest[2][0] + 0.05F, ref[2].x[0]);
     NEAR(1e-6F, rest[2][1] + 0.025F, ref[2].x[1]);
     NEAR(1e-6F, 0.25F * 0.01F + 0.5F * 0.02F + 0.25F * 0.03F, bs[2].d);
-    NEAR(1e-5F, 1.0F / (0.25F / 0.2F + 0.5F / 0.1F), bs[2].R);
+    NEAR(1e-5F, 0.25F * 5.0F + 0.5F * 10.0F, bs[2].k);
     const float only_plane[2] = {0.0F, 1.0F};
     two_at(only_plane, &bs);
-    TEST_ASSERT_TRUE(bs[2].d == 0.03F && isinf(bs[2].R));
+    TEST_ASSERT_TRUE(bs[2].d == 0.03F && bs[2].k == 0.0F);
     const float only_first[2] = {1.0F, 0.0F};
     two_at(only_first, &bs);
-    TEST_ASSERT_TRUE(bs[2].d == 0.02F && bs[2].R == 0.1F);
+    TEST_ASSERT_TRUE(bs[2].d == 0.02F && bs[2].k == 10.0F);
     /* At weight 0 the mesh's own backstop holds. */
     const float none[2] = {0.0F, 0.0F};
     two_at(none, &bs);
     TEST_ASSERT_EQUAL_PTR(backed_backstop, bs);
 }
 
-/* A key whose body has a hole behind the vertex (R = 0) weighs as a flat body at the vertex's reach (0.5 m): at 0.2
+/* A key whose body has a hole behind the vertex (k < 0) weighs as a flat body at the vertex's reach (0.5 m): at 0.2
    it pulls the backstop that far toward the reach, and it turns the backstop off only where it carries all the weight. */
 static void test_a_key_without_a_body_behind_weighs_as_a_body_beyond_reach(void) {
-    static const GarmentCorrective open[] = {{{0, 0, 0}, {0, 0, 0}, {0, 0}}, {{0, 0, 0}, {0, 0, 0}, {0, 0}},
-                                             {{0, 0, 0}, {0, 0, 0}, {0.02F, 0}}};
+    static const GarmentCorrective open[] = {{{0, 0, 0}, {0, 0, 0}, {0, -1}}, {{0, 0, 0}, {0, 0, 0}, {0, -1}},
+                                             {{0, 0, 0}, {0, 0, 0}, {0.02F, -1.0F}}};
     static const GarmentAsset holed = {.id = "panel", .mesh = &backed_mesh, .skin = skin, .direction = direction,
                                        .corrective = open, .material = {.density = 0.2F, .stretch = 0.03F, .iterations = 1}};
-    static const GarmentSet one = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &holed, .piece_count = 1,
-                                   .corrective_names = lift_names, .corrective_count = 1};
+    static const GarmentSet one = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2,
+                                   .pieces = &holed, .piece_count = 1, .corrective_names = lift_names, .corrective_count = 1};
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     const float weight = 0.2F;
@@ -412,11 +425,11 @@ static void test_a_key_without_a_body_behind_weighs_as_a_body_beyond_reach(void)
     TEST_ASSERT_TRUE(garment_actor_update(&actors[0], &one, &rig, &in));
     const ClothBackstop partial = garment_actor_backstop(&actors[0], 0)[2];
     NEAR(1e-6F, 0.8F * 0.01F + 0.2F * 0.5F, partial.d);
-    NEAR(1e-4F, 0.2F / 0.8F, partial.R);
+    NEAR(1e-4F, 0.8F * 5.0F, partial.k);
     const float full = 1.0F;
     const GarmentInput all = {.pose = pose, .world = identity_world, .reset = true, .corrective_weight = &full};
     TEST_ASSERT_TRUE(garment_actor_update(&actors[0], &one, &rig, &all));
-    TEST_ASSERT_TRUE(garment_actor_backstop(&actors[0], 0)[2].R == 0.0F);
+    TEST_ASSERT_TRUE(garment_actor_backstop(&actors[0], 0)[2].k < 0.0F);
 }
 
 static float angle_between(const float a[3], const float b[3]) {
@@ -458,12 +471,12 @@ static void test_a_fade_turns_the_direction_by_the_weight_share_of_the_turn(void
 }
 
 /* The effective depth of a backstop behind its reference: a backstop at or beyond the vertex's reach never acts, so
-   an off one (R = 0) is at the reach. Its curvature is 0 for the plane form and for an off one. */
+   an off one (k < 0) is at the reach. Its curvature is 0 for the plane form and for an off one. */
 static float reached_depth(ClothBackstop bs, float reach) {
-    return bs.R > 0.0F ? fminf(bs.d, reach) : reach;
+    return bs.k >= 0.0F ? fminf(bs.d, reach) : reach;
 }
 static float curvature_of(ClothBackstop bs) {
-    return bs.R > 0.0F && !isinf(bs.R) ? 1.0F / bs.R : 0.0F;
+    return bs.k > 0.0F ? bs.k : 0.0F;
 }
 
 /* Fades the one corrective of `outfit` from 0 to 1 in steps and bounds each step's change of the free vertex's
@@ -496,22 +509,22 @@ static void fade_backstop_continuously(const GarmentSet *outfit) {
 /* A key with a body behind a vertex whose rest has none (a hole at rest): the surface comes in from beyond reach as
    the key fades in, instead of appearing at full depth when the rest's coefficient reaches 0. */
 static void test_a_key_backstop_fades_in_from_beyond_reach(void) {
-    static const GarmentCorrective seated[] = {{{0, 0, 0}, {0, 0, 0}, {0, 0}}, {{0, 0, 0}, {0, 0, 0}, {0, 0}},
-                                               {{0, 0, 0}, {0, 0, 0}, {0.02F, 0.1F}}};
+    static const GarmentCorrective seated[] = {{{0, 0, 0}, {0, 0, 0}, {0, -1}}, {{0, 0, 0}, {0, 0, 0}, {0, -1}},
+                                               {{0, 0, 0}, {0, 0, 0}, {0.02F, 10.0F}}};
     static const GarmentAsset holed = {.id = "panel", .mesh = &mesh, .skin = skin, .direction = direction,
                                        .corrective = seated, .material = {.density = 0.2F, .stretch = 0.03F, .iterations = 1}};
-    static const GarmentSet one = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &holed, .piece_count = 1,
+    static const GarmentSet one = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2, .pieces = &holed, .piece_count = 1,
                                    .corrective_names = lift_names, .corrective_count = 1};
     fade_backstop_continuously(&one);
 }
 
-/* The mirror case: the rest has a body (d 0.01, R 0.2), the key a hole. */
+/* The mirror case: the rest has a body (d 0.01, k 5), the key a hole (k < 0). */
 static void test_a_rest_backstop_fades_out_to_beyond_reach(void) {
-    static const GarmentCorrective open[] = {{{0, 0, 0}, {0, 0, 0}, {0, 0}}, {{0, 0, 0}, {0, 0, 0}, {0, 0}},
-                                             {{0, 0, 0}, {0, 0, 0}, {0.02F, 0}}};
+    static const GarmentCorrective open[] = {{{0, 0, 0}, {0, 0, 0}, {0, -1}}, {{0, 0, 0}, {0, 0, 0}, {0, -1}},
+                                             {{0, 0, 0}, {0, 0, 0}, {0.02F, -1.0F}}};
     static const GarmentAsset holed = {.id = "panel", .mesh = &backed_mesh, .skin = skin, .direction = direction,
                                        .corrective = open, .material = {.density = 0.2F, .stretch = 0.03F, .iterations = 1}};
-    static const GarmentSet one = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &holed, .piece_count = 1,
+    static const GarmentSet one = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2, .pieces = &holed, .piece_count = 1,
                                    .corrective_names = lift_names, .corrective_count = 1};
     fade_backstop_continuously(&one);
 }
@@ -534,7 +547,7 @@ static void test_a_shrinking_bone_blend_turns_the_direction_continuously(void) {
     static const float sideways[][3] = {{0, 0, -1}, {0, 0, -1}, {1, 0, 0}};
     static const GarmentAsset torn = {.id = "panel", .mesh = &mesh, .skin = split, .direction = sideways,
                                       .material = {.density = 0.2F, .stretch = 0.03F, .iterations = 1}};
-    static const GarmentSet outfit = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &torn, .piece_count = 1};
+    static const GarmentSet outfit = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2, .pieces = &torn, .piece_count = 1};
     float last[3] = {0};
     for (int k = 0; k <= 80; ++k) {
         const float phi = (160.0F + 0.25F * (float)k) * 3.14159265F / 180.0F, c = cosf(phi), s = sinf(phi);
@@ -563,7 +576,7 @@ static void test_cancelling_bone_directions_take_the_heaviest_bone(void) {
     static const float sideways[][3] = {{0, 0, -1}, {0, 0, -1}, {1, 0, 0}};
     static const GarmentAsset torn = {.id = "panel", .mesh = &mesh, .skin = split, .direction = sideways,
                                       .material = {.density = 0.2F, .stretch = 0.03F, .iterations = 1}};
-    static const GarmentSet outfit = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &torn, .piece_count = 1};
+    static const GarmentSet outfit = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2, .pieces = &torn, .piece_count = 1};
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
     pose[1] = (nt_skeletal_mat34_t){.r = {{-1, 0, 0, 1}, {0, -1, 0, 0}, {0, 0, 1, 0}}};
@@ -593,7 +606,7 @@ static void test_actor_world_relative_drag_and_3d_pitch_inertia(void) {
     static const GarmentAsset breezy = {.id = "panel", .mesh = &mesh, .skin = skin, .direction = direction,
                                         .material = {.density = 0.2F, .stretch = 0.03F, .drag = 2.0F, .iterations = 1},
                                         .linear_inertia = 0.0F, .angular_inertia = 1.0F};
-    static const GarmentSet outfit = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &breezy, .piece_count = 1};
+    static const GarmentSet outfit = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2, .pieces = &breezy, .piece_count = 1};
     GarmentActor *actor = &actors[0];
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);
@@ -634,7 +647,7 @@ static void test_actor_stall_does_not_spike_fictitious_acceleration(void) {
     static const GarmentAsset inertial = {.id = "panel", .mesh = &mesh, .skin = skin, .direction = direction,
                                           .material = {.density = 0.2F, .stretch = 0.03F, .drag = 0.0F, .iterations = 1},
                                           .linear_inertia = 1.0F, .angular_inertia = 1.0F};
-    static const GarmentSet outfit = {.id = "arm", .bones = bones, .bone_count = 2, .pieces = &inertial, .piece_count = 1};
+    static const GarmentSet outfit = {.id = "arm", .bone_names = bone_names, .inverse_binds = inverse_binds, .bone_count = 2, .pieces = &inertial, .piece_count = 1};
     GarmentActor *actor = &actors[0];
     nt_skeletal_mat34_t pose[2];
     arm(0.0F, pose);

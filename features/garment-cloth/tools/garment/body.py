@@ -78,14 +78,21 @@ class Body:
         self.normals = np.asarray(normals, float)
         self.weights, self.joints = np.asarray(weights, float), list(joints)
         self.surface = BodySurface(self.points, self.faces, self.normals)
-        self._closest_index = None
+        self._bvh = None
+
+    def close(self):
+        if getattr(self, "_bvh", None) is not None:
+            self._bvh.close()
+            self._bvh = None
+
+    def __del__(self):
+        self.close()
 
     def closest(self, points):
         """Per point: (face, barycentrics, distance, closest point, interpolated unit normal)."""
-        if self._closest_index is None:
-            self._closest_index = M.surface_index(self.points, self.faces)
-        face, bary, distance = M.closest_surface_points(np.asarray(points, float).reshape(-1, 3), self.points,
-                                                        self.faces, index=self._closest_index)
+        if self._bvh is None:
+            self._bvh = H.MeshBvh(self.points, self.faces)
+        face, bary, distance = self._bvh.closest_surface(points)
         point = np.einsum("nk,nkj->nj", bary, self.points[self.faces[face]])
         normal = np.einsum("nk,nkj->nj", bary, self.normals[self.faces[face]])
         normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)

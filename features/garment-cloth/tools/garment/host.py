@@ -448,10 +448,11 @@ class Host:
         return out[:, :3].astype(float), out[:, 3:].astype(float)
 
     def backstop(self, piece):
+        from garment_blob import backstop_to_R
         out = np.zeros((self.vertices[piece], 2), np.float32)
         if not self.lib.gh_backstop(self.handle, piece, out.ctypes.data_as(ctypes.POINTER(ctypes.c_float))):
             raise RuntimeError("no backstop before the first update")
-        return out.astype(float)
+        return backstop_to_R(out)
 
     def records(self):
         out = np.zeros((sum(self.vertices), 12), np.float32)
@@ -465,8 +466,10 @@ class Host:
         return dict(zip(METRICS, list(out)))
 
     def set_corrective(self, piece, index, delta, direction, backstop):
-        shape = np.ascontiguousarray(np.concatenate([np.reshape(delta, (-1, 3)), np.reshape(direction, (-1, 3)),
-                                                     np.reshape(backstop, (-1, 2))], 1), np.float32)
+        from garment_blob import backstop_to_k
+        dk = backstop_to_k(np.reshape(backstop, (-1, 2)))
+        shape = np.ascontiguousarray(np.concatenate([np.reshape(delta, (-1, 3)), np.reshape(direction, (-1, 3)), dk], 1),
+                                     np.float32)
         if shape.shape != (self.vertices[piece], 8):
             raise ValueError(f"piece {piece} has {self.vertices[piece]} vertices, the shape {len(shape)}")
         if not self.lib.gh_corrective(self.handle, piece, index, shape.ctypes.data_as(ctypes.POINTER(ctypes.c_float))):
