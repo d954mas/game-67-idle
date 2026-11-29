@@ -45,13 +45,13 @@ CROSSFADE = "crossfade:"
 CROSSFADE_U = (0.25, 0.5, 0.75)
 PER_FRAME = ("G4", "G5", "G6", "G7", "G8", "G10")
 # `crossfade` reports the per-frame gates asked for on the cross-fades between seated clips that share a seat.
-ALL_GATES = ("G1", "G2", "G3", "bind") + PER_FRAME + ("G9", "crossfade")
+ALL_GATES = ("G1", "G2", "G3", "bind") + PER_FRAME + ("G9", "G11", "crossfade")
 # The first declared stage at which a finding fails the check and the cook; absent: a report.
 ENFORCED_FROM = {"rebuild": 1, "stale": 1, "G1": 1, "G3": 1, "G9": 1, "bake": 1,
-                 "G2": 2, "bind": 2, "G4": 2, "G5": 2, "G6": 2, "G7": 2, "G8": 2, "G10": 2, "derive": 2,
+                 "G2": 2, "bind": 2, "G4": 2, "G5": 2, "G6": 2, "G7": 2, "G8": 2, "G10": 2, "G11": 2, "derive": 2,
                  "shown": 2}
 # Gates decided against the body surface itself: on the fallback body (with holes) they cannot be decided.
-NEEDS_COMPLETE_BODY = ("G4", "G10")
+NEEDS_COMPLETE_BODY = ("G4", "G10", "G11")
 # Gates the cook runs from the sidecar and the models alone; the per-frame gates need the body and the clips.
 STATIC = ("G1", "G2", "G3", "bind", "G9")
 CHUNK = 16
@@ -513,9 +513,9 @@ class Limb:
     A free vertex beside the limb's axis and within its max distance of the limb's surface at rest has a side around
     that limb: its offset from the axis in the frame of the limb's first bone. Skinning with the limb keeps that side
     by construction; a reference that has turned into the opposite half-plane while it can still reach the limb
-    (within r of its surface, beside its axis) lies on the wrong side of it, where max distance and collision then
-    hold the cloth. The reach gates G4 and G7 cannot see this: every such vertex may be within r of a valid point on
-    the far side of the limb."""
+    (within r of its surface, beside its axis) and whose max-distance sphere can no longer reach back to the limb's
+    rest-side surface lies on the wrong side of it, where max distance and collision then hold the cloth. The reach
+    gates G4 and G7 cannot see this: every such vertex may be within r of a valid point on the far side of the limb."""
 
     def __init__(self, ends, rest_m, points, r, thickness):
         (self.ja, self.a, self.ra), (self.jb, self.b, self.rb) = ends
@@ -546,14 +546,23 @@ class Limb:
 
     def crossing(self, ref, m, r, thickness):
         """How far (m) each reference lies past the limb's axis on the side opposite its rest side, where it can
-        reach the limb; 0 elsewhere."""
+        reach the limb and max distance prevents it from reaching back to its rest-side surface; 0 elsewhere."""
         if not self.near.any():
             return np.zeros(len(ref))
         ca, cb = self._centres(m)
-        offset, beside = self._offset(ref, ca, cb)
+        ab = cb - ca
+        length2 = float(ab @ ab)
+        u = np.clip(((ref - ca) @ ab) / length2, 0.0, 1.0) if length2 > 1e-12 else np.zeros(len(ref))
+        offset = ref - (ca + u[:, None] * ab)
+        beside = np.ones(len(ref), bool) if length2 <= 1e-12 else (u > 0.0) & (u < 1.0)
         reach = round_cone_distance(ref, ca, cb, self.ra + thickness, self.rb + thickness)
         depth = -np.einsum("ij,ij->i", offset @ self._frame(m), self.side)
-        return np.where(self.near & beside & (reach < r) & (depth > 0), depth, 0.0)
+        # Max distance only traps a vertex on the far side when its r-sphere cannot reach back to the limb's
+        # rest-side surface along self.side.
+        rad = self.ra + u * (self.rb - self.ra) + thickness
+        rest_surface_dist2 = np.einsum("ij,ij->i", offset, offset) + rad * rad + 2.0 * depth * rad
+        trapped = rest_surface_dist2 > r * r
+        return np.where(self.near & beside & (reach < r) & (depth > 0) & trapped, depth, 0.0)
 
 
 def side_limbs(shapes, joints, rest_m, points, r, thickness):
@@ -780,6 +789,177 @@ def gate_data(data, root, body=None):
     return gd, model, body, sc
 
 
+def _body_penetration(points, body_points, body_faces, threshold, closed):
+    """Penetration depth inside `body_points/body_faces` exceeding `threshold` (m), 0 elsewhere."""
+    if not len(points) or not len(body_faces):
+        return np.zeros(len(points))
+    if closed:
+        from . import geom
+        c_pen = geom.body_penetration(points, body_points, body_faces, threshold)
+        if c_pen is not None:
+            return c_pen
+    _, _, dist = sim.closest_surface_points(points, body_points, body_faces)
+    if closed:
+        lo, hi = body_points.min(0), body_points.max(0)
+        cand = np.all((points >= lo) & (points <= hi), axis=1) & (dist > threshold)
+        out = np.zeros(len(points))
+        if np.any(cand):
+            w = body_maps.winding(points[cand], body_points[body_faces])
+            out[cand] = np.where(w > 0.5, dist[cand], 0.0)
+        return out
+    w = body_maps.winding(points, body_points[body_faces])
+    return np.where((w > 0.5) & (dist > threshold), dist, 0.0)
+
+
+def g11_clip(data, clip):
+    """Gate G11 over one clip: step the feature's real C runtime (`garment_host`) with the clip's seat convexes and
+    corrective weight, and measure simulated cloth (free vertices, face centroids, and cloth-driven render vertices
+    after surface transfer) against the posed complete body. Any penetration deeper than half the fabric thickness
+    (the outer surface of a sheet centred on its sim mesh) fails."""
+    from . import cook as C, host as H, transfer as T
+    sc = read(data.sidecar)
+    model = M.RenderModel(data.model)
+    body_points, body_faces, body_weights, complete = data.body[:4]
+    out = {("G11", p.id): _record("G11", p.id) for p in sc.pieces}
+    try:
+        colliders = ({"spheres": [{"bone": j, "center": list(c), "radius": float(r)}
+                                  for j, c, r in data.shapes["spheres"]],
+                      "cones": [list(c) for c in data.shapes["cones"]]}
+                     if data.shapes["spheres"] else None)
+        fabrics = {p.fabric: data.fabrics[p.id] for p in sc.pieces}
+        blob, _ = C.cook_blob("g11", sc, model, fabrics, colliders, (0.5, 0.5))
+        skel = H.Skeleton.from_glb(model.glb)
+        runtime = H.Host(blob, skel)
+    except Exception as error:
+        for rec in out.values():
+            rec["not_run"] = f"garment_host unavailable: {error}"
+        return out
+
+    # Precompute render binding rows and driving sim vertex per outer-surface cloth-driven render vertex.
+    # Back-facing interior lining vertices tucked behind the sim sheet (opposite normal and negative rest offset)
+    # are hidden behind the outer cloth surface and do not expose skin when the outer sheet stands clear.
+    piece_bindings = {p.id: [] for p in sc.pieces}
+    v_off = 0
+    for pi, p in enumerate(sc.pieces):
+        kin = p.r <= 0
+        sim_pts = p.points.astype(float)
+        for pk, label in enumerate(model.labels):
+            take = label == p.label
+            if not np.any(take):
+                continue
+            r_pts = model.positions[pk].astype(float)
+            b_obj = B.grow(model.positions[pk], model.faces[pk], take, sim_pts, p.faces, kin)
+            amt = b_obj.amount(kin)
+            # Check render vertices where cloth is the primary driver (amt >= 0.5); seam transition vertices dominated
+            # by rigid skinning (amt < 0.5) inherit the model's skinned pose rather than cloth motion.
+            rvs = np.flatnonzero((b_obj.triangle >= 0) & (amt >= 0.5))
+            if not len(rvs):
+                continue
+            r_nrms = sim.vertex_normals(r_pts, model.faces[pk])
+            tris = p.faces[b_obj.triangle[rvs]]
+            tri_pts = sim_pts[tris]
+            fns = np.cross(tri_pts[:, 1] - tri_pts[:, 0], tri_pts[:, 2] - tri_pts[:, 0])
+            fns /= np.maximum(np.linalg.norm(fns, axis=1, keepdims=True), 1e-12)
+            bases = (b_obj.bary[rvs, :, None] * tri_pts).sum(axis=1)
+            h_rest = np.einsum("ij,ij->i", r_pts[rvs] - bases, fns)
+            dot_n = np.einsum("ij,ij->i", r_nrms[rvs], fns)
+            rvs = rvs[~((dot_n < 0.0) & (h_rest < 0.0))]
+            if not len(rvs):
+                continue
+            rows = np.zeros((len(model.positions[pk]), 4), dtype=np.uint16)
+            drivers = np.empty(len(rvs), dtype=np.int64)
+            for idx_r, rv in enumerate(rvs):
+                tri = p.faces[b_obj.triangle[rv]]
+                bw = b_obj.bary[rv]
+                rows[rv] = B.pack(int(tri[0]) + v_off + 1, int(tri[1]) + v_off + 1, int(tri[2]) + v_off + 1,
+                                  bw[0], bw[1], bw[2], float(amt[rv]))
+                drivers[idx_r] = int(tri[int(np.argmax(bw))])
+            piece_bindings[p.id].append((pk, rvs, rows, drivers))
+        v_off += len(p.points)
+
+    name, path = clip[:2]
+    corr_name = data.clip_correctives.get(name)
+    weights = None
+    if corr_name is not None and runtime.corrective_count > 0:
+        weights = np.zeros(runtime.corrective_count, np.float32)
+        weights[sc.corrective_names.index(corr_name)] = 1.0
+    convexes = [data.seats[name]] if name in data.seats else []
+    dt = 1.0 / 60.0
+    ibm = sc.inverse_bind_matrices()
+    joints = sc.joint_names
+
+    try:
+        if name == REST:
+            n_frames, sample_fs, anim, dur, loops = 0, {0}, None, 0.0, True
+        else:
+            anim = M.load(path)
+            dur = float(anim.duration(0))
+            if name in data.seats:
+                n_frames, sample_fs, loops = 180, {60, 120, 180}, True
+            else:
+                # Only wrap time modulo duration when the clip's end pose meets its start pose; wrapping a one-shot
+                # clip without a reset teleports limbs across the seam in a single frame.
+                w0 = M.clip_worlds(model.glb, anim, np.array([0.0]))
+                w1 = M.clip_worlds(model.glb, anim, np.array([dur]))
+                jump = max((float(np.linalg.norm(w1[ni][0, :3, 3] - w0[ni][0, :3, 3])) for ni in w0), default=0.0)
+                loops = jump <= 0.05
+                n_frames = min(180, max(60, int(round(dur * 60.0)) + 18) if loops else max(1, int(round(dur * 60.0))))
+                # Sample at least interior thirds on short one-shot clips so peak mid-clip poses are always checked.
+                step = min(18, max(3, n_frames // 3))
+                sample_fs = set(range(step, n_frames, step)) | {n_frames}
+        for f in range(n_frames + 1):
+            if anim is None or f == 0 or dur <= 0.0:
+                t = 0.0
+            elif loops:
+                t = (f * dt) % dur
+            else:
+                t = min(f * dt, dur)
+            is_sample = f in sample_fs
+            pose = H.rest_pose(model.glb, skel) if anim is None else H.clip_pose(model.glb, anim, t, skel)
+            runtime.step(pose, dt=dt, reset=(f == 0), convexes=convexes, weights=weights, render=is_sample,
+                         measure=False)
+            if not is_sample:
+                continue
+            worlds = M.rest_worlds(model.glb) if anim is None else M.clip_worlds(model.glb, anim, np.array([t]))
+            sm = M.skin_matrices(model.glb, joints, ibm, worlds)
+            b_pts = M.skin_points(body_points, body_weights, sm)[0]
+            recs = runtime.records()
+            sk_cache = {}
+            for pi, p in enumerate(sc.pieces):
+                limit = 0.5 * float(data.fabrics[p.id]["thickness"])
+                xs = runtime.positions(pi)
+                free_ids = np.flatnonzero(p.r > 0)
+                pts_list, drv_list = [], []
+                if len(free_ids):
+                    pts_list.append(xs[free_ids])
+                    drv_list.append(free_ids)
+                free_face = (p.r[p.faces] > 0).any(axis=1)
+                if np.any(free_face):
+                    ff = p.faces[free_face]
+                    pts_list.append(xs[ff].mean(axis=1))
+                    drv_list.append(ff[:, 0])
+                for pk, rvs, rows, drivers in piece_bindings[p.id]:
+                    if pk not in sk_cache:
+                        sk_cache[pk] = M.skin_points(model.positions[pk], model.weights(pk), sm)[0]
+                    rp = T.render_positions(sk_cache[pk], model.positions[pk], rows, recs)
+                    pts_list.append(rp[rvs])
+                    drv_list.append(drivers)
+                if not pts_list:
+                    continue
+                all_pts = np.concatenate(pts_list, axis=0)
+                all_drv = np.concatenate(drv_list, axis=0)
+                pen = _body_penetration(all_pts, b_pts, body_faces, limit, bool(complete))
+                violation = np.where(pen > limit, pen - limit, 0.0)
+                _frame(out[("G11", p.id)], name, t, violation, vertices=all_drv)
+    finally:
+        runtime.close()
+    if corr_name is not None:
+        for rec in out.values():
+            if rec["worst"]:
+                rec["worst"].update(clip=name, corrective=corr_name)
+    return out
+
+
 def run(gd, model, body, sc, wanted, clip_names=None, workers=None):
     """Every finding of the gates in `wanted` on one built sidecar, with the reports, decided by the enforcement table
     for the sidecar's stage. clip_names limits the per-frame gates to those clips (the rest pose always runs); a name
@@ -819,6 +999,11 @@ def run(gd, model, body, sc, wanted, clip_names=None, workers=None):
             merged[("crossfade",)] = dict(_record("crossfade", None), not_run="no two seated clips sharing a seat play "
                                                                          "a corrective of the outfit")
         findings += list(merged.values())
+    if "G11" in wanted:
+        rt_clips = [c for c in gd.clips if clip_names is None or c[0] in clip_names or c[0] == REST]
+        with ProcessPoolExecutor(max_workers=workers or min(4, os.cpu_count() or 1)) as pool:
+            rt_parts = list(pool.map(g11_clip, [gd] * len(rt_clips), rt_clips))
+        findings += list(merge(rt_parts).values())
     if "G9" in wanted:
         findings += g9_looks(model, gd.looks)
     findings += holes(sc, body) + bake_findings(sc) + derive_findings(sc)

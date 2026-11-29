@@ -589,6 +589,11 @@ class TestGates(unittest.TestCase):
         self.assertEqual(limb.near.tolist(), [True, False])
         crossed = limb.crossing(np.array([[-0.10, 0.5, 0.0], [-0.5, 0.5, 0.0]]), rest, r, 0.004)
         np.testing.assert_allclose(crossed, [0.10, 0.0])
+        # When r is large enough to reach back across the limb to its rest-side surface (free-hanging drape),
+        # max distance does not trap the vertex on the wrong side.
+        r_free = np.array([0.30, 0.08])
+        limb_free = Limb(ends, rest, points, r_free, 0.004)
+        np.testing.assert_allclose(limb_free.crossing(np.array([[-0.10, 0.5, 0.0], [-0.5, 0.5, 0.0]]), rest, r_free, 0.004), 0)
         turn = np.eye(4)
         turn[:3, :3] = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]
         np.testing.assert_allclose(limb.crossing(points @ turn[:3, :3].T, turn[None], r, 0.004), 0)
@@ -883,6 +888,24 @@ class TestCook(unittest.TestCase):
         self.o.layer("over", "skirt")
         after = gates.clip_gates(gate_data(self.o), (gates.REST, None), ("G8",))
         self.assertFalse(after[("G8", "over>skirt")]["failed"], after[("G8", "over>skirt")]["worst"])
+
+    def test_layer_r_cap_enforces_barycentric_budget_without_crushing_grazed_hem_corners(self):
+        from garment.outfit import _apply_layer_r_cap
+        # Two strongly covered corners at 5 mm and one hem-grazed corner (bary 0.02) at 60 mm: budget 12 mm already
+        # satisfies sum(bw * r) = 0.49*5 + 0.49*5 + 0.02*60 = 6.1 mm <= 12 mm, so the grazed corner is left untouched.
+        r = np.array([0.005, 0.005, 0.060], float)
+        faces = np.array([[0, 1, 2]], int)
+        face_o = np.array([0], int)
+        bary_o = np.array([[0.49, 0.49, 0.02]], float)
+        hit = _apply_layer_r_cap(r, faces, face_o, bary_o, np.array([0.020]), np.array([0.004]), 0.004)
+        self.assertFalse(hit.any())
+        np.testing.assert_allclose(r, [0.005, 0.005, 0.060])
+        # Tighter budget (5.5 mm): water-filling caps only the grazed corner down to (5.5 - 4.9) / 0.02 = 30 mm,
+        # preserving the exact G8 barycentric bound without clamping it to the 5.5 mm flat cap.
+        hit2 = _apply_layer_r_cap(r, faces, face_o, bary_o, np.array([0.0135]), np.array([0.004]), 0.004)
+        self.assertEqual(hit2.tolist(), [False, False, True])
+        np.testing.assert_allclose(r, [0.005, 0.005, 0.030], atol=1e-9)
+        self.assertLessEqual(float(np.dot(bary_o[0], r)), 0.0055 + 1e-12)
 
     def test_a_corrective_is_gated_at_its_key_with_the_reference_it_gives(self):
         skirt(self.o)
@@ -1469,6 +1492,35 @@ class TestBody(unittest.TestCase):
             (scene.root / "body.glb").write_bytes(glb([("skin", points, faces, *lanes(len(points), 0), {})], JOINTS))
             with self.assertRaisesRegex(ValueError, "not a proven complete body"):
                 scene.outfit(body="body.glb")
+        finally:
+            scene.close()
+
+
+    def test_g11_catches_runtime_cloth_penetrating_complete_body_and_passes_when_clear(self):
+        # A skirt over a closed body cylinder: clear at rest passes G11; pushing the cloth inside the body fails G11
+        # and blocks stage 2.
+        scene = body_scene()
+        try:
+            o = scene.outfit(body="body.glb")
+            p = skirt(o, vertices=120)
+            gd = gate_data(o, stage=2)
+            gd.clips = [(gates.REST, None)]
+            ok = gates.decide(list(gates.g11_clip(gd, (gates.REST, None)).values()), 2, True)
+            self.assertFalse(ok[0].get("not_run"), ok[0])
+            self.assertFalse(ok[0]["failed"], ok[0])
+            # Shrink the skirt's rest sim mesh inside the body (radius 0.08 < body 0.10) with no colliders so the
+            # simulated cloth starts and stays inside the body deeper than half the fabric thickness.
+            built = o.built()
+            sp = built.piece("skirt")
+            free = sp.r > 0
+            sp.points[free, 0] *= 0.65
+            sp.points[free, 2] *= 0.65
+            gd_bad = gate_data(o, data=sc.write(built), stage=2)
+            gd_bad.clips = [(gates.REST, None)]
+            bad = gates.decide(list(gates.g11_clip(gd_bad, (gates.REST, None)).values()), 2, True)
+            self.assertTrue(bad[0]["failed"], bad[0])
+            self.assertTrue(gates.blocking(bad, 2))
+            self.assertGreater(bad[0]["worst"]["value_mm"], 10.0)
         finally:
             scene.close()
 

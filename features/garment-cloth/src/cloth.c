@@ -10,6 +10,11 @@
 #include <intrin.h>
 #endif
 
+/* Inputs are validated finite at entry, so branchless compare-select avoids IEEE NaN fminf/fmaxf overhead in WASM. */
+static inline float fast_minf(float a, float b) { return a < b ? a : b; }
+static inline float fast_maxf(float a, float b) { return a > b ? a : b; }
+static inline float fast_clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
 static bool finite_point(const float p[3]) {
     return isfinite(p[0]) && isfinite(p[1]) && isfinite(p[2]);
 }
@@ -115,9 +120,9 @@ static inline void stretch_first(float (*restrict x)[3], const ClothEdge *e, con
         }
     }
     float length = sqrtf(len2);
-    float dl = (target - length) / (weight + alpha);
-    *lambda = dl;
-    float inv_len = dl / length;
+    float inv_denom = 1.0F / ((weight + alpha) * length);
+    float inv_len = (target - length) * inv_denom;
+    *lambda = inv_len * length;
     float fa = -inv_len * wa;
     xa[0] += dx0 * fa;
     xa[1] += dx1 * fa;
@@ -186,11 +191,16 @@ static inline void stretch(float (*restrict x)[3], const ClothEdge *e, const flo
         }
         length = sqrtf(len2);
     }
-    float dl = (target - length - alpha * lam) / (weight + alpha);
-    if (sign > 0 && lam + dl < 0.0F) dl = -lam;
-    else if (sign < 0 && lam + dl > 0.0F) dl = -lam;
-    *lambda = lam + dl;
-    float inv_len = dl / length;
+    float inv_len;
+    float denom = weight + alpha;
+    float num = target - length - alpha * lam;
+    if (sign != 0 && ((sign > 0 && lam * denom + num < 0.0F) || (sign < 0 && lam * denom + num > 0.0F))) {
+        *lambda = 0.0F;
+        inv_len = -lam / length;
+    } else {
+        inv_len = num / (denom * length);
+        *lambda = lam + inv_len * length;
+    }
     float fa = -inv_len * wa;
     xa[0] += dx0 * fa;
     xa[1] += dx1 * fa;
@@ -201,7 +211,7 @@ static inline void stretch(float (*restrict x)[3], const ClothEdge *e, const flo
     xb[2] += dx2 * fb;
 }
 
-static void bend(float (*restrict x)[3], const ClothEdge *e, const float *restrict w, float alpha, float *lambda) {
+static inline void bend(float (*restrict x)[3], const ClothEdge *e, const float *restrict w, float alpha, float *lambda) {
     const float wa = w[e->a], wb = w[e->b], wc = w[e->c], wd = w[e->d];
     if (wa + wb + wc + wd <= 0.0F) return;
     float *xa = x[e->a], *xb = x[e->b], *xc = x[e->c], *xd = x[e->d];
@@ -220,37 +230,39 @@ static void bend(float (*restrict x)[3], const ClothEdge *e, const float *restri
     if (a2 < min_norm2 || b2 < min_norm2) return;
     const float length = sqrtf(edge2);
     const float inv_length = 1.0F / length;
-    const float norm1 = sqrtf(a2), norm2 = sqrtf(b2);
+    const float inv_edge2 = inv_length * inv_length;
     const float reg_norm = 0.15F * edge2;
     const float reg_norm2 = reg_norm * reg_norm;
     const float a2_reg = a2 > reg_norm2 ? a2 : reg_norm2;
     const float b2_reg = b2 > reg_norm2 ? b2 : reg_norm2;
-    const float inv_edge2 = 1.0F / edge2;
+    const float dot12 = n1x * n2x + n1y * n2y + n1z * n2z;
     const float cx = n1y * n2z - n1z * n2y, cy = n1z * n2x - n1x * n2z, cz = n1x * n2y - n1y * n2x;
-    const float angle = fast_atan2f((e0 * cx + e1 * cy + e2 * cz) * inv_length, n1x * n2x + n1y * n2y + n1z * n2z);
+    const float angle = fast_atan2f((e0 * cx + e1 * cy + e2 * cz) * inv_length, dot12);
     float error = angle - e->angle;
     if (error > NT_PI) error -= 2.0F * NT_PI;
     if (error < -NT_PI) error += 2.0F * NT_PI;
-    const float s2 = -length / a2_reg, s3 = -length / b2_reg;
-    const float g2x = n1x * s2, g2y = n1y * s2, g2z = n1z * s2;
-    const float g3x = n2x * s3, g3y = n2y * s3, g3z = n2z * s3;
+    const float inv_ab = -length / (a2_reg * b2_reg);
+    const float s2 = b2_reg * inv_ab, s3 = a2_reg * inv_ab;
+    const float g22 = a2 * s2 * s2, g33 = b2 * s3 * s3, g23_2 = 2.0F * dot12 * s2 * s3;
     const float u = (ac0 * e0 + ac1 * e1 + ac2 * e2) * inv_edge2;
     const float v = (ad0 * e0 + ad1 * e1 + ad2 * e2) * inv_edge2;
-    const float g1x = -u * g2x - v * g3x, g1y = -u * g2y - v * g3y, g1z = -u * g2z - v * g3z;
     const float um1 = u - 1.0F, vm1 = v - 1.0F;
-    const float g0x = um1 * g2x + vm1 * g3x, g0y = um1 * g2y + vm1 * g3y, g0z = um1 * g2z + vm1 * g3z;
-    const float weight = wa * (g0x * g0x + g0y * g0y + g0z * g0z) + wb * (g1x * g1x + g1y * g1y + g1z * g1z) +
-                         wc * (g2x * g2x + g2y * g2y + g2z * g2z) + wd * (g3x * g3x + g3y * g3y + g3z * g3z);
+    const float weight = wa * (um1 * um1 * g22 + um1 * vm1 * g23_2 + vm1 * vm1 * g33) +
+                         wb * (u * u * g22 + u * v * g23_2 + v * v * g33) + wc * g22 + wd * g33;
     if (weight <= 0.0F) return;
     /* Grinspun Discrete Shells geometric compliance factor: (A1 + A2) / (3 * L^2). */
-    const float geom = fmaxf(0.15F, fminf(2.0F, (norm1 + norm2) * (inv_edge2 * (1.0F / 6.0F))));
+    const float geom = fast_maxf(0.15F, fast_minf(2.0F, (sqrtf(a2) + sqrtf(b2)) * (inv_edge2 * (1.0F / 6.0F))));
     const float alpha_e = alpha * geom;
     const float lam = lambda ? *lambda : 0.0F;
     const float dl = (-error - alpha_e * lam) / (weight + alpha_e);
     if (lambda) *lambda = lam + dl;
     const float fa = dl * wa, fb = dl * wb, fc = dl * wc, fd = dl * wd;
-    xa[0] += g0x * fa; xa[1] += g0y * fa; xa[2] += g0z * fa;
-    xb[0] += g1x * fb; xb[1] += g1y * fb; xb[2] += g1z * fb;
+    const float g2x = n1x * s2, g2y = n1y * s2, g2z = n1z * s2;
+    const float g3x = n2x * s3, g3y = n2y * s3, g3z = n2z * s3;
+    const float ka2 = um1 * fa, ka3 = vm1 * fa;
+    xa[0] += g2x * ka2 + g3x * ka3; xa[1] += g2y * ka2 + g3y * ka3; xa[2] += g2z * ka2 + g3z * ka3;
+    const float kb2 = -u * fb, kb3 = -v * fb;
+    xb[0] += g2x * kb2 + g3x * kb3; xb[1] += g2y * kb2 + g3y * kb3; xb[2] += g2z * kb2 + g3z * kb3;
     xc[0] += g2x * fc; xc[1] += g2y * fc; xc[2] += g2z * fc;
     xd[0] += g3x * fd; xd[1] += g3y * fd; xd[2] += g3z * fd;
 }
@@ -259,18 +271,28 @@ typedef struct {
     float min[3], max[3];
     float ac[3], bc[3], u[3], axis[3];
     float ra, rb, ra2, rb2, dr, r_min, r_max, r_max2, face_edge2;
-    float len, len2, inv_len, inv_len2, cone_a, inv_cone_a, cos_slope, sin_slope;
+    float len, len2, inv_len, inv_len2, cone_a, inv_cone_a, cos_slope, cos_slope2, inv_cos_slope, sin_slope;
     const ClothSphere *a, *b;
     bool degenerate;
 } ShapeBox;
 
-enum { CLOTH_Y_BINS = 16 };
+enum { CLOTH_Y_BINS = 16, CLOTH_XZ_BINS = 8 };
 
 typedef struct {
+    float min[3], max[3];
+    float face_edge2;
+    float pad;
+} ShapeBounds;
+
+typedef struct {
+    ShapeBounds bounds[2 * CLOTH_SHAPES];
     ShapeBox boxes[2 * CLOTH_SHAPES];
     uint64_t y_mask[CLOTH_Y_BINS];
+    uint64_t x_mask[CLOTH_XZ_BINS];
+    uint64_t z_mask[CLOTH_XZ_BINS];
+    float y_min_edge2[CLOTH_Y_BINS];
     float all_min[3], all_max[3];
-    float min_face_edge2, y_inv_span;
+    float min_face_edge2, y_inv_span, x_inv_span, z_inv_span;
     int count;
     bool use_y_bins;
 } ShapeBroadphase;
@@ -283,6 +305,7 @@ typedef struct {
 typedef struct {
     float x_prev[CLOTH_VERTICES][3], v_normals[CLOTH_VERTICES][3];
     float w[CLOTH_VERTICES];
+    uint64_t face_cone[CLOTH_VERTICES];
     ShapeBroadphase bp;
     ConvexPlanes convex[CLOTH_CONVEXES];
     int convex_count;
@@ -302,23 +325,52 @@ static inline bool box_overlaps(const float amin[3], const float amax[3], const 
            amin[2] <= bmax[2] && amax[2] >= bmin[2];
 }
 
-static void add_box(ShapeBroadphase *bp, const ClothSphere *sa, const ClothSphere *sb, float thickness) {
+static void add_box(ShapeBroadphase *bp, const ClothSphere *sa, const ClothSphere *sb, float thickness,
+                    const float mesh_min[3], const float mesh_max[3]) {
+    float ra = sa->r + thickness, rb = sb->r + thickness;
+    float bmin[3], bmax[3];
+    for (int k = 0; k < 3; ++k) {
+        bmin[k] = fast_minf(sa->c[k] - ra, sb->c[k] - rb);
+        bmax[k] = fast_maxf(sa->c[k] + ra, sb->c[k] + rb);
+    }
+    if (mesh_min && !box_overlaps(bmin, bmax, mesh_min, mesh_max)) return;
     ShapeBox *b = &bp->boxes[bp->count++];
     b->a = sa;
     b->b = sb;
     b->ac[0] = sa->c[0]; b->ac[1] = sa->c[1]; b->ac[2] = sa->c[2];
     b->bc[0] = sb->c[0]; b->bc[1] = sb->c[1]; b->bc[2] = sb->c[2];
-    b->ra = sa->r + thickness;
-    b->rb = sb->r + thickness;
+    b->ra = ra;
+    b->rb = rb;
     b->ra2 = b->ra * b->ra;
     b->rb2 = b->rb * b->rb;
     b->dr = b->ra - b->rb;
-    b->r_min = fminf(b->ra, b->rb);
-    b->r_max = fmaxf(b->ra, b->rb);
+    b->r_min = fast_minf(b->ra, b->rb);
+    b->r_max = fast_maxf(b->ra, b->rb);
     b->r_max2 = b->r_max * b->r_max;
-    /* A chord of length l over radius r sags l^2 / 8r; above the thickness a vertex test misses the face. */
-    b->face_edge2 = 8.0F * b->r_min * thickness;
-    bp->min_face_edge2 = fminf(bp->min_face_edge2, b->face_edge2);
+    /* Clip a tapered cone's axial range to the piece's Y slab so a distant thin end (e.g. ankle under a skirt) does
+       not force a tiny face-activation threshold across the wide end. */
+    float r_local_min = b->r_min;
+    if (mesh_min && fabsf(b->dr) > 1e-6F) {
+        float dy = sb->c[1] - sa->c[1];
+        if (fabsf(dy) > 1e-4F) {
+            float t0 = 0.0F, t1 = 1.0F;
+            float r_pad = b->r_max;
+            float ta = (mesh_min[1] - r_pad - sa->c[1]) / dy;
+            float tb = (mesh_max[1] + r_pad - sa->c[1]) / dy;
+            if (ta > tb) { float tmp = ta; ta = tb; tb = tmp; }
+            t0 = fast_maxf(t0, ta);
+            t1 = fast_minf(t1, tb);
+            if (t0 <= t1) {
+                float r0 = b->ra - t0 * b->dr;
+                float r1 = b->ra - t1 * b->dr;
+                r_local_min = fast_minf(r0, r1);
+            }
+        }
+    }
+    /* A chord of length l over radius r sags r - sqrt(r^2 - l^2/4); activate face collision once sag reaches half the
+       fabric thickness (exact: l^2 > 4*r*t - t^2) so bound render vertices keep the outer half-thickness clearance. */
+    b->face_edge2 = fast_maxf(0.0F, 4.0F * r_local_min * thickness - thickness * thickness);
+    bp->min_face_edge2 = fast_minf(bp->min_face_edge2, b->face_edge2);
     vec3 ba;
     glm_vec3_sub((float *)sb->c, (float *)sa->c, ba);
     float len2 = glm_vec3_norm2(ba);
@@ -330,20 +382,27 @@ static void add_box(ShapeBroadphase *bp, const ClothSphere *sa, const ClothSpher
         b->len = sqrtf(len2);
         b->inv_len = 1.0F / b->len;
         glm_vec3_scale(ba, b->inv_len, b->u);
-        b->cone_a = sqrtf(fmaxf(0.0F, len2 - b->dr * b->dr));
+        b->cone_a = sqrtf(fast_maxf(0.0F, len2 - b->dr * b->dr));
         b->inv_cone_a = b->cone_a > 1e-8F ? (1.0F / b->cone_a) : 0.0F;
         b->cos_slope = b->cone_a * b->inv_len;
+        b->cos_slope2 = b->cos_slope * b->cos_slope;
+        b->inv_cos_slope = b->cos_slope > 1e-6F ? (1.0F / b->cos_slope) : 1.0F;
         b->sin_slope = b->dr * b->inv_len;
     } else {
         b->len = b->inv_len = b->cone_a = b->inv_cone_a = b->sin_slope = 0.0F;
         b->cos_slope = 1.0F;
+        b->cos_slope2 = 1.0F;
+        b->inv_cos_slope = 1.0F;
         glm_vec3_zero(b->u);
     }
+    ShapeBounds *bd = &bp->bounds[bp->count - 1];
+    bd->face_edge2 = b->face_edge2;
+    bd->pad = 0.0F;
     for (int k = 0; k < 3; ++k) {
-        b->min[k] = fminf(sa->c[k], sb->c[k]) - b->r_max;
-        b->max[k] = fmaxf(sa->c[k], sb->c[k]) + b->r_max;
-        bp->all_min[k] = fminf(bp->all_min[k], b->min[k]);
-        bp->all_max[k] = fmaxf(bp->all_max[k], b->max[k]);
+        b->min[k] = bd->min[k] = bmin[k];
+        b->max[k] = bd->max[k] = bmax[k];
+        bp->all_min[k] = fast_minf(bp->all_min[k], bmin[k]);
+        bp->all_max[k] = fast_maxf(bp->all_max[k], bmax[k]);
     }
 }
 
@@ -352,6 +411,21 @@ static inline int y_bin_of(const ShapeBroadphase *bp, float y) {
     if (!(f > 0.0F)) return 0;
     if (f >= (float)(CLOTH_Y_BINS - 1)) return CLOTH_Y_BINS - 1;
     return (int)f;
+}
+
+static inline int xz_bin_of(float v, float lo, float inv_span) {
+    float f = (v - lo) * inv_span;
+    if (!(f > 0.0F)) return 0;
+    if (f >= (float)(CLOTH_XZ_BINS - 1)) return CLOTH_XZ_BINS - 1;
+    return (int)f;
+}
+
+static inline uint64_t point_bin_mask(const ShapeBroadphase *bp, const float p[3], int *yb_out) {
+    int yb = y_bin_of(bp, p[1]);
+    if (yb_out) *yb_out = yb;
+    int xb = xz_bin_of(p[0], bp->all_min[0], bp->x_inv_span);
+    int zb = xz_bin_of(p[2], bp->all_min[2], bp->z_inv_span);
+    return bp->y_mask[yb] & bp->x_mask[xb] & bp->z_mask[zb];
 }
 
 static inline int ctz64(uint64_t mask) {
@@ -364,11 +438,12 @@ static inline int ctz64(uint64_t mask) {
 #endif
 }
 
-static void build_broadphase(const ClothShapes *sh, float thickness, ShapeBroadphase *bp) {
+static void build_broadphase(const ClothShapes *sh, float thickness, const float mesh_min[3], const float mesh_max[3],
+                             ShapeBroadphase *bp) {
     bp->count = 0;
     bp->min_face_edge2 = FLT_MAX;
     bp->use_y_bins = false;
-    bp->y_inv_span = 0.0F;
+    bp->y_inv_span = bp->x_inv_span = bp->z_inv_span = 0.0F;
     for (int k = 0; k < 3; ++k) {
         bp->all_min[k] = FLT_MAX;
         bp->all_max[k] = -FLT_MAX;
@@ -378,20 +453,39 @@ static void build_broadphase(const ClothShapes *sh, float thickness, ShapeBroadp
     for (int i = 0; i < sh->cone_count; ++i) {
         const ClothCone c = sh->cones[i];
         in_cone[c.a] = in_cone[c.b] = true;
-        add_box(bp, &sh->spheres[c.a], &sh->spheres[c.b], thickness);
+        add_box(bp, &sh->spheres[c.a], &sh->spheres[c.b], thickness, mesh_min, mesh_max);
     }
     for (int i = 0; i < sh->sphere_count; ++i)
-        if (!in_cone[i]) add_box(bp, &sh->spheres[i], &sh->spheres[i], thickness);
-    /* Bin body shapes along Y into a 64-bit mask so each vertex/face only visits shapes near its height. */
+        if (!in_cone[i]) add_box(bp, &sh->spheres[i], &sh->spheres[i], thickness, mesh_min, mesh_max);
+    /* Bin body shapes along X, Y, Z into 64-bit masks so each vertex/face only visits cones in its 3D cell. */
     if (bp->count > 0 && bp->count <= 64 && bp->all_max[1] > bp->all_min[1] + 1e-4F) {
         bp->use_y_bins = true;
         bp->y_inv_span = (float)CLOTH_Y_BINS / (bp->all_max[1] - bp->all_min[1]);
+        bp->x_inv_span = bp->all_max[0] > bp->all_min[0] + 1e-4F
+                             ? (float)CLOTH_XZ_BINS / (bp->all_max[0] - bp->all_min[0])
+                             : 0.0F;
+        bp->z_inv_span = bp->all_max[2] > bp->all_min[2] + 1e-4F
+                             ? (float)CLOTH_XZ_BINS / (bp->all_max[2] - bp->all_min[2])
+                             : 0.0F;
         memset(bp->y_mask, 0, sizeof bp->y_mask);
+        memset(bp->x_mask, 0, sizeof bp->x_mask);
+        memset(bp->z_mask, 0, sizeof bp->z_mask);
+        for (int b = 0; b < CLOTH_Y_BINS; ++b) bp->y_min_edge2[b] = FLT_MAX;
         for (int bi = 0; bi < bp->count; ++bi) {
-            int b0 = y_bin_of(bp, bp->boxes[bi].min[1] - 1e-4F);
-            int b1 = y_bin_of(bp, bp->boxes[bi].max[1] + 1e-4F);
+            int yb0 = y_bin_of(bp, bp->boxes[bi].min[1] - 1e-4F);
+            int yb1 = y_bin_of(bp, bp->boxes[bi].max[1] + 1e-4F);
+            int xb0 = xz_bin_of(bp->boxes[bi].min[0] - 1e-4F, bp->all_min[0], bp->x_inv_span);
+            int xb1 = xz_bin_of(bp->boxes[bi].max[0] + 1e-4F, bp->all_min[0], bp->x_inv_span);
+            int zb0 = xz_bin_of(bp->boxes[bi].min[2] - 1e-4F, bp->all_min[2], bp->z_inv_span);
+            int zb1 = xz_bin_of(bp->boxes[bi].max[2] + 1e-4F, bp->all_min[2], bp->z_inv_span);
             uint64_t bit = 1ULL << (unsigned)bi;
-            for (int b = b0; b <= b1; ++b) bp->y_mask[b] |= bit;
+            float fe2 = bp->boxes[bi].face_edge2;
+            for (int b = yb0; b <= yb1; ++b) {
+                bp->y_mask[b] |= bit;
+                bp->y_min_edge2[b] = fast_minf(bp->y_min_edge2[b], fe2);
+            }
+            for (int b = xb0; b <= xb1; ++b) bp->x_mask[b] |= bit;
+            for (int b = zb0; b <= zb1; ++b) bp->z_mask[b] |= bit;
         }
     }
 }
@@ -431,9 +525,12 @@ static float box_point_contact(const float p[3], const ShapeBox *bx, float norma
         float pa0 = p[0] - bx->ac[0], pa1 = p[1] - bx->ac[1], pa2 = p[2] - bx->ac[2];
         float y = pa0 * bx->u[0] + pa1 * bx->u[1] + pa2 * bx->u[2];
         if (y < -bx->ra || y > bx->len + bx->rb) return 0.0F;
+        /* Every point in conv(sphere A, sphere B) lies within the supporting cone half-space x*cos + y*sin <= ra. */
+        float rhs = bx->ra - y * bx->sin_slope;
+        if (rhs <= 0.0F) return 0.0F;
         float w0 = pa0 - y * bx->u[0], w1 = pa1 - y * bx->u[1], w2 = pa2 - y * bx->u[2];
         float w2_len = w0 * w0 + w1 * w1 + w2 * w2;
-        if (w2_len >= bx->r_max2) return 0.0F;
+        if (w2_len >= bx->r_max2 || w2_len * bx->cos_slope2 >= rhs * rhs) return 0.0F;
         float x = sqrtf(w2_len);
         float s = (-x * bx->dr + y * bx->cone_a) * bx->inv_len;
         if (s <= 0.0F) {
@@ -444,7 +541,7 @@ static float box_point_contact(const float p[3], const ShapeBox *bx, float norma
         } else {
             float signed_dist = x * bx->cos_slope + y * bx->sin_slope - bx->ra;
             if (signed_dist >= 0.0F) return 0.0F;
-            t = glm_clamp(s * bx->inv_cone_a, 0.0F, 1.0F);
+            t = fast_clampf(s * bx->inv_cone_a, 0.0F, 1.0F);
             vec3 w_hat;
             if (x > 1e-7F) {
                 float inv_x = 1.0F / x;
@@ -482,126 +579,211 @@ static void resolve_contact(float x[3], const float x_prev[3], const float n[3],
     vec3 rel;
     for (int k = 0; k < 3; ++k) rel[k] = x[k] - x_prev[k] - motion[k];
     glm_vec3_muladds((float *)n, -glm_vec3_dot(rel, (float *)n), rel);
-    float slip = glm_vec3_norm(rel), limit = mu * depth;
-    if (slip <= 1e-12F) return;
-    glm_vec3_muladds(rel, slip < limit ? -1.0F : -limit / slip, x);
+    float slip2 = glm_vec3_norm2(rel), limit = mu * depth;
+    if (slip2 <= 1e-24F) return;
+    if (slip2 <= limit * limit) { x[0] -= rel[0]; x[1] -= rel[1]; x[2] -= rel[2]; return; }
+    glm_vec3_muladds(rel, -limit / sqrtf(slip2), x);
 }
 
-typedef struct {
-    float distance2, weights[3], delta[3];
-    float t_axis;
-} FaceWitness;
-
-static inline void face_candidate(FaceWitness *w, const float delta[3], float u, float v, float t, float t_axis) {
-    float d2 = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
-    if (d2 >= w->distance2) return;
-    w->distance2 = d2;
-    w->delta[0] = delta[0];
-    w->delta[1] = delta[1];
-    w->delta[2] = delta[2];
-    w->weights[0] = u;
-    w->weights[1] = v;
-    w->weights[2] = t;
-    w->t_axis = t_axis;
+/* Exact round-cone penetration depth without normal computation, so face witnesses pay for normal construction
+   at most once per penetrating face-cone pair. */
+static inline float box_point_depth(const float p[3], const ShapeBox *bx) {
+    if (bx->degenerate) {
+        const float *c = bx->ra >= bx->rb ? bx->ac : bx->bc;
+        float r = bx->ra >= bx->rb ? bx->ra : bx->rb;
+        float dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2];
+        float d2 = dx * dx + dy * dy + dz * dz;
+        return d2 < r * r ? (r - sqrtf(d2)) : 0.0F;
+    }
+    float pa0 = p[0] - bx->ac[0], pa1 = p[1] - bx->ac[1], pa2 = p[2] - bx->ac[2];
+    float y = pa0 * bx->u[0] + pa1 * bx->u[1] + pa2 * bx->u[2];
+    if (y < -bx->ra || y > bx->len + bx->rb) return 0.0F;
+    float rhs = bx->ra - y * bx->sin_slope;
+    if (rhs <= 0.0F) return 0.0F;
+    float w0 = pa0 - y * bx->u[0], w1 = pa1 - y * bx->u[1], w2 = pa2 - y * bx->u[2];
+    float w2_len = w0 * w0 + w1 * w1 + w2 * w2;
+    if (w2_len >= bx->r_max2 || w2_len * bx->cos_slope2 >= rhs * rhs) return 0.0F;
+    float x = sqrtf(w2_len);
+    float s = (-x * bx->dr + y * bx->cone_a) * bx->inv_len;
+    if (s <= 0.0F) {
+        float d2 = pa0 * pa0 + pa1 * pa1 + pa2 * pa2;
+        return d2 < bx->ra2 ? (bx->ra - sqrtf(d2)) : 0.0F;
+    }
+    if (s >= bx->cone_a) {
+        float pb0 = p[0] - bx->bc[0], pb1 = p[1] - bx->bc[1], pb2 = p[2] - bx->bc[2];
+        float d2 = pb0 * pb0 + pb1 * pb1 + pb2 * pb2;
+        return d2 < bx->rb2 ? (bx->rb - sqrtf(d2)) : 0.0F;
+    }
+    float depth = rhs - x * bx->cos_slope;
+    return depth > 0.0F ? depth : 0.0F;
 }
 
-static inline void face_edge_witness(FaceWitness *w, const float p[3], const float q[3], int i, const float origin[3],
-                                     const float axis[3], float axis2, float inv_axis2) {
-    float edge[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]};
-    float offset[3] = {p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]};
-    float len2 = edge[0] * edge[0] + edge[1] * edge[1] + edge[2] * edge[2];
-    float cross = edge[0] * axis[0] + edge[1] * axis[1] + edge[2] * axis[2];
+static inline void face_sample_point(const float p[3], float w0, float w1, float w2, const ShapeBox *bx,
+                                     float *best_depth, float best_pt[3], float weights[3]) {
+    if (!point_in_box(p, bx->min, bx->max)) return;
+    float d = box_point_depth(p, bx);
+    if (d > *best_depth) {
+        *best_depth = d;
+        best_pt[0] = p[0];
+        best_pt[1] = p[1];
+        best_pt[2] = p[2];
+        weights[0] = w0;
+        weights[1] = w1;
+        weights[2] = w2;
+    }
+}
+
+static inline void face_edge_sample(const float p[3], const float q[3], const float edge[3], float len2, int i,
+                                    const ShapeBox *bx, float *best_depth, float best_pt[3], float weights[3]) {
+    if (fast_maxf(p[1], q[1]) < bx->min[1] || fast_minf(p[1], q[1]) > bx->max[1] ||
+        fast_maxf(p[0], q[0]) < bx->min[0] || fast_minf(p[0], q[0]) > bx->max[0] ||
+        fast_maxf(p[2], q[2]) < bx->min[2] || fast_minf(p[2], q[2]) > bx->max[2])
+        return;
+    float mx = 0.5F * (p[0] + q[0]) - bx->ac[0];
+    float my = 0.5F * (p[1] + q[1]) - bx->ac[1];
+    float mz = 0.5F * (p[2] + q[2]) - bx->ac[2];
+    float t_m = bx->inv_len2 > 0.0F ? fast_clampf((mx * bx->axis[0] + my * bx->axis[1] + mz * bx->axis[2]) * bx->inv_len2, 0.0F, 1.0F) : 0.0F;
+    float rx = mx - t_m * bx->axis[0], ry = my - t_m * bx->axis[1], rz = mz - t_m * bx->axis[2];
+    float mid_r2 = rx * rx + ry * ry + rz * rz;
+    float rem = mid_r2 - bx->r_max2 - 0.25F * len2;
+    if (rem > 0.0F && rem * rem >= bx->r_max2 * len2) return;
+    float offset[3] = {p[0] - bx->ac[0], p[1] - bx->ac[1], p[2] - bx->ac[2]};
+    float cross = edge[0] * bx->axis[0] + edge[1] * bx->axis[1] + edge[2] * bx->axis[2];
     float e = edge[0] * offset[0] + edge[1] * offset[1] + edge[2] * offset[2];
-    float f = axis[0] * offset[0] + axis[1] * offset[1] + axis[2] * offset[2];
-    float divisor = len2 * axis2 - cross * cross;
-    float u = divisor > 1e-12F * len2 * axis2 ? glm_clamp((cross * f - e * axis2) / divisor, 0.0F, 1.0F) : 0.0F;
-    float v = inv_axis2 > 0.0F ? glm_clamp((cross * u + f) * inv_axis2, 0.0F, 1.0F) : 0.0F;
-    u = len2 > 1e-16F ? glm_clamp((cross * v - e) / len2, 0.0F, 1.0F) : 0.0F;
-    float delta[3] = {offset[0] + u * edge[0] - v * axis[0], offset[1] + u * edge[1] - v * axis[1],
-                      offset[2] + u * edge[2] - v * axis[2]};
-    float weights[3] = {0.0F, 0.0F, 0.0F};
-    weights[i] = 1.0F - u;
-    weights[(i + 1) % 3] = u;
-    face_candidate(w, delta, weights[0], weights[1], weights[2], v);
+    float f = bx->axis[0] * offset[0] + bx->axis[1] * offset[1] + bx->axis[2] * offset[2];
+    float divisor = len2 * bx->len2 - cross * cross;
+    bool parallel_or_sphere = !(divisor > 1e-12F * len2 * bx->len2);
+    float u = parallel_or_sphere ? 0.0F : fast_clampf((cross * f - e * bx->len2) / divisor, 0.0F, 1.0F);
+    float v_raw = bx->inv_len2 > 0.0F ? (cross * u + f) * bx->inv_len2 : 0.0F;
+    float v = fast_clampf(v_raw, 0.0F, 1.0F);
+    if ((v != v_raw || parallel_or_sphere) && len2 > 1e-16F) u = fast_clampf((cross * v - e) / len2, 0.0F, 1.0F);
+    float dx = offset[0] + u * edge[0] - v * bx->axis[0];
+    float dy = offset[1] + u * edge[1] - v * bx->axis[1];
+    float dz = offset[2] + u * edge[2] - v * bx->axis[2];
+    float d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 >= bx->r_max2) return;
+    float r_bound = fast_minf(bx->r_max, (bx->ra - v * bx->dr) * bx->inv_cos_slope);
+    if (d2 < r_bound * r_bound) {
+        float pt[3] = {p[0] + u * edge[0], p[1] + u * edge[1], p[2] + u * edge[2]};
+        float bw[3] = {0.0F, 0.0F, 0.0F};
+        bw[i] = 1.0F - u;
+        bw[(i + 1) % 3] = u;
+        face_sample_point(pt, bw[0], bw[1], bw[2], bx, best_depth, best_pt, weights);
+    }
+    if (fabsf(bx->dr) > 1e-6F && fabsf(u - 0.5F) > 0.05F) {
+        float r_mid_bound = fast_minf(bx->r_max, (bx->ra - t_m * bx->dr) * bx->inv_cos_slope);
+        if (mid_r2 < r_mid_bound * r_mid_bound) {
+            float mid[3] = {0.5F * (p[0] + q[0]), 0.5F * (p[1] + q[1]), 0.5F * (p[2] + q[2])};
+            float bw[3] = {0.0F, 0.0F, 0.0F};
+            bw[i] = 0.5F;
+            bw[(i + 1) % 3] = 0.5F;
+            face_sample_point(mid, bw[0], bw[1], bw[2], bx, best_depth, best_pt, weights);
+        }
+    }
 }
 
-/* Equivalent to cloth_face_contact, reusing precomputed ShapeBox terms and triangle normal with a plane-slab reject. */
-static float box_face_contact(const float a[3], const float b[3], const float c[3], const float ab[3],
-                              const float ac[3], const float n[3], float n2, const ShapeBox *bx, float weights[3],
-                              float normal[3]) {
+/* Equivalent to cloth_face_contact, reusing precomputed ShapeBox terms, triangle normal, and centroid with a
+   plane-slab reject. Every penetrating witness is scored with the exact round-cone SDF. */
+static float box_face_contact(const float a[3], const float b[3], const float c[3], const float mid_f[3], float mid_r2,
+                              float mid_t, const float ab[3], const float ac[3], const float elen2[3], const float n[3], float n2,
+                              const ShapeBox *bx, float weights[3], float normal[3]) {
     float offset[3] = {bx->ac[0] - a[0], bx->ac[1] - a[1], bx->ac[2] - a[2]};
-    float start = 0.0F, slope = 0.0F;
+    float start = 0.0F, slope = 0.0F, end = 0.0F;
     if (n2 > 1e-18F) {
         start = n[0] * offset[0] + n[1] * offset[1] + n[2] * offset[2];
         slope = n[0] * bx->axis[0] + n[1] * bx->axis[1] + n[2] * bx->axis[2];
-        float end = start + slope;
+        end = start + slope;
         /* If both endpoints lie on the same side of the triangle plane beyond their own sphere radii, the convex hull
            cannot reach the triangle plane. */
         if (start * end > 0.0F && start * start >= bx->ra2 * n2 && end * end >= bx->rb2 * n2) return 0.0F;
     }
 
     float best_depth = 0.0F;
-    if (fabsf(bx->dr) > 1e-6F) {
-        /* Vertices were already projected in the vertex loop and are also tested at u = 0, 1 by edge witnesses;
-           sampling edge midpoints catches tapered-cone sag along long triangle edges. */
-        const float *verts[3] = {a, b, c};
-        for (int i = 0; i < 3; ++i) {
-            vec3 vn;
-            float t_unused;
-            const float *next = verts[(i + 1) % 3];
-            float mid[3] = {0.5F * (verts[i][0] + next[0]), 0.5F * (verts[i][1] + next[1]),
-                            0.5F * (verts[i][2] + next[2])};
-            if (!point_in_box(mid, bx->min, bx->max)) continue;
-            float d = box_point_contact(mid, bx, vn, &t_unused);
-            if (d > best_depth) {
-                best_depth = d;
-                weights[0] = weights[1] = weights[2] = 0.0F;
-                weights[i] = 0.5F;
-                weights[(i + 1) % 3] = 0.5F;
-                glm_vec3_copy(vn, normal);
-            }
-        }
-    }
+    float best_pt[3] = {0.0F, 0.0F, 0.0F};
+    float mid_bound = fast_minf(bx->r_max, (bx->ra - mid_t * bx->dr) * bx->inv_cos_slope);
+    if (mid_r2 < mid_bound * mid_bound)
+        face_sample_point(mid_f, 1.0F / 3.0F, 1.0F / 3.0F, 1.0F / 3.0F, bx, &best_depth, best_pt, weights);
 
-    FaceWitness w = {.distance2 = bx->r_max2, .t_axis = 0.0F};
     if (n2 > 1e-18F) {
-        float inv_n2 = 1.0F / n2;
-        float times[3] = {0.0F, 1.0F, fabsf(slope) > 1e-12F ? glm_clamp(-start / slope, 0.0F, 1.0F) : 0.0F};
-        for (int i = 0; i < 3; ++i) {
+        int n_times = 2;
+        float times[3] = {0.0F, 1.0F, 0.0F};
+        if (start * end < 0.0F && fabsf(slope) > 1e-12F) {
+            times[2] = fast_clampf(-start / slope, 0.0F, 1.0F);
+            n_times = 3;
+        }
+        for (int i = 0; i < n_times; ++i) {
+            if (i == 0 && start * start >= bx->ra2 * n2) continue;
+            if (i == 1 && end * end >= bx->rb2 * n2) continue;
             float at[3] = {offset[0] + times[i] * bx->axis[0], offset[1] + times[i] * bx->axis[1],
                            offset[2] + times[i] * bx->axis[2]};
             float c1x = at[1] * ac[2] - at[2] * ac[1];
             float c1y = at[2] * ac[0] - at[0] * ac[2];
             float c1z = at[0] * ac[1] - at[1] * ac[0];
-            float v = (n[0] * c1x + n[1] * c1y + n[2] * c1z) * inv_n2;
+            float v_num = n[0] * c1x + n[1] * c1y + n[2] * c1z;
+            if (v_num < 0.0F || v_num > n2) continue;
             float c2x = ab[1] * at[2] - ab[2] * at[1];
             float c2y = ab[2] * at[0] - ab[0] * at[2];
             float c2z = ab[0] * at[1] - ab[1] * at[0];
-            float t = (n[0] * c2x + n[1] * c2y + n[2] * c2z) * inv_n2;
-            if (v < 0.0F || t < 0.0F || v + t > 1.0F) continue;
-            float s_n = -(at[0] * n[0] + at[1] * n[1] + at[2] * n[2]) * inv_n2;
-            float delta[3] = {n[0] * s_n, n[1] * s_n, n[2] * s_n};
-            face_candidate(&w, delta, 1.0F - v - t, v, t, times[i]);
+            float t_num = n[0] * c2x + n[1] * c2y + n[2] * c2z;
+            if (t_num < 0.0F || v_num + t_num > n2) continue;
+            float inv_n2 = 1.0F / n2;
+            float v = v_num * inv_n2, t = t_num * inv_n2, u = 1.0F - v - t;
+            float pt[3] = {u * a[0] + v * b[0] + t * c[0], u * a[1] + v * b[1] + t * c[1],
+                           u * a[2] + v * b[2] + t * c[2]};
+            face_sample_point(pt, u, v, t, bx, &best_depth, best_pt, weights);
         }
     }
-    const float *verts[3] = {a, b, c};
-    for (int i = 0; i < 3; ++i)
-        face_edge_witness(&w, verts[i], verts[(i + 1) % 3], i, bx->ac, bx->axis, bx->len2, bx->inv_len2);
-    if (w.distance2 < bx->r_max2) {
-        float r_local = bx->ra - w.t_axis * bx->dr;
-        if (w.distance2 < r_local * r_local) {
-            float distance = sqrtf(w.distance2);
-            float d = r_local - distance;
-            if (d > best_depth) {
-                best_depth = d;
-                glm_vec3_copy(w.weights, weights);
-                if (distance > 1e-7F) glm_vec3_scale(w.delta, 1.0F / distance, normal);
-                else if (n2 > 1e-18F) glm_vec3_scale((float *)n, 1.0F / sqrtf(n2), normal);
-                else glm_vec3_copy((vec3){0.0F, 1.0F, 0.0F}, normal);
-            }
-        }
+    const float bc[3] = {c[0] - b[0], c[1] - b[1], c[2] - b[2]};
+    const float ca[3] = {-ac[0], -ac[1], -ac[2]};
+    face_edge_sample(a, b, ab, elen2[0], 0, bx, &best_depth, best_pt, weights);
+    face_edge_sample(b, c, bc, elen2[1], 1, bx, &best_depth, best_pt, weights);
+    face_edge_sample(c, a, ca, elen2[2], 2, bx, &best_depth, best_pt, weights);
+    if (best_depth > 0.0F) {
+        float t_unused;
+        best_depth = box_point_contact(best_pt, bx, normal, &t_unused);
     }
     return best_depth;
+}
+
+static void project_vertex_pinch(float x[3], const ShapeBroadphase *bp, uint64_t skip_first) {
+    for (int pass = 0; pass < 2; ++pass) {
+        if (!point_in_box(x, bp->all_min, bp->all_max)) return;
+        bool moved = false;
+        if (bp->use_y_bins) {
+            uint64_t visited = pass == 0 ? skip_first : 0;
+            uint64_t m2 = point_bin_mask(bp, x, NULL) & ~visited;
+            while (m2) {
+                int bi = ctz64(m2);
+                uint64_t bit = 1ULL << (unsigned)bi;
+                m2 &= ~bit;
+                visited |= bit;
+                const ShapeBox *bx = &bp->boxes[bi];
+                if (!point_in_box(x, bx->min, bx->max)) continue;
+                vec3 normal;
+                float t = 0.0F;
+                float depth = box_point_contact(x, bx, normal, &t);
+                if (depth > 0.0F) {
+                    glm_vec3_muladds(normal, depth, x);
+                    moved = true;
+                    m2 |= point_bin_mask(bp, x, NULL) & ~visited;
+                }
+            }
+        } else {
+            for (int bi = 0; bi < bp->count; ++bi) {
+                if (pass == 0 && bi < 64 && (skip_first & (1ULL << (unsigned)bi))) continue;
+                const ShapeBox *bx = &bp->boxes[bi];
+                if (!point_in_box(x, bx->min, bx->max)) continue;
+                vec3 normal;
+                float t = 0.0F;
+                float depth = box_point_contact(x, bx, normal, &t);
+                if (depth > 0.0F) {
+                    glm_vec3_muladds(normal, depth, x);
+                    moved = true;
+                }
+            }
+        }
+        if (!moved) return;
+    }
 }
 
 static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w, const float x_prev[][3],
@@ -609,81 +791,109 @@ static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w,
     (void)thickness;
     if (bp->count <= 0) return;
     /* Discrete projection to the nearest exit: the reference constraints, not a remembered side, say where the
-       cloth belongs. */
+       cloth belongs. Vertices pinched between two shapes get one frictionless follow-up pass to clear both. */
     if (bp->use_y_bins) {
         for (int i = 0; i < mesh->vertices; ++i) {
             if (w[i] == 0.0F || !point_in_box(s->x[i], bp->all_min, bp->all_max)) continue;
-            int cur_bin = y_bin_of(bp, s->x[i][1]);
-            uint64_t mask = bp->y_mask[cur_bin];
+            uint64_t mask = point_bin_mask(bp, s->x[i], NULL);
             uint64_t visited = 0;
+            int hits = 0;
             while (mask) {
                 int bi = ctz64(mask);
                 uint64_t bit = 1ULL << (unsigned)bi;
                 mask &= ~bit;
                 visited |= bit;
+                const ShapeBounds *bd = &bp->bounds[bi];
+                if (!point_in_box(s->x[i], bd->min, bd->max)) continue;
                 const ShapeBox *bx = &bp->boxes[bi];
-                if (!point_in_box(s->x[i], bx->min, bx->max)) continue;
                 vec3 normal, motion;
                 float t = 0.0F;
                 float depth = box_point_contact(s->x[i], bx, normal, &t);
                 if (depth <= 0.0F) continue;
+                ++hits;
                 shape_motion(bx, t, motion);
                 resolve_contact(s->x[i], x_prev[i], normal, depth, motion, mu);
-                int next_bin = y_bin_of(bp, s->x[i][1]);
-                if (next_bin != cur_bin) {
-                    cur_bin = next_bin;
-                    mask |= bp->y_mask[cur_bin] & ~visited;
-                }
+                mask |= point_bin_mask(bp, s->x[i], NULL) & ~visited;
             }
+            if (hits >= 2) project_vertex_pinch(s->x[i], bp, 0);
         }
     } else {
         for (int i = 0; i < mesh->vertices; ++i) {
             if (w[i] == 0.0F || !point_in_box(s->x[i], bp->all_min, bp->all_max)) continue;
+            int hits = 0;
             for (int bi = 0; bi < bp->count; ++bi) {
+                const ShapeBounds *bd = &bp->bounds[bi];
+                if (!point_in_box(s->x[i], bd->min, bd->max)) continue;
                 const ShapeBox *bx = &bp->boxes[bi];
-                if (!point_in_box(s->x[i], bx->min, bx->max)) continue;
                 vec3 normal, motion;
                 float t = 0.0F;
                 float depth = box_point_contact(s->x[i], bx, normal, &t);
                 if (depth <= 0.0F) continue;
+                ++hits;
                 shape_motion(bx, t, motion);
                 resolve_contact(s->x[i], x_prev[i], normal, depth, motion, mu);
             }
+            if (hits >= 2) project_vertex_pinch(s->x[i], bp, 0);
         }
     }
     if (!faces || mesh->faces <= 0) return;
-    for (int f = 0; f < mesh->faces; ++f) {
-        const ClothFace face = mesh->face[f];
-        if (w[face.a] == 0.0F && w[face.b] == 0.0F && w[face.c] == 0.0F) continue;
+    bool any_face_moved = false;
+    /* A second targeted pass over faces touching displaced corners resolves multi-cone face pinch cleanly. */
+    for (int fpass = 0; fpass < 2; ++fpass) {
+        bool pass_moved = false;
+        for (int f = 0; f < mesh->faces; ++f) {
+            const ClothFace face = mesh->face[f];
+            if (w[face.a] == 0.0F && w[face.b] == 0.0F && w[face.c] == 0.0F) continue;
+            if (fpass > 0 && !(work.face_cone[face.a] | work.face_cone[face.b] | work.face_cone[face.c])) continue;
         const float *pa = s->x[face.a], *pb = s->x[face.b], *pc = s->x[face.c];
+        float ab[3] = {pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]};
+        float ac[3] = {pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]};
+        float bc0 = pc[0] - pb[0], bc1 = pc[1] - pb[1], bc2 = pc[2] - pb[2];
+        float e0 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+        float e1 = bc0 * bc0 + bc1 * bc1 + bc2 * bc2;
+        float e2 = ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2];
+        float max_e2 = fast_maxf(e0, fast_maxf(e1, e2));
+        if (max_e2 <= bp->min_face_edge2) continue;
         float fmin[3], fmax[3];
-        fmin[1] = fminf(pa[1], fminf(pb[1], pc[1]));
-        fmax[1] = fmaxf(pa[1], fmaxf(pb[1], pc[1]));
+        fmin[1] = fast_minf(pa[1], fast_minf(pb[1], pc[1]));
+        fmax[1] = fast_maxf(pa[1], fast_maxf(pb[1], pc[1]));
         if (fmax[1] < bp->all_min[1] || fmin[1] > bp->all_max[1]) continue;
+        fmin[0] = fast_minf(pa[0], fast_minf(pb[0], pc[0]));
+        fmax[0] = fast_maxf(pa[0], fast_maxf(pb[0], pc[0]));
+        if (fmax[0] < bp->all_min[0] || fmin[0] > bp->all_max[0]) continue;
+        fmin[2] = fast_minf(pa[2], fast_minf(pb[2], pc[2]));
+        fmax[2] = fast_maxf(pa[2], fast_maxf(pb[2], pc[2]));
+        if (fmax[2] < bp->all_min[2] || fmin[2] > bp->all_max[2]) continue;
         uint64_t fmask = 0;
         if (bp->use_y_bins) {
-            int b0 = y_bin_of(bp, fmin[1]);
-            int b1 = y_bin_of(bp, fmax[1]);
-            for (int b = b0; b <= b1; ++b) fmask |= bp->y_mask[b];
+            int yb0 = y_bin_of(bp, fmin[1]);
+            int yb1 = y_bin_of(bp, fmax[1]);
+            float bin_min_edge2;
+            if (yb0 == yb1) {
+                fmask = bp->y_mask[yb0];
+                bin_min_edge2 = bp->y_min_edge2[yb0];
+            } else {
+                bin_min_edge2 = FLT_MAX;
+                for (int b = yb0; b <= yb1; ++b) {
+                    fmask |= bp->y_mask[b];
+                    bin_min_edge2 = fast_minf(bin_min_edge2, bp->y_min_edge2[b]);
+                }
+            }
+            if (!fmask || max_e2 <= bin_min_edge2) continue;
+            int xb0 = xz_bin_of(fmin[0], bp->all_min[0], bp->x_inv_span);
+            int xb1 = xz_bin_of(fmax[0], bp->all_min[0], bp->x_inv_span);
+            uint64_t xm = bp->x_mask[xb0] | bp->x_mask[xb1];
+            for (int b = xb0 + 1; b < xb1; ++b) xm |= bp->x_mask[b];
+            fmask &= xm;
+            if (!fmask) continue;
+            int zb0 = xz_bin_of(fmin[2], bp->all_min[2], bp->z_inv_span);
+            int zb1 = xz_bin_of(fmax[2], bp->all_min[2], bp->z_inv_span);
+            uint64_t zm = bp->z_mask[zb0] | bp->z_mask[zb1];
+            for (int b = zb0 + 1; b < zb1; ++b) zm |= bp->z_mask[b];
+            fmask &= zm;
             if (!fmask) continue;
         }
-        fmin[0] = fminf(pa[0], fminf(pb[0], pc[0]));
-        fmax[0] = fmaxf(pa[0], fmaxf(pb[0], pc[0]));
-        if (fmax[0] < bp->all_min[0] || fmin[0] > bp->all_max[0]) continue;
-        fmin[2] = fminf(pa[2], fminf(pb[2], pc[2]));
-        fmax[2] = fmaxf(pa[2], fmaxf(pb[2], pc[2]));
-        if (fmax[2] < bp->all_min[2] || fmin[2] > bp->all_max[2]) continue;
-        const float *ra = mesh->rest[face.a], *rb = mesh->rest[face.b], *rc = mesh->rest[face.c];
-        float d00 = rb[0] - ra[0], d01 = rb[1] - ra[1], d02 = rb[2] - ra[2];
-        float d10 = rc[0] - rb[0], d11 = rc[1] - rb[1], d12 = rc[2] - rb[2];
-        float d20 = ra[0] - rc[0], d21 = ra[1] - rc[1], d22 = ra[2] - rc[2];
-        float e0 = d00 * d00 + d01 * d01 + d02 * d02;
-        float e1 = d10 * d10 + d11 * d11 + d12 * d12;
-        float e2 = d20 * d20 + d21 * d21 + d22 * d22;
-        float max_e2 = fmaxf(e0, fmaxf(e1, e2));
-        if (max_e2 <= bp->min_face_edge2) continue;
-        float min_e2 = fminf(e0, fminf(e1, e2));
-        float ab[3], ac[3], fn[3], mid_f[3];
+        float fn[3], mid_f[3];
         float fn2 = 0.0F;
         const int ids[] = {face.a, face.b, face.c};
         bool mid_dirty = true, tri_dirty = true;
@@ -696,8 +906,9 @@ static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w,
             } else {
                 bi = bi_iter++;
             }
+            const ShapeBounds *bd = &bp->bounds[bi];
+            if (max_e2 <= bd->face_edge2 || !box_overlaps(fmin, fmax, bd->min, bd->max)) continue;
             const ShapeBox *bx = &bp->boxes[bi];
-            if (max_e2 <= bx->face_edge2 || !box_overlaps(fmin, fmax, bx->min, bx->max)) continue;
             if (mid_dirty) {
                 mid_f[0] = (pa[0] + pb[0] + pc[0]) * (1.0F / 3.0F);
                 mid_f[1] = (pa[1] + pb[1] + pc[1]) * (1.0F / 3.0F);
@@ -706,28 +917,30 @@ static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w,
             }
             /* Exact separating-axis reject along the shortest vector from the cone axis to the triangle centroid:
                the round cone is conv(sphere(ac, ra), sphere(bc, rb)), so its support along r is
-               max(ra*|r|, axis.r + rb*|r|). If every triangle vertex lies at or beyond that plane, depth is 0. */
+               max(ra*|r|, axis.r + rb*|r|); squaring avoids sqrtf on misses. */
             float ma0 = mid_f[0] - bx->ac[0], ma1 = mid_f[1] - bx->ac[1], ma2 = mid_f[2] - bx->ac[2];
-            float t_ax = bx->inv_len2 > 0.0F ? glm_clamp((ma0 * bx->axis[0] + ma1 * bx->axis[1] + ma2 * bx->axis[2]) * bx->inv_len2, 0.0F, 1.0F) : 0.0F;
+            float t_ax = bx->inv_len2 > 0.0F ? fast_clampf((ma0 * bx->axis[0] + ma1 * bx->axis[1] + ma2 * bx->axis[2]) * bx->inv_len2, 0.0F, 1.0F) : 0.0F;
             float rx = ma0 - t_ax * bx->axis[0], ry = ma1 - t_ax * bx->axis[1], rz = ma2 - t_ax * bx->axis[2];
             float r2 = rx * rx + ry * ry + rz * rz;
             if (r2 > 1e-12F) {
-                float r_len = sqrtf(r2);
-                float cone_a = bx->ra * r_len;
-                float cone_b = (bx->axis[0] * rx + bx->axis[1] * ry + bx->axis[2] * rz) + bx->rb * r_len;
-                float cone_max = cone_a > cone_b ? cone_a : cone_b;
                 float da = (pa[0] - bx->ac[0]) * rx + (pa[1] - bx->ac[1]) * ry + (pa[2] - bx->ac[2]) * rz;
-                if (da >= cone_max) {
-                    float db = (pb[0] - bx->ac[0]) * rx + (pb[1] - bx->ac[1]) * ry + (pb[2] - bx->ac[2]) * rz;
-                    if (db >= cone_max) {
-                        float dc = (pc[0] - bx->ac[0]) * rx + (pc[1] - bx->ac[1]) * ry + (pc[2] - bx->ac[2]) * rz;
-                        if (dc >= cone_max) continue;
-                    }
+                float db = (pb[0] - bx->ac[0]) * rx + (pb[1] - bx->ac[1]) * ry + (pb[2] - bx->ac[2]) * rz;
+                float dc = (pc[0] - bx->ac[0]) * rx + (pc[1] - bx->ac[1]) * ry + (pc[2] - bx->ac[2]) * rz;
+                float d_min = fast_minf(da, fast_minf(db, dc));
+                if (d_min > 0.0F) {
+                    float ax_r = bx->axis[0] * rx + bx->axis[1] * ry + bx->axis[2] * rz;
+                    float d_b = d_min - ax_r;
+                    if (d_b > 0.0F && d_min * d_min >= bx->ra2 * r2 && d_b * d_b >= bx->rb2 * r2) continue;
                 }
             }
             if (tri_dirty) {
                 ab[0] = pb[0] - pa[0]; ab[1] = pb[1] - pa[1]; ab[2] = pb[2] - pa[2];
                 ac[0] = pc[0] - pa[0]; ac[1] = pc[1] - pa[1]; ac[2] = pc[2] - pa[2];
+                bc0 = pc[0] - pb[0]; bc1 = pc[1] - pb[1]; bc2 = pc[2] - pb[2];
+                e0 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+                e1 = bc0 * bc0 + bc1 * bc1 + bc2 * bc2;
+                e2 = ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2];
+                max_e2 = fast_maxf(e0, fast_maxf(e1, e2));
                 fn[0] = ab[1] * ac[2] - ab[2] * ac[1];
                 fn[1] = ab[2] * ac[0] - ab[0] * ac[2];
                 fn[2] = ab[0] * ac[1] - ab[1] * ac[0];
@@ -735,24 +948,80 @@ static void project_shapes(ClothState *s, const ClothMesh *mesh, const float *w,
                 tri_dirty = false;
             }
             vec3 bary, normal;
-            float depth = box_face_contact(pa, pb, pc, ab, ac, fn, fn2, bx, bary, normal);
+            const float elen2[3] = {e0, e1, e2};
+            float depth = box_face_contact(pa, pb, pc, mid_f, r2, t_ax, ab, ac, elen2, fn, fn2, bx, bary, normal);
             if (depth <= 0.0F) continue;
             float weight = 0.0F, largest = 0.0F;
             for (int i = 0; i < 3; ++i) {
                 float bw = bary[i] * w[ids[i]];
                 weight += bary[i] * bw;
-                largest = fmaxf(largest, bw);
+                largest = fast_maxf(largest, bw);
             }
             if (weight < 1e-8F || largest < 1e-8F) continue;
-            /* Clamp against the shortest face edge so an irregular triangle cannot spike strain. */
-            float impulse = fminf(depth / weight, 0.25F * sqrtf(min_e2) / largest);
-            for (int i = 0; i < 3; ++i) {
-                if (w[ids[i]] <= 0.0F) continue;
-                glm_vec3_muladds(normal, impulse * bary[i] * w[ids[i]], s->x[ids[i]]);
+            /* Cap per-corner displacement at 2x the penetration depth so a free triangle exits deep cone contacts cleanly
+               in one pass without letting a tiny barycentric weight beside a pinned edge amplify into a strain spike. */
+            uint64_t bi_bit = bi < 64 ? (1ULL << (unsigned)bi) : 0;
+            for (int iter = 0; iter < 3; ++iter) {
+                float raw = depth / weight;
+                float limit = (2.0F * depth) / largest;
+                float impulse = raw < limit ? raw : limit;
+                if (!any_face_moved) {
+                    memset(work.face_cone, 0, (size_t)mesh->vertices * sizeof work.face_cone[0]);
+                    any_face_moved = true;
+                }
+                pass_moved = true;
+                for (int i = 0; i < 3; ++i) {
+                    if (w[ids[i]] <= 0.0F) continue;
+                    glm_vec3_muladds(normal, impulse * bary[i] * w[ids[i]], s->x[ids[i]]);
+                    work.face_cone[ids[i]] |= bi_bit;
+                }
+                mid_dirty = true;
+                tri_dirty = true;
+                fmin[0] = fast_minf(pa[0], fast_minf(pb[0], pc[0]));
+                fmax[0] = fast_maxf(pa[0], fast_maxf(pb[0], pc[0]));
+                fmin[1] = fast_minf(pa[1], fast_minf(pb[1], pc[1]));
+                fmax[1] = fast_maxf(pa[1], fast_maxf(pb[1], pc[1]));
+                fmin[2] = fast_minf(pa[2], fast_minf(pb[2], pc[2]));
+                fmax[2] = fast_maxf(pa[2], fast_maxf(pb[2], pc[2]));
+                if (raw <= limit || iter == 2) break;
+                mid_f[0] = (pa[0] + pb[0] + pc[0]) * (1.0F / 3.0F);
+                mid_f[1] = (pa[1] + pb[1] + pc[1]) * (1.0F / 3.0F);
+                mid_f[2] = (pa[2] + pb[2] + pc[2]) * (1.0F / 3.0F);
+                ab[0] = pb[0] - pa[0]; ab[1] = pb[1] - pa[1]; ab[2] = pb[2] - pa[2];
+                ac[0] = pc[0] - pa[0]; ac[1] = pc[1] - pa[1]; ac[2] = pc[2] - pa[2];
+                bc0 = pc[0] - pb[0]; bc1 = pc[1] - pb[1]; bc2 = pc[2] - pb[2];
+                e0 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+                e1 = bc0 * bc0 + bc1 * bc1 + bc2 * bc2;
+                e2 = ac[0] * ac[0] + ac[1] * ac[1] + ac[2] * ac[2];
+                max_e2 = fast_maxf(e0, fast_maxf(e1, e2));
+                fn[0] = ab[1] * ac[2] - ab[2] * ac[1];
+                fn[1] = ab[2] * ac[0] - ab[0] * ac[2];
+                fn[2] = ab[0] * ac[1] - ab[1] * ac[0];
+                fn2 = fn[0] * fn[0] + fn[1] * fn[1] + fn[2] * fn[2];
+                mid_dirty = false;
+                tri_dirty = false;
+                ma0 = mid_f[0] - bx->ac[0]; ma1 = mid_f[1] - bx->ac[1]; ma2 = mid_f[2] - bx->ac[2];
+                t_ax = bx->inv_len2 > 0.0F ? fast_clampf((ma0 * bx->axis[0] + ma1 * bx->axis[1] + ma2 * bx->axis[2]) * bx->inv_len2, 0.0F, 1.0F) : 0.0F;
+                rx = ma0 - t_ax * bx->axis[0]; ry = ma1 - t_ax * bx->axis[1]; rz = ma2 - t_ax * bx->axis[2];
+                r2 = rx * rx + ry * ry + rz * rz;
+                const float elen2_r[3] = {e0, e1, e2};
+                depth = box_face_contact(pa, pb, pc, mid_f, r2, t_ax, ab, ac, elen2_r, fn, fn2, bx, bary, normal);
+                if (depth <= 1e-5F) break;
+                weight = 0.0F;
+                largest = 0.0F;
+                for (int i = 0; i < 3; ++i) {
+                    float bw = bary[i] * w[ids[i]];
+                    weight += bary[i] * bw;
+                    largest = fast_maxf(largest, bw);
+                }
+                if (weight < 1e-8F || largest < 1e-8F) break;
             }
-            mid_dirty = true;
-            tri_dirty = true;
         }
+    }
+        if (!pass_moved) break;
+        /* Re-project corners displaced by a face push so clearing one cone cannot push a vertex into another. */
+        for (int i = 0; i < mesh->vertices; ++i)
+            if (work.face_cone[i]) project_vertex_pinch(s->x[i], bp, work.face_cone[i]);
     }
 }
 
@@ -815,7 +1084,8 @@ static void project_max_distance(ClothState *s, const ClothMesh *mesh, const flo
         glm_vec3_sub(s->x[i], (float *)ref[i].x, offset);
         float distance2 = glm_vec3_norm2(offset);
         if (distance2 <= r[i] * r[i]) continue;
-        glm_vec3_muladds(offset, r[i] / sqrtf(distance2) - 1.0F, s->x[i]);
+        float scale = r[i] / sqrtf(distance2) - 1.0F;
+        glm_vec3_muladds(offset, scale, s->x[i]);
     }
 }
 
@@ -831,9 +1101,10 @@ static float backstop_depth(const float x[3], const ClothReference *ref, ClothBa
         return depth;
     }
     glm_vec3_muladds((float *)ref->b, -(bs.d + bs.R), offset); /* now from the centre */
-    float distance = glm_vec3_norm(offset);
+    float dist2 = glm_vec3_norm2(offset);
+    if (dist2 >= bs.R * bs.R) return 0.0F;
+    float distance = sqrtf(dist2);
     float depth = bs.R - distance;
-    if (depth <= 0.0F) return depth;
     if (distance > 1e-7F) glm_vec3_scale(offset, depth / distance, push);
     else glm_vec3_scale((float *)ref->b, -depth, push);
     return depth;
@@ -901,7 +1172,6 @@ void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, fl
     float (*x_prev)[3] = wk->x_prev;
     float *w = wk->w;
     kinematic_weights(mesh, r, w);
-    build_broadphase(shapes, m->thickness, &wk->bp);
     prepare_convexes(shapes, wk);
     const float (*move)[4] = shapes ? shapes->convex_move : NULL;
 
@@ -1005,9 +1275,23 @@ void cloth_step(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, fl
         project_max_distance(s, mesh, w, ref, r);
         if (mesh->tether) project_tethers(s, mesh, w);
         project_backstop(s, mesh, w, ref, bs);
+        /* Project seats before body shapes so body clearance always wins when cloth is pinched between them. */
+        project_convexes(s, mesh, w, (const float (*)[3])x_prev, wk, move, m->thickness, mu);
+        /* Cull body cones to this piece's current 3D AABB (+5 cm pushout pad) so distant limbs never bloat bins. */
+        float mesh_min[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, mesh_max[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
+        for (int i = 0; i < mesh->vertices; ++i) {
+            for (int k = 0; k < 3; ++k) {
+                mesh_min[k] = fast_minf(mesh_min[k], s->x[i][k]);
+                mesh_max[k] = fast_maxf(mesh_max[k], s->x[i][k]);
+            }
+        }
+        for (int k = 0; k < 3; ++k) {
+            mesh_min[k] -= 0.05F;
+            mesh_max[k] += 0.05F;
+        }
+        build_broadphase(shapes, m->thickness, mesh_min, mesh_max, &wk->bp);
         bool last = pass == m->iterations - 1;
         project_shapes(s, mesh, w, (const float (*)[3])x_prev, &wk->bp, m->thickness, mu, last);
-        project_convexes(s, mesh, w, (const float (*)[3])x_prev, wk, move, m->thickness, mu);
     }
 
     for (int i = 0; i < mesh->vertices; ++i) {
@@ -1023,13 +1307,16 @@ static void exit_shape_along(float p[3], const float dir[3], const ShapeBox *bx)
         vec3 normal, q, delta;
         float t = 0.0F;
         if (!point_in_box(p, bx->min, bx->max) || box_point_contact(p, bx, normal, &t) <= 0.0F) return;
+        /* Use the authored outward direction when it agrees with the shape exit; if it points into the shape
+           (for example a flared hem whose nearest body part at rest is an arm), exit along the shape normal. */
+        const float *exit_dir = glm_vec3_dot(normal, (float *)dir) > 0.2F ? dir : normal;
         glm_vec3_lerp((float *)bx->a->c, (float *)bx->b->c, t, q);
         glm_vec3_sub(p, q, delta);
         float radius = bx->ra + t * (bx->rb - bx->ra);
-        float along = glm_vec3_dot(delta, (float *)dir);
+        float along = glm_vec3_dot(delta, (float *)exit_dir);
         float disc = along * along - (glm_vec3_norm2(delta) - radius * radius);
         float step = disc > 0.0F ? -along + sqrtf(disc) : 0.0F;
-        glm_vec3_muladds((float *)dir, fmaxf(step, 0.0F) + 1e-5F, p);
+        glm_vec3_muladds((float *)exit_dir, fast_maxf(step, 0.0F) + 1e-5F, p);
     }
 }
 
@@ -1056,7 +1343,7 @@ bool cloth_reset(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, c
     if (!inputs_valid(mesh, m, ref, max_distance, backstop, shapes)) return false;
     const float *r = max_distance ? max_distance : mesh->max_distance;
     StepWork *wk = &work;
-    build_broadphase(shapes, m->thickness, &wk->bp);
+    build_broadphase(shapes, m->thickness, NULL, NULL, &wk->bp);
     prepare_convexes(shapes, wk);
     for (int i = 0; i < mesh->vertices; ++i) {
         glm_vec3_copy((float *)ref[i].x, s->x[i]);
@@ -1065,8 +1352,8 @@ bool cloth_reset(ClothState *s, const ClothMesh *mesh, const ClothMaterial *m, c
         vec3 outward;
         glm_vec3_negate_to((float *)ref[i].b, outward);
         for (int pass = 0; pass < 2; ++pass) {
-            for (int bi = 0; bi < wk->bp.count; ++bi) exit_shape_along(s->x[i], outward, &wk->bp.boxes[bi]);
             for (int c = 0; c < wk->convex_count; ++c) exit_convex_nearest(s->x[i], &wk->convex[c], m->thickness);
+            for (int bi = 0; bi < wk->bp.count; ++bi) exit_shape_along(s->x[i], outward, &wk->bp.boxes[bi]);
         }
     }
     memset(s->stretch_lambda, 0, sizeof s->stretch_lambda);
@@ -1083,7 +1370,7 @@ ClothMetrics cloth_measure(const ClothState *s, const ClothMesh *mesh, const Clo
     const float *r = max_distance ? max_distance : mesh->max_distance;
     const ClothBackstop *bs = backstop ? backstop : mesh->backstop;
     StepWork *wk = &work;
-    build_broadphase(shapes, m->thickness, &wk->bp);
+    build_broadphase(shapes, m->thickness, NULL, NULL, &wk->bp);
     prepare_convexes(shapes, wk);
     ClothMetrics out = {.finite = true};
     float max_speed2 = 0.0F;
@@ -1098,7 +1385,7 @@ ClothMetrics cloth_measure(const ClothState *s, const ClothMesh *mesh, const Clo
         if (d2 > best_r * best_r) out.max_distance_excess_m = sqrtf(d2) - r[i];
         vec3 push;
         if (r[i] > 0.0F)
-            out.backstop_depth_m = fmaxf(out.backstop_depth_m, backstop_depth(s->x[i], &ref[i], bs[i], push));
+            out.backstop_depth_m = fast_maxf(out.backstop_depth_m, backstop_depth(s->x[i], &ref[i], bs[i], push));
         float held = 0.0F;
         const bool x_in_all = r[i] > 0.0F && point_in_box(s->x[i], wk->bp.all_min, wk->bp.all_max);
         const bool ref_in_all = point_in_box(ref[i].x, wk->bp.all_min, wk->bp.all_max);
@@ -1113,9 +1400,9 @@ ClothMetrics cloth_measure(const ClothState *s, const ClothMesh *mesh, const Clo
                     float t;
                     const ShapeBox *bx = &wk->bp.boxes[bi];
                     if (x_in_all && point_in_box(s->x[i], bx->min, bx->max))
-                        out.penetration = fmaxf(out.penetration, box_point_contact(s->x[i], bx, normal, &t));
+                        out.penetration = fast_maxf(out.penetration, box_point_contact(s->x[i], bx, normal, &t));
                     if (ref_in_all && point_in_box(ref[i].x, bx->min, bx->max))
-                        held = fmaxf(held, box_point_contact(ref[i].x, bx, normal, &t));
+                        held = fast_maxf(held, box_point_contact(ref[i].x, bx, normal, &t));
                 }
             } else {
                 for (int bi = 0; bi < wk->bp.count; ++bi) {
@@ -1123,21 +1410,21 @@ ClothMetrics cloth_measure(const ClothState *s, const ClothMesh *mesh, const Clo
                     float t;
                     const ShapeBox *bx = &wk->bp.boxes[bi];
                     if (x_in_all && point_in_box(s->x[i], bx->min, bx->max))
-                        out.penetration = fmaxf(out.penetration, box_point_contact(s->x[i], bx, normal, &t));
+                        out.penetration = fast_maxf(out.penetration, box_point_contact(s->x[i], bx, normal, &t));
                     if (ref_in_all && point_in_box(ref[i].x, bx->min, bx->max))
-                        held = fmaxf(held, box_point_contact(ref[i].x, bx, normal, &t));
+                        held = fast_maxf(held, box_point_contact(ref[i].x, bx, normal, &t));
                 }
             }
         }
         if (held > r[i]) {
             ++out.held_vertices;
-            out.held_depth_m = fmaxf(out.held_depth_m, held - r[i]);
+            out.held_depth_m = fast_maxf(out.held_depth_m, held - r[i]);
         }
         for (int c = 0; c < wk->convex_count && r[i] > 0.0F; ++c) {
             float outside = -FLT_MAX;
             for (int f = 0; f < wk->convex[c].plane_count; ++f)
-                outside = fmaxf(outside, glm_vec3_dot(wk->convex[c].planes[f], (float *)s->x[i]) + wk->convex[c].planes[f][3]);
-            out.penetration = fmaxf(out.penetration, m->thickness - outside);
+                outside = fast_maxf(outside, glm_vec3_dot(wk->convex[c].planes[f], (float *)s->x[i]) + wk->convex[c].planes[f][3]);
+            out.penetration = fast_maxf(out.penetration, m->thickness - outside);
         }
     }
     out.speed = sqrtf(max_speed2);

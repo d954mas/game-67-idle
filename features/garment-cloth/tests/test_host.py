@@ -390,6 +390,61 @@ class TestHost(unittest.TestCase):
         finally:
             scene.close()
 
+    def test_a_pinned_outer_vertex_over_a_free_inner_triangle_clears_g8_by_moving_the_inner_inward(self):
+        # When an outer vertex is pinned (r == 0) over a free inner triangle whose drape rose into the layer margin,
+        # the outer pin stays fixed and LayerRoom moves only the free inner corners inward so G8 holds.
+        import test_authoring as A
+        from garment import cook, gates
+        from garment import model as Mo
+        from garment import sidecar as sc
+        from garment.model import Surface
+        scene = A.Scene(A.cylinder_scene())
+        try:
+            o = Outfit(None, scene.root, "model.glb", body=["skin"], fabrics={"plain": A.FABRIC})
+            inner = A.skirt(o)
+            outer = o.piece("over", 2, "plain")
+            x, f = A.tube(0.0, 0.16, 0.55, 0.85, around=24, rows=8)
+            outer.set_mesh(x, f)
+            outer.pin(outer.f.y > 0.78)
+            outer.weights_transfer(Surface(inner.x, inner.faces, inner.w, inner.joints))
+            outer.gradient(rate=0.5, cap=0.2)
+            o.layer("over", "skirt")
+            built = o.built()
+            blob = cook.cook_blob("synthetic", built, o.model, o.fabrics, dict(spheres=[], cones=[]), (0.0, 0.0))[0]
+            decoded = decode(blob)
+            glb = o.model.glb
+            skeleton = Skeleton.from_glb(glb)
+            key = C.H.rest_pose(glb, skeleton)
+            frames = Mo.skin_matrices(glb, built.joint_names, built.inverse_bind_matrices(), Mo.rest_worlds(glb))
+            skirt_p = built.piece("skirt")
+            coat = built.piece("over")
+            swollen = skirt_p.points.astype(float).copy()
+            free_in = (skirt_p.r > 0) & (skirt_p.points[:, 1] > 0.74) & (skirt_p.points[:, 1] < 0.86)
+            radial = swollen * [1, 0, 1]
+            swollen[free_in] += 0.025 * radial[free_in] / np.linalg.norm(radial[free_in], axis=1, keepdims=True)
+            drape = [swollen, coat.points.astype(float)]
+            maps = C.body_rule(decoded, o.body, [A.FABRIC["thickness"]] * 2)
+
+            def gated(shapes):
+                for p, shape in zip(built.pieces, shapes):
+                    p.correctives["sit"] = tuple(np.asarray(a, np.float32) for a in shape)
+                built.correctives = [dict(name="sit", pose=dict(joints=A.JOINTS, matrices=np.tile(np.eye(4), (3, 1, 1)).tolist()))]
+                data = sc.write(built)
+                spec, = gates.corrective_specs(sc.read(data), [])
+                return gates.clip_gates(A.gate_data(o, data), spec, ("G8",))[("G8", "over>skirt", "sit")]
+
+            plain, _ = C.drape_shapes(decoded, key, skeleton, drape, maps)
+            self.assertTrue(gated(plain)["failed"])
+            room = C.LayerRoom(built, o.layer_rules, o.body, [A.FABRIC["thickness"]] * 2, frames)
+            layered, record = C.drape_shapes(decoded, key, skeleton, drape, maps, room)
+            self.assertEqual(record["over>skirt"]["short"], 0)
+            # Pinned outer vertices keep zero delta while G8 passes.
+            self.assertTrue(np.allclose(layered[1][0][coat.r == 0], 0.0))
+            result = gated(layered)
+            self.assertFalse(result["failed"], result["worst"])
+        finally:
+            scene.close()
+
     def test_a_skeleton_without_the_blob_joints_is_refused(self):
         with self.assertRaisesRegex(ValueError, "missing joints"):
             Host(self.blob, Skeleton(["other"], [-1]), LIBRARY)

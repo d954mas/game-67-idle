@@ -422,6 +422,39 @@ GH_API bool gh_reach_violation(const double *points, int n_points, const double 
     return true;
 }
 
+/* Penetration depth inside a closed body mesh: returns max(0, -sd) when deeper than `threshold`, else 0.0.
+   Points outside the body AABB or within `threshold` of the surface skip winding evaluation losslessly. */
+GH_API bool gh_body_penetration(const double *points, int n_points, const double *vertices, int n_verts,
+                                const int32_t *faces, int n_faces, double threshold, double *out) {
+    if (n_points < 0 || n_verts < 0 || n_faces < 0) return false;
+    if (n_points == 0) return true;
+    if (!points || !out) return false;
+    if (n_faces == 0) {
+        for (int i = 0; i < n_points; ++i) out[i] = 0.0;
+        return true;
+    }
+    MeshBvh bvh;
+    if (!bvh_init(&bvh, vertices, n_verts, faces, n_faces)) return false;
+    for (int i = 0; i < n_points; ++i) {
+        const double *p = points + (size_t)3 * (size_t)i;
+        if (p[0] < bvh.lo[0] || p[0] > bvh.hi[0] || p[1] < bvh.lo[1] || p[1] > bvh.hi[1] ||
+            p[2] < bvh.lo[2] || p[2] > bvh.hi[2]) {
+            out[i] = 0.0;
+            continue;
+        }
+        int face;
+        double bary[3], dist;
+        bvh_closest(&bvh, p, &face, bary, &dist);
+        if (dist <= threshold) {
+            out[i] = 0.0;
+            continue;
+        }
+        out[i] = winding_one(p, bvh.tris, bvh.n_tris) > 0.5 ? dist : 0.0;
+    }
+    bvh_free(&bvh);
+    return true;
+}
+
 static inline double profile_dist(double y, double x, double length, double ra, double rb) {
     double da = hypot(x, y) - ra;
     double db = hypot(x, y - length) - rb;

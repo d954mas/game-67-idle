@@ -349,15 +349,39 @@ def cover(points, a, b):
     return Cone(base + t0 * u, base + t1 * u, ra, rb)
 
 
-def halves(points, cone):
-    """The two halves of the points on either side of the plane through the cone's axis that holds its section's
-    short direction (rule 3, the split): a boolean mask of the first half."""
+def halves(points, cone, axis_index=-1):
+    """The two halves of the points on either side of a plane through the cone's axis (default: splitting along the
+    section's widest direction, axis_index=-1; axis_index=-2 splits along the orthogonal radial direction)."""
     u = (cone.b - cone.a) / max(np.linalg.norm(cone.b - cone.a), 1e-12)
     rel = points - cone.a
     radial = rel - np.outer(rel @ u, u)
     radial -= radial.mean(0)
     _, vectors = np.linalg.eigh(radial.T @ radial)
-    return radial @ vectors[:, -1] >= 0
+    return radial @ vectors[:, axis_index] >= 0
+
+
+def radial_halves(points, cone, axis_index=-1, overlap=0.10):
+    """Two overlapping radial regions of the points across the cone's axis: (first mask, second mask). The small
+    overlap prevents a radial split from opening a seam crack down the split plane."""
+    u = (cone.b - cone.a) / max(np.linalg.norm(cone.b - cone.a), 1e-12)
+    rel = points - cone.a
+    radial = rel - np.outer(rel @ u, u)
+    radial -= radial.mean(0)
+    _, vectors = np.linalg.eigh(radial.T @ radial)
+    proj = radial @ vectors[:, axis_index]
+    pad = overlap * float(proj.max() - proj.min())
+    return proj >= -pad, proj <= pad
+
+
+def axial_halves(points, cone, frac=0.5, overlap=0.10):
+    """Two overlapping axial regions of the points split at fraction `frac` along the cone's axis: (first, second).
+    The small overlap prevents end-cuts on each half from opening a gap across the split ring."""
+    u = (cone.b - cone.a) / max(np.linalg.norm(cone.b - cone.a), 1e-12)
+    s = (points - cone.a) @ u
+    lo, hi = float(s.min()), float(s.max())
+    cut = lo + frac * (hi - lo)
+    pad = overlap * (hi - lo)
+    return s <= cut + pad, s >= cut - pad
 
 
 def references(pieces, matrices):
@@ -366,19 +390,21 @@ def references(pieces, matrices):
                                                                for p in pieces], axis=1)
 
 
-def g4_failing(body, pieces, clips):
+def g4_failing(body, pieces, clips, clip_pieces=None):
     """Per clip, (frames, vertices of all pieces): True where the reference fails gate G4 (body.reach_violation, its
     one implementation: inside the posed body deeper than its max distance allows, a pin inside it at all; a closest
-    point on a hole of an incomplete body passes)."""
+    point on a hole of an incomplete body passes). clip_pieces: optional {clip_name: [Piece]} for clips played with a
+    corrective."""
     from .body import RESOLUTION, reach_violation
     out = []
-    for _, _, matrices in clips:
-        refs = references(pieces, matrices)
+    for name, _, matrices in clips:
+        active = clip_pieces[name] if clip_pieces and name in clip_pieces else pieces
+        refs = references(active, matrices)
         skin = M.skin_points(body.points, body.weights, matrices)
         fail = np.zeros(refs.shape[:2], bool)
         for f in range(len(matrices) if refs.shape[1] else 0):
             start = 0
-            for p in pieces:
+            for p in active:
                 end = start + len(p.r)
                 fail[f, start:end] = reach_violation(refs[f, start:end], skin[f], body.faces, p.r, p.thickness,
                                                        body.rim_faces, closed=bool(body.complete)) > RESOLUTION
@@ -392,15 +418,26 @@ class Reach:
     from one joint's rest frame, with its allowance m = r - thickness: a shape riding that joint holds the vertex too
     deep when sd < -m."""
 
-    def __init__(self, rig, pieces, clips, g4):
+    def __init__(self, rig, pieces, clips, g4, clip_pieces=None, extra=None):
         self.rig = rig
         self.matrices = np.concatenate([m for _, _, m in clips])
-        refs = np.concatenate([references(pieces, m) for _, _, m in clips])
-        allowance = np.concatenate([np.zeros(0)] + [p.r - p.thickness for p in pieces]) - RESOLUTION_M
+        refs_list, allow_list = [], []
+        for n, _, m in clips:
+            active = clip_pieces[n] if clip_pieces and n in clip_pieces else pieces
+            refs_list.append(references(active, m))
+            a_clip = np.concatenate([np.zeros(0)] + [p.r - p.thickness for p in active]) - RESOLUTION_M
+            allow_list.append(np.broadcast_to(a_clip, (len(m), len(a_clip))))
+        refs = np.concatenate(refs_list)
+        allowance = np.concatenate(allow_list)
         keep = ~np.concatenate(g4)
         self.frame = np.broadcast_to(np.arange(len(self.matrices))[:, None], keep.shape)[keep]
         self.refs = refs[keep]
-        self.allowance = np.broadcast_to(allowance, keep.shape)[keep]
+        self.allowance = allowance[keep]
+        if extra is not None and len(extra[0]):
+            ef, ep, em = extra
+            self.frame = np.concatenate([self.frame, np.asarray(ef, np.int64)])
+            self.refs = np.concatenate([self.refs, np.asarray(ep, float)])
+            self.allowance = np.concatenate([self.allowance, np.asarray(em, float) - RESOLUTION_M])
         self._cache = {}
 
     def seen_from(self, joint):
@@ -423,12 +460,8 @@ def _outside(cones, points, area):
     return float(np.sum(area * np.maximum(np.min([c.distance(points) for c in cones], axis=0), 0.0)))
 
 
-def _give_way(cone, q, m, points, area):
-    """Rule 4 for one cone: the passing cone on its axis, cut by CUTS at each end and with end radii no larger than the
-    cover's there, that leaves the least skin outside; the full length and then the larger cone on a tie; None when
-    none passes. A smaller pair of radii gives a cone inside the larger one, so for each ra on a grid the largest
-    passing rb is found by bisection. The samples are first thinned to the nearest one (x + m least) in each half
-    millimetre along the axis, and the winner is checked against all of them."""
+def _give_way_axis(cone, q, m, points, area):
+    """Give way along one fixed cone axis: returns the passing cone that leaves the least skin outside, or None."""
     bad = _failing(cone, q, m)
     if not bad.any():
         return cone
@@ -437,15 +470,15 @@ def _give_way(cone, q, m, points, area):
     rel = q[bad] - cone.a
     y = rel @ u
     x = np.linalg.norm(rel - np.outer(y, u), axis=1)
-    m = m[bad]
-    order = np.lexsort((x + m, np.round(y / 5e-4)))
+    mb = m[bad]
+    order = np.lexsort((x + mb, np.round(y / 5e-4)))
     first = np.r_[True, np.diff(np.round(y[order] / 5e-4)) != 0]
     near = order[first]
     from . import geom
     rel_skin = np.asarray(points, float) - cone.a
     y_skin = rel_skin @ u
     x_skin = np.linalg.norm(rel_skin - np.outer(y_skin, u), axis=1)
-    used_c, params = geom.give_way(y[near], x[near], m[near], y_skin, x_skin, area, length, cone.ra, cone.rb, CUTS, STEPS)
+    used_c, params = geom.give_way(y[near], x[near], mb[near], y_skin, x_skin, area, length, cone.ra, cone.rb, CUTS, STEPS)
     if used_c:
         if params is None:
             return None
@@ -460,7 +493,7 @@ def _give_way(cone, q, m, points, area):
                 a0, l0 = ca * length, (1 - ca - cb) * length
 
                 def fails(ra, rb, k=near):
-                    return bool(np.any(profile_distance(y[k] - a0, x[k], l0, ra, rb) + m[k] < 0))
+                    return bool(np.any(profile_distance(y[k] - a0, x[k], l0, ra, rb) + mb[k] < 0))
 
                 if fails(0.0, 0.0):
                     continue
@@ -483,20 +516,181 @@ def _give_way(cone, q, m, points, area):
         _, found, a0, l0 = best
     scale = 1.0
     # The thinned samples stand for their half millimetre; if one they hid still fails, the cone shrinks to pass it.
-    while np.any(profile_distance(y - a0, x, l0, found.ra * scale, found.rb * scale) + m < 0):
+    while np.any(profile_distance(y - a0, x, l0, found.ra * scale, found.rb * scale) + mb < 0):
         scale *= 0.98
         if scale < 1e-3:
             return None
-    return Cone(found.a, found.b, found.ra * scale, found.rb * scale)
+    ra, rb = found.ra * scale, found.rb * scale
+    if max(ra, rb) < 1e-3:
+        return None
+    return Cone(found.a, found.b, ra, rb)
 
 
-def fit(body, rig, segments, pieces, clips, g4=None):
+def _cull_near(cone, q, m, max_shift):
+    """Lossless AABB filter of reach samples that can intersect any shifted/shrunk cone of `cone`."""
+    if not len(q):
+        return q, m
+    pad = max(cone.ra, cone.rb) + 2.0 * max_shift + float(np.maximum(-m, 0.0).max(initial=0.0)) + 1e-3
+    lo = np.minimum(cone.a, cone.b) - pad
+    hi = np.maximum(cone.a, cone.b) + pad
+    keep = np.all((q >= lo) & (q <= hi), axis=1)
+    return q[keep], m[keep]
+
+
+def _give_way(cone, q, m, points, area):
+    """Rule 4 for one cone: try the cover's axis first, and if skin remains outside also test perpendicular axis
+    shifts away from failing reach samples and toward uncovered skin so flat/oval limbs do not shrink symmetrically
+    away from their far side."""
+    max_shift = 0.024
+    qn, mn = _cull_near(cone, q, m, max_shift)
+    base = _give_way_axis(cone, qn, mn, points, area)
+    if base is not None and not _failing(cone, qn, mn).any():
+        return base
+    best = base
+    best_out = _outside([base], points, area) if base is not None else float(np.inf)
+    if base is not None and best_out <= 1e-12:
+        return base
+    length = float(np.linalg.norm(cone.b - cone.a))
+    u = (cone.b - cone.a) / max(length, 1e-12)
+    dirs = []
+    bad = _failing(cone, qn, mn)
+    if bad.any():
+        rel_b = qn[bad] - cone.a
+        rad_b = rel_b - np.outer(rel_b @ u, u)
+        viol = -(cone.distance(qn[bad]) + mn[bad])
+        w_dir = (rad_b * viol[:, None]).sum(axis=0)
+        wn = float(np.linalg.norm(w_dir))
+        if wn > 1e-9:
+            dirs.append(-w_dir / wn)
+    if base is not None:
+        out_d = np.maximum(base.distance(points), 0.0)
+        if out_d.any():
+            rel_s = points - base.a
+            rad_s = rel_s - np.outer(rel_s @ u, u)
+            s_dir = (rad_s * (area * out_d)[:, None]).sum(axis=0)
+            sn = float(np.linalg.norm(s_dir))
+            if sn > 1e-9:
+                dirs.append(s_dir / sn)
+    for d in dirs:
+        for step in (0.010, max_shift):
+            if step >= min(cone.ra, cone.rb):
+                continue
+            shift = step * d
+            a_s, b_s = cone.a + shift, cone.b + shift
+            # Cap end radii so every shifted candidate remains a strict subset of the original covering cone.
+            ra_s = max(0.0, cone.ra - step)
+            rb_s = max(0.0, cone.rb - step)
+            cand = _give_way_axis(Cone(a_s, b_s, ra_s, rb_s), qn, mn, points, area)
+            if cand is None:
+                continue
+            cand_out = _outside([cand], points, area)
+            if cand_out < best_out - 1e-12:
+                best, best_out = cand, cand_out
+    return best
+
+
+def _p90_outside(cones, points):
+    if not cones:
+        return float(np.inf)
+    return float(np.percentile(np.maximum(np.min([c.distance(points) for c in cones], axis=0), 0.0), 90))
+
+
+def _max_outside(cones, points):
+    if not cones:
+        return float(np.inf)
+    return float(np.maximum(np.min([c.distance(points) for c in cones], axis=0), 0.0).max())
+
+
+def _fit_region(points, weight, ja, jb, q, m, thickness, depth, budget):
+    """Fit one or more passing cones to a segment's skin points, splitting radially or axially when uncovered skin
+    exceeds the clearance limits (p90 > min(2.5*thickness, 5 mm), peak > min(3*thickness, 10 mm), or mean >
+    min(thickness, 2 mm)) within the remaining budget."""
+    whole = cover(points, ja, jb)
+    if not _failing(whole, q, m).any():
+        return [whole], "cover"
+    single = [c for c in [_give_way(whole, q, m, points, weight)] if c is not None]
+    best, mode = single, "given way"
+    best_out = _outside(single, points, weight)
+    best_p90 = _p90_outside(single, points)
+    best_max = _max_outside(single, points)
+    total_w = float(weight.sum())
+    p90_lim = min(2.5 * thickness, 0.005)
+    max_lim = min(3.0 * thickness, 0.010)
+    avg_lim = min(thickness, 0.002)
+    if depth <= 0 or budget < 2 or len(points) < 4 or (
+            best_p90 <= p90_lim and best_max <= max_lim and best_out / total_w <= avg_lim):
+        return best, mode
+    # Try centered axial splits first so proximal/distal pin or seam conflicts isolate to one end without shifting the
+    # limb's axis off-center (which preserves G6 and avoids radial grooves); fall back to radial splits only when an
+    # oval/flat segment genuinely gains over the centered axial fit.
+    candidates = [("axial", axial_halves(points, whole, frac, overlap=0.05)) for frac in (0.20, 0.35, 0.50, 0.65, 0.80)]
+    candidates += [("split", radial_halves(points, whole, -1)), ("split", radial_halves(points, whole, -2))]
+    # Reject degenerate split halves that collapse to thin surface needles/pinpoints compared to the segment's body
+    # cross-section (such stubs can score lower vertex-distance on sparse rings while leaving the interior empty).
+    min_half_max = 0.20 * min(whole.ra, whole.rb)
+    min_half_end = 0.10 * min(whole.ra, whole.rb)
+    for split_name, masks in candidates:
+        if masks[0].sum() < 2 or masks[1].sum() < 2 or np.array_equal(masks[0], masks[1]):
+            continue
+        halves_fit = []
+        for h in masks:
+            hp, hw = points[h], weight[h]
+            hc = _give_way(cover(hp, ja, jb), q, m, hp, hw)
+            if hc is not None and (max(hc.ra, hc.rb) < min_half_max or min(hc.ra, hc.rb) < min_half_end):
+                hc = None
+            halves_fit.append((hp, hw, hc))
+        pair = [hc for _, _, hc in halves_fit if hc is not None]
+        if len(pair) < 2:
+            continue
+        # If one half still leaves a deep gap and budget permits, allow one orthogonal sub-split.
+        if depth >= 2 and len(pair) + 1 <= budget:
+            refined = []
+            extra = budget - len(pair)
+            for hp, hw, hc in halves_fit:
+                if hc is not None and extra > 0 and len(hp) >= 4 and (
+                        _p90_outside([hc], hp) > min(2.0 * thickness, 0.010) or _max_outside([hc], hp) > max_lim):
+                    sub_w = cover(hp, ja, jb)
+                    if split_name == "split":
+                        sub_masks = axial_halves(hp, sub_w)
+                    else:
+                        sub_masks = radial_halves(hp, sub_w, -1)
+                    if sub_masks[0].sum() >= 2 and sub_masks[1].sum() >= 2 and not np.array_equal(sub_masks[0], sub_masks[1]):
+                        sub = [c for hm in sub_masks
+                               for c in [_give_way(cover(hp[hm], ja, jb), q, m, hp[hm], hw[hm])]
+                               if c is not None and max(c.ra, c.rb) >= min_half_max and min(c.ra, c.rb) >= min_half_end]
+                        if len(sub) == 2 and _outside(sub, hp, hw) < _outside([hc], hp, hw) and (
+                                (_outside([hc], hp, hw) - _outside(sub, hp, hw)) / float(hw.sum()) > 0.5 * avg_lim
+                                or _p90_outside([hc], hp) - _p90_outside(sub, hp) > avg_lim
+                                or _max_outside([hc], hp) - _max_outside(sub, hp) > 1.25 * avg_lim):
+                            refined.extend(sub)
+                            extra -= max(0, len(sub) - 1)
+                            continue
+                if hc is not None:
+                    refined.append(hc)
+            pair = refined
+        po = _outside(pair, points, weight)
+        pp90 = _p90_outside(pair, points)
+        pmax = _max_outside(pair, points)
+        avg_gain = (best_out - po) / total_w
+        # Prefer centered axial splits over off-center radial splits unless radial gives a clear improvement.
+        radial_pen = 0.5 * avg_lim if (mode == "axial" and split_name == "split") else 0.0
+        if po < best_out and (
+                avg_gain > avg_lim + radial_pen
+                or (best_p90 > p90_lim and best_p90 - pp90 > avg_lim + radial_pen)
+                or (best_max > max_lim and best_max - pmax > 1.25 * avg_lim + radial_pen)):
+            best, mode, best_out, best_p90, best_max = pair, split_name, po, pp90, pmax
+    return best, mode
+
+
+def fit(body, rig, segments, pieces, clips, g4=None, clip_pieces=None, extra=None):
     """The collider set of one body model by the rule of this module's docstring.
 
     body: garment.body.Body (its skin weights on the rig's joints); rig: Rig; segments: [Segment]; pieces: [Piece] of
     every garment worn on this body; clips: clip_poses(...) output, the rest pose included; g4: g4_failing(...) when
-    already computed. Returns a ColliderSet whose log lists first the G4 failures per clip that the fit did not fit
-    around, then per segment its vertices, the covering cone, the samples it held and what it gave up."""
+    already computed; clip_pieces: optional {clip_name: [Piece]} for clips played with a corrective; extra: optional
+    (frame_indices, world_points, allowances) constraints such as seat-surface clearance. Returns a ColliderSet whose
+    log lists first the G4 failures per clip that the fit did not fit around, then per segment its vertices, the
+    covering cone, the samples it held and what it gave up."""
     for seg in segments:
         a, b = (rig.position(j) for j in seg.joints)
         # The cone's axis is the segment: with both joints at one rest position it has no direction.
@@ -504,11 +698,14 @@ def fit(body, rig, segments, pieces, clips, g4=None):
             raise ValueError(f"segment {seg.name!r}: joints {seg.joints[0]} and {seg.joints[1]} share a rest position")
     owner = belonging(body, rig, segments)
     area = vertex_areas(body.points, body.faces)
-    g4 = g4_failing(body, pieces, clips) if g4 is None else g4
-    reach = Reach(rig, pieces, clips, g4)
+    g4 = g4_failing(body, pieces, clips, clip_pieces) if g4 is None else g4
+    reach = Reach(rig, pieces, clips, g4, clip_pieces, extra=extra)
     thickness = min((p.thickness for p in pieces), default=0.0)
     spheres, cones = [], []
     log = [dict(g4_failing={name: int(f.sum()) for (name, _, _), f in zip(clips, g4) if f.any()})]
+    # Pass 1: fit one baseline cone per segment so split budget can be awarded to the worst uncovered segments
+    # regardless of segment list order.
+    seg_state = []
     for k, seg in enumerate(segments):
         mine = owner == k
         started = time.time()
@@ -516,29 +713,48 @@ def fit(body, rig, segments, pieces, clips, g4=None):
         log.append(entry)
         if mine.sum() < 2:
             entry["decision"] = "no skin"
+            seg_state.append(None)
             continue
         points, weight = body.points[mine], area[mine]
-        whole = cover(points, rig.position(seg.joints[0]), rig.position(seg.joints[1]))
+        ja, jb = rig.position(seg.joints[0]), rig.position(seg.joints[1])
+        whole = cover(points, ja, jb)
         entry["cover"] = dict(ra_mm=round(whole.ra * 1000, 1), rb_mm=round(whole.rb * 1000, 1),
                               length_mm=round(float(np.linalg.norm(whole.b - whole.a)) * 1000, 1),
                               uncovered=int(np.sum(whole.distance(points) > 1e-9)))
         q, m = reach.seen_from(seg.joints[0])
-        held = _failing(whole, q, m)
+        qn, mn = _cull_near(whole, q, m, 0.024)
+        held = _failing(whole, qn, mn)
         entry["held_points"] = int(held.sum())
-        if not held.any():
-            chosen, entry["decision"] = [whole], "cover"
+        chosen, mode = _fit_region(points, weight, ja, jb, qn, mn, thickness, depth=0, budget=1)
+        seg_state.append(dict(seg=seg, entry=entry, started=started, points=points, weight=weight,
+                              ja=ja, jb=jb, whole=whole, qn=qn, mn=mn, chosen=chosen, mode=mode,
+                              max_out=_max_outside(chosen, points)))
+    # Pass 2: award spare cones within SHAPES_MAX // 2 to the segments with the deepest uncovered skin first.
+    used_cones = sum(len(st["chosen"]) for st in seg_state if st is not None)
+    spare = max(0, SHAPES_MAX // 2 - used_cones)
+    candidates = [st for st in seg_state if st is not None and st["mode"] != "cover" and len(st["points"]) >= 4]
+    candidates.sort(key=lambda st: st["max_out"], reverse=True)
+    for st in candidates:
+        if spare <= 0:
+            break
+        base_n = len(st["chosen"])
+        budget = min(2, base_n + spare)
+        if budget < 2:
+            continue
+        chosen, mode = _fit_region(st["points"], st["weight"], st["ja"], st["jb"], st["qn"], st["mn"],
+                                   thickness, depth=1, budget=budget)
+        if len(chosen) > base_n:
+            spare -= len(chosen) - base_n
+            st["chosen"], st["mode"] = chosen, mode
+    for st in seg_state:
+        if st is None:
+            continue
+        seg, entry, whole, chosen, mode = st["seg"], st["entry"], st["whole"], st["chosen"], st["mode"]
+        points, weight = st["points"], st["weight"]
+        if mode == "cover":
+            entry["decision"] = "cover"
         else:
-            single = [c for c in [_give_way(whole, q, m, points, weight)] if c is not None]
-            first = halves(points, whole)
-            pair = []
-            for h in (first, ~first) if first.sum() >= 2 and (~first).sum() >= 2 else ():
-                half = _give_way(cover(points[h], rig.position(seg.joints[0]), rig.position(seg.joints[1])), q, m,
-                                 points[h], weight[h])
-                pair += [half] if half is not None else []
-            # A second shape is worth its cost only where it brings the skin closer than the cloth is thick.
-            gain = (_outside(single, points, weight) - _outside(pair, points, weight)) / float(weight.sum())
-            chosen = pair if gain > thickness else single
-            entry["decision"] = ("split" if chosen is pair else "given way") + (
+            entry["decision"] = mode + (
                 "" if not chosen else f", length kept {np.mean([np.linalg.norm(c.b - c.a) for c in chosen]) / np.linalg.norm(whole.b - whole.a):.2f}")
         entry["radii_mm"] = [[round(c.ra * 1000, 1), round(c.rb * 1000, 1)] for c in chosen]
         outside = np.min([c.distance(points) for c in chosen], axis=0) if chosen else np.full(len(points), np.inf)
@@ -549,8 +765,19 @@ def fit(body, rig, segments, pieces, clips, g4=None):
             spheres += [Sphere(f"{stem}.a", seg.joints[0], c.a, c.ra), Sphere(f"{stem}.b", seg.joints[0], c.b, c.rb)]
             cones.append((len(spheres) - 2, len(spheres) - 1))
         entry["shapes"] = len(chosen)
-        entry["seconds"] = round(time.time() - started, 1)
+        entry["seconds"] = round(time.time() - st["started"], 1)
     return ColliderSet(spheres, cones, log)
+
+
+def reach_need(shapes, rig, rest, weights, thickness, matrices, margin=1e-4):
+    """Minimum max distance r (m) per vertex so a piece's reference clears `shapes` + `thickness` across `matrices`
+    (frames, joints, 4, 4), returning 0 where the reference already stands clear."""
+    if not shapes.spheres or not len(matrices):
+        return np.zeros(len(rest))
+    ref = M.skin_points(rest, weights, matrices)
+    centres = shapes.posed(rig, matrices)
+    sd, _ = shapes.distance(ref, centres)
+    return np.maximum(0.0, float(thickness) - sd + float(margin)).max(axis=0)
 
 
 def g7(shapes, rig, pieces, clips, g4=None):

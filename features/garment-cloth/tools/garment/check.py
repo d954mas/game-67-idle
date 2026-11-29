@@ -1,7 +1,7 @@
 """Check an outfit script: rebuild its sidecar in scratch and compare the bytes, then run the gates on what it built.
 
     python features/garment-cloth/tools/garment/check.py content/garments/<outfit>.py
-        [--sidecar PATH] [--gates G1,...,G10] [--stages N] [--clips walk,sit] [--cards DIR] [--report FILE]
+        [--sidecar PATH] [--gates G1,...,G11] [--stages N] [--clips walk,sit] [--cards DIR] [--report FILE]
         [--receipt PATH | --no-receipt] [--workers N]
 
 Prints one JSON finding per gate and piece (see gates.py), then a summary line, and exits 1 when an enforced finding
@@ -108,7 +108,7 @@ def posed_shapes(outfit, matrices):
 
 def failure_card(outfit, finding, folder):
     worst = finding["worst"]
-    if finding["gate"] in ("G9", "G10", "bake", "correctives", "sheet") or not worst:
+    if finding["gate"] in ("G9", "G10", "G11", "bake", "correctives", "sheet") or not worst:
         return None
     piece_id = finding["piece"].split(">")[0].split("/")[0]
     piece = outfit.resolved_piece(piece_id)

@@ -26,6 +26,7 @@ from pathlib import Path
 
 from . import build as Bd
 from . import gates as G
+from . import host as H
 from . import model as M
 
 SCHEMA = "garment.check.v2"
@@ -116,8 +117,9 @@ def write(path, root, script, sidecar_path, stage, gates_run, findings, snap):
     doc = {"schema": SCHEMA, "script": Path(script).resolve().relative_to(root).as_posix(),
            "declaration": declaration_for(script).resolve().relative_to(root).as_posix(),
            "sidecar": Path(sidecar_path).resolve().relative_to(root).as_posix(), "stage": int(stage),
-           "gates_run": sorted(gates_run), "library": Bd.LIBRARY_VERSION, "versions": Bd.versions(),
-           "files": snap["files"], "modules": snap["modules"], "findings": _relative(findings, root)}
+           "gates_run": sorted(gates_run), "library": Bd.LIBRARY_VERSION, "runtime_sha256": H.runtime_sha256(),
+           "versions": Bd.versions(), "files": snap["files"], "modules": snap["modules"],
+           "findings": _relative(findings, root)}
     doc = json.loads(json.dumps(doc, ensure_ascii=False, allow_nan=False, default=_plain))
     doc["digest"] = _digest(doc)
     text = json.dumps(doc, indent=1, ensure_ascii=False, allow_nan=False) + "\n"
@@ -194,6 +196,8 @@ def verify(root, declaration):
         changed += [f"{group[:-1]} {k}" for k in sorted(set(have) & set(recorded)) if have[k] != recorded[k]]
     if doc["library"] != Bd.LIBRARY_VERSION:
         changed.append(f"library {doc['library']} -> {Bd.LIBRARY_VERSION}")
+    if "G11" in doc["gates_run"] and doc.get("runtime_sha256") != H.runtime_sha256():
+        changed.append("runtime sources changed since G11 ran")
     current = Bd.versions()
     changed += [f"version {k} {doc['versions'].get(k)} -> {current.get(k)}"
                 for k in sorted(set(doc["versions"]) | set(current)) if doc["versions"].get(k) != current.get(k)]

@@ -25,7 +25,7 @@ from . import gates as G
 from . import host as H
 from . import model as M
 
-MAX_PASSES = 24
+MAX_PASSES = 64
 FLOOR = np.array([[0.0, 1.0, 0.0, 0.0]])  # the actor stands on y = 0 of its model space
 DRIFT_PERCENTILE = 99
 
@@ -103,12 +103,19 @@ class LayerRoom:
         for outer, inner in pairs:
             o, i = sc.piece(outer), sc.piece(inner)
             t_hit, face, bary = G.layer_hits(o, i, (body.points, body.faces))
-            hit = np.flatnonzero(np.isfinite(t_hit) & (o.r > 0))
-            corners = i.faces[face[hit]]
-            room = np.einsum("nk,nk->n", bary[hit], i.r.astype(float)[corners]) + thicknesses[index[outer]] + \
-                thicknesses[index[inner]]
+            all_hit = np.flatnonzero(np.isfinite(t_hit))
+            corners = i.faces[face[all_hit]]
+            b = bary[all_hit]
+            r_in = np.einsum("nk,nk->n", b, i.r.astype(float)[corners])
+            keep = (o.r[all_hit] > 0) | (r_in > 0)
+            hit = all_hit[keep]
+            corners = corners[keep]
+            b = b[keep]
+            r_in = r_in[keep]
+            room = r_in + thicknesses[index[outer]] + thicknesses[index[inner]]
             self.pairs.append(dict(name=f"{outer}>{inner}", outer=index[outer], inner=index[inner], hit=hit,
-                                   corners=corners, bary=bary[hit], room=room))
+                                   outer_free=o.r[hit] > 0, inner_free=i.r[corners] > 0,
+                                   corners=corners, bary=b, room=room))
 
     def _configuration(self, k, shape):
         p = self.pieces[k]
@@ -126,17 +133,47 @@ class LayerRoom:
         return np.einsum("fnj,fnj->fn", inner - outer, toward).min(0), toward[0]
 
     def separate(self, drape, shapes):
-        """The drape with each outer vertex too close to the inner moved out at the key by what it lacks, or None when
-        every gap already holds."""
+        """The drape with each tight pair widened at the key by what it lacks (moving free outer vertices outward, or
+        free inner corners inward under a pinned outer vertex), or None when every gap already holds."""
         moved = [np.array(x, float) for x in drape]
         short = False
         for pair in self.pairs:
             g, toward = self.gaps(shapes, pair)
             lack = pair["room"] + self.MARGIN - g
             thin = lack > 0
-            if thin.any():
+            if not thin.any():
+                continue
+            free_outer = thin & pair["outer_free"]
+            if free_outer.any():
                 short = True
-                moved[pair["outer"]][pair["hit"][thin]] -= (lack[thin] + self.MARGIN)[:, None] * toward[thin]
+                moved[pair["outer"]][pair["hit"][free_outer]] -= \
+                    (lack[free_outer] + self.MARGIN)[:, None] * toward[free_outer]
+            pinned_outer = thin & ~pair["outer_free"]
+            if pinned_outer.any():
+                inner_idx = np.flatnonzero(pinned_outer)
+                best_mag = {}
+                best_vec = {}
+                for row in inner_idx:
+                    free_mask = pair["inner_free"][row]
+                    b = pair["bary"][row]
+                    denom = float(np.sum(b[free_mask] ** 2))
+                    if denom <= 1e-12:
+                        continue
+                    scale = (float(lack[row]) + self.MARGIN) / denom
+                    d_in = toward[row]
+                    for k in range(3):
+                        if not free_mask[k] or b[k] <= 0.0:
+                            continue
+                        c = int(pair["corners"][row, k])
+                        mag = scale * float(b[k])
+                        if mag > best_mag.get(c, 0.0):
+                            best_mag[c] = mag
+                            best_vec[c] = mag * d_in
+                if best_vec:
+                    short = True
+                    inner_pts = moved[pair["inner"]]
+                    for c, vec in best_vec.items():
+                        inner_pts[c] += vec
         return moved if short else None
 
     def distances(self, shapes, moved):
@@ -147,19 +184,21 @@ class LayerRoom:
         for pair in self.pairs:
             g, _ = self.gaps(shapes, pair)
             key = out[pair["outer"]][2]
-            key[pair["hit"], 0] = np.maximum(g - pair["room"] - self.MARGIN, 0.0)
+            free_o = pair["outer_free"]
+            key[pair["hit"][free_o], 0] = np.maximum(g[free_o] - pair["room"][free_o] - self.MARGIN, 0.0)
             shift = moved[pair["outer"]][pair["hit"]]
-            record[pair["name"]] = dict(moved=int(np.sum(shift > 0)),
-                                        moved_mm=round(float(shift.max(initial=0)) * 1000, 2),
+            inner_shift = moved[pair["inner"]]
+            record[pair["name"]] = dict(moved=int(np.sum(shift > 0) + np.sum(inner_shift > 0)),
+                                        moved_mm=round(float(max(shift.max(initial=0), inner_shift.max(initial=0))) * 1000, 2),
                                         short=int(np.sum(g < pair["room"])), vertices=int(len(pair["hit"])))
         return out, record
 
 
-def clear_body(drape, decoded, body, thicknesses, scale=0.5):
+def clear_body(drape, decoded, body, thicknesses, scale=1.0):
     """Project any free, backstop-bearing vertex of the drape closer than scale * thickness to the complete posed body
     out to scale * thickness along the outward body normal. Round-cone colliders can leave narrow gaps at joint
-    creases; projecting sunken vertices onto half thickness keeps them outside the skin while leaving vertices already
-    held cleanly by a body collider untouched."""
+    creases; lifting sunken crease vertices to full fabric thickness matches body.backstop and leaves chord-sag margin
+    for bound render vertices while keeping collider-supported vertices untouched."""
     if body is None or not body.complete:
         return drape
     out = []
@@ -182,7 +221,7 @@ def clear_body(drape, decoded, body, thicknesses, scale=0.5):
     return out
 
 
-def drape_shapes(decoded, key, skeleton, drape, maps, layers=None, body=None, thicknesses=None, clear_scale=0.5):
+def drape_shapes(decoded, key, skeleton, drape, maps, layers=None, body=None, thicknesses=None, clear_scale=1.0):
     """The corrective configuration of a drape in the key pose, [(delta, direction delta, key backstop (d, R))] per
     piece, with sunken vertices cleared from the complete posed body (`body`, `thicknesses`) and the layer rule's room
     made at the key (`layers`, a LayerRoom) and its record ({} without layers). maps: (piece index, drape points) ->
@@ -264,14 +303,16 @@ def bake(blob, index, skeleton, rest, key, convexes, body, thicknesses, max_pass
             kept.append((shapes, measured, layer_record))
             if scores[-1] <= 1.0:
                 break
-            # Under-relax the fixed-point step (Mann iteration) when drift bounces upward: a monotonic fall or
-            # max-distance saturation plateau stays full-step, while a stiff oscillation halves its step until it settles.
+            # Under-relax the fixed-point step (Mann iteration) when drift bounces upward, and gently recover after
+            # three monotonic drops so an early transient cannot stall a slow pendulum at the floor step.
             if len(scores) >= 2 and scores[-1] > scores[-2] + 1e-4:
-                step = max(step * 0.5, 0.25)
+                step = max(step * 0.5, 0.125)
+            elif len(scores) >= 4 and scores[-1] < scores[-2] < scores[-3] < scores[-4]:
+                step = min(step * 1.5, 0.5)
             settled = [(1.0 - step) * host.reference(p)[0] + step * pos[p] if step < 1.0
                        else pos[p] for p in range(len(host.vertices))]
             shapes, layer_record = drape_shapes(decoded, key, skeleton, settled, maps, layers, body=clear,
-                                                thicknesses=thickness, clear_scale=0.5)
+                                                thicknesses=thickness, clear_scale=1.0)
     chosen = best_pass(scores)
     score, (shapes, measured, layer_record) = scores[chosen], kept[chosen]
     record = dict(passes=len(passes), kept_pass=chosen + 1, converged=score <= 1.0,

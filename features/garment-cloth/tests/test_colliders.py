@@ -109,6 +109,29 @@ class ReachTest(unittest.TestCase):
             self.assertEqual(s.radius, t.radius)
         self.assertEqual(C.g7(shapes, RIG, cloth, CLIPS, C.g4_failing(body, cloth, CLIPS))["panel"]["held_vertices"], 0)
 
+    def test_oval_limb_with_narrow_side_pin_splits_to_cover_wide_sides(self):
+        # An elliptic limb (wide along X, thin along Z) with a pin touching its +Z face must split rather than shrink
+        # symmetrically into a single small circle that leaves the +-X sides deeply uncovered.
+        body = limb(0.09, 0.05)
+        cloth = [piece([(0.0, 0.30, 0.053), (0.2, Y1, 0.0), (0.2, Y0, 0.0)], [0.0, 0.0, 0.0])]
+        shapes = C.fit(body, RIG, SEGMENTS, cloth, CLIPS)
+        self.assertEqual(held(shapes, cloth), 0)
+        self.assertGreaterEqual(len(shapes.cones), 2)
+        centres = shapes.posed(RIG, CLIPS[0][2])
+        outside = shapes.distance(body.points[None], centres)[0]
+        self.assertLess(float(outside.max()), 0.008)
+
+    def test_sparse_ring_rejects_degenerate_pinpoint_split(self):
+        # A sparse segment ring with a close pin on one side must not collapse into near-zero surface needles
+        # when splitting; every fitted end radius must stay anatomical rather than pinching to sub-millimeter stubs.
+        body = limb(0.08, 0.08, around=7, rows=2)
+        cloth = [piece([(0.082, 0.30, 0.0), (0.2, Y1, 0.0), (0.2, Y0, 0.0)], [0.0005, 0.0, 0.0])]
+        shapes = C.fit(body, RIG, SEGMENTS, cloth, CLIPS)
+        self.assertEqual(held(shapes, cloth), 0)
+        self.assertGreaterEqual(len(shapes.cones), 1)
+        for s in shapes.spheres:
+            self.assertGreater(s.radius, 0.03)
+
     def test_a_segment_list_without_arms_gives_no_arm_shapes(self):
         leg, arm = limb(0.06, 0.06), limb(0.04, 0.04)
         points = np.concatenate([leg.points, arm.points + [0.4, 0.6, 0.0]])

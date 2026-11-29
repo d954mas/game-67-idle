@@ -39,6 +39,8 @@ def _load():
         lib.gh_reach_violation.argtypes = [dp, ctypes.c_int, dp, ctypes.c_int, ip, ctypes.c_int, dp, ctypes.c_double,
                                            up, ctypes.c_bool, dp]
         lib.gh_reach_violation.restype = ctypes.c_bool
+        lib.gh_body_penetration.argtypes = [dp, ctypes.c_int, dp, ctypes.c_int, ip, ctypes.c_int, ctypes.c_double, dp]
+        lib.gh_body_penetration.restype = ctypes.c_bool
         lib.gh_give_way.argtypes = [dp, dp, dp, ctypes.c_int, dp, dp, dp, ctypes.c_int, ctypes.c_double,
                                     ctypes.c_double, ctypes.c_double, dp, ctypes.c_int, ctypes.c_int, dp]
         lib.gh_give_way.restype = ctypes.c_bool
@@ -102,6 +104,22 @@ def reach_violation(points, vertices, faces, r, thickness, rim_faces=None, close
                                 f.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(f),
                                 rad.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), float(thickness),
                                 rim_ptr, bool(closed), out.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
+    return out if ok else None
+
+
+def body_penetration(points, vertices, faces, threshold=0.0):
+    """Exact penetration depth (> threshold, else 0.0) inside a closed body mesh via C11 BVH + winding."""
+    lib = _load()
+    if lib is None:
+        return None
+    pts = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
+    verts = np.ascontiguousarray(vertices, np.float64).reshape(-1, 3)
+    f = np.ascontiguousarray(faces, np.int32).reshape(-1, 3)
+    out = np.empty(len(pts), np.float64)
+    ok = lib.gh_body_penetration(pts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(pts),
+                                 verts.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(verts),
+                                 f.ctypes.data_as(ctypes.POINTER(ctypes.c_int32)), len(f), float(threshold),
+                                 out.ctypes.data_as(ctypes.POINTER(ctypes.c_double)))
     return out if ok else None
 
 

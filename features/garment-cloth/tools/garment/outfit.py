@@ -975,14 +975,10 @@ class Outfit:
         was_free = ~i.pins
         hit_i = np.isfinite(g_i) & ~i.pins
         i.r[hit_i] = np.minimum(i.r[hit_i], np.maximum((g_i[hit_i] - t) / 2, 0))
-        # Where any outer vertex's ray lands on an inner triangle (a pin's too), every free corner of it keeps within
-        # what the outer leaves of the gap: g - t - its reach toward the inner, so G8 holds at the hit as well.
+        # Where any outer vertex's ray lands on an inner triangle (a pin's too), enforce the G8 barycentric blend
+        # sum(bary * r[corners]) <= g - t - reach without crushing corners barely grazed at the outer hem.
         reach = np.minimum(o.d, o.r)
-        for v in np.flatnonzero(np.isfinite(g_o)):
-            corners = i.faces[face_o[v]]
-            free = corners[i.r[corners] > 0]
-            i.r[free] = np.minimum(i.r[free], max(g_o[v] - t - reach[v], 0.0))
-            hit_i[free] = True
+        hit_i |= _apply_layer_r_cap(i.r, i.faces, face_o, bary_o, g_o, reach, t)
         i._mark("r", hit_i, "build: layer rule")
         out = []
         held = np.flatnonzero(was_free & i.pins)
@@ -1008,15 +1004,23 @@ class Outfit:
         total, count = np.zeros_like(i.w), np.zeros(len(i.x))
         for v in hit[r_at > 0]:
             corners = i.faces[face_o[v]]
-            free = corners[~i.pins[corners]]
-            total[free] += o.w[v]
-            count[free] += 1
+            bw = bary_o[v]
+            for c, w in zip(corners, bw):
+                if not i.pins[c] and w > 1e-12:
+                    total[c] += w * o.w[v]
+                    count[c] += w
         under = np.flatnonzero((face_i >= 0) & ~i.pins)
         total[under] += np.einsum("nk,nkj->nj", bary_i[under], o.w[o.faces[face_i[under]]])
-        count[under] += 1
-        ride = count > 0
-        i.w[ride] = total[ride] / count[ride, None]
-        i._mark("w", ride, "build: layer rule")
+        count[under] += 1.0
+        # Vertices directly beneath the outer (face_i >= 0) take 100% of the outer's weights; vertices only grazed at
+        # the outer hem blend proportionally to their barycentric share so a 1% graze keeps its own body skinning.
+        direct = np.zeros(len(i.x), bool)
+        direct[under] = True
+        full = direct | (count >= 1.0)
+        partial = ~full & (count > 0.0)
+        i.w[full] = total[full] / count[full, None]
+        i.w[partial] = total[partial] + (1.0 - count[partial, None]) * i.w[partial]
+        i._mark("w", full | partial, "build: layer rule")
         o.w[follow_inner] = np.einsum("nk,nkj->nj", bary_o[follow_inner], i.w[i.faces[face_o[follow_inner]]])
         o._mark("w", np.isin(np.arange(len(o.x)), follow_inner), "build: layer rule")
         return rays_o, rays_i
@@ -1117,3 +1121,40 @@ class Outfit:
                         producer=script, rebuild=f"python {script}" if script else None, source=self.model_path,
                         sources=sources)
         return path
+
+
+def _cap_barycentric_r(r_vals, bw, budget):
+    """Largest uniform cap c >= 0 such that sum(bw * min(r_vals, c)) <= budget, or None when already satisfied."""
+    if float(np.dot(bw, r_vals)) <= budget + 1e-12:
+        return None
+    if budget <= 0.0:
+        return 0.0
+    active = [(float(r_vals[k]), float(bw[k])) for k in range(len(r_vals)) if bw[k] > 1e-12 and r_vals[k] > 0.0]
+    active.sort()
+    rem_budget = float(budget)
+    rem_w = sum(w for _, w in active)
+    for r_k, w_k in active:
+        if r_k * rem_w <= rem_budget:
+            rem_budget -= r_k * w_k
+            rem_w -= w_k
+        else:
+            return max(0.0, rem_budget / rem_w)
+    return None
+
+
+def _apply_layer_r_cap(r, faces, face_o, bary_o, g_o, reach, t):
+    """Enforce the G8 barycentric blend sum(bary * r[corners]) <= g_o - t - reach on every outer hit without crushing
+    corners barely grazed at the outer hem. Returns a boolean mask of reduced inner vertices."""
+    hit_i = np.zeros(len(r), bool)
+    for v in np.flatnonzero(np.isfinite(g_o)):
+        corners = faces[face_o[v]]
+        bw = bary_o[v]
+        budget = max(float(g_o[v] - t - reach[v]), 0.0)
+        cap = _cap_barycentric_r(r[corners], bw, budget)
+        if cap is None:
+            continue
+        for c, w in zip(corners, bw):
+            if w > 1e-12 and r[c] > cap:
+                r[c] = cap
+                hit_i[c] = True
+    return hit_i

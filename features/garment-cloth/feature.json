@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "garment-cloth",
-  "version": "8.1.0",
+  "version": "8.2.0",
   "title": "Garment cloth",
   "status": "opt-in",
   "kind": "gameplay-foundation",
@@ -66,6 +66,7 @@
     "garment.cook.cook_mesh",
     "garment.cook.stale",
     "garment.colliders.fit",
+    "garment.colliders.reach_need",
     "garment.colliders.g4_failing",
     "garment.cards.raster",
     "garment.cards.bind_card",

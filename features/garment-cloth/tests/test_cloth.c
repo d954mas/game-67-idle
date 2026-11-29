@@ -505,6 +505,144 @@ static void test_bend_conserves_center_of_mass(void) {
     TEST_ASSERT_TRUE(distance(cloth.x[2], hrest[2]) > 1e-3F);
 }
 
+static void test_stretched_face_and_tapered_parallel_cone_collide(void) {
+    /* Tapered cone parallel to a triangle: thin end is nearer the axis (no penetration) while thick end penetrates
+       the triangle interior deeply. Exact SDF evaluation must report the thick-end penetration. */
+    const ClothSphere sa = {.c = {0.0F, 0.30F, 0.0F}, .prev = {0.0F, 0.30F, 0.0F}, .r = 0.08F};
+    const ClothSphere sb = {.c = {0.0F, -0.30F, 0.0F}, .prev = {0.0F, -0.30F, 0.0F}, .r = 0.03F};
+    const float ta[3] = {-0.06F, 0.15F, 0.055F};
+    const float tb[3] = {0.06F, 0.15F, 0.055F};
+    const float tc[3] = {0.00F, -0.15F, 0.036F};
+    float weights[3], normal[3];
+    float depth = cloth_face_contact(ta, tb, tc, &sa, &sb, 0.005F, weights, normal);
+    TEST_ASSERT_TRUE(depth > 0.015F);
+    TEST_ASSERT_TRUE(normal[2] > 0.9F);
+
+    /* A triangle with short rest edges (below face_edge2) that stretches across a cone must still trigger
+       face collision and push its midpoint outside the cone. */
+    const float srest[3][3] = {{-0.012F, 0.0F, 0.0F}, {0.012F, 0.0F, 0.0F}, {0.0F, 0.012F, 0.0F}};
+    const float sinv[3] = {100.0F, 100.0F, 100.0F};
+    const float smax[3] = {1.0F, 1.0F, 1.0F};
+    const ClothBackstop sbs[3] = {{0}};
+    const ClothFace sface = {0, 1, 2};
+    const ClothEdge sedges[3] = {{0, 1, 2, -1, 0.024F, 0.0F, CLOTH_EDGE_WARP},
+                                 {1, 2, 0, -1, 0.01697F, 0.0F, CLOTH_EDGE_WEFT},
+                                 {2, 0, 1, -1, 0.01697F, 0.0F, CLOTH_EDGE_WEFT}};
+    const ClothMesh tri = {.rest = srest, .inv_area = sinv, .face = &sface, .edge = sedges,
+                           .max_distance = smax, .backstop = sbs, .vertices = 3, .faces = 1, .edges = 3};
+    const ClothMaterial soft = {.density = 0.2F, .stretch = 1e6F, .bend = 1e6F, .thickness = 0.005F, .iterations = 1};
+    ClothReference sref[3];
+    for (int i = 0; i < 3; ++i) {
+        memcpy(sref[i].x, srest[i], sizeof sref[i].x);
+        memcpy(sref[i].b, (float[3]){0.0F, 0.0F, -1.0F}, sizeof sref[i].b);
+    }
+    const ClothSphere sc[2] = {{.c = {0.0F, 0.2F, 0.0F}, .prev = {0.0F, 0.2F, 0.0F}, .r = 0.06F},
+                               {.c = {0.0F, -0.2F, 0.0F}, .prev = {0.0F, -0.2F, 0.0F}, .r = 0.06F}};
+    const ClothCone cone = {0, 1};
+    const ClothShapes sh = {.spheres = sc, .sphere_count = 2, .cones = &cone, .cone_count = 1};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &tri, &soft, sref, smax, sbs, NULL));
+    /* Place vertices outside radius 0.065 while their stretched chord cuts through the cone at z = 0.035. */
+    cloth.x[0][0] = -0.060F; cloth.x[0][1] = 0.0F; cloth.x[0][2] = 0.035F;
+    cloth.x[1][0] =  0.060F; cloth.x[1][1] = 0.0F; cloth.x[1][2] = 0.035F;
+    cloth.x[2][0] =  0.000F; cloth.x[2][1] = 0.06F; cloth.x[2][2] = 0.068F;
+    const ClothFrame zero_g = {.linear_accel = {0.0F, -9.81F, 0.0F}, .linear_inertia = 1.0F};
+    for (int s = 0; s < 3; ++s) {
+        cloth_step(&cloth, &tri, &soft, dt, &zero_g, sref, smax, sbs, &sh);
+        TEST_ASSERT_TRUE(cloth.frame_valid);
+    }
+    float emid[3] = {0.5F * (cloth.x[0][0] + cloth.x[1][0]), 0.5F * (cloth.x[0][1] + cloth.x[1][1]),
+                     0.5F * (cloth.x[0][2] + cloth.x[1][2])};
+    float rem = cloth_point_cone_contact(emid, &sc[0], &sc[1], soft.thickness, normal, NULL);
+    TEST_ASSERT_TRUE(rem < 1e-4F);
+}
+
+static void test_vertex_pinched_between_two_shapes_exits_both(void) {
+    /* A free vertex inside two overlapping spheres must exit both after the follow-up pass. */
+    const float prest[3][3] = {{0.0F, 0.1F, 0.0F}, {0.1F, 0.1F, 0.0F}, {0.0F, 0.0F, 0.0F}};
+    const float pinv[3] = {100.0F, 100.0F, 100.0F};
+    const float pmax[3] = {0.0F, 0.0F, 1.0F};
+    const ClothBackstop pbs[3] = {{0}};
+    const ClothFace pface = {0, 1, 2};
+    const ClothEdge pedges[3] = {{0, 1, 2, -1, 0.1F, 0.0F, CLOTH_EDGE_WARP},
+                                 {1, 2, 0, -1, 0.141421F, 0.0F, CLOTH_EDGE_DIAG},
+                                 {2, 0, 1, -1, 0.1F, 0.0F, CLOTH_EDGE_WARP}};
+    const ClothMesh tri = {.rest = prest, .inv_area = pinv, .face = &pface, .edge = pedges,
+                           .max_distance = pmax, .backstop = pbs, .vertices = 3, .faces = 1, .edges = 3};
+    const ClothMaterial soft = {.density = 0.2F, .stretch = 1e6F, .bend = 1e6F, .thickness = 0.005F, .iterations = 1};
+    ClothReference pref[3];
+    for (int i = 0; i < 3; ++i) {
+        memcpy(pref[i].x, prest[i], sizeof pref[i].x);
+        memcpy(pref[i].b, (float[3]){0.0F, 0.0F, -1.0F}, sizeof pref[i].b);
+    }
+    const ClothSphere sp[2] = {{.c = {-0.03F, 0.0F, 0.0F}, .prev = {-0.03F, 0.0F, 0.0F}, .r = 0.05F},
+                               {.c = { 0.03F, 0.0F, 0.0F}, .prev = { 0.03F, 0.0F, 0.0F}, .r = 0.05F}};
+    const ClothShapes sh = {.spheres = sp, .sphere_count = 2};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &tri, &soft, pref, pmax, pbs, NULL));
+    cloth.x[2][0] = 0.0F; cloth.x[2][1] = 0.0F; cloth.x[2][2] = 0.025F;
+    const ClothFrame zero_g = {.linear_accel = {0.0F, -9.81F, 0.0F}, .linear_inertia = 1.0F};
+    cloth_step(&cloth, &tri, &soft, dt, &zero_g, pref, pmax, pbs, &sh);
+    TEST_ASSERT_TRUE(cloth.frame_valid);
+    ClothMetrics met = cloth_measure(&cloth, &tri, &soft, pref, pmax, pbs, &sh);
+    TEST_ASSERT_TRUE(met.penetration < 2e-3F);
+}
+
+static void test_reset_exits_along_normal_when_body_dir_faces_away(void) {
+    /* A vertex inside a sphere whose authored outward -b points back through the sphere center exits along the
+       sphere's outward normal rather than shooting through the far side of the sphere. */
+    const float rest[3][3] = {{0.0F, 0.2F, 0.0F}, {0.2F, 0.2F, 0.0F}, {0.08F, 0.0F, 0.0F}};
+    const float inv_area[3] = {1.0F, 1.0F, 1.0F};
+    const ClothFace faces[1] = {{0, 1, 2}};
+    const ClothEdge edges[3] = {
+        {0, 1, 2, -1, 0.2F, 0.0F, CLOTH_EDGE_WEFT},
+        {1, 2, 0, -1, 0.2332F, 0.0F, CLOTH_EDGE_WARP},
+        {2, 0, 1, -1, 0.2154F, 0.0F, CLOTH_EDGE_WARP},
+    };
+    const float pmax[3] = {0.0F, 0.0F, 0.2F};
+    const ClothMesh tri = {.vertices = 3, .faces = 1, .edges = 3, .rest = rest, .inv_area = inv_area,
+                           .face = faces, .edge = edges, .max_distance = pmax};
+    ClothReference pref[3] = {
+        {.x = {0.0F, 0.2F, 0.0F}, .b = {0.0F, 0.0F, -1.0F}},
+        {.x = {0.2F, 0.2F, 0.0F}, .b = {0.0F, 0.0F, -1.0F}},
+        {.x = {0.08F, 0.0F, 0.0F}, .b = {1.0F, 0.0F, 0.0F}}, /* -b points -X straight through sphere at origin */
+    };
+    ClothSphere sp = {.c = {0.0F, 0.0F, 0.0F}, .prev = {0.0F, 0.0F, 0.0F}, .r = 0.1F};
+    ClothShapes sh = {.spheres = &sp, .sphere_count = 1};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &tri, &stiff, pref, pmax, NULL, &sh));
+    TEST_ASSERT_TRUE(cloth.x[2][0] > 0.1F);
+}
+
+static void test_triangle_edge_collides_with_lone_sphere(void) {
+    /* A lone sphere (zero-length cone) slicing purely across a triangle edge while all vertices, centroid, and
+       sphere-center projection lie outside must still push the edge out of the sphere. */
+    const float rest[3][3] = {{-0.15F, 0.0F, 0.0F}, {0.15F, 0.0F, 0.0F}, {0.0F, 0.30F, 0.0F}};
+    const float inv_area[3] = {1.0F, 1.0F, 1.0F};
+    const ClothFace faces[1] = {{0, 1, 2}};
+    const ClothEdge edges[3] = {
+        {0, 1, 2, -1, 0.30F, 0.0F, CLOTH_EDGE_WEFT},
+        {1, 2, 0, -1, 0.3354F, 0.0F, CLOTH_EDGE_WARP},
+        {2, 0, 1, -1, 0.3354F, 0.0F, CLOTH_EDGE_WARP},
+    };
+    const float tmax[3] = {0.2F, 0.2F, 0.2F};
+    const ClothBackstop tbs[3] = {{0}};
+    const ClothMesh tri = {.vertices = 3, .faces = 1, .edges = 3, .rest = rest, .inv_area = inv_area,
+                           .face = faces, .edge = edges, .max_distance = tmax, .backstop = tbs};
+    ClothReference tref[3] = {
+        {.x = {-0.15F, 0.0F, 0.0F}, .b = {0.0F, 0.0F, -1.0F}},
+        {.x = {0.15F, 0.0F, 0.0F}, .b = {0.0F, 0.0F, -1.0F}},
+        {.x = {0.0F, 0.30F, 0.0F}, .b = {0.0F, 0.0F, -1.0F}},
+    };
+    ClothSphere sp = {.c = {0.0F, -0.02F, -0.03F}, .prev = {0.0F, -0.02F, -0.03F}, .r = 0.05F};
+    ClothShapes sh = {.spheres = &sp, .sphere_count = 1};
+    const ClothFrame zero_g = {.linear_accel = {0.0F, -9.81F, 0.0F}, .linear_inertia = 1.0F};
+    TEST_ASSERT_TRUE(cloth_reset(&cloth, &tri, &stiff, tref, tmax, tbs, NULL));
+    cloth_step(&cloth, &tri, &stiff, dt, &zero_g, tref, tmax, tbs, &sh);
+    float mid[3] = {0.5F * (cloth.x[0][0] + cloth.x[1][0]), 0.5F * (cloth.x[0][1] + cloth.x[1][1]),
+                    0.5F * (cloth.x[0][2] + cloth.x[1][2])};
+    float dx = mid[0] - sp.c[0], dy = mid[1] - sp.c[1], dz = mid[2] - sp.c[2];
+    float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+    TEST_ASSERT_TRUE(dist >= sp.r + stiff.thickness - 1e-3F);
+}
+
 static void test_invalid_inputs_are_rejected(void) {
     reference(&fold, fold.rest, toward_back);
     TEST_ASSERT_TRUE(cloth_reset(&cloth, &fold, &stiff, ref, r, NULL, NULL));
@@ -551,6 +689,10 @@ int main(void) {
     RUN_TEST(test_world_relative_air_drag_trails_constant_frame_velocity);
     RUN_TEST(test_unilateral_compression_unloads_continuously_across_iterations);
     RUN_TEST(test_bend_conserves_center_of_mass);
+    RUN_TEST(test_stretched_face_and_tapered_parallel_cone_collide);
+    RUN_TEST(test_vertex_pinched_between_two_shapes_exits_both);
+    RUN_TEST(test_reset_exits_along_normal_when_body_dir_faces_away);
+    RUN_TEST(test_triangle_edge_collides_with_lone_sphere);
     RUN_TEST(test_invalid_inputs_are_rejected);
     return UNITY_END();
 }
