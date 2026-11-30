@@ -122,7 +122,7 @@ void sync_soft_decide(sync_soft_t *s, const sync_soft_in_t *now, bool hit, const
         uint16_t pause = now->pause_ticks ? now->pause_ticks : (uint16_t)SYNC_SOFT_PAUSE_TICKS;
         s->pause = pause > s->pause ? pause : s->pause;
     }
-    if (distance > SYNC_SOFT_SNAP_M) {
+    if (distance > SYNC_SOFT_SNAP_M && !now->owner_in_agent) {
         s->pause = 0;
         s->chain = 0;
         s->spent = false;
@@ -152,7 +152,7 @@ void sync_soft_decide(sync_soft_t *s, const sync_soft_in_t *now, bool hit, const
         s->correcting = s->correcting ? !inside_half : outside;
         /* A copy pressed by this side's body is not pinned: its stall waits while the press lasts. */
         s->stall = s->correcting && was ? (uint16_t)(s->stall + (touched ? 0u : 1u)) : 0u;
-        bool stalled = s->correcting && s->stall >= SYNC_SOFT_STALL_TICKS;
+        bool stalled = s->correcting && s->stall >= SYNC_SOFT_STALL_TICKS && !now->owner_in_agent;
         if (stalled) {
             s->correcting = false;
             s->stall = 0;

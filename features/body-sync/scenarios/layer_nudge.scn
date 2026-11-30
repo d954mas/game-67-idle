@@ -46,16 +46,16 @@ expect soft_places.max <= 9
 # against it at 200 and 300 ms (rest_breaks).
 expect rest_jitter.max <= 1cm
 # Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
-# time, or less its own step for a predicted copy) is at most its render offset's release, a tenth
-# of the largest placement the offset took, 2 cm at least. The largest here: the host's dynamic copy
-# of a guest's body is placed past 2 m (SYNC_CORRECT_PLACE_M), its error reaching that by a tick of
-# the fastest body here at most (0.5 m/s: 0.01 m), the layer's snap past 1 m less: 0.1 x 2.01 m,
-# 0.21 m.
-expect jump.max <= 0.21m
-# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
-# offset), and a run lasts while placements keep coming before it closed: at most the 9 a copy
-# takes here (soft_places), 41 x 9 = 369.
-expect catchup_ticks.max <= 369t
+# time, or less its own step for a predicted copy) is at most its render offset's release: 5 cm up
+# to a 1 m placement, 5 cm and a tenth of the rest past it (README "Playback"). The largest here:
+# the host's dynamic copy of a guest's body is placed past 2 m (SYNC_CORRECT_PLACE_M), its error
+# reaching that by a tick of the fastest body here at most (0.5 m/s: 0.01 m), the layer's snap past
+# 1 m less: 0.05 m + 0.1 x 1.01 m, 0.16 m.
+expect jump.max <= 0.16m
+# Derived: an offset up to its 5 m reach closes in 50 ticks at 60 Hz (README "Playback", the render
+# offset), and a run lasts while placements keep coming before it closed: at most the 9 a copy takes
+# here (soft_places), 50 x 9 = 450.
+expect catchup_ticks.max <= 450t
 # Derived: a body this guest simulates is moved by the seam only when it becomes local, and the
 # render offset takes that move under either policy (a take by interaction keeps its pose): float
 # noise, 1 cm.

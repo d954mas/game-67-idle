@@ -42,17 +42,17 @@ expect late_drops.count <= 30
 # for a placement's rounding.
 expect local_correction.max <= 1cm
 # Derived: the host's copy stops where the thrower's states end at the grant, then a round trip of
-# hers on hands over to her hand at her first state through the render offset, which gives back a
-# tenth of at most its 5 m reach a tick: 0.5 m (measured 0.24-0.45 over 20 seeds, the jump counted
-# from the tick the owner changes). The bound asserts the glide is used: a handover drawn whole
+# hers on hands over to her hand at her first state through the render offset, which gives back at
+# most 5 cm and a tenth of the 4 m past 1 m of its 5 m reach a tick: 0.45 m (measured 0.19-0.40
+# over 20 seeds, the jump counted from the tick the owner changes). The bound asserts the glide is used: a handover drawn whole
 # steps 1.7-2.5 m. The stub draws a copy at its newest state with no offset, so the handover shows
 # whole: the flight a round trip and its jitter past her hand, 9 m/s over 280 ms, 2.52 m (measured
 # 1.68-2.47 over 20 seeds), short of a snap.
-expect jump.max <= 0.5m stub 2.6m
+expect jump.max <= 0.45m stub 2.6m
 expect snap.count <= 0
-# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
+# Derived: an offset up to its 5 m reach closes in 50 ticks at 60 Hz (README "Playback", the render
 # offset); a body placed again before its offset closed reads as one longer run.
-expect catchup_ticks.max <= 41t
+expect catchup_ticks.max <= 50t
 # A catch is a grab: nothing moves by interaction, and nothing of the host's touches the flight.
 expect takes.count <= 0
 expect take_refusals.count <= 0

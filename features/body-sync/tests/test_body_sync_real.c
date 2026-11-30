@@ -595,6 +595,47 @@ static void test_a_claim_goes_on_from_the_pose_the_claimant_shows(void) {
     TEST_ASSERT_TRUE_MESSAGE(apart_from(guest.bodies[2], shown) < 1e-4f, "the claim moved the body");
 }
 
+/* The offset a guest's claim leaves on a copy that glides out of a placement (its owner teleported
+   3 m, past what max_speed reaches in a step), and how far the claim moved what is drawn. */
+static void claim_a_gliding_copy(bool planted, float *offset_left, float *drawn_moved) {
+    tearDown();
+    setUp();
+    if (planted) {
+        body_sync_plant_take_unbaked(guest.sync);
+    }
+    tick_all();
+    tick_all();
+    const body_sync_id_t id = body_sync_id_make(2, 1);
+    b3Vec3 at = b3Body_GetPosition(host.bodies[2]);
+    b3Body_SetTransform(host.bodies[2], (b3Vec3){at.x + 3.0f, at.y, at.z}, b3Quat_identity);
+    b3Body_SetAwake(host.bodies[2], true);
+    float o[3] = {0}, turn[4];
+    for (int i = 0; i < 10 && sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) < 1.0f; i++) {
+        tick_all();
+        body_sync_render_offset(guest.sync, id, o, turn);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) >= 1.0f, "the copy was not placed");
+    b3Vec3 p = b3Body_GetPosition(guest.bodies[2]);
+    const float drawn[3] = {p.x + o[0], p.y + o[1], p.z + o[2]};
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, id, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    body_sync_render_offset(guest.sync, id, o, turn);
+    p = b3Body_GetPosition(guest.bodies[2]);
+    *offset_left = sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]);
+    const float d[3] = {p.x + o[0] - drawn[0], p.y + o[1] - drawn[1], p.z + o[2] - drawn[2]};
+    *drawn_moved = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+
+/* A guest's claim takes a gliding copy over from its drawn pose: the offset goes into the body, so
+   nothing drawn moves and no glide goes on in her own hand. Planted to keep the offset, it fails. */
+static void test_a_claim_bakes_the_drawn_offset(void) {
+    float left, moved;
+    claim_a_gliding_copy(false, &left, &moved);
+    TEST_ASSERT_TRUE_MESSAGE(left < 1e-4f, "the claim left the copy's glide in the offset");
+    TEST_ASSERT_TRUE_MESSAGE(moved < 1e-3f, "the claim moved what is drawn");
+    claim_a_gliding_copy(true, &left, &moved);
+    TEST_ASSERT_TRUE_MESSAGE(left >= 0.5f, "the check passed a claim planted to keep its offset");
+}
+
 /* What the caller does with a body it just claimed stays done: a grab carries it to the hand and
    makes it kinematic before the next apply, which must neither put it back at the newest state
    nor leave that jump in the render offset (the drawn body would overshoot the hand). */
@@ -1252,6 +1293,48 @@ static void test_a_copy_taking_flight_is_placed_not_swept(void) {
         }
     }
     TEST_ASSERT_TRUE_MESSAGE(driven, "a flying owner's copy stayed soft");
+}
+
+/* The closest a guest's soft copy comes to her own body when its owner's pose lies inside it: the
+   host's body rests where her body stands on her side (it collides with nothing on the host, so
+   the host's world never parts them), and her copy of it lies 2 m off, past the snap. */
+static float nearest_to_a_pose_inside(bool planted) {
+    layer_on();
+    if (planted) {
+        body_sync_plant_place_in_agent(guest.sync);
+    }
+    const b3Vec3 spot = {5.0f, 0.2f, -2.0f};
+    b3ShapeId shape;
+    b3Body_GetShapes(host.bodies[5], &shape, 1);
+    b3Filter none = b3Shape_GetFilter(shape);
+    none.maskBits = 0;
+    b3Shape_SetFilter(shape, none, false);
+    b3Body_SetGravityScale(host.bodies[5], 0.0f);
+    b3Body_SetTransform(host.bodies[5], spot, b3Quat_identity);
+    b3Body_SetAwake(host.bodies[5], true);
+    for (int i = 0; i < 90; i++) {
+        tick_all();
+    }
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    b3Body_SetTransform(guest.bodies[0], spot, b3Quat_identity);
+    b3Body_SetAwake(guest.bodies[0], true);
+    b3Body_SetTransform(guest.bodies[5], (b3Vec3){spot.x, spot.y, spot.z + 2.0f}, b3Quat_identity); /* this side's prediction */
+    b3Body_SetAwake(guest.bodies[5], true);
+    float nearest = INFINITY;
+    for (int i = 0; i < 90; i++) {
+        tick_all();
+        float d = apart(guest.bodies[5], guest.bodies[0]);
+        nearest = d < nearest ? d : nearest;
+    }
+    return nearest;
+}
+
+/* No placement puts a copy inside a body this side simulates (README "The second layer", Snap):
+   the copy stays beside it, two cubes of 0.4 m touching at most. Planted to place it there, the
+   copy lands inside her body. */
+static void test_a_copy_is_never_placed_inside_this_sides_body(void) {
+    TEST_ASSERT_TRUE_MESSAGE(nearest_to_a_pose_inside(false) >= 0.4f - B3_LINEAR_SLOP, "a copy was placed inside this side's body");
+    TEST_ASSERT_TRUE_MESSAGE(nearest_to_a_pose_inside(true) < 0.2f, "the check passed a copy planted to be placed inside");
 }
 
 /* The layer never puts a body to sleep: this guest's own body sliding along a copy at rest is
@@ -3127,6 +3210,7 @@ int main(void) {
     RUN_TEST(test_a_take_over_keeps_the_drawn_pose);
     RUN_TEST(test_a_claimed_body_keeps_what_the_caller_did_to_it);
     RUN_TEST(test_a_claim_goes_on_from_the_pose_the_claimant_shows);
+    RUN_TEST(test_a_claim_bakes_the_drawn_offset);
     RUN_TEST(test_a_copy_is_never_driven_past_max_speed);
     RUN_TEST(test_a_relayed_state_carries_its_age);
     RUN_TEST(test_a_guests_body_is_dynamic_on_the_host);
@@ -3149,6 +3233,7 @@ int main(void) {
     RUN_TEST(test_a_host_move_pulls_the_soft_copy);
     RUN_TEST(test_a_soft_copy_taken_and_released_does_not_jump);
     RUN_TEST(test_a_copy_taking_flight_is_placed_not_swept);
+    RUN_TEST(test_a_copy_is_never_placed_inside_this_sides_body);
     RUN_TEST(test_a_local_body_sliding_on_a_resting_copy_stays_awake);
     RUN_TEST(test_no_soft_hold_for_a_settling_or_kinematic_owner);
     RUN_TEST(test_a_leaning_character_does_not_hold_a_copy_off);

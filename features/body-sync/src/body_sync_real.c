@@ -116,6 +116,9 @@ struct body_sync {
     bool plant_flight_catch_up; /* body_sync_plant_flight_catch_up */
     bool plant_frozen_drive;    /* body_sync_plant_frozen_drive */
     bool plant_offset_holds;    /* body_sync_plant_offset_holds */
+    bool plant_offset_uncapped; /* body_sync_plant_offset_uncapped */
+    bool plant_place_in_agent;  /* body_sync_plant_place_in_agent */
+    bool plant_take_unbaked;    /* body_sync_plant_take_unbaked */
     marking_t marking;
     float dt;
     uint32_t now; /* the last apply's or collect's tick */
@@ -234,6 +237,9 @@ void body_sync_plant_resume_newest(body_sync_t *s) { s->plant_resume_newest = tr
 void body_sync_plant_flight_catch_up(body_sync_t *s) { s->plant_flight_catch_up = true; }
 void body_sync_plant_frozen_drive(body_sync_t *s) { s->plant_frozen_drive = true; }
 void body_sync_plant_offset_holds(body_sync_t *s) { s->plant_offset_holds = true; }
+void body_sync_plant_offset_uncapped(body_sync_t *s) { s->plant_offset_uncapped = true; }
+void body_sync_plant_place_in_agent(body_sync_t *s) { s->plant_place_in_agent = true; }
+void body_sync_plant_take_unbaked(body_sync_t *s) { s->plant_take_unbaked = true; }
 void body_sync_plant_recall_keeps_number(body_sync_t *s) { s->authority.plant_recall_keeps_number = true; }
 void body_sync_plant_move_keeps_received(body_sync_t *s) { s->authority.plant_move_keeps_received = true; }
 void body_sync_plant_agent_ring_off(body_sync_t *s) { s->authority.plant_agent_ring_off = true; }
@@ -972,6 +978,19 @@ static void place(entry_t *e, const float position[3], const float rotation[4]) 
     e->shown = true;
 }
 
+/* The drawn pose becomes the physics pose: nothing drawn moves. */
+static void bake_offset(entry_t *e) {
+    float p[3], q[4], r[4];
+    pose_now(e->body, p, q);
+    const float *o = e->offset.rotation;
+    r[0] = o[3] * q[0] + o[0] * q[3] + o[1] * q[2] - o[2] * q[1];
+    r[1] = o[3] * q[1] - o[0] * q[2] + o[1] * q[3] + o[2] * q[0];
+    r[2] = o[3] * q[2] + o[0] * q[1] - o[1] * q[0] + o[2] * q[3];
+    r[3] = o[3] * q[3] - o[0] * q[0] - o[1] * q[1] - o[2] * q[2];
+    b3Body_SetTransform(e->body, (b3Vec3){p[0] + e->offset.position[0], p[1] + e->offset.position[1], p[2] + e->offset.position[2]}, quat_of(r));
+    sync_offset_clear(&e->offset);
+}
+
 /* A body that turned local continues as authority says: the motion of the record that moved
    it, or of the state received, or of the bind; the pose and velocities of the newest state
    received, the drawn pose kept by the render offset. */
@@ -1020,6 +1039,12 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
        the host has not come yet). The host's take-back goes on from its own simulation alike. */
     bool keep_own = e->keep_own || (was_copy && a->hold == BODY_SYNC_HOLD_UNTIL_REST);
     e->keep_own = false;
+    /* A guest taking a copy over (a claim, a take) goes on from what she saw, its offset included:
+       left in the offset, that glide would go on in her own body, and a grab would carry it off
+       her hand. The host and the other guests close their pictures by the law. */
+    if (keep_own && was_copy && !is_host(s) && !s->plant_take_unbaked) {
+        bake_offset(e);
+    }
     /* A copy this side simulated (driven dynamic) within the dead zone of that state keeps its
        pose, where its neighbours here let it lie: a body returned at rest, whose owner's pose sits
        a fraction of a millimetre off them, would drop or be pushed out as it is placed, waking the
@@ -1105,6 +1130,10 @@ static void drive_soft(body_sync_t *s, uint32_t slot, const float p[3], const fl
     in.max_spin = s->config.max_spin;
     in.pause_ticks = soft_pause(s);
     in.owner_rests = e->owner_rests;
+    /* Only a placement asks, and only the snap's distance or a stall's last tick may place. */
+    float err[3] = {play->position[0] - p[0], play->position[1] - p[1], play->position[2] - p[2]};
+    bool may_place = sqrtf(err[0] * err[0] + err[1] * err[1] + err[2] * err[2]) > SYNC_SOFT_SNAP_M || e->soft_state.stall + 1u >= SYNC_SOFT_STALL_TICKS;
+    in.owner_in_agent = may_place && !s->plant_place_in_agent && lands_in_agent(s, e->body, play->position, play->rotation);
     sync_soft_out_t out;
     sync_soft_decide(&e->soft_state, &in, e->soft_hit, play, &out);
     e->soft_hit = false;
@@ -1359,6 +1388,14 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     if (handed) {
         e->placed = false;
     }
+    /* A first placement never lands inside a body this side simulates (as No overlap keeps a
+       driven copy out): the copy waits where it is drawn until its pose is clear. */
+    if (!e->placed && !play.jumped && reachable && !s->plant_place_in_agent && lands_in_agent(s, e->body, play.position, play.rotation)) {
+        if (!dynamic && b3Body_IsAwake(e->body)) {
+            stop(e->body);
+        }
+        return;
+    }
     if (play.jumped || !e->placed || !reachable) {
         place(e, play.position, play.rotation);
         e->handover = e->handover && !handed;
@@ -1605,7 +1642,7 @@ void body_sync_apply(body_sync_t *s, uint32_t tick) {
             continue;
         }
         if (!s->plant_offset_holds) {
-            sync_offset_decay(&e->offset, s->dt);
+            sync_offset_decay(&e->offset, s->dt, s->plant_offset_uncapped ? INFINITY : SYNC_OFFSET_SPEED_MAX);
         }
         /* The glide is over once what is left of the hand-back is inside the layer's dead zone. */
         const float *o = e->offset.position;

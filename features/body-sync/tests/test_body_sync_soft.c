@@ -214,6 +214,35 @@ static void test_a_stalled_pull_is_placed(void) {
     TEST_ASSERT_TRUE_MESSAGE(placed, "a pinned body was pulled for ever");
 }
 
+/* Neither the snap nor a stalled pull places a copy on an owner's pose that lies inside a body
+   this side simulates (a runner pushing what she may not take sits on the host's late picture of
+   it): the copy stays this side's, and is placed once that pose is clear. */
+static void test_no_placement_inside_this_sides_body(void) {
+    sync_soft_enter(&soft, false, 0);
+    at(0.0f);
+    owner_at(SYNC_SOFT_SNAP_M + 0.5f, false);
+    in.owner_in_agent = true;
+    for (uint32_t i = 0; i <= SYNC_SOFT_STALL_TICKS + 1u; i++) {
+        decide(false);
+        TEST_ASSERT_TRUE_MESSAGE(out.action != SYNC_SOFT_PLACE, "the snap placed a copy inside this side's body");
+    }
+    in.owner_in_agent = false;
+    decide(false);
+    TEST_ASSERT_EQUAL_MESSAGE(SYNC_SOFT_PLACE, out.action, "the snap never came once the pose was clear");
+
+    sync_soft_enter(&soft, false, 0);
+    at(0.0f);
+    owner_at(0.3f, false);
+    in.owner_in_agent = true;
+    for (uint32_t i = 0; i <= 2u * SYNC_SOFT_STALL_TICKS; i++) {
+        decide(false);
+        TEST_ASSERT_TRUE_MESSAGE(out.action != SYNC_SOFT_PLACE, "a stalled pull placed a copy inside this side's body");
+    }
+    in.owner_in_agent = false;
+    decide(false);
+    TEST_ASSERT_EQUAL_MESSAGE(SYNC_SOFT_PLACE, out.action, "the stall never placed once the pose was clear");
+}
+
 /* An owner rests asleep at once; awake once its pose has stayed within a grid step for
    SYNC_SOFT_STILL_TICKS, wandering inside the step or not; a move past it starts again. */
 static void test_when_an_owner_rests(void) {
@@ -353,6 +382,7 @@ int main(void) {
     RUN_TEST(test_no_number_holds_the_body);
     RUN_TEST(test_the_pull_and_its_limits);
     RUN_TEST(test_a_stalled_pull_is_placed);
+    RUN_TEST(test_no_placement_inside_this_sides_body);
     RUN_TEST(test_when_an_owner_rests);
     RUN_TEST(test_a_creeping_owner_rests);
     RUN_TEST(test_the_rest_hold);

@@ -80,16 +80,21 @@ enum {
 #define SYNC_RATE_HIGH 2.0
 
 /* The render offset's one law, whatever set it: each tick it closes a share of its length that is
-   10 % at 60 Hz, 1 - e^(-SYNC_OFFSET_RATE dt), and never less than SYNC_OFFSET_SPEED_MIN dt (2 cm
-   at 60 Hz), a smaller remainder closing whole; its turn likewise, never less than
-   SYNC_OFFSET_SPIN_MIN dt (4 degrees at 60 Hz: the layer's dead zone pairs 1 cm with 2). An offset
-   up to 0.5 m so steps at most 5 cm a tick, and each offset up to 5 m closes in at most 41 ticks
-   at 60 Hz: a copy arrives slower rather than jumps. Past
+   10 % at 60 Hz, 1 - e^(-SYNC_OFFSET_RATE dt), never less than SYNC_OFFSET_SPEED_MIN dt (2 cm at
+   60 Hz), a smaller remainder closing whole, and never more than SYNC_OFFSET_SPEED_MAX dt (5 cm at
+   60 Hz) plus the share of what lies past SYNC_OFFSET_CAP_REACH_M. The cap equals the share's
+   5 cm at 0.5 m and holds to 1 m, where its growth takes over from that same 5 cm, so the step
+   grows with the length, never in a jump: an offset up to 1 m steps at most 5 cm a tick, one of
+   L past it 5 cm plus a tenth of L - 1 m. Its turn closes by the share, never less than
+   SYNC_OFFSET_SPIN_MIN dt (4 degrees at 60 Hz: the layer's dead zone pairs 1 cm with 2). At 60 Hz
+   1 m closes in 29 ticks, 2 m in 39 and 5 m in 50: a copy arrives slower rather than jumps. Past
    SYNC_OFFSET_SNAP_M it is cleared and the copy is seen to jump: a glide of more is no longer read
    as one body moving (two simulations of one contested body part by up to 3.1 m in the random
    three-participant sweep). */
 #define SYNC_OFFSET_RATE 6.3216f      /* 1/s: e^(-6.3216 / 60) = 0.9 */
 #define SYNC_OFFSET_SPEED_MIN 1.2f    /* m/s */
+#define SYNC_OFFSET_SPEED_MAX 3.0f    /* m/s, up to SYNC_OFFSET_CAP_REACH_M */
+#define SYNC_OFFSET_CAP_REACH_M 1.0f
 #define SYNC_OFFSET_SPIN_MIN 4.1888f  /* rad/s */
 #define SYNC_OFFSET_SNAP_MM 5000 /* in millimetres, which the stand checks it against */
 #define SYNC_OFFSET_SNAP_M (SYNC_OFFSET_SNAP_MM / 1000.0f)
@@ -256,8 +261,8 @@ void sync_offset_clear(sync_offset_t *o);
    pose stays; past SYNC_OFFSET_SNAP_M it is cleared and the copy is seen to jump. */
 void sync_offset_absorb(sync_offset_t *o, const float before_position[3], const float before_rotation[4], const float after_position[3],
                         const float after_rotation[4]);
-/* Once per local tick of `dt` seconds. Physics never sees the offset; body_sync_render_offset
-   reports it. */
-void sync_offset_decay(sync_offset_t *o, float dt);
+/* Once per local tick of `dt` seconds, its step capped by `speed_max` (SYNC_OFFSET_SPEED_MAX; a
+   test plants another). Physics never sees the offset; body_sync_render_offset reports it. */
+void sync_offset_decay(sync_offset_t *o, float dt, float speed_max);
 
 #endif

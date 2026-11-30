@@ -685,27 +685,29 @@ void sync_offset_absorb(sync_offset_t *o, const float before_position[3], const 
     }
 }
 
-/* What is left of `length` after a tick closes `share` of it, and at least `least`. */
-static float closed(float length, float share, float least) {
+/* What is left of `length` after a tick closes `share` of it, at least `least` and at most `most`. */
+static float closed(float length, float share, float least, float most) {
     float step = share * length > least ? share * length : least;
+    step = step < most ? step : most;
     return length > step ? length - step : 0.0f;
 }
 
-void sync_offset_decay(sync_offset_t *o, float dt) {
+void sync_offset_decay(sync_offset_t *o, float dt, float speed_max) {
     float d = length3(o->position);
     if (!(d <= SYNC_OFFSET_SNAP_M)) {
         sync_offset_clear(o);
         return;
     }
     float share = 1.0f - expf(-SYNC_OFFSET_RATE * dt);
-    float k = d > 0.0f ? closed(d, share, SYNC_OFFSET_SPEED_MIN * dt) / d : 0.0f;
+    float past = d > SYNC_OFFSET_CAP_REACH_M ? d - SYNC_OFFSET_CAP_REACH_M : 0.0f;
+    float k = d > 0.0f ? closed(d, share, SYNC_OFFSET_SPEED_MIN * dt, speed_max * dt + share * past) / d : 0.0f;
     for (int i = 0; i < 3; i++) {
         o->position[i] *= k;
     }
     /* The turn about its axis, on the shorter arc. */
     float sign = o->rotation[3] < 0.0f ? -1.0f : 1.0f;
     float s = length3(o->rotation), angle = 2.0f * atan2f(s, sign * o->rotation[3]);
-    float left = closed(angle, share, SYNC_OFFSET_SPIN_MIN * dt);
+    float left = closed(angle, share, SYNC_OFFSET_SPIN_MIN * dt, angle);
     if (!(left > 0.0f) || !(s > 0.0f)) {
         o->rotation[0] = o->rotation[1] = o->rotation[2] = 0.0f;
         o->rotation[3] = 1.0f;

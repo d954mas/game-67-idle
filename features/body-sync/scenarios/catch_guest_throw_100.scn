@@ -41,13 +41,13 @@ expect late_drops.count <= 30
 expect local_correction.max <= 1cm
 # The host's copy stops where the thrower's states end at the grant and hands over to her hand at
 # her first state through the render offset (the jump counted from the tick the owner changes):
-# measured 0.10-0.12 m over 20 seeds, a tenth of the handover's glide. The stub draws a copy at its
+# measured 0.053-0.065 m over 20 seeds, the release of a glide just past 1 m. The stub draws a copy at its
 # newest state with no offset, so the handover shows whole: measured up to 0.86 m, no snap.
-expect jump.max <= 0.2m stub 1m
+expect jump.max <= 0.1m stub 1m
 expect snap.count <= 0
-# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
+# Derived: an offset up to its 5 m reach closes in 50 ticks at 60 Hz (README "Playback", the render
 # offset); a body placed again before its offset closed reads as one longer run.
-expect catchup_ticks.max <= 41t
+expect catchup_ticks.max <= 50t
 # A catch is a grab: nothing moves by interaction, and nothing of the host's touches the flight.
 expect takes.count <= 0
 expect take_refusals.count <= 0

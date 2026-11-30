@@ -28,18 +28,18 @@ expect stale_ticks.max <= 40t
 expect own_ticks.max <= 0t
 expect agree_at_rest 1cm 2deg
 expect no_stuck
-# A body the budget starved plays linearly across the ticks it missed; where that gap hid an
-# impact the copy shows a step there, one per hit body. step.count <= 16 is measured (8 to 12
-# seen), twice that with a margin, not derived. A
-# body that waited and then gets a snapshot many ticks ahead past the seam's speed is placed
-# there and the render offset takes the move: a 12 m/s body starved for the 40 ticks of
-# stale_ticks travels 8 m, past the offset's 5 m reach, so no drawn move past its release, a tenth
-# of 5 m a tick, plus a 12 m/s throw's 0.2 m: jump.max is derived.
+# A body the budget starved plays linearly across the ticks it missed; where that gap hid an impact
+# the copy shows a step there, one per hit body. step.count <= 16 is measured (8 to 12 seen), twice
+# that with a margin, not derived. A body that waited and then gets a snapshot many ticks ahead past
+# the seam's speed is placed there and the render offset takes the move: a 12 m/s body starved for
+# the 40 ticks of stale_ticks travels 8 m, past the offset's 5 m reach, so no drawn move past its
+# release, 5 cm and a tenth of the 4 m past 1 m a tick, 0.45 m, plus a 12 m/s throw's 0.2 m: 0.65 m,
+# derived.
 expect step.count <= 16
-expect jump.max <= 0.7m
-# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
+expect jump.max <= 0.65m
+# Derived: an offset up to its 5 m reach closes in 50 ticks at 60 Hz (README "Playback", the render
 # offset); a body placed again before its offset closed reads as one longer run.
-expect catchup_ticks.max <= 41t
+expect catchup_ticks.max <= 50t
 # behind_ticks: a copy plays at most delay_max (15 ticks, before the clock knows the path)
 # behind its owner's newest, plus the one-way delay and the jitter in ticks, plus 2 for the
 # tick the packet arrives in and the tick the owner's newest is read after its step:

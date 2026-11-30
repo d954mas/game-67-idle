@@ -21,17 +21,17 @@ expect rest_wakes.count <= 0
 expect rest_breaks.count <= 0
 expect rest_jitter.max <= 0m
 # Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
-# time, or less its own step for a predicted copy) is at most its render offset's release, a tenth
-# of the largest placement the offset took, 2 cm at least. Nothing here moves: a copy is placed only
-# by a stalled pull (an error under 10 cm, README "The second layer") or on joining the rest hold,
-# so the 2 cm floor: 0.02 m.
+# time, or less its own step for a predicted copy) is at most its render offset's release: 5 cm up
+# to a 1 m placement, 5 cm and a tenth of the rest past it (README "Playback"). Nothing here moves:
+# a copy is placed only by a stalled pull (an error under 10 cm, README "The second layer") or on
+# joining the rest hold, so the 2 cm floor: 0.02 m.
 expect jump.max <= 0.02m
 # Derived: no body of this side's touches the stack: a copy takes at most its rest-hold entry.
 expect soft_places.max <= 1
-# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
-# offset), and a run lasts while placements keep coming before it closed: at most the 1 a copy
-# takes here (soft_places), 41 x 1 = 41.
-expect catchup_ticks.max <= 41t
+# Derived: an offset up to its 5 m reach closes in 50 ticks at 60 Hz (README "Playback", the render
+# offset), and a run lasts while placements keep coming before it closed: at most the 1 a copy takes
+# here (soft_places), 50 x 1 = 50.
+expect catchup_ticks.max <= 50t
 # Derived: between two take-backs a prediction's pull is paused at most (120 + 60) / 2 of any
 # 120 ticks (sync_soft.h: the chain cap 60, drained a tick per tick without a touch): 90.
 expect pause_window.max <= 90t

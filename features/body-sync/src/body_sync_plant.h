@@ -57,5 +57,13 @@ void body_sync_plant_frozen_drive(body_sync_t *sync);
 /* This side's render offsets never close: every placement's glide holds its copy off its physics
    for good, the catch-up that does not end. */
 void body_sync_plant_offset_holds(body_sync_t *sync);
+/* This side's render offsets close by the share alone: an offset of up to 1 m steps more than
+   5 cm a tick. */
+void body_sync_plant_offset_uncapped(body_sync_t *sync);
+/* This side places a copy on its owner's pose even where that lies inside a body it simulates:
+   the layer's snap puts a copy into the runner who pushes it. */
+void body_sync_plant_place_in_agent(body_sync_t *sync);
+/* This guest takes a copy over keeping its render offset: the glide goes on in her own body. */
+void body_sync_plant_take_unbaked(body_sync_t *sync);
 
 #endif

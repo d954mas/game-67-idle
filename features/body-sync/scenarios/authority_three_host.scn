@@ -45,18 +45,19 @@ expect local_correction.max <= 1cm
 # hundredth of a radian, 0.57 deg: 0.25 deg.
 expect local_turn.max <= 0.25deg
 # Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
-# time, or less its own step for a predicted copy) is at most its render offset's release, a tenth
-# of the largest placement the offset took, 2 cm at least. The largest here: a lost take's
-# hand-back, up to the offset's 5 m reach (3.1 m in the random three-participant sweep): 0.5 m.
-expect jump.max <= 0.5m
+# time, or less its own step for a predicted copy) is at most its render offset's release: 5 cm up
+# to a 1 m placement, 5 cm and a tenth of the rest past it (README "Playback"). The largest here: a
+# lost take's hand-back, up to the offset's 5 m reach (3.1 m in the random three-participant sweep):
+# 0.05 m + 0.1 x 4 m, 0.45 m.
+expect jump.max <= 0.45m
 # Derived: per episode of this side's contact a copy may take one snap (past 1 m), one stalled
 # pull (30 ticks unpressed) and one rest-hold entry off the dead zone: 3. Episodes here: 2
 # (the ball's hit, and the runner walking into what it set going). 3 x 2 = 6.
 expect soft_places.max <= 6
-# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
-# offset), and a run lasts while placements keep coming before it closed: at most the 6 a copy
-# takes here (soft_places), 41 x 6 = 246.
-expect catchup_ticks.max <= 246t
+# Derived: an offset up to its 5 m reach closes in 50 ticks at 60 Hz (README "Playback", the render
+# offset), and a run lasts while placements keep coming before it closed: at most the 6 a copy takes
+# here (soft_places), 50 x 6 = 300.
+expect catchup_ticks.max <= 300t
 # Derived for every copy, predicted or not, against its owner's drawn picture at the copy's
 # playback tick: at the apply its physics lies within 2 m of the owner's physics there (the
 # host's dynamic copy of a guest's body is placed past 2 m, SYNC_CORRECT_PLACE_M), and the

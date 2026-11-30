@@ -2666,14 +2666,17 @@ static void sample_local(body_sync_stand_t *st) {
             if (local && continues) {
                 sync_offset_t law = {.position = {t->local_offset[0], t->local_offset[1], t->local_offset[2]},
                                      .rotation = {t->local_offset_rot[0], t->local_offset_rot[1], t->local_offset_rot[2], t->local_offset_rot[3]}};
-                sync_offset_decay(&law, STAND_DT);
+                sync_offset_decay(&law, STAND_DT, SYNC_OFFSET_SPEED_MAX);
                 float r[3], c[3];
+                /* An offset gone to nothing is no offset the seam set: a take that bakes the drawn
+                   pose into the body moves the body by what the offset held, which r takes back. */
+                bool none_left = offset[0] == 0.0f && offset[1] == 0.0f && offset[2] == 0.0f && turn[3] == 1.0f;
                 for (int i = 0; i < 3; i++) {
                     r[i] = offset[i] - law.position[i];
-                    t->local_own_offset = t->local_own_offset || fabsf(r[i]) > 1e-5f;
+                    t->local_own_offset = t->local_own_offset || (!none_left && fabsf(r[i]) > 1e-5f);
                 }
                 for (int i = 0; i < 4; i++) {
-                    t->local_own_offset = t->local_own_offset || fabsf(turn[i] - law.rotation[i]) > 1e-5f;
+                    t->local_own_offset = t->local_own_offset || (!none_left && fabsf(turn[i] - law.rotation[i]) > 1e-5f);
                 }
                 for (int i = 0; i < 3; i++) {
                     c[i] = t->acted[i] - t->local_stepped[i] + (t->local_own_offset ? offset[i] - t->local_offset[i] : r[i]);
@@ -2928,10 +2931,14 @@ static void sample_playback(body_sync_stand_t *st) {
             bool offset_now = offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2] > REST_OFFSET_M * REST_OFFSET_M;
             uint32_t gi = e == 0 ? (uint32_t)a.seat - 1u : e - 1u;
             bool moved = t->valid && t->id == id && t->owner == a.seat && played >= t->played;
-            /* The tick its owner changes (a catch) the new owner's path has no move to set against
-               the drawn one, which is all jump: a placement the offset takes moves nothing drawn. */
+            /* The tick its owner changes (a catch) the drawn move is set against the new owner's move
+               over one owner tick at the tick it shows, as the hand-over jump reads it: a flight
+               caught moving is not a jump by its own speed. With no owner tick before, all of it
+               is jump. A placement the offset takes moves nothing drawn. */
             if (t->valid && t->id == id && t->owner != a.seat) {
-                stand_metrics_correction(&st->metrics, gi, (double)stand_distance3(drawn, t->drawn));
+                float before[3];
+                double owner_step = owner_at(ring, played - 1.0, before) ? (double)stand_distance3(truth, before) : 0.0;
+                stand_metrics_correction(&st->metrics, gi, (double)stand_distance3(drawn, t->drawn) - owner_step);
             }
             const endpoint_t *owner = &st->ep[a.seat];
             double behind = owner->ring_any ? (double)owner->ring_newest - played : 0.0;
