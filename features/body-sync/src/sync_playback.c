@@ -671,9 +671,8 @@ static void quat_mul(const float a[4], const float b[4], float out[4]) {
 }
 
 void sync_offset_absorb(sync_offset_t *o, const float before_position[3], const float before_rotation[4], const float after_position[3],
-                        const float after_rotation[4], float reach) {
+                        const float after_rotation[4]) {
     /* drawn = offset + physics, drawn rotation = offset rotation * physics rotation */
-    float was = length3(o->position);
     for (int i = 0; i < 3; i++) {
         o->position[i] += before_position[i] - after_position[i];
     }
@@ -681,33 +680,40 @@ void sync_offset_absorb(sync_offset_t *o, const float before_position[3], const 
     quat_mul(o->rotation, before_rotation, drawn);
     quat_mul(drawn, inverse, o->rotation);
     normalize(o->rotation);
-    /* Only this jump clears it: a placement that leaves a lost take's wider offset no wider keeps
-       its glide. */
-    float now = length3(o->position);
-    if (!(now <= reach) && !(now <= was)) {
+    if (!(length3(o->position) <= SYNC_OFFSET_SNAP_M)) {
         sync_offset_clear(o);
     }
 }
 
-void sync_offset_decay(sync_offset_t *o) {
+/* What is left of `length` after a tick closes `share` of it, and at least `least`. */
+static float closed(float length, float share, float least) {
+    float step = share * length > least ? share * length : least;
+    return length > step ? length - step : 0.0f;
+}
+
+void sync_offset_decay(sync_offset_t *o, float dt) {
     float d = length3(o->position);
-    if (!(d <= SYNC_OFFSET_LOST_M)) {
+    if (!(d <= SYNC_OFFSET_SNAP_M)) {
         sync_offset_clear(o);
         return;
     }
-    /* Past the snap reach (a lost take's only) it closes by the release at 1 m, 0.15 m a tick: half
-       the release at the reach, which a glide held at it would graze every tick. */
-    float k = d <= SYNC_OFFSET_NEAR_M  ? SYNC_OFFSET_SLOW
-              : d > SYNC_OFFSET_SNAP_M ? 1.0f - (1.0f - SYNC_OFFSET_FAST) * SYNC_OFFSET_FAR_M / d
-              : d >= SYNC_OFFSET_FAR_M ? SYNC_OFFSET_FAST
-                                       : SYNC_OFFSET_SLOW + (SYNC_OFFSET_FAST - SYNC_OFFSET_SLOW) * (d - SYNC_OFFSET_NEAR_M) / (SYNC_OFFSET_FAR_M - SYNC_OFFSET_NEAR_M);
+    float share = 1.0f - expf(-SYNC_OFFSET_RATE * dt);
+    float k = d > 0.0f ? closed(d, share, SYNC_OFFSET_SPEED_MIN * dt) / d : 0.0f;
     for (int i = 0; i < 3; i++) {
         o->position[i] *= k;
     }
+    /* The turn about its axis, on the shorter arc. */
     float sign = o->rotation[3] < 0.0f ? -1.0f : 1.0f;
-    for (int i = 0; i < 3; i++) {
-        o->rotation[i] *= sign * k;
+    float s = length3(o->rotation), angle = 2.0f * atan2f(s, sign * o->rotation[3]);
+    float left = closed(angle, share, SYNC_OFFSET_SPIN_MIN * dt);
+    if (!(left > 0.0f) || !(s > 0.0f)) {
+        o->rotation[0] = o->rotation[1] = o->rotation[2] = 0.0f;
+        o->rotation[3] = 1.0f;
+        return;
     }
-    o->rotation[3] = sign * o->rotation[3] * k + (1.0f - k);
-    normalize(o->rotation);
+    float r = sign * sinf(0.5f * left) / s;
+    for (int i = 0; i < 3; i++) {
+        o->rotation[i] *= r;
+    }
+    o->rotation[3] = sign * cosf(0.5f * left);
 }

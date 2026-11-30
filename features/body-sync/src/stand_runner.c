@@ -14,6 +14,7 @@
 #include "sync_soft.h"
 
 _Static_assert(STAND_BODIES_MAX == BODY_SYNC_BODIES_MAX, "stand_logic.h repeats the slot count");
+_Static_assert((int)STAND_SNAP_M == (int)SYNC_OFFSET_SNAP_M, "the stand counts a snap past the seam's render offset reach");
 _Static_assert(BODY_SYNC_SEAM_KINDS == BODY_SYNC_TRAFFIC_COUNT, "body_sync_metrics.h repeats the seam's kind count");
 
 enum {
@@ -176,6 +177,9 @@ typedef struct endpoint {
     uint32_t rest_lag[STAND_BODIES_MAX];   /* ticks moving while its owner rests, untouched */
     uint32_t soft_places[STAND_BODIES_MAX]; /* placements of a predicted copy (its offset jumped) */
     float offset_prev[STAND_BODIES_MAX];
+    uint32_t catchup[STAND_BODIES_MAX];      /* consecutive ticks drawn off its physics by the offset */
+    body_sync_id_t catchup_id[STAND_BODIES_MAX];
+    uint8_t catchup_seat[STAND_BODIES_MAX];  /* on the host: the guest that last owned it, 0 none */
     bool host_awake[STAND_BODIES_MAX];
     bool standing; /* every character of this guest slower than a mover: what it touches trembles, if it moves */
     bool passed[STAND_BODIES_MAX]; /* this guest's character is inside it now, counted once */
@@ -2515,7 +2519,7 @@ static void note_lost_takes(body_sync_stand_t *st) {
 /* The lag-aligned gap: a copy E plays (on a guest the host's bodies, on the host a guest's),
    predicted or not, against what its owner O drew at the owner tick E shows; its physics stays
    within 2 m of that pose and a tick of the owner's travel (README, the lag-aligned gap) and its
-   render offset adds at most 2 m. Bodies relayed between
+   render offset adds at most SYNC_OFFSET_SNAP_M. Bodies relayed between
    guests play on a clock the stand cannot map back and are left out. A predicted copy in its pause
    is this guest's own answer to its touch, drawn ahead of the tick it plays, so it leaves the gap
    and is reported only. The prediction gap: a pause that began with its owner at rest, against
@@ -2662,7 +2666,7 @@ static void sample_local(body_sync_stand_t *st) {
             if (local && continues) {
                 sync_offset_t law = {.position = {t->local_offset[0], t->local_offset[1], t->local_offset[2]},
                                      .rotation = {t->local_offset_rot[0], t->local_offset_rot[1], t->local_offset_rot[2], t->local_offset_rot[3]}};
-                sync_offset_decay(&law);
+                sync_offset_decay(&law, STAND_DT);
                 float r[3], c[3];
                 for (int i = 0; i < 3; i++) {
                     r[i] = offset[i] - law.position[i];
@@ -2842,6 +2846,48 @@ static void sample_handover(body_sync_stand_t *st) {
     }
 }
 
+/* How far a render offset may sit before its body counts as caught up: the rest read's 1 cm and
+   2 degrees. */
+#define CATCHUP_M 0.01f
+#define CATCHUP_DEG 2.0f
+
+/* The longest run of ticks a body is drawn off its physics by its render offset, on every body an
+   endpoint draws: a guest's run is hers, the host's run of a body is the guest's that owns it or
+   last did (a take-back glides on the host from that guest's picture). */
+static void sample_catchup(body_sync_stand_t *st) {
+    const float none[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    for (uint32_t e = 0; e < st->endpoints; e++) {
+        endpoint_t *ep = &st->ep[e];
+        if (!ep->built || !ep->active) {
+            continue;
+        }
+        for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
+            stand_slot_t *s = &ep->world->slots[slot];
+            body_sync_id_t id = stand_world_id(ep->world, slot);
+            if (!s->live || s->desc.motion == BODY_SYNC_MOTION_STATIC || id != ep->catchup_id[slot]) {
+                ep->catchup[slot] = 0;
+                ep->catchup_seat[slot] = 0;
+                ep->catchup_id[slot] = s->live ? id : BODY_SYNC_ID_NONE;
+                if (!s->live || s->desc.motion == BODY_SYNC_MOTION_STATIC) {
+                    continue;
+                }
+            }
+            body_sync_authority_t a;
+            if (body_sync_authority(ep->sync, id, &a) && a.seat != BODY_SYNC_SEAT_HOST && a.seat < st->endpoints) {
+                ep->catchup_seat[slot] = a.seat;
+            }
+            float offset[3], turn[4];
+            bool off = body_sync_render_offset(ep->sync, id, offset, turn) &&
+                       (sqrtf(offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]) > CATCHUP_M || stand_quat_angle_deg(turn, none) > CATCHUP_DEG);
+            ep->catchup[slot] = off ? ep->catchup[slot] + 1u : 0u;
+            uint32_t seat = e != 0 ? e : ep->catchup_seat[slot];
+            if (off && seat != 0) {
+                stand_metrics_catchup(&st->metrics, seat - 1u, ep->catchup[slot]);
+            }
+        }
+    }
+}
+
 /* Every copy that its owner sends to directly, against that owner's own path. */
 static void sample_playback(body_sync_stand_t *st) {
     for (uint32_t e = 0; e < st->endpoints; e++) {
@@ -2974,6 +3020,7 @@ static void sample(body_sync_stand_t *st) {
     }
     sample_layer(st);
     sample_playback(st);
+    sample_catchup(st);
     sample_handover(st);
     note_lost_takes(st);
     sample_aligned(st);

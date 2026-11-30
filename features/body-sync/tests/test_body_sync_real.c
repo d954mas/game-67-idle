@@ -2517,8 +2517,8 @@ static void test_a_refused_take_is_not_repeated(void) {
 }
 
 /* A refused take hands the box to the host's picture without a visible jump, however far the
-   take carried it. Bound: the render offset's release at its snap reach, 0.15 of 2 m (README
-   "Metrics", jump.max), beyond the owner's own move. */
+   take carried it. Bound: the render offset's release of that placement, a tenth of it a tick
+   (README "Playback", the render offset), beyond the owner's own move. */
 static void test_a_refused_take_does_not_jump(void) {
     /* The host's copy of the hand plays 20 ticks behind: while the take waits, the hand carries the
        box away on the guest and the host's world still holds it where its character touched it. */
@@ -2554,8 +2554,8 @@ static void test_a_refused_take_does_not_jump(void) {
         refused = refused || (k >= 40u && !body_sync_is_local(guest.sync, id_of(2)));
     }
     TEST_ASSERT_TRUE_MESSAGE(refused, "the host never refused the take");
-    TEST_ASSERT_TRUE_MESSAGE(placed > SYNC_OFFSET_SNAP_M, "the refusal never placed the box past the offset's snap reach");
-    TEST_ASSERT_TRUE_MESSAGE(jump <= (1.0f - SYNC_OFFSET_FAST) * SYNC_OFFSET_SNAP_M, "the refused take's drawn pose jumped");
+    TEST_ASSERT_TRUE_MESSAGE(placed > 1.0f, "the refusal never placed the box a metre off, where a tenth of it passes the law's 2 cm");
+    TEST_ASSERT_TRUE_MESSAGE(jump <= 0.1f * placed + 1e-3f, "the refused take's drawn pose jumped");
 }
 
 /* Only a walk this side's own body starts wakes a resting heap whole: a soft copy flying at a row

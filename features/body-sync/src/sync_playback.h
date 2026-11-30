@@ -79,26 +79,28 @@ enum {
 #define SYNC_RATE_LOW 0.5
 #define SYNC_RATE_HIGH 2.0
 
-/* Render offset decay per tick, as the review sets it: 0.95 up to 25 cm, 0.85 from 1 m, by
-   distance between; past SYNC_OFFSET_SNAP_M none at all (the copy is seen to jump), but for a
-   lost take's (SYNC_OFFSET_LOST_M). */
-#define SYNC_OFFSET_SLOW 0.95f
-#define SYNC_OFFSET_FAST 0.85f
-#define SYNC_OFFSET_NEAR_M 0.25f
-#define SYNC_OFFSET_FAR_M 1.0f
-#define SYNC_OFFSET_SNAP_M 2.0f
-/* A take that lost while its claim waited keeps the drawn pose up to this far, closing 0.15 m a
-   tick past SYNC_OFFSET_SNAP_M: the loser's picture glides to the winner's instead of jumping. A
-   cap, not a derivation: how far two simulations of one contested body part over a round trip is
-   chaos (the random three-participant sweep's farthest is 3.1 m), and a glide of 5 m, 20 ticks
-   past 2 m, is the longest still read as one body moving; past it the pictures are of different
-   places and a jump is the honest picture. */
-#define SYNC_OFFSET_LOST_M 5.0f
+/* The render offset's one law, whatever set it: each tick it closes a share of its length that is
+   10 % at 60 Hz, 1 - e^(-SYNC_OFFSET_RATE dt), and never less than SYNC_OFFSET_SPEED_MIN dt (2 cm
+   at 60 Hz), a smaller remainder closing whole; its turn likewise, never less than
+   SYNC_OFFSET_SPIN_MIN dt (4 degrees at 60 Hz: the layer's dead zone pairs 1 cm with 2). An offset
+   up to 0.5 m so steps at most 5 cm a tick, and 5 m closes in 41 ticks at 60 Hz: a copy arrives
+   slower rather than jumps, and never sits in a catch-up that does not end. Past
+   SYNC_OFFSET_SNAP_M it is cleared and the copy is seen to jump: a glide of more is no longer read
+   as one body moving (two simulations of one contested body part by up to 3.1 m in the random
+   three-participant sweep). */
+#define SYNC_OFFSET_RATE 6.3216f      /* 1/s: e^(-6.3216 / 60) = 0.9 */
+#define SYNC_OFFSET_SPEED_MIN 1.2f    /* m/s */
+#define SYNC_OFFSET_SPIN_MIN 4.1888f  /* rad/s */
+#define SYNC_OFFSET_SNAP_M 5.0f
 
 /* A dynamic copy's velocity: the owner's plus the error closed over SYNC_CORRECT_TICKS, the
    correction no faster than SYNC_CORRECT_SPEED (m/s) and SYNC_CORRECT_SPIN (rad/s). */
 #define SYNC_CORRECT_TICKS 3.0f
 #define SYNC_CORRECT_SPEED 5.0f
+/* An error past this a dynamic copy is placed at rather than driven to: closing it at
+   SYNC_CORRECT_SPEED would show the copy running 5 m/s past its owner for 0.4 s and more, where the
+   render offset glides it. */
+#define SYNC_CORRECT_PLACE_M 2.0f
 #define SYNC_CORRECT_SPIN 10.0f
 
 typedef struct sync_snapshot {
@@ -250,11 +252,11 @@ typedef struct sync_offset {
 
 void sync_offset_clear(sync_offset_t *o);
 /* The physics pose jumped from `before` to `after`: the offset takes the difference so the drawn
-   pose stays; past `reach` (SYNC_OFFSET_SNAP_M, or SYNC_OFFSET_LOST_M for a lost take) it is
-   cleared and the copy is seen to jump. */
+   pose stays; past SYNC_OFFSET_SNAP_M it is cleared and the copy is seen to jump. */
 void sync_offset_absorb(sync_offset_t *o, const float before_position[3], const float before_rotation[4], const float after_position[3],
-                        const float after_rotation[4], float reach);
-/* Once per local tick. Physics never sees the offset; body_sync_render_offset reports it. */
-void sync_offset_decay(sync_offset_t *o);
+                        const float after_rotation[4]);
+/* Once per local tick of `dt` seconds. Physics never sees the offset; body_sync_render_offset
+   reports it. */
+void sync_offset_decay(sync_offset_t *o, float dt);
 
 #endif

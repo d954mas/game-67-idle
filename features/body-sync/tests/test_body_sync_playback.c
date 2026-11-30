@@ -390,38 +390,71 @@ static void test_drive_limits(void) {
     NEAR(1e-3f, 2.0f + 0.01f / (SYNC_CORRECT_TICKS * dt), v[0]);
 }
 
-/* The offset keeps the drawn pose where it was and gives it back at the reviewed rates; past
-   its reach it is cleared and the copy is seen to jump. */
+/* Ticks a render offset of `length` along x takes to close at `hz`, each tick's step checked: at
+   most a tenth of it a 60th of a second or 2 cm, at least 2 cm a 60th of a second or all that is
+   left. */
+static uint32_t offset_closes(float length, float hz) {
+    const float dt = 1.0f / hz, frame = 60.0f / hz;
+    sync_offset_t o;
+    sync_offset_clear(&o);
+    o.position[0] = length;
+    uint32_t ticks = 0;
+    while (o.position[0] != 0.0f && ticks < 1000u) {
+        float before = o.position[0];
+        sync_offset_decay(&o, dt);
+        float step = before - o.position[0], share = 1.0f - powf(0.9f, frame);
+        TEST_ASSERT_TRUE(o.position[0] >= 0.0f);
+        TEST_ASSERT_TRUE(step <= fmaxf(share * before, 0.02f * frame) * 1.001f);
+        TEST_ASSERT_TRUE(step >= fminf(before, 0.02f * frame) * 0.999f);
+        ticks++;
+    }
+    TEST_ASSERT_TRUE(o.position[0] == 0.0f);
+    return ticks;
+}
+
+/* The offset keeps the drawn pose where it was and gives it back by one law, whatever set it: a
+   tenth of its length a tick at 60 Hz and never less than 2 cm, its turn likewise and never less
+   than 4 degrees; past 5 m it is cleared and the copy is seen to jump. */
 static void test_render_offset(void) {
     sync_offset_t o;
     sync_offset_clear(&o);
     const float a[3] = {0, 0, 0}, b[3] = {1.5f, 0, 0}, q[4] = {0, 0, 0, 1};
-    sync_offset_absorb(&o, a, q, b, q, SYNC_OFFSET_SNAP_M);
+    sync_offset_absorb(&o, a, q, b, q);
     SAME(-1.5f, o.position[0]);
-    sync_offset_decay(&o);
-    NEAR(1e-6f, -1.5f * SYNC_OFFSET_FAST, o.position[0]);
-    o.position[0] = 0.2f;
-    sync_offset_decay(&o);
-    NEAR(1e-6f, 0.2f * SYNC_OFFSET_SLOW, o.position[0]);
-    o.position[0] = 0.6f;
-    sync_offset_decay(&o);
-    TEST_ASSERT_TRUE(o.position[0] < 0.6f * SYNC_OFFSET_SLOW && o.position[0] > 0.6f * SYNC_OFFSET_FAST);
-    const float far[3] = {2.5f, 0, 0};
-    sync_offset_clear(&o);
-    sync_offset_absorb(&o, a, q, far, q, SYNC_OFFSET_SNAP_M);
-    SAME(0.0f, o.position[0]);
-    /* A lost take keeps it, and its drawn pose never moves more than the release at the snap
-       reach in a tick, 0.15 of 2 m; past the reach it closes by 0.15 m. */
-    sync_offset_absorb(&o, a, q, far, q, SYNC_OFFSET_LOST_M);
-    SAME(-2.5f, o.position[0]);
-    sync_offset_decay(&o);
-    NEAR(1e-5f, -2.5f + (1.0f - SYNC_OFFSET_FAST) * SYNC_OFFSET_FAR_M, o.position[0]);
-    for (int k = 0; k < 120; k++) {
-        float before = o.position[0];
-        sync_offset_decay(&o);
-        TEST_ASSERT_TRUE(o.position[0] - before <= (1.0f - SYNC_OFFSET_FAST) * SYNC_OFFSET_SNAP_M + 1e-6f && o.position[0] - before >= 0.0f);
+    /* 0.5 m steps at most 5 cm a tick; 5 m closes in 41 ticks, about 0.7 s, and in the same time
+       at 30 Hz: the law is set in time, not in ticks. */
+    TEST_ASSERT_TRUE(offset_closes(0.5f, 60.0f) <= 19u);
+    for (float d = 0.003f; d <= SYNC_OFFSET_SNAP_M; d *= 1.7f) {
+        TEST_ASSERT_TRUE(offset_closes(d, 60.0f) <= 41u);
+        TEST_ASSERT_TRUE(offset_closes(d, 30.0f) <= 21u);
     }
-    TEST_ASSERT_TRUE(fabsf(o.position[0]) < 0.01f);
+    TEST_ASSERT_TRUE(offset_closes(SYNC_OFFSET_SNAP_M, 60.0f) <= 41u);
+    /* A half turn closes in 25 ticks, each at most a tenth of its angle or 4 degrees. */
+    sync_offset_clear(&o);
+    const float turned[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+    sync_offset_absorb(&o, a, turned, a, q);
+    uint32_t ticks = 0;
+    float angle = 3.14159265f;
+    while (o.rotation[3] < 1.0f && ticks < 1000u) {
+        sync_offset_decay(&o, 1.0f / 60.0f);
+        float left = 2.0f * atan2f(sqrtf(o.rotation[0] * o.rotation[0] + o.rotation[1] * o.rotation[1] + o.rotation[2] * o.rotation[2]), fabsf(o.rotation[3]));
+        TEST_ASSERT_TRUE(angle - left <= fmaxf(0.1f * angle, 0.0698f) * 1.001f + 1e-5f);
+        angle = left;
+        ticks++;
+    }
+    TEST_ASSERT_TRUE(ticks <= 25u);
+    /* Past the reach: cleared on the jump, and an offset the caller left past it, or not a number,
+       is cleared on the next tick. */
+    const float far[3] = {SYNC_OFFSET_SNAP_M + 0.5f, 0, 0};
+    sync_offset_clear(&o);
+    sync_offset_absorb(&o, a, q, far, q);
+    SAME(0.0f, o.position[0]);
+    o.position[0] = SYNC_OFFSET_SNAP_M * 1.01f;
+    sync_offset_decay(&o, 1.0f / 60.0f);
+    SAME(0.0f, o.position[0]);
+    o.position[0] = NAN;
+    sync_offset_decay(&o, 1.0f / 60.0f);
+    SAME(0.0f, o.position[0]);
 }
 
 /* The rate of a sender at 60 Hz heard by a 59.5 Hz endpoint, and the line a relay ages by. */

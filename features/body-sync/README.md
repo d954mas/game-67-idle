@@ -347,17 +347,23 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
   and a local body turning back into a copy hand it the jump so the drawn pose
   stays; a body that turned local keeps it until it has decayed, or until the caller
   teleports it (`body_sync_teleported` after its own `b3Body_SetTransform`: a recall
-  home is drawn there at once). It gives the move back
-  at 0.95 a tick up to 25 cm and 0.85 from 1 m, by distance between; past 2 m
-  it is cleared and the body is seen to jump.
+  home is drawn there at once). One law gives the move back, whatever set it:
+  each tick the offset closes a tenth of its length at 60 Hz, never less than
+  2 cm, a smaller remainder whole (the share and the least step are set per
+  second, 1 - e^(-6.32 dt) and 1.2 m/s, so another tick rate closes as fast);
+  its turn likewise, never less than 4 degrees. An offset up to 0.5 m so steps at
+  most 5 cm a tick, and any up to 5 m closes in 41 ticks, 0.68 s (2 m in 0.53 s):
+  a copy arrives slower rather than jumps, and its catch-up always ends. Past
+  5 m the offset is cleared and the body is seen to jump: a glide of more is no
+  longer read as one body moving. `catchup_ticks.max` holds the scenes to it.
 - **A handover between guests.** On the host, a copy that moves from one guest to
   another (a catch, `body_sync_answer`; an `assign`) plays the old owner's
   snapshots no further than the one after its playback time and holds there, frozen:
   the host shows that flight a round trip of the new owner's past where she took it,
   and the old owner's later snapshots, or a dynamic hold extrapolating them, fly it on
-  further from her hand. Her first pose is a placement the render offset takes up to a
-  lost take's 5 m, so the host's picture glides to her hand instead of jumping
-  (`catch_guest_throw_250`: 2.5-3 m at 250 ms).
+  further from her hand. Her first pose is a placement the render offset glides, so the
+  host's picture comes to her hand instead of jumping (`catch_guest_throw_250`: up to
+  4.5 m at 250 ms).
 - **A flight the host plays.** On the host, a guest's throw held dynamic until it
   settles keeps to its owner's motion as played:
   - *Near the host's bodies, never faster than its owner.* Within its step's reach
@@ -404,7 +410,7 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
   `flight_catch_up` at one pair). A flight that coasts through a long cut
   meets whatever is in its way: in `edge_throw_cut` (3 s) it flies on into the
   wall rather than hovering where its states stopped, and `aligned_gap.p95`
-  rose from 1.99 to 4.51 m over seeds 1-6, under the derived 7.7 m. `test_body_sync_real` drives a
+  rose from 1.99 to 4.51 m over seeds 1-6, under the derived 13.7 m. `test_body_sync_real` drives a
   frozen flight back (`frozen_drive`) and requires the copy to fly on.
 - **Data and characters.** `body_sync_set_data` gives a local body up to 8
   opaque bytes (the stand's character activity), sent as the fifth rare group
@@ -646,10 +652,10 @@ ignores the mode.
   body moves between guests. The loser's body turns back into a copy that the
   second layer corrects toward the winner's at once, as any copy that strays:
   no handover pause, which would let the loser's picture run on a round trip
-  more; past 1 m it is placed and its render offset takes the jump, up to 5 m
-  rather than the offset's usual 2 m (the random three-participant sweep's
-  farthest was 3.1 m), closing 0.15 m a tick beyond 2 m: the loser's picture
-  glides to the winner's instead of jumping (`body_sync_lost_take`; the stand counts it in
+  more; past 1 m it is placed and its render offset glides the jump as any
+  other's, up to its 5 m reach (the random three-participant sweep's farthest
+  was 3.1 m): the loser's picture glides to the winner's instead of jumping
+  (`body_sync_lost_take`; the stand counts it in
   `lost_takes.count`, the hand-back in `lost_takes.max`, bound by the glide's 5 m reach, and
   leaves the glide out of `aligned_gap`). A guest takes no
   body whose last known hold is the host's own agents' (the rare groups kept
@@ -1021,8 +1027,8 @@ expect effects_once
 expect host_ticks.max <= 120t
 # Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same
 # event time, or less its own step for a predicted copy) is at most a render offset's release,
-# 0.15 of at most 2 m: 0.3 m. A placement the offset does not take shows as its whole move.
-expect jump.max <= 0.3m
+# a tenth of its 5 m reach: 0.5 m. A placement the offset does not take shows as its whole move.
+expect jump.max <= 0.5m
 ```
 
 ## The viewer
@@ -1128,8 +1134,13 @@ exceeds 1.25 times the owner's move over the same playback interval plus
 1 cm, counted in body-ticks; those while the copy's render offset gives a
 move back are `offset_step.count`, a slide by design), `jump.max` (the drawn
 move less the owner's, largest; the tick a copy's owner changes, all of its drawn
-move), `snap.count` (drawn moves past 2 m, the
-offset's reach, not counted as jumps) and `behind_ticks` (max, p95: how many
+move), `snap.count` (drawn moves past 5 m, the
+offset's reach, not counted as jumps), `catchup_ticks.max` (the longest run of
+consecutive ticks one body is drawn more than 1 cm or 2 degrees off its physics
+by its render offset, on every body a guest draws and on the host's pictures of
+that guest's bodies: one offset closes in at most 41 ticks, so a longer run is
+placements coming again before the last one closed, and one that never ends is
+the catch-up the law forbids) and `behind_ticks` (max, p95: how many
 owner ticks a copy plays behind its owner's newest; a frozen or late clock shows
 here). A check of a playback metric on a guest with no copy measured fails: no
 sample is no evidence. Each scenario says which of its bounds are derived and
@@ -1146,14 +1157,14 @@ pull steers it to the playback pose), against what its owner drew at the owner
 tick the copy shows. Its bound is derived. At the apply the copy's physics lies
 within 2 m of its owner's physics at that tick: a guest's soft copy is placed
 past 1 m, a driven copy reaches its pose in the step or is placed, and the host's
-dynamic copy of a guest's body is placed only past the render offset's 2 m. The
+dynamic copy of a guest's body is placed past 2 m (`SYNC_CORRECT_PLACE_M`). The
 step then moves a dynamic copy with its owner's velocity plus a correction that
 closes, never passes, the error, so it ends at most a tick of its owner's travel
 further: the owner's speed on the wire is within max_speed, 100 m/s on the
-stand, 1.67 m a tick. The copy's render offset adds at most 2 m, and the owner's
-drawn picture carries the owner's own offset, at most 2 m more (a placement on
-the owner, as the host's take-over of a guest's grab, glides there as well):
-6 m and a tick of travel, 7.7 m. A host-mode grab in the 100-throw sweep reached
+stand, 1.67 m a tick. The copy's render offset adds at most its 5 m reach, and
+the owner's drawn picture carries the owner's own offset, at most 5 m more (a
+placement on the owner, as the host's take-over of a guest's grab, glides there
+as well): 12 m and a tick of travel, 13.7 m. A host-mode grab in the 100-throw sweep reached
 4.79 m, a copy's 1.26 m glide against the host's own. Against the host at the
 guest's moment a copy would be off by its speed times the round trip and two
 delays however true it plays. A predicted copy in its pause
@@ -1425,7 +1436,13 @@ contact, and the catch:
 `body_sync_answer_as` (a grant under another hold than the claimed one),
 `body_sync_agent_overflow`, `body_sync_contact_t.slop` (a field inserted after
 `reach`: a layout change), the scenario check `expect held`, the `stub <value>`
-bound on drawing metrics and the scene `four_chars_item`; 0.7.0 the second layer: `light_mass_max`,
+bound on drawing metrics and the scene `four_chars_item`; 0.9.x (unreleased) one render offset
+law for every offset, a tenth of it a tick at 60 Hz and never less than 2 cm, set per second so
+another tick rate closes as fast, with one 5 m reach (a lost take's and a handover's own reach and
+their 0.15 m glide past 2 m are gone, and an offset of 2-5 m glides where it used to jump),
+`snap.count` past 5 m, and the metric `catchup_ticks.max`
+(`body_sync_guest_metrics_t.catchup_max_ticks`, a field inserted after `soft_places_max`: a
+layout change; the JSON field `catchup_ticks_max`); 0.7.0 the second layer: `light_mass_max`,
 `body_sync_is_predicted`, `body_sync_is_layer_copy`, `body_sync_round_trip`,
 the scenario word `light_mass`, `expect moved ...
 layer <length>`, the CLI and viewer flag `--light-mass`, and the layer

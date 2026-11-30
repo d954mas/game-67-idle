@@ -32,6 +32,8 @@ stand_limits_t stand_limits_of(const body_sync_scene_t *scene);
 
 #define STAND_GRAVITY 12.0f
 #define STAND_DT (1.0f / 60.0f)
+/* A drawn move past the render offset's reach (the seam's SYNC_OFFSET_SNAP_M) is a snap, not a jump. */
+#define STAND_SNAP_M 5.0
 /* The game's upward lift that makes a throw at a point arc onto it. */
 #define STAND_THROW_LIFT 1.2f
 /* Slack the host grants a claim measured on its own, older, world: it shows a guest's
@@ -325,6 +327,7 @@ typedef struct stand_metrics {
     uint32_t first_hit[BODY_SYNC_GUESTS_MAX]; /* tick + 1 of the first hit answered or missed; 0 none */
     uint32_t rest_wakes[BODY_SYNC_GUESTS_MAX], rest_breaks[BODY_SYNC_GUESTS_MAX], rest_ticks[BODY_SYNC_GUESTS_MAX], response_misses[BODY_SYNC_GUESTS_MAX];
     uint32_t rest_lag[BODY_SYNC_GUESTS_MAX], soft_places[BODY_SYNC_GUESTS_MAX], host_wakes[BODY_SYNC_GUESTS_MAX];
+    uint32_t catchup[BODY_SYNC_GUESTS_MAX];
     uint32_t aligned_predicted[BODY_SYNC_GUESTS_MAX], pause_window[BODY_SYNC_GUESTS_MAX];
     double creep[BODY_SYNC_GUESTS_MAX];
     double carry_gap[BODY_SYNC_GUESTS_MAX];
@@ -348,7 +351,7 @@ void stand_metrics_jerk(stand_metrics_t *metrics, uint32_t guest, double jerk_m)
 void stand_metrics_playback(stand_metrics_t *metrics, uint32_t guest, double lag_m, double path_m, double behind_ticks, bool moved,
                             double drawn_move_m, double owner_move_m, bool offset_active);
 /* A drawn move no owner's move explains (a predicted copy's correction, a copy's move the tick its
-   owner changes): into jump.max, or a snap past 2 m. */
+   owner changes): into jump.max, or a snap past STAND_SNAP_M. */
 void stand_metrics_correction(stand_metrics_t *metrics, uint32_t guest, double correction_m);
 /* Who draws a returned body: the host, the guest that owned it, or another guest. */
 typedef enum stand_picture {
@@ -389,6 +392,8 @@ void stand_metrics_rest_break(stand_metrics_t *metrics, uint32_t guest, bool hos
 void stand_metrics_creep(stand_metrics_t *metrics, uint32_t guest, double speed);
 void stand_metrics_rest_lag(stand_metrics_t *metrics, uint32_t guest, uint32_t ticks);
 void stand_metrics_soft_place(stand_metrics_t *metrics, uint32_t guest, uint32_t places);
+/* A body's current run of ticks drawn off its physics by its render offset (catchup_ticks). */
+void stand_metrics_catchup(stand_metrics_t *metrics, uint32_t guest, uint32_t ticks);
 void stand_metrics_copy_speed(stand_metrics_t *metrics, uint32_t guest, double speed);
 void stand_metrics_layer_hit(stand_metrics_t *metrics, uint32_t guest, uint32_t tick, double pause_divergence);
 void stand_metrics_bytes(stand_metrics_t *metrics, uint32_t guest, int direction, uint32_t kind, uint64_t bytes, uint32_t tick);

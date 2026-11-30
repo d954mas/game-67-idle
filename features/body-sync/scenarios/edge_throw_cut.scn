@@ -23,5 +23,10 @@ expect effects_once
 expect host_ticks.max <= 120t
 # Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same
 # event time, or less its own step for a predicted copy) is at most a render offset's release,
-# 0.15 of at most 2 m: 0.3 m. A placement the offset does not take shows as its whole move.
-expect jump.max <= 0.3m
+# a tenth of its 5 m reach: 0.5 m. A placement the offset does not take shows as its whole move.
+# Its largest here is not the offset's: the flight's copy catching up its playback after the cut
+# (0.165 m measured), a placement source for later work.
+expect jump.max <= 0.5m
+# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
+# offset); a body placed again before its offset closed reads as one longer run.
+expect catchup_ticks.max <= 41t

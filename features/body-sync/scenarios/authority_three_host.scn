@@ -44,17 +44,22 @@ expect local_correction.max <= 1cm
 # which three float products of unit turns stay within; the least turn a placement shows is a
 # hundredth of a radian, 0.57 deg: 0.25 deg.
 expect local_turn.max <= 0.25deg
-# Derived: a render offset's release, 0.15 of at most 2 m.
-expect jump.max <= 0.3m
+# Derived: a render offset's release, a tenth of its 5 m reach.
+expect jump.max <= 0.5m
+# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
+# offset), and a run lasts while placements keep coming before it closed: the layer places a copy
+# at most three times in an episode of contact (a snap, a stalled pull, a rest-hold entry, as
+# soft_places): 123.
+expect catchup_ticks.max <= 123t
 # Derived for every copy, predicted or not, against its owner's drawn picture at the copy's
 # playback tick: at the apply its physics lies within 2 m of the owner's physics there (the
-# host's dynamic copy of a guest's body is placed only past the render offset's 2 m), and the
+# host's dynamic copy of a guest's body is placed past 2 m, SYNC_CORRECT_PLACE_M), and the
 # step moves it at most a tick of the owner's travel further (max_speed 100 m/s: 1.67 m); its
-# render offset adds at most 2 m, and the owner's picture carries its own offset of at most 2 m
-# (a placement of the owner's own, as a grab's take-over, glides there too): 7.7 m. A
+# render offset adds at most its 5 m reach, and the owner's picture carries its own offset of at
+# most 5 m (a placement of the owner's own, as a grab's take-over, glides there too): 13.7 m. A
 # prediction in its pause leaves the gap (prediction_gap and flight_pause_gap, reported only).
-expect aligned_gap.max <= 7.7m
-# A cap, not a derivation: the glide's reach (SYNC_OFFSET_LOST_M, 5 m), past which the offset
+expect aligned_gap.max <= 13.7m
+# A cap, not a derivation: the glide's reach (SYNC_OFFSET_SNAP_M, 5 m), past which the offset
 # clears and the loser's picture jumps. The check is that no lost take is seen to jump; how far
 # two pictures of one contested body part is chaos no bound derives.
 expect lost_takes.max <= 5m

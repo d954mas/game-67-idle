@@ -22,8 +22,13 @@ expect rest_breaks.count <= 0
 expect rest_jitter.max <= 0m
 # Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same
 # event time, or less its own step for a predicted copy) is at most a render offset's release,
-# 0.15 of at most 2 m: 0.3 m. A placement the offset does not take shows as its whole move.
-expect jump.max <= 0.3m
+# a tenth of its 5 m reach: 0.5 m. A placement the offset does not take shows as its whole move.
+expect jump.max <= 0.5m
+# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
+# offset), and a run lasts while placements keep coming before it closed: the layer places a copy
+# at most three times in an episode of contact (a snap, a stalled pull, a rest-hold entry, as
+# soft_places): 123.
+expect catchup_ticks.max <= 123t
 # Derived: between two take-backs a prediction's pull is paused at most (120 + 60) / 2 of any
 # 120 ticks (sync_soft.h: the chain cap 60, drained a tick per tick without a touch): 90.
 expect pause_window.max <= 90t

@@ -106,7 +106,7 @@ void stand_metrics_playback(stand_metrics_t *metrics, uint32_t guest, double lag
             metrics->steps[guest]++;
         }
     }
-    if (drawn_move_m > 2.0) {
+    if (drawn_move_m > STAND_SNAP_M) {
         metrics->snaps[guest]++;
         return;
     }
@@ -118,7 +118,7 @@ void stand_metrics_correction(stand_metrics_t *metrics, uint32_t guest, double c
     if (guest >= metrics->guests || !isfinite(correction_m)) {
         return;
     }
-    if (correction_m > 2.0) {
+    if (correction_m > STAND_SNAP_M) {
         metrics->snaps[guest]++;
         return;
     }
@@ -234,6 +234,12 @@ void stand_metrics_creep(stand_metrics_t *metrics, uint32_t guest, double speed)
 void stand_metrics_rest_lag(stand_metrics_t *metrics, uint32_t guest, uint32_t ticks) {
     if (guest < metrics->guests && ticks > metrics->rest_lag[guest]) {
         metrics->rest_lag[guest] = ticks;
+    }
+}
+
+void stand_metrics_catchup(stand_metrics_t *metrics, uint32_t guest, uint32_t ticks) {
+    if (guest < metrics->guests && ticks > metrics->catchup[guest]) {
+        metrics->catchup[guest] = ticks;
     }
 }
 
@@ -364,6 +370,7 @@ void stand_metrics_summarize(const stand_metrics_t *metrics, body_sync_report_t 
         out->rest_ticks = metrics->rest_ticks[g];
         out->rest_lag_max_ticks = metrics->rest_lag[g];
         out->soft_places_max = metrics->soft_places[g];
+        out->catchup_max_ticks = metrics->catchup[g];
         out->pause_window_max_ticks = metrics->pause_window[g];
         out->aligned_predicted_samples = metrics->aligned_predicted[g];
         out->copy_speed_max = metrics->copy_speed[g];
@@ -415,7 +422,7 @@ static const struct {
     {"snap.count", STAND_UNIT_COUNT},         {"offset_step.count", STAND_UNIT_COUNT},     {"behind_ticks.max", STAND_UNIT_TICKS},
     {"behind_ticks.p95", STAND_UNIT_TICKS},      {"response_ticks.max", STAND_UNIT_TICKS},    {"response_ticks.p95", STAND_UNIT_TICKS},
     {"rest_jitter.max", STAND_UNIT_LENGTH},      {"rest_wakes.count", STAND_UNIT_COUNT},      {"rest_breaks.count", STAND_UNIT_COUNT},      {"host_wakes.count", STAND_UNIT_COUNT},      {"rest_lag_ticks.max", STAND_UNIT_TICKS},
-    {"soft_places.max", STAND_UNIT_COUNT},       {"response_misses.count", STAND_UNIT_COUNT},  {"pause_window.max", STAND_UNIT_TICKS},
+    {"catchup_ticks.max", STAND_UNIT_TICKS},     {"soft_places.max", STAND_UNIT_COUNT},       {"response_misses.count", STAND_UNIT_COUNT},  {"pause_window.max", STAND_UNIT_TICKS},
     {"aligned_gap.max", STAND_UNIT_LENGTH},      {"aligned_gap.p95", STAND_UNIT_LENGTH},      {"local_correction.max", STAND_UNIT_LENGTH},
     {"local_turn.max", STAND_UNIT_ANGLE},
     {"takes.count", STAND_UNIT_COUNT},           {"take_refusals.count", STAND_UNIT_COUNT},   {"reclaims.count", STAND_UNIT_COUNT},
@@ -585,6 +592,8 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = (double)m->rest_lag_max_ticks;
         } else if (strcmp(name, "soft_places.max") == 0) {
             v = (double)m->soft_places_max;
+        } else if (strcmp(name, "catchup_ticks.max") == 0) {
+            v = (double)m->catchup_max_ticks;
         } else if (strcmp(name, "pause_window.max") == 0) {
             v = (double)m->pause_window_max_ticks;
         } else if (strcmp(name, "response_misses.count") == 0) {
@@ -1036,6 +1045,9 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "offset_steps");
         putf(&j, "%u", gm->offset_step_count);
+        put(&j, ",");
+        key(&j, "catchup_ticks_max");
+        putf(&j, "%u", gm->catchup_max_ticks);
         put(&j, ",");
         key(&j, "behind_ticks_max");
         number(&j, gm->behind_max_ticks);

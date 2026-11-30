@@ -39,7 +39,6 @@ typedef struct entry {
     bool took;
     bool took_pending;
     bool took_any;
-    bool lost; /* at its first apply as a copy again, a take whose claim lost while it waited */
     uint32_t took_tick;
     sync_masks_t masks;
     sync_offset_t offset;
@@ -80,7 +79,7 @@ typedef struct entry {
     float lost_hand_back;
     bool lost_glide;
     /* Host: it moved from one guest to another while a copy here; its new owner's first pose is a
-       placement the render offset takes up to a lost take's reach (host_handover). */
+       placement the render offset glides (host_handover). */
     bool handover;
     /* The body that last carried it, as this side knows it, and the filter that keeps a throw off
        its thrower until it has cleared her (release_filters). */
@@ -116,6 +115,7 @@ struct body_sync {
     bool plant_resume_newest;   /* body_sync_plant_resume_newest */
     bool plant_flight_catch_up; /* body_sync_plant_flight_catch_up */
     bool plant_frozen_drive;    /* body_sync_plant_frozen_drive */
+    bool plant_offset_holds;    /* body_sync_plant_offset_holds */
     marking_t marking;
     float dt;
     uint32_t now; /* the last apply's or collect's tick */
@@ -233,6 +233,7 @@ void body_sync_plant_waiting_drive(body_sync_t *s) { s->plant_waiting_drive = tr
 void body_sync_plant_resume_newest(body_sync_t *s) { s->plant_resume_newest = true; }
 void body_sync_plant_flight_catch_up(body_sync_t *s) { s->plant_flight_catch_up = true; }
 void body_sync_plant_frozen_drive(body_sync_t *s) { s->plant_frozen_drive = true; }
+void body_sync_plant_offset_holds(body_sync_t *s) { s->plant_offset_holds = true; }
 void body_sync_plant_recall_keeps_number(body_sync_t *s) { s->authority.plant_recall_keeps_number = true; }
 void body_sync_plant_move_keeps_received(body_sync_t *s) { s->authority.plant_move_keeps_received = true; }
 void body_sync_plant_agent_ring_off(body_sync_t *s) { s->authority.plant_agent_ring_off = true; }
@@ -500,8 +501,8 @@ bool body_sync_poll_claim(body_sync_t *s, body_sync_claim_event_t *out) { return
    owner's flight past the move: a host claim before the new owner's first state goes on from the
    copy as shown, not from that flight; the copy plays the old owner's snapshots no further than
    now and holds still, since extrapolated they fly it on from where the new owner has it; and her
-   first pose is a placement the render offset glides, as a lost take's, since at the move the
-   host shows the flight a round trip of hers past where she took it. */
+   first pose is a placement the render offset glides, since at the move the host shows the
+   flight a round trip of hers past where she took it. */
 static void host_handover(body_sync_t *s, uint32_t slot, uint8_t from) {
     const sync_authority_body_t *a = &s->authority.bodies[slot];
     if (!is_host(s) || from == BODY_SYNC_SEAT_HOST || a->seat == BODY_SYNC_SEAT_HOST || a->seat == from || s->authority.plant_move_keeps_received ||
@@ -965,7 +966,7 @@ static void place(entry_t *e, const float position[3], const float rotation[4]) 
     pose_now(e->body, p0, q0);
     b3Body_SetTransform(e->body, (b3Vec3){position[0], position[1], position[2]}, quat_of(rotation));
     if (e->shown) {
-        sync_offset_absorb(&e->offset, p0, q0, position, rotation, e->lost || e->handover ? SYNC_OFFSET_LOST_M : SYNC_OFFSET_SNAP_M);
+        sync_offset_absorb(&e->offset, p0, q0, position, rotation);
     }
     e->placed = true;
     e->shown = true;
@@ -1251,9 +1252,8 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
        this side simulated since is the loser's picture, and the owner's is the playback pose. It
        is corrected at once, as a copy that strays (sync_soft_enter); a pause would let the loser's
        picture run on a round trip more. A touch of this side's pauses it as any copy's. Its
-       placement keeps the drawn pose however far the pictures parted (SYNC_OFFSET_LOST_M). */
+       placement glides as any other, up to SYNC_OFFSET_SNAP_M. */
     bool lost = !e->copy_mode && e->took && e->took_pending;
-    e->lost = lost;
     if (lost) {
         float d[3];
         for (int i = 0; i < 3; i++) {
@@ -1347,7 +1347,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
        there, the render offset taking the jump; a dynamic one also when its error passes the
        offset's reach, since its correction is bounded far below max_speed. */
     float err[3] = {play.position[0] - p[0], play.position[1] - p[1], play.position[2] - p[2]};
-    bool far = sqrtf(err[0] * err[0] + err[1] * err[1] + err[2] * err[2]) > SYNC_OFFSET_SNAP_M;
+    bool far = sqrtf(err[0] * err[0] + err[1] * err[1] + err[2] * err[2]) > SYNC_CORRECT_PLACE_M;
     bool reachable = !(dynamic && far) && sync_drive_reachable(p, q, &play, s->dt, s->config.max_speed, s->config.max_spin);
     /* A copy in the rest hold within a step of the copy grid of its pose lies where its owner rests:
        a body returned at rest meets the host's first state of it up to a step off, and a first
@@ -1605,7 +1605,9 @@ void body_sync_apply(body_sync_t *s, uint32_t tick) {
         if (!a->bound || !b3Body_IsValid(e->body)) {
             continue;
         }
-        sync_offset_decay(&e->offset);
+        if (!s->plant_offset_holds) {
+            sync_offset_decay(&e->offset, s->dt);
+        }
         /* The glide is over once what is left of the hand-back is inside the layer's dead zone. */
         const float *o = e->offset.position;
         if (e->lost_glide && (sync_authority_local(&s->authority, a) || sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) < SYNC_SOFT_DEAD_M)) {
@@ -1625,7 +1627,6 @@ void body_sync_apply(body_sync_t *s, uint32_t tick) {
             continue;
         }
         drive_copy(s, slot);
-        e->lost = false;
         e->shown = true; /* drawn from its first apply on, a soft start too: later moves go to the offset */
     }
     release_filters(s);

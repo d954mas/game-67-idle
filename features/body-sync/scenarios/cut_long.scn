@@ -1,5 +1,5 @@
 # Three seconds of cut, past the playback's jump: the timeline jumps when packets come back,
-# the offset takes the move, and a body that went further than 2 m is a counted snap.
+# the offset takes the move, and a body that went further than 5 m is a counted snap.
 scenario cut_long
 scene two_chars_item
 seed 44
@@ -23,13 +23,19 @@ expect result throw done
 expect own_ticks.max <= 0t
 expect agree_at_rest 1cm 2deg
 expect no_stuck
-expect jump.max <= 0.45m
+# Derived: a copy's visible correction in a tick is at most a render offset's release, a tenth of
+# its 5 m reach: 0.5 m (the cut's catch-up glides: 0.26 m measured).
+expect jump.max <= 0.5m
+# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
+# offset); a body placed again before its offset closed reads as one longer run.
+expect catchup_ticks.max <= 41t
 # behind_ticks: a copy plays at most delay_max (15 ticks, before the clock knows the path)
 # behind its owner's newest, plus the one-way delay and the jitter in ticks, plus 2 for the
 # tick the packet arrives in and the tick the owner's newest is read after its step:
 # 21, plus the 180-tick cut: 201. Derived.
 expect behind_ticks.max <= 201t
 expect behind_ticks.p95 <= 201t
-# lag_divergence.p95: measured (0.126 m), with a margin: a copy that holds its last snapshot or
+# lag_divergence.p95: measured (0.29-0.34 m: the cut's catch-up, up to 5 m, glides for up to 41
+# ticks where past 2 m it used to jump), with a margin: a copy that holds its last snapshot or
 # draws a stale moment reads several times that.
-expect lag_divergence.p95 <= 0.25m
+expect lag_divergence.p95 <= 0.5m

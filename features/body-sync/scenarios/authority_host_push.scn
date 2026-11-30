@@ -33,8 +33,13 @@ expect local_correction.max <= 1cm
 # which three float products of unit turns stay within; the least turn a placement shows is a
 # hundredth of a radian, 0.57 deg: 0.25 deg.
 expect local_turn.max <= 0.25deg
-# Derived as in layer_pile: a render offset's release, 0.15 of at most 2 m.
-expect jump.max <= 0.3m
+# Derived as in layer_pile: a render offset's release, a tenth of its 5 m reach.
+expect jump.max <= 0.5m
+# Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
+# offset), and a run lasts while placements keep coming before it closed: the layer places a copy
+# at most three times in an episode of contact (a snap, a stalled pull, a rest-hold entry, as
+# soft_places): 123.
+expect catchup_ticks.max <= 123t
 # Measured 58 takes, 4 bodies taken back by the host's heroine and 56 returns at rest (seed 61);
 # the bounds say each rule ran at all.
 expect takes.count >= 20

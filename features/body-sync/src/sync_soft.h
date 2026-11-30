@@ -82,7 +82,7 @@
 #define SYNC_SOFT_PULL_SPEED 2.0f
 #define SYNC_SOFT_PULL_SPIN 4.0f
 #define SYNC_SOFT_BLEND 0.3f
-/* Past a metre the prediction is wrong enough to be seen: placed, inside the render offset's 2 m. */
+/* Past a metre the prediction is wrong enough to be seen: placed, the render offset gliding it. */
 #define SYNC_SOFT_SNAP_M 1.0f
 #define SYNC_SOFT_STALL_TICKS 30u
 /* A body its owner moves this fast is in flight there and driven along the owner's path (the

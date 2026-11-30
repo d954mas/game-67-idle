@@ -54,5 +54,8 @@ void body_sync_plant_flight_catch_up(body_sync_t *sync);
 /* This host drives a frozen flight back to its newest state's pose: a flight whose release is
    late is pulled back to where it was before its contact, and hovers there near the host's bodies. */
 void body_sync_plant_frozen_drive(body_sync_t *sync);
+/* This side's render offsets never close: every placement's glide holds its copy off its physics
+   for good, the catch-up that does not end. */
+void body_sync_plant_offset_holds(body_sync_t *sync);
 
 #endif

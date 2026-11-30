@@ -88,6 +88,8 @@ extern "C" {
      step.count offset_step.count snap.count [body-ticks]   behind_ticks.max behind_ticks.p95 [ticks]
      response_ticks.max response_ticks.p95 [ticks]   response_misses.count [hits]   rest_jitter.max [m]
      rest_wakes.count [body-ticks]   rest_breaks.count [breaks]   host_wakes.count [wakes]   rest_lag_ticks.max [ticks]   soft_places.max [placements]
+     catchup_ticks.max [ticks]: the longest run of consecutive ticks one body this guest draws (or the
+       host draws of this guest's) sat more than 1 cm or 2 degrees off its physics by its render offset
      carry_gap.max [m]: the farthest the host shows a body this guest's character carries from
        that character's hold point as the host shows it (a guest with no carry fails a check)
      pause_window.max [ticks]: the most ticks one copy's pull was paused in any 120 it was drawn
@@ -253,6 +255,7 @@ typedef struct body_sync_guest_metrics {
     uint32_t rest_ticks;         /* copy-ticks the rest measures saw; none fails their checks */
     uint32_t rest_lag_max_ticks; /* the longest a copy moved on while its owner rested, untouched */
     uint32_t soft_places_max;    /* the most placements one predicted copy took (a stall, a snap) */
+    uint32_t catchup_max_ticks;  /* the longest run of ticks one body was drawn off its physics by its render offset */
     uint32_t pause_window_max_ticks;   /* the most ticks one copy's pull was paused in any 120 */
     uint32_t aligned_predicted_samples; /* lag-aligned samples of copies the layer predicts */
     double copy_speed_max; /* m/s, the fastest any copy on this guest moved */

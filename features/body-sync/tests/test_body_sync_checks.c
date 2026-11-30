@@ -80,6 +80,38 @@ static uint32_t metric_line(body_sync_stand_t *stand, const char *name) {
     return 0;
 }
 
+/* A shipped scenario run as it is, or with every endpoint's render offsets planted never to close. */
+static body_sync_stand_t *run_offset_holds(const char *name, bool holds) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s.scn", BODY_SYNC_SCENARIOS_DIR, name);
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_load(path, &scenario, &error), error.text);
+    scene_named(scenario.scene)->build(&scene);
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
+    body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
+    TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    for (uint32_t e = 0; holds && e <= scenario.guests; e++) {
+        body_sync_plant_offset_holds(stand_testing_sync(stand, e));
+    }
+    body_sync_stand_run(stand);
+    return stand;
+}
+
+/* The catch-up that does not end: throw_catch and catch_guest_throw_250 hold their derived
+   catchup_ticks bound as shipped, and fail it once no offset ever closes. */
+static void test_catchup_fails_on_an_offset_that_never_closes(void) {
+    const char *names[] = {"throw_catch", "catch_guest_throw_250"};
+    for (size_t k = 0; k < sizeof(names) / sizeof(names[0]); k++) {
+        body_sync_stand_t *clean = run_offset_holds(names[k], false);
+        TEST_ASSERT_TRUE_MESSAGE(body_sync_stand_report(clean)->passed, names[k]);
+        uint32_t line = metric_line(clean, "catchup_ticks.max");
+        body_sync_stand_destroy(clean);
+        body_sync_stand_t *held = run_offset_holds(names[k], true);
+        fails(held, line, "catchup_ticks.max");
+        body_sync_stand_destroy(held);
+    }
+}
+
 static void test_return_jump_fails_on_a_return_placed_off(void) {
     const double bound = 0.01, planted = 0.10;
     body_sync_stand_t *clean = run_return(0, 0.0f);
@@ -353,11 +385,11 @@ static uint32_t aligned_line(body_sync_stand_t *stand) {
 static const char *walk_aligned_text = "scenario planted\nscene two_chars_item\nseed 7\nguests 1\nsettle 3s\nnet g1 rtt 100ms jitter 10ms loss 2%\n"
                                        "p0 walk 2 1\np0 wait 500ms\np0 walk -2 0\np1 walk -2 -1 speed 2.5\np1 walk 2 0\n"
                                        "expect aligned_gap.max <= 7.5cm\n";
-/* A pile the guest owns by interaction, which the host shows: measured p95 10 cm clean, 19 cm
+/* A pile the guest owns by interaction, which the host shows: measured p95 6.6 cm clean, 13.1 cm
    with the guest drawing its bodies 10 cm off. */
 static const char *pile_aligned_text = "scenario planted\nscene pile60\nseed 52\nguests 1\nend 8s\nlight_mass 20kg\nauthority interaction\n"
                                        "net g1 rtt 100ms jitter 20ms loss 2%\np1 grab ball\np1 wait 300ms\np1 throw pile31 speed 12\n"
-                                       "expect aligned_gap.p95 <= 15cm\n";
+                                       "expect aligned_gap.p95 <= 10cm\n";
 
 static void test_aligned_gap_fails_on_states_shown_a_tick_early(void) {
     body_sync_stand_t *clean = run_planted(walk_aligned_text, 0, 0.0f);
@@ -383,10 +415,10 @@ static void test_aligned_gap_fails_on_a_guest_drawing_its_bodies_off_what_it_sen
 /* A predicted copy in its pause is the guest's own answer to its touch, drawn ahead of the tick it
    plays: the lead leaves aligned_gap as it was and shows in prediction_gap. The pile is the host's,
    so the guest predicts it, and the ball's hit pauses copies at rest. The plant moves no body, so
-   the gap equals the clean run's to the bit. A 14 m lead puts a sample past 7 m: the unplanted
-   copy lies within 6.7 m of the host's picture (the soft snap's 1 m and a tick of travel at the
-   seam's 100 m/s, its offset's 2 m and the host's own offset's 2 m), and the clean run stays
-   under 7 m. */
+   the gap equals the clean run's to the bit. A 26 m lead puts a sample past 13 m: the unplanted
+   copy lies within 12.7 m of the host's picture (the soft snap's 1 m and a tick of travel at the
+   seam's 100 m/s, its offset's 5 m and the host's own offset's 5 m), and the clean run stays
+   under 13 m. */
 static const char *host_pile_text = "scenario planted\nscene pile60\nseed 52\nguests 1\nend 6s\nlight_mass 20kg\nauthority host\n"
                                     "net g1 rtt 100ms jitter 20ms loss 2%\np1 grab ball\np1 wait 300ms\np1 throw pile31 speed 12\n";
 
@@ -398,13 +430,13 @@ static void test_a_paused_predictions_lead_stays_out_of_aligned_gap(void) {
     body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
     body_sync_stand_t *led = body_sync_stand_create(&config, &error);
     TEST_ASSERT_NOT_NULL_MESSAGE(led, error.text);
-    stand_testing_plant_lead(led, 14.0f);
+    stand_testing_plant_lead(led, 26.0f);
     body_sync_stand_run(led);
     const body_sync_guest_metrics_t *c = &body_sync_stand_report(clean)->guests[0], *l = &body_sync_stand_report(led)->guests[0];
     TEST_ASSERT_TRUE_MESSAGE(c->aligned_samples > 0, "no aligned sample: the case is not met");
     TEST_ASSERT_TRUE_MESSAGE(c->aligned_gap_max_m == l->aligned_gap_max_m && c->aligned_gap_p95_m == l->aligned_gap_p95_m, "a paused prediction's lead raised aligned_gap");
-    TEST_ASSERT_TRUE_MESSAGE(l->prediction_gap_max_m > 7.0, "a paused prediction's lead from rest is missing from prediction_gap");
-    TEST_ASSERT_TRUE_MESSAGE(c->prediction_gap_max_m < 7.0, "the clean run already reads the lead");
+    TEST_ASSERT_TRUE_MESSAGE(l->prediction_gap_max_m > 13.0, "a paused prediction's lead from rest is missing from prediction_gap");
+    TEST_ASSERT_TRUE_MESSAGE(c->prediction_gap_max_m < 13.0, "the clean run already reads the lead");
     body_sync_stand_destroy(clean);
     body_sync_stand_destroy(led);
 }
@@ -1007,5 +1039,6 @@ int main(int argc, char **argv) {
     RUN_TEST(test_effect_fails_on_a_break_a_guest_never_shows);
     RUN_TEST(test_the_world_hash_sees_what_it_names);
     RUN_TEST(test_return_jump_fails_on_a_return_placed_off);
+    RUN_TEST(test_catchup_fails_on_an_offset_that_never_closes);
     return UNITY_END();
 }
