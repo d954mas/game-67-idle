@@ -927,15 +927,24 @@ static void start_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
                     finish_action(st, ep, index, BODY_SYNC_OUTCOME_FAILED);
                     return;
                 }
-                stand_heavy_throw(from, point, c->yaw, speed, t->heavy_throw_lift, velocity);
+                /* As the game: she turns to the point first and the body leaves her hands at
+                   that facing, so a wide load never sweeps through her on the way out. */
+                float her[3];
+                stand_character_position(c, ep->world, her);
+                float dx = point[0] - her[0], dz = point[2] - her[2];
+                if (dx * dx + dz * dz > 1e-6f) {
+                    c->yaw = atan2f(dx, dz);
+                }
+                stand_character_carry(c, ep->world);
+                stand_heavy_throw(c->yaw, speed, t->heavy_throw_lift, velocity);
             } else {
                 stand_ballistic(from, point, a->speed > 0.0f ? a->speed : t->throw_speed, velocity);
+                float dx = point[0] - from[0], dz = point[2] - from[2];
+                if (dx * dx + dz * dz > 1e-6f) {
+                    c->yaw = atan2f(dx, dz);
+                }
             }
             own_motion(st, ep, track, index, held, velocity);
-            float dx = point[0] - from[0], dz = point[2] - from[2];
-            if (dx * dx + dz * dz > 1e-6f) {
-                c->yaw = atan2f(dx, dz);
-            }
             stand_character_release(c, ep->world, velocity);
             stand_character_threw(c);
         } else {

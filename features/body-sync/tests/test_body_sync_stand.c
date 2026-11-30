@@ -274,7 +274,8 @@ static bool overlaps_capsule(b3BodyId body, b3BodyId character, float margin) {
 }
 
 /* Every grabbable body of every catalog scene, held by every player at several facings, is clear
-   of her capsule by a millimetre: a released body starts outside her, as the game's does. */
+   of her capsule by a millimetre, the stand's rule (the game's heavy hold sits inside her
+   capsule): a body let go never starts inside its holder. */
 static void test_a_held_body_never_overlaps_its_holder(void) {
     uint32_t count = 0, held = 0, deep = 0;
     const body_sync_scene_entry_t *catalog = body_sync_scene_catalog(&count);
@@ -315,47 +316,88 @@ static void test_a_held_body_never_overlaps_its_holder(void) {
     TEST_ASSERT_TRUE(deep > 0); /* a body at least as deep as her radius was among them */
 }
 
-/* A heavy throw leaves at the game's heavy speed on the floor plane, inside its range, with its
-   lift; a light throw's would be about twice that. Read off the host's world after the release,
-   thrown on along her walk to it (from -3 -1.5) so the metre-wide cabinet sweeps clear of her. */
-static void test_a_heavy_throw_flies_at_the_games_heavy_speed(void) {
-    const char *text = "scenario heavy_throw\nscene cabinet_mug\nguests 1\nsettle 2s\n"
-                       "p0 walk cabinet\np0 grab cabinet as lift\np0 wait 300ms\np0 throw 7 1 1.5 as throw\n"
-                       "expect result lift granted\nexpect result throw done\n";
+/* p0 walks from -3 -1.5 to the cabinet, lifts it and throws it with `throw_line`. */
+static body_sync_stand_t *heavy_throw_stand(const char *throw_line) {
+    char text[512];
+    snprintf(text, sizeof(text),
+             "scenario heavy_throw\nscene cabinet_mug\nguests 1\nsettle 2s\n"
+             "p0 walk cabinet\np0 grab cabinet as lift\np0 wait 300ms\n%s as throw\n"
+             "expect result lift granted\nexpect result throw done\n",
+             throw_line);
     body_sync_error_t error;
     TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_parse(text, strlen(text), &scenario, &error), error.text);
     scene_named("cabinet_mug")->build(&scene);
-    const body_sync_character_tuning_t *t = &scene.character;
     body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
     body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
     TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    return stand;
+}
+
+/* A heavy throw leaves at the game's heavy speed on the floor plane, inside its range, with its
+   lift; a light throw's would be about twice that. The point is to her side and behind her, so
+   she turns first and the metre-wide cabinet leaves from her new facing, never through her. Read
+   off the host's world after the release. */
+static void test_a_heavy_throw_flies_at_the_games_heavy_speed(void) {
+    body_sync_stand_t *stand = heavy_throw_stand("p0 throw -2 1 3");
+    const body_sync_character_tuning_t *t = &scene.character;
     if (plant_heavy_throw_light) {
         stand_testing_plant_heavy_throw_light(stand);
     }
     stand_world_t *w = stand_testing_world(stand, 0);
-    uint32_t cabinet = UINT32_MAX;
+    uint32_t cabinet = UINT32_MAX, her = scene.body_count;
     for (uint32_t slot = 0; slot < scene.body_count; slot++) {
         cabinet = strcmp(scene.bodies[slot].name, "cabinet") == 0 ? slot : cabinet;
     }
     TEST_ASSERT_TRUE(cabinet != UINT32_MAX);
-    bool was_held = false, thrown = false;
+    bool was_held = false, swept = false;
+    uint32_t since = 0;
     float floor_speed = 0.0f, up = 0.0f;
-    for (uint32_t tick = 0; tick < 1200 && !thrown && body_sync_stand_tick(stand); tick++) {
+    for (uint32_t tick = 0; tick < 1200 && since < 30 && body_sync_stand_tick(stand); tick++) {
         bool held_now = b3Body_GetType(w->slots[cabinet].body) == b3_kinematicBody;
         if (was_held && !held_now) {
             b3Vec3 v = b3Body_GetLinearVelocity(w->slots[cabinet].body);
             floor_speed = sqrtf(v.x * v.x + v.z * v.z);
             up = v.y + STAND_GRAVITY * STAND_DT; /* one step of gravity since the release */
-            thrown = true;
+            since = 1;
+        } else if (since > 0) {
+            since++;
         }
+        swept = swept || (since > 0 && overlaps_capsule(w->slots[cabinet].body, w->slots[her].body, 0.0f));
         was_held = held_now;
     }
-    TEST_ASSERT_TRUE_MESSAGE(thrown, "the cabinet was never held and let go");
+    TEST_ASSERT_TRUE_MESSAGE(since > 0, "the cabinet was never held and let go");
     char what[96];
     snprintf(what, sizeof(what), "heavy throw at %.2f m/s on the floor plane", (double)floor_speed);
     TEST_ASSERT_TRUE_MESSAGE(floor_speed >= t->heavy_throw_speed - 0.01f && floor_speed <= t->heavy_throw_speed_max + 0.01f, what);
     TEST_ASSERT_TRUE(up > 0.0f && up <= t->heavy_throw_lift + 0.01f);
+    TEST_ASSERT_FALSE_MESSAGE(swept, "the thrown cabinet swept through her capsule");
     body_sync_stand_destroy(stand);
+}
+
+/* A heavy throw that names a speed outside the game's range fails, and so does its scene. */
+static void test_a_heavy_throw_at_a_speed_outside_the_range_fails(void) {
+    const char *lines[] = {"p0 throw -2 1 3 speed 9", "p0 throw -2 1 3 speed 4"};
+    for (int i = 0; i < 2; i++) {
+        body_sync_stand_t *stand = heavy_throw_stand(lines[i]);
+        const body_sync_report_t *r = body_sync_stand_run(stand);
+        TEST_ASSERT_FALSE_MESSAGE(r->passed, lines[i]);
+        bool failed = false;
+        for (uint32_t k = 0; k < r->action_count; k++) {
+            failed = failed || (strcmp(r->actions[k].label, "throw") == 0 && r->actions[k].outcome == BODY_SYNC_OUTCOME_FAILED);
+        }
+        TEST_ASSERT_TRUE_MESSAGE(failed, lines[i]);
+        body_sync_stand_destroy(stand);
+    }
+}
+
+/* The heavy class is read from a grabbable body's mass, so a scene must state it. */
+static void test_a_grabbable_body_without_its_mass_is_refused(void) {
+    scene_named("cabinet_mug")->build(&scene);
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE(body_sync_scene_validate(&scene, &error));
+    scene.bodies[body_sync_scene_find_body(&scene, "mug")].mass = 0.0f;
+    scene.bodies[body_sync_scene_find_body(&scene, "mug")].density = 500.0f;
+    TEST_ASSERT_FALSE(body_sync_scene_validate(&scene, &error));
 }
 
 int main(int argc, char **argv) {
@@ -373,5 +415,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_create_refuses_what_the_scene_lacks);
     RUN_TEST(test_a_held_body_never_overlaps_its_holder);
     RUN_TEST(test_a_heavy_throw_flies_at_the_games_heavy_speed);
+    RUN_TEST(test_a_heavy_throw_at_a_speed_outside_the_range_fails);
+    RUN_TEST(test_a_grabbable_body_without_its_mass_is_refused);
     return UNITY_END();
 }

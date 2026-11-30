@@ -430,6 +430,23 @@ void stand_character_hold_point(const stand_character_t *c, const stand_world_t 
 
 void stand_testing_plant_hold_forward(stand_world_t *w, float metres) { w->plant_hold_forward = metres; }
 
+void stand_character_carry(stand_character_t *c, stand_world_t *w) {
+    if (!c->held) {
+        return;
+    }
+    stand_slot_t *held = stand_world_slot(w, c->held);
+    if (!held) {
+        c->held = BODY_SYNC_ID_NONE;
+        return;
+    }
+    float at[3], rot[4];
+    stand_character_hold_point(c, w, at);
+    stand_quat_yaw(c->yaw, rot);
+    b3Body_SetTransform(held->body, (b3Vec3){at[0], at[1], at[2]}, quat_of(rot));
+    b3Body_SetLinearVelocity(held->body, (b3Vec3){0.0f, 0.0f, 0.0f});
+    b3Body_SetAngularVelocity(held->body, (b3Vec3){0.0f, 0.0f, 0.0f});
+}
+
 float stand_character_walk_speed(const stand_character_t *c, const stand_world_t *w) {
     return c->speed > 0.0f ? c->speed : (c->held_heavy ? tuning(w)->heavy_speed : tuning(w)->speed);
 }
@@ -572,19 +589,7 @@ stand_char_status_t stand_character_tick(stand_character_t *c, stand_world_t *w)
             b3Body_SetTransform(me->body, b3Body_GetPosition(me->body), quat_of(facing));
         }
     }
-    if (c->held) {
-        stand_slot_t *held = stand_world_slot(w, c->held);
-        if (!held) {
-            c->held = BODY_SYNC_ID_NONE;
-        } else {
-            float at[3], rot[4];
-            stand_character_hold_point(c, w, at);
-            stand_quat_yaw(c->yaw, rot);
-            b3Body_SetTransform(held->body, (b3Vec3){at[0], at[1], at[2]}, quat_of(rot));
-            b3Body_SetLinearVelocity(held->body, (b3Vec3){0.0f, 0.0f, 0.0f});
-            b3Body_SetAngularVelocity(held->body, (b3Vec3){0.0f, 0.0f, 0.0f});
-        }
-    }
+    stand_character_carry(c, w);
     return status;
 }
 

@@ -15,7 +15,7 @@ body_sync_character_tuning_t body_sync_character_tuning_default(void) {
         .reach = 1.65f,
         .hold_forward = 0.6f,
         .hold_up = 0.25f,
-        .hold_gap = 0.012f,
+        .hold_gap = 0.012f, /* the stand's rule, no game number: a held body clear of her capsule */
         .throw_speed = 11.5f,
         .heavy_mass = 5.0f,
         .heavy_throw_speed = 5.0f,
@@ -197,6 +197,9 @@ static bool body_ok(const body_sync_scene_t *scene, const body_sync_body_desc_t 
     if (b->motion != BODY_SYNC_MOTION_STATIC) {
         if (!(b->mass > 0.0f && b->mass <= 10000.0f) && !(b->mass == 0.0f && b->density > 0.0f && b->density <= 100000.0f)) {
             return fail_body(error, is_template, line, "a moving body needs mass in (0, 10000] kg or a positive density", b);
+        }
+        if ((b->flags & BODY_SYNC_BODY_GRABBABLE) && !(b->mass > 0.0f)) {
+            return fail_body(error, is_template, line, "a grabbable body needs its mass in kg: the heavy class reads it", b);
         }
     }
     if (!(b->friction >= 0.0f && b->friction <= 2.0f) || !(b->restitution >= 0.0f && b->restitution <= 1.0f)) {

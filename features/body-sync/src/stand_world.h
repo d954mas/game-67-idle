@@ -119,6 +119,8 @@ void stand_character_init(stand_character_t *c, const stand_world_t *world, uint
 void stand_character_walk(stand_character_t *c, const stand_world_t *world, float x, float z, body_sync_id_t body, float speed);
 /* Where the carry puts the body she holds (stand_hold_point), from her pose and facing now. */
 void stand_character_hold_point(const stand_character_t *c, const stand_world_t *world, float out[3]);
+/* Puts the body she holds at her hold point, turned to her yaw, at rest. */
+void stand_character_carry(stand_character_t *c, stand_world_t *world);
 /* The speed a walk sets on the floor plane, short of its last step to a point. */
 float stand_character_walk_speed(const stand_character_t *c, const stand_world_t *world);
 void stand_character_wait(stand_character_t *c, uint32_t ticks);

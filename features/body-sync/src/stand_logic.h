@@ -64,12 +64,10 @@ float stand_shape_volume(body_sync_shape_t shape, const float size[3]);
 float stand_footprint_radius(const body_sync_body_desc_t *body);
 /* Velocity that carries a throw from `from` onto `to` despite gravity, at roughly `speed`. */
 void stand_ballistic(const float from[3], const float to[3], float speed, float out[3]);
-/* The game's heavy throw: `speed` on the floor plane toward `to` (along `yaw` when `to` is
-   straight above or below) plus `lift` upward; no aim at the point. */
-void stand_heavy_throw(const float from[3], const float to[3], float yaw, float speed, float lift, float out[3]);
-/* kg, as the world builds it: the mass, else density (1000 when unset) times the volume. */
-float stand_body_mass(const body_sync_body_desc_t *body);
-/* The game's heavy class: carried at heavy speed and thrown as heavy. */
+/* The game's heavy throw: `speed` on the floor plane along `yaw` plus `lift` upward; no aim. */
+void stand_heavy_throw(float yaw, float speed, float lift, float out[3]);
+/* The game's heavy class (a grabbable body states its mass): carried at heavy speed and thrown
+   as heavy. */
 bool stand_body_heavy(const body_sync_character_tuning_t *t, const body_sync_body_desc_t *body);
 /* Where a character at `at` facing `yaw` holds `body`, turned to the yaw: hold_forward ahead, or
    farther so its near face is hold_gap out of her capsule. NULL body: hold_forward ahead. */

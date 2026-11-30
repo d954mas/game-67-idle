@@ -693,8 +693,9 @@ static void test_pace_fails_on_a_copy_held_in_the_walkers_path(void) {
 
 /* The host runs (4 m/s from x -2) to x 5.6, 0.15 m beyond what the wall at 5.75 lets her
    capsule (0.3 m) reach, so on time she arrives within the 0.2 m of a walk. She meets the crate
-   (x 4.5..5.3) about 1.6 s into the walk, at 2.6 s; the guest's ball, thrown at 2.2 s over 1.8 m
-   at 11.5 m/s, has knocked it out of the lane by 2.4 s. The cut holds the throw back on the host
+   (x 4.5..5.3) about 1.6 s into the walk, at 2.6 s; the guest's 4 kg ball, thrown at 2.2 s over
+   1.8 m at 11.5 m/s, strikes it on the host at 2.45 s and has it out of her lane (its near edge
+   past z -0.3) by 2.6 s, as she arrives. The cut holds the throw back on the host
    until after 3.0 s: she pins the crate to the wall and stops its depth short, 0.6 m or so, which
    no time lag absorbs. The lag (two one-way paths of 60 ms, 15 ticks of playback delay and the
    cut's 60) spans the throw's delay, so a reference with the guest late keeps her pace; the

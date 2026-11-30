@@ -67,7 +67,8 @@ typedef struct body_sync_body_desc {
     char name[BODY_SYNC_NAME_MAX]; /* scenarios refer to it; may be empty; unique when set */
     body_sync_shape_t shape;
     float size[3];
-    /* kg, > 0, or zero to take density (kg/m^3, > 0) times the shape's volume. */
+    /* kg, > 0, or zero to take density (kg/m^3, > 0) times the shape's volume. A grabbable
+       body states its mass: the heavy class is read from it. */
     float mass;
     float density;
     float friction;    /* 0..2 */
@@ -115,12 +116,14 @@ typedef struct body_sync_character_tuning {
     float reach;                  /* grab: the nearest grabbable within this of the capsule's axis */
     /* The held body faces the yaw, its centre hold_forward ahead of the capsule's and hold_up
        above it; a body deep enough to reach her from there goes farther, its near face hold_gap
-       out of the capsule: never inside her. */
+       out of the capsule. A stand rule, not the game's (whose heavy hold sits inside her
+       capsule): a body let go never starts inside its holder. */
     float hold_forward, hold_up, hold_gap;
     float throw_speed;            /* m/s when a light throw names none: a ballistic arc onto the point */
     /* Heavy: flagged BODY_SYNC_BODY_HEAVY or of at least heavy_mass kg. A heavy throw goes
-       straight out toward the point at a floor-plane speed in [heavy_throw_speed,
-       heavy_throw_speed_max] (the slowest when it names none) plus heavy_throw_lift m/s up. */
+       along her yaw turned to the point, from the hold point of that yaw, at a floor-plane speed
+       in [heavy_throw_speed, heavy_throw_speed_max] (the slowest when it names none) plus
+       heavy_throw_lift m/s up. */
     float heavy_mass;
     float heavy_throw_speed, heavy_throw_speed_max, heavy_throw_lift;
     float punch_windup_s, punch_recover_s;

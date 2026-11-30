@@ -95,10 +95,13 @@ as a yaw (so it travels with the pose) and its activity into the seam flags'
 bits 1..3 (bit 0 is the knock); carrying makes the body kinematic with
 collision mask 0 and teleports it to the hold point each step (`hold_forward`
 ahead, or farther for a body deep enough to reach her, its near face
-`hold_gap` out of her capsule: a held body is never inside her); a throw makes
-it dynamic again with a settled hold, a light body on a ballistic arc onto the
-point, a heavy one (flagged heavy or of `heavy_mass` kg, the game's class)
-straight out at the game's heavy speed (`heavy_throw_speed` to
+`hold_gap` out of her capsule; a stand rule, not the game's, whose heavy hold
+sits inside her capsule: a body let go never starts inside its holder); a
+throw makes it dynamic again with a settled hold, a light body on a ballistic
+arc onto the point, a heavy one (flagged heavy or of `heavy_mass` kg, the
+game's class; a grabbable body states its mass) turned to the point with her
+and sent along that facing from its hold point at the game's heavy speed
+(`heavy_throw_speed` to
 `heavy_throw_speed_max` on the floor plane, a throw naming a speed outside
 fails) plus `heavy_throw_lift` up; a punch is a cone
 test in front, with no physics shape. Host rules stand in for a game's: first
@@ -1483,7 +1486,8 @@ contact, and the catch:
 `reach`: a layout change), the scenario check `expect held`, the `stub <value>`
 bound on drawing metrics and the scene `four_chars_item`; 0.9.2 the stand's
 carry and throw as the game's: a hold point clear of the holder's capsule
-(`hold_gap`), a heavy class by mass (`heavy_mass`) and the heavy throw
+(`hold_gap`), a heavy class by mass (`heavy_mass`, a grabbable body states
+its mass) and the heavy throw
 (`heavy_throw_speed`, `heavy_throw_speed_max`, `heavy_throw_lift`), fields
 added to `body_sync_character_tuning_t` (a layout change), and `wall_plank`'s
 ball at 4 kg so it stays a light throw; 0.9.1 one render offset
