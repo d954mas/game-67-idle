@@ -33,6 +33,12 @@ void stand_testing_plant_cue_echo(body_sync_stand_t *stand);
    that does: a late copy behind a newer cue, as a doubling and reordering path would hand it. One
    call for each endpoint so planted. */
 void stand_testing_plant_cue_replay(body_sync_stand_t *stand, uint32_t endpoint);
+/* The host queues `count` stand records of `type` (a cue of its own, or a removal of an id no
+   endpoint binds) for guest `seat` now, as a burst would fill the queue; returns how many it took. */
+uint32_t stand_testing_flood(body_sync_stand_t *stand, uint8_t seat, stand_record_type_t type, uint32_t count);
+/* Stand records of `type` `endpoint` took so far, and the records its full queues lost. */
+uint32_t stand_testing_records_in(const body_sync_stand_t *stand, uint32_t endpoint, stand_record_type_t type);
+uint32_t stand_testing_records_lost(const body_sync_stand_t *stand, uint32_t endpoint);
 /* The tick `endpoint` stamps its states and records with now. */
 uint32_t stand_testing_tick(body_sync_stand_t *stand, uint32_t endpoint);
 /* For the next `ticks` of `endpoint`, the velocity its seam reads of `body` at collect, and so

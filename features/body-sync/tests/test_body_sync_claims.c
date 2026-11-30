@@ -8,6 +8,7 @@
 #include "features/body_sync/body_sync.h"
 #include "features/body_sync/body_sync_stand.h"
 #include "stand_logic.h"
+#include "features/body_sync/body_sync_cues.h"
 #include "stand_testing.h"
 #include "stub_wire.h"
 #include "unity.h"
@@ -563,8 +564,8 @@ static void test_two_seats_claim_one_target(void) {
     body_sync_stand_destroy(stand);
 }
 
-/* Seat 2 floods the host with claims every tick; seat 1's honest throw still breaks the glass,
-   and only seat 2's overflow counts. */
+/* Seat 2 floods the host with claims every tick, without cues so its cue cap does not thin them;
+   seat 1's honest throw still breaks the glass, and only seat 2's overflow counts. */
 static void test_a_flood_starves_only_its_own_seat(void) {
     third_player = true;
     body_sync_stand_t *stand = make("scenario claims\nscene breakables\nseed 17\nguests 2\nsettle 10s\n"
@@ -579,7 +580,6 @@ static void test_a_flood_starves_only_its_own_seat(void) {
         uint8_t bytes[STAND_RECORD_MAX];
         for (uint16_t n = 0; n < 300; n++) {
             r.number = (uint16_t)(t * 300 + n);
-            r.cue = (uint16_t)(t * 300 + n + 1);
             uint32_t size = stand_record_encode(&r, bytes, sizeof(bytes));
             TEST_ASSERT_TRUE(stand_testing_record(stand, 2, bytes, size));
         }
@@ -772,6 +772,87 @@ static void old_contact_tick_has_no_evidence(int mode) {
 static void test_an_old_contact_tick_has_no_evidence_host(void) { old_contact_tick_has_no_evidence(MODE_HOST); }
 static void test_an_old_contact_tick_has_no_evidence_interaction(void) { old_contact_tick_has_no_evidence(MODE_INTERACTION); }
 
+/* A hit claim from guest `seat` on `target`, swung from where the host has the target, at the
+   guest's tick now, under `cue` (0: none). */
+static void send_hit(body_sync_stand_t *stand, uint8_t seat, body_sync_id_t target, uint16_t cue) {
+    const stand_slot_t *slot = stand_world_slot(stand_testing_world(stand, 0), target);
+    TEST_ASSERT_NOT_NULL(slot);
+    b3Vec3 at = b3Body_GetPosition(slot->body);
+    stand_record_t r = {.type = STAND_REC_HIT, .target = target, .action = BODY_SYNC_SCENARIO_ACTIONS_MAX - 1, .origin = {at.x, at.y, at.z},
+                        .tick = stand_testing_tick(stand, seat), .cue = cue};
+    uint8_t bytes[STAND_RECORD_MAX];
+    uint32_t size = stand_record_encode(&r, bytes, sizeof(bytes));
+    TEST_ASSERT_TRUE(size > 0);
+    TEST_ASSERT_TRUE(stand_testing_record(stand, seat, bytes, size));
+}
+
+static const char *idle_text = "scenario idle\nscene breakables\nseed 17\nguests 1\nsettle 6s\nnet g1 rtt 100ms\np1 wait 3s\n"
+                               "expect effects_once\n";
+
+/* A burst of cues fills the host's queue to the guest: the removal and the spawns of the crate a
+   hit breaks, and the verdict on that hit, shed cues and still arrive; a removal past a queue full
+   of records that are not cues is lost and counted, and effects_once fails on it. */
+static void test_state_and_verdicts_outrank_cues_in_a_full_queue(void) {
+    body_sync_stand_t *stand = make(idle_text, MODE_HOST);
+    for (int i = 0; i < 30; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    TEST_ASSERT_EQUAL_UINT32(256, stand_testing_flood(stand, 1, STAND_REC_CUE, 256));
+    TEST_ASSERT_EQUAL_UINT32(0, stand_testing_flood(stand, 1, STAND_REC_CUE, 1));
+    send_hit(stand, 1, id_of("crate"), stand_testing_cue(stand, 1));
+    const body_sync_report_t *report = body_sync_stand_run(stand);
+    TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, STAND_REC_REMOVE) >= 1, "the crate's removal never came");
+    TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, STAND_REC_SPAWN) >= 1, "the crate's contents never came");
+    TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, STAND_REC_VERDICT) >= 1, "the hit's verdict never came");
+    TEST_ASSERT_EQUAL_UINT32(0, stand_testing_records_lost(stand, 0));
+    TEST_ASSERT_TRUE(report->guests[0].cue_shed >= 2);
+    TEST_ASSERT_FALSE(stand_world_slot(stand_testing_world(stand, 1), id_of("crate")) != NULL);
+    all_pass(report);
+    body_sync_stand_destroy(stand);
+
+    stand = make(idle_text, MODE_HOST);
+    for (int i = 0; i < 30; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    TEST_ASSERT_EQUAL_UINT32(256, stand_testing_flood(stand, 1, STAND_REC_REMOVE, 257));
+    TEST_ASSERT_EQUAL_UINT32(1, stand_testing_records_lost(stand, 0));
+    report = body_sync_stand_run(stand);
+    TEST_ASSERT_FALSE(report->passed);
+    bool caught = false;
+    for (uint32_t i = 0; i < report->check_count; i++) {
+        caught = caught || (report->checks[i].kind == BODY_SYNC_EXPECT_EFFECTS_ONCE && !report->checks[i].passed &&
+                            strstr(report->checks[i].detail, "lost 1 records") != NULL);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(caught, "a lost removal passed effects_once");
+    body_sync_stand_destroy(stand);
+}
+
+static const char *cap_text = "scenario cap\nscene four_chars_item\nseed 23\nguests 2\nsettle 8s\nnet g1 rtt 100ms\nnet g2 rtt 100ms\n"
+                              "p1 wait 3s\nexpect effects_once\nexpect no_stuck\n";
+
+/* A guest's 64 hit claims in one of her ticks: the host takes the cue cap's worth, refuses the rest
+   with their cues, relays at most the cap to the other guest, and loses none of its records. */
+static void test_the_host_caps_a_guests_cues_in_one_tick(void) {
+    body_sync_stand_t *stand = make(cap_text, MODE_HOST);
+    for (int i = 0; i < 30; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    const uint32_t cap = BODY_SYNC_CUE_WINDOW / (60u * BODY_SYNC_CUE_LAG_MAX_S);
+    uint16_t first = stand_testing_cue(stand, 1);
+    for (uint16_t k = 0; k < 64; k++) {
+        send_hit(stand, 1, id_of("box"), (uint16_t)(first + k));
+    }
+    const body_sync_report_t *report = body_sync_stand_run(stand);
+    uint32_t relayed = stand_testing_records_in(stand, 2, STAND_REC_CUE);
+    TEST_ASSERT_TRUE_MESSAGE(relayed >= 1 && relayed <= cap, "the other guest got more cues than the cap");
+    TEST_ASSERT_EQUAL_UINT32(64u - cap, report->guests[0].claims_format);
+    TEST_ASSERT_EQUAL_UINT32(0, stand_testing_records_lost(stand, 0));
+    TEST_ASSERT_EQUAL_UINT32(0, report->guests[1].cue_refused);
+    TEST_ASSERT_EQUAL_UINT32(0, report->guests[1].refused);
+    all_pass(report);
+    body_sync_stand_destroy(stand);
+}
+
 /* A hit the host accepts on the rock guest 1 carries does nothing (the carrier moves it): the
    claim counts as idle, not as an effect. */
 static void test_an_accepted_hit_that_does_nothing_is_idle(void) {
@@ -937,6 +1018,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_forger_at_600ms_never_fits_host);
     RUN_TEST(test_forger_after_a_cut_never_fits_host);
     RUN_TEST(test_an_accepted_hit_that_does_nothing_is_idle);
+    RUN_TEST(test_state_and_verdicts_outrank_cues_in_a_full_queue);
+    RUN_TEST(test_the_host_caps_a_guests_cues_in_one_tick);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
     RUN_TEST(test_an_old_contact_tick_has_no_evidence_host);
     RUN_TEST(test_a_carried_rock_follows_its_carrier_host);
@@ -976,6 +1059,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_forger_after_a_cut_never_fits_host);
     RUN_TEST(test_forger_after_a_cut_never_fits_interaction);
     RUN_TEST(test_an_accepted_hit_that_does_nothing_is_idle);
+    RUN_TEST(test_state_and_verdicts_outrank_cues_in_a_full_queue);
+    RUN_TEST(test_the_host_caps_a_guests_cues_in_one_tick);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_interaction);
     RUN_TEST(test_an_old_contact_tick_has_no_evidence_host);

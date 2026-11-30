@@ -57,6 +57,11 @@ add_test(NAME test_body_sync_authority_mf_teleport_keeps_ring
     COMMAND "${CMAKE_COMMAND}" -DEXE=$<TARGET_FILE:test_body_sync_authority> -DARGS=--plant-teleport-keeps-ring
             "-DCASES=test_a_teleport_starts_the_evidence_over|test_a_teleport_step_is_refused"
             -P "${CMAKE_CURRENT_LIST_DIR}/expect_unity_fail.cmake")
+# A guest's claim whose answer is lost must end within the limit; with the limit off it hangs.
+add_test(NAME test_body_sync_authority_mf_claim_limit_off
+    COMMAND "${CMAKE_COMMAND}" -DEXE=$<TARGET_FILE:test_body_sync_authority> -DARGS=--plant-claim-limit-off
+            "-DCASES=test_an_unanswered_claim_ends_within_the_limit"
+            -P "${CMAKE_CURRENT_LIST_DIR}/expect_unity_fail.cmake")
 add_test(NAME test_body_sync_authority_mf_target_rewind_off
     COMMAND "${CMAKE_COMMAND}" -DEXE=$<TARGET_FILE:test_body_sync_authority> -DARGS=--plant-target-rewind-off
             "-DCASES=test_a_flying_target_is_judged_where_its_path_had_it"
@@ -211,7 +216,7 @@ set(core_tests test_body_sync_logic test_body_sync_cues test_body_sync_playback 
     test_body_sync_claims_mf_evidence_grows_over_gaps test_body_sync_claims_mf_transform_sleep
     test_body_sync_authority_mf_approach_from_ring test_body_sync_authority_mf_evidence_age_unbounded
     test_body_sync_authority_mf_teleport_keeps_ring test_body_sync_authority_mf_target_any_ownership
-    test_body_sync_authority_mf_target_rewind_off
+    test_body_sync_authority_mf_target_rewind_off test_body_sync_authority_mf_claim_limit_off
     test_body_sync_claims_mf_approach_from_ring test_body_sync_claims_mf_evidence_age_unbounded
     test_body_sync_claims_mf_recall_keeps_number)
 set(slow_tests test_body_sync_free_step test_body_sync_claims_loss_sweep)
@@ -331,7 +336,7 @@ body_sync_must_fail(mf_hard_end_moving 1 "FAIL line 9 agree_at_rest~came to rest
 body_sync_must_fail(mf_one_of 1 "FAIL line 8 one_of~0 of 2 ended granted")
 body_sync_must_fail(mf_loss_agree 1 "FAIL line 7 agree_at_rest~off by")
 body_sync_must_fail(mf_out_of_bounds 1 "FAIL line 9 no_stuck~outside the bounds")
-body_sync_must_fail(mf_claim_unanswered 1 "FAIL line 9 no_stuck~a claim unanswered")
+body_sync_must_fail(mf_claim_unanswered 1 "FAIL line 9 no_stuck~claims unanswered past the limit")
 body_sync_must_fail(mf_frozen_copy 1 "FAIL line 8 no_stuck~frozen")
 body_sync_must_fail(mf_knock_unseen 1 "FAIL line 9 effects_once~shown 0 times")
 body_sync_must_fail(mf_left_not 1 "FAIL line 6 left~g1 stayed")

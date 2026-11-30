@@ -25,6 +25,11 @@ p0 walk box speed 1 as w0b
 p0 punch box as h0b
 
 expect cues_once
+# A relayed cue plays when the picture of its origin reaches its tick, never ahead of it: a
+# played cue's tick leads the picture by at most the tick the picture steps in.
+expect cue_lead_ticks.max <= 1t
+expect cue_early.count <= 0
+expect cues_heard.count >= 2
 expect cue_echoes.count >= 1
 expect agree_at_rest 2cm
 expect no_stuck

@@ -103,6 +103,17 @@ extern "C" {
        each (its own, and the host's copies of the accepted ones), its own cues that came back
        from the host (never played again), copies or older cues the window dropped, and cues
        it refused
+     cues_heard.count [cues]: the cues made elsewhere this guest played; the metric is the fewest
+       any guest heard, so a floor binds every guest
+     cue_lead_ticks.max [ticks]: a relayed cue plays when this guest's picture of its origin
+       reaches the cue's tick; the most a played cue's tick led that picture (cue tick - picture
+       tick: 0 or just under when it waited for it, above 0 when it played early)
+     cue_late_ticks.max [ticks]: the most a relayed cue trailed its picture, one that came after
+       the picture had passed its tick (the record lane resending a lost packet): reported only
+     cue_early.count [cues]: relayed cues played before their picture (the hold full, or 30 ticks
+       waited); cue_shed.count: the host's cue records to this guest a full queue shed, owed no more
+     claim_timeouts.count [claims]: this guest's claims the host left unanswered past 3 s, released
+       as refused
      own_ticks.max [actor ticks]: the worst own action's ticks from its input until its actor's
        own picture shows it: a walk's character or a thrown body drawn moving with the action's
        own step rather than the motion before it, a grabbed body carried in the actor's hand,
@@ -288,6 +299,9 @@ typedef struct body_sync_guest_metrics {
     uint32_t claims_ended;
     /* Cues on this guest's world (see "cues" above). */
     uint32_t cues_played, cues_expected, cue_echoes, cue_seen, cue_refused;
+    uint32_t cues_heard, cue_early, cue_shed;
+    double cue_lead_ticks_max, cue_late_ticks_max;
+    uint32_t claim_timeouts; /* this guest's claims the host left unanswered past the limit */
 } body_sync_guest_metrics_t;
 
 typedef struct body_sync_action_metrics {

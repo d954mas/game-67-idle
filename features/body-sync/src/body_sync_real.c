@@ -1843,6 +1843,7 @@ static void release_filters(body_sync_t *s) {
 void body_sync_apply(body_sync_t *s, uint32_t tick) {
     s->now = tick;
     s->authority.now = tick;
+    sync_authority_expire_claims(&s->authority, s->config.tick_hz);
     sync_playback_advance(&s->playback, tick);
     mark_reached(s);
     gather_movers(s);
@@ -2558,6 +2559,7 @@ bool body_sync_traffic(const body_sync_t *s, uint8_t seat, body_sync_traffic_t *
     } else if (seat == BODY_SYNC_SEAT_HOST) {
         out->takes = a->takes_sent;
         out->returns = a->returns_sent;
+        out->claim_timeouts = a->claims_expired;
     }
     return true;
 }

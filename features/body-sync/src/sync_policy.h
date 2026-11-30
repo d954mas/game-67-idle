@@ -165,6 +165,13 @@ uint32_t sync_policy_agent_stride(uint32_t tick_hz, uint32_t poses);
    The host's own ticks measure it, never the claim's stamp. Over the claims sweep the latest
    honest claim came 1.33 graces after its state (two resends at 25 % loss); a take 8 ticks. */
 #define SYNC_POLICY_CLAIM_LAG_GRACES 2u
+/* The longest a guest's claim may wait for the host's answer, seconds: the claim reaches the host
+   within SYNC_POLICY_CLAIM_LAG_GRACES graces (its trip and one resend of the record lane), the host
+   answers in the tick it polls it, and the answer comes back within one more grace (a grace holds
+   a round trip, a playback delay and a tick); each grace is at most SYNC_POLICY_EVIDENCE_AGE_MAX_S.
+   3 s, 180 ticks at 60 Hz. Past it the claimant releases the body as refused, so a lost or withheld
+   answer never leaves a grab hanging; a longer outage refuses the grab instead of granting it. */
+#define SYNC_POLICY_CLAIM_ANSWER_MAX_S ((float)(SYNC_POLICY_CLAIM_LAG_GRACES + 1u) * SYNC_POLICY_EVIDENCE_AGE_MAX_S)
 /* The distance between two axis-aligned boxes given by their low and high corners, 0 where
    they overlap: the evidence's gap. INFINITY for a corner that is not finite, so a broken pose
    never reads as touching. */

@@ -26,7 +26,7 @@ target_link_libraries(body_sync_parts PUBLIC net_bits)
 body_sync_flags(body_sync_parts)
 
 # Cue ids: one-shot events played once per endpoint, whatever implementation of the seam is
-# linked. Pure data, so a game links it with either.
+# linked. Pure data: a game that plays cues links it beside either.
 add_library(body_sync_cues STATIC src/sync_cues.c)
 target_include_directories(body_sync_cues PUBLIC include)
 body_sync_flags(body_sync_cues)
@@ -42,7 +42,7 @@ foreach(impl body_sync body_sync_stub)
     endif()
     target_include_directories(${impl} PUBLIC include)
     box3d_enable(${impl})
-    target_link_libraries(${impl} PUBLIC nt::box3d body_sync_cues PRIVATE body_sync_parts)
+    target_link_libraries(${impl} PUBLIC nt::box3d PRIVATE body_sync_parts)
     body_sync_flags(${impl})
 endforeach()
 
@@ -69,7 +69,7 @@ foreach(impl body_sync body_sync_stub)
         set(cli body_sync_stand_cli_stub)
     endif()
     add_library(${stand} STATIC src/stand_world.c src/stand_runner.c src/stand_main.c)
-    target_link_libraries(${stand} PUBLIC body_sync_stand_logic ${impl} PRIVATE coop_net net_link body_sync_parts)
+    target_link_libraries(${stand} PUBLIC body_sync_stand_logic ${impl} PRIVATE coop_net net_link body_sync_parts body_sync_cues)
     box3d_enable(${stand})
     body_sync_flags(${stand})
     add_executable(${cli} cli/main.c)

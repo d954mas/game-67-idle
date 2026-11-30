@@ -26,24 +26,27 @@ bool body_sync_cues_init(body_sync_cues_t *cues, uint8_t seat, uint32_t seats, u
 }
 
 bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id_t *out) {
+    if (!cues || !out) {
+        return false;
+    }
     body_sync_cue_origin_t *m = &cues->made;
     if (m->any && tick < m->tick) {
         return false;
     }
-    uint32_t count = m->any && tick == m->tick ? cues->made_count : 0u;
+    uint32_t count = m->any && tick == m->tick ? m->count : 0u;
     if (count >= cues->per_tick) {
         return false;
     }
     uint16_t next = (uint16_t)(m->sequence + 1u);
-    m->sequence = next == 0 ? 1 : next;
-    m->tick = tick;
-    m->any = true;
-    cues->made_count = count + 1u;
+    *m = (body_sync_cue_origin_t){.any = true, .sequence = next == 0 ? 1 : next, .tick = tick, .count = count + 1u};
     *out = (body_sync_cue_id_t){.origin = cues->seat, .sequence = m->sequence};
     return true;
 }
 
 body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick) {
+    if (!cues) {
+        return BODY_SYNC_CUE_REFUSED;
+    }
     bool host = cues->seat == BODY_SYNC_SEAT_HOST;
     if (id.origin >= cues->seats || id.sequence == 0 || from >= cues->seats || from == cues->seat) {
         return BODY_SYNC_CUE_REFUSED;
@@ -51,27 +54,33 @@ body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from
     if (host ? from != id.origin : from != BODY_SYNC_SEAT_HOST) {
         return BODY_SYNC_CUE_REFUSED;
     }
+    const int32_t window = BODY_SYNC_CUE_WINDOW;
     if (id.origin == cues->seat) {
         /* Played when made: what comes back is OWN, unless it names a cue never made here. */
         int32_t d = cues->made.any ? distance(cues->made.sequence, id.sequence) : 1;
-        return d <= 0 && d > -(int32_t)BODY_SYNC_CUE_WINDOW ? BODY_SYNC_CUE_OWN : BODY_SYNC_CUE_REFUSED;
+        return d <= 0 && d > -window ? BODY_SYNC_CUE_OWN : BODY_SYNC_CUE_REFUSED;
     }
     body_sync_cue_origin_t *o = &cues->heard[id.origin];
+    uint32_t count = 1;
     if (o->any) {
         int32_t d = distance(o->sequence, id.sequence);
         if (d <= 0) {
-            return d > -(int32_t)BODY_SYNC_CUE_WINDOW ? BODY_SYNC_CUE_SEEN : BODY_SYNC_CUE_REFUSED;
+            return !host || d > -window ? BODY_SYNC_CUE_SEEN : BODY_SYNC_CUE_REFUSED;
         }
-        if (d > (int32_t)BODY_SYNC_CUE_WINDOW || tick < o->tick) {
+        if ((host && d > window) || tick < o->tick) {
+            return BODY_SYNC_CUE_REFUSED;
+        }
+        count = tick == o->tick ? o->count + 1u : 1u;
+        if (host && count > cues->per_tick) {
             return BODY_SYNC_CUE_REFUSED;
         }
     }
-    *o = (body_sync_cue_origin_t){.any = true, .sequence = id.sequence, .tick = tick};
+    *o = (body_sync_cue_origin_t){.any = true, .sequence = id.sequence, .tick = tick, .count = count};
     return BODY_SYNC_CUE_PLAY;
 }
 
 void body_sync_cues_reset(body_sync_cues_t *cues, uint8_t seat) {
-    if (seat < BODY_SYNC_SEATS_MAX && seat != cues->seat) {
+    if (cues && seat < BODY_SYNC_SEATS_MAX && seat != cues->seat) {
         cues->heard[seat] = (body_sync_cue_origin_t){0};
     }
 }

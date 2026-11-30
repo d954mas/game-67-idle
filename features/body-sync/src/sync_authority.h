@@ -54,6 +54,7 @@ typedef struct sync_authority_body {
     uint8_t flags;
     bool claim_pending;   /* guest: simulating optimistically until the host answers claim_seq */
     uint16_t claim_seq;
+    uint32_t claim_tick; /* guest: this endpoint's tick when it made claim_seq */
     bool holder_mine;     /* guest: the caller set the holder since this endpoint became local */
     uint16_t granted_seq; /* host: the claim the current owner was granted, 0 after any other move */
     bool resume;          /* became local: the shell continues it from the newest state at apply */
@@ -169,14 +170,15 @@ typedef struct sync_authority {
     uint32_t pending_count, order;
     uint64_t owed[BODY_SYNC_SEATS_MAX][SYNC_AUTHORITY_OWED_WORDS];
     uint16_t answer[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
-    /* The newest claim sequence taken from each seat for each body, 0 none: a seat counts its
-       claims and takes in one sequence and sends them in order, so a claim of a body not newer
-       than the last one of it is a copy and is never polled again. */
-    uint16_t claim_heard[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
+    /* The newest claim sequence taken from each seat, 0 none: a seat counts its claims and takes
+       in one sequence and sends them in order and once, so the next is one step on and a claim not
+       ahead of the last is a copy, never polled again. */
+    uint16_t claim_heard[BODY_SYNC_SEATS_MAX];
     bool forced[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX]; /* the owed move answers no claim */
     sync_policy_mode_t mode;
     /* Counts for body_sync_traffic: a guest's takes sent and returns, the host's answers by seat. */
     uint32_t takes_sent, returns_sent;
+    uint32_t claims_expired; /* guest: claims released unanswered past SYNC_POLICY_CLAIM_ANSWER_MAX_S */
     uint32_t granted[BODY_SYNC_SEATS_MAX], refused_takes[BODY_SYNC_SEATS_MAX], reclaimed[BODY_SYNC_SEATS_MAX];
     /* Host: bodies each seat owns by interaction, kept as they move; each seat's take budget
        (SYNC_POLICY_TAKE_BURST_TICKS) and the tick it was last topped up. The budget runs on
@@ -237,6 +239,8 @@ typedef struct sync_authority {
     /* A planted defect: a move to another guest keeps what the host received of the old owner,
        its hold, holder, flags and data read as the new owner's. Never set outside tests. */
     bool plant_move_keeps_received;
+    /* A guest's claim waits for its answer for ever: a lost answer hangs the grab. */
+    bool plant_claim_limit_off;
     /* A planted defect: an agent's evidence is its ring alone, none of its older states. Never set
        outside tests. */
     bool plant_agent_ring_off;
@@ -280,6 +284,10 @@ void sync_authority_describe(const sync_authority_t *a, const sync_authority_bod
 /* The body_sync.h calls of the same names, with the same results. */
 body_sync_result_t sync_authority_claim(sync_authority_t *a, body_sync_id_t id, body_sync_hold_t hold);
 body_sync_result_t sync_authority_release(sync_authority_t *a, body_sync_id_t id);
+/* Guest, at apply: a claim the host has not answered within SYNC_POLICY_CLAIM_ANSWER_MAX_S is
+   released as refused, as sync_authority_release does (the host withdraws it, or keeps the body
+   where the release crosses its grant). A release the full queue refuses tries again next tick. */
+void sync_authority_expire_claims(sync_authority_t *a, uint32_t tick_hz);
 bool sync_authority_poll(sync_authority_t *a, body_sync_claim_event_t *out);
 /* `grant_as`: the hold the host grants under, SYNC_AUTHORITY_AS_CLAIMED for the claim's own;
    any other than a claimable hold (until release, until settled) is INVALID and answers nothing. */

@@ -171,7 +171,8 @@ bool body_sync_stand_save_json(body_sync_stand_t *stand, const char *path, body_
    - no_stuck: on every endpoint no body is outside the scene's bounds, kinematic with no
      holder and no stand reason, held by a character that does not hold it, under the
      authority of a seat that has left, or (at the end) a copy whose pose has not moved for 2 s
-     while the host's body moves; no claim is unanswered for 2 s.
+     while the host's body moves; no claim is unanswered for 2 s, and none ended unanswered at the
+     seam's limit.
    - effects_once: on the host every knocked body was knocked exactly once by exactly one
      accepted claim, and no break lost a spawn; every guest shows each knockdown once, has
      each broken body gone and each spawned id exactly once.

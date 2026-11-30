@@ -13,10 +13,12 @@
      and plays only on PLAY: its own cue coming back is OWN, a copy or one older than the newest
      played from that origin is SEEN, bytes no honest peer sends are REFUSED.
 
-   A cue rides a record lane that keeps order (coop-net's records): a cue older than one already
-   played is never played late, so nothing plays out of its tick order, and on an ordered lane
-   none is late. Pure data, no Box3D, no allocation: a caller embeds one body_sync_cues_t per
-   endpoint and moves the ids on its own records. Nothing here is a wire format. */
+   A cue rides a record lane that keeps order (coop-net's records). The trade: a late cue after a
+   newer one of its origin is dropped, not played out of order; on an ordered lane none is late.
+   A caller that resets a seat (it left or joined again) drops that seat's intents it still holds
+   unjudged, since their ids count anew. Pure data, no Box3D, no allocation: a caller embeds one
+   body_sync_cues_t per endpoint and moves the ids on its own records. Nothing here is a wire
+   format. Every call takes a non-NULL `cues`. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -28,13 +30,15 @@ extern "C" {
 #endif
 
 enum {
-    /* Sequences one origin may be ahead of or behind the newest a receiver took from it, either
-       way: [1, W] ahead plays, (-W, 0] behind is SEEN (and OWN for this endpoint's own), the rest
-       of the 16-bit circle is REFUSED. An honest gap stays inside it: the cues an origin makes
-       while one of its records is on its way, at most cues_per_tick x tick_hz x
-       BODY_SYNC_CUE_LAG_MAX_S, which body_sync_cues_init sizes to W. A quarter of the circle each
-       way keeps the refused half between them, so a forged or corrupt sequence is never read as
-       newer, and leaves 27 cues a tick at 60 Hz (the stand's old prototype made about one). */
+    /* The host's window on a guest's cues, either way: [1, W] ahead plays, (-W, 0] behind is
+       SEEN, the rest of the 16-bit circle is REFUSED; the same bounds an endpoint's own cues
+       coming back (OWN). The bound holds because the cues an origin makes while one of its
+       records is on its way are at most per_tick x tick_hz x BODY_SYNC_CUE_LAG_MAX_S, which
+       body_sync_cues_init sizes to W, and the host refuses a guest's cues past per_tick in one of
+       her ticks. A quarter of the circle each way keeps a refused half between them, so a forged
+       or corrupt sequence is never read as newer. A guest takes relayed cues from the host alone,
+       whose ordered lane leaves gaps only where it refused intents, so any forward distance
+       plays there (to half the circle) and the rest is SEEN. */
     BODY_SYNC_CUE_WINDOW = 16384,
     /* The longest an open session holds a record (net-link's path timeout, coop-net's stall
        close), seconds. */
@@ -58,13 +62,13 @@ typedef struct body_sync_cue_origin {
     bool any; /* a cue taken since the seat was last reset */
     uint16_t sequence;
     uint32_t tick;
+    uint32_t count; /* cues taken or made at `tick` */
 } body_sync_cue_origin_t;
 
 typedef struct body_sync_cues {
     uint8_t seat;
     uint8_t seats;
-    uint32_t per_tick; /* cues one tick may make: W over the ticks of BODY_SYNC_CUE_LAG_MAX_S */
-    uint32_t made_count; /* made in made_tick */
+    uint32_t per_tick; /* cues one origin's tick may hold: W over the ticks of BODY_SYNC_CUE_LAG_MAX_S */
     body_sync_cue_origin_t made; /* this endpoint's own newest */
     body_sync_cue_origin_t heard[BODY_SYNC_SEATS_MAX];
 } body_sync_cues_t;
@@ -75,13 +79,15 @@ bool body_sync_cues_init(body_sync_cues_t *cues, uint8_t seat, uint32_t seats, u
 
 /* The id of a cue this endpoint makes at `tick`, its own tick of the event; the caller plays it
    now. False, no id and nothing played, when `tick` is before the last one made (one origin's
-   ticks never run back) or this tick already made per_tick cues: a cue dropped, never doubled. */
+   ticks never run back) or this tick already made per_tick cues: a cue dropped, never doubled.
+   The intent the cue would ride still goes, without one. */
 bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id_t *out);
 
 /* A cue `id` at its origin's `tick`, as `from` handed it: on the host a guest speaks only for
    itself; on a guest only the host speaks, for any origin. REFUSED for any other sender, an
-   origin outside the seats, sequence 0, a sequence outside the window, an own sequence this
-   endpoint never made, or a newer sequence at an older tick. PLAY moves that origin's newest. */
+   origin outside the seats, sequence 0, a newer sequence at an older tick, an own sequence this
+   endpoint never made or outside the window, and on the host a sequence outside the window or a
+   guest's cue past per_tick at one tick of hers. PLAY moves that origin's newest. */
 body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick);
 
 /* The seat joined again or left: its sequences count anew (coop-net's seat session), so what

@@ -218,7 +218,7 @@ static bool queue_push(sync_authority_t *a, const stub_record_t *record);
 static void forget_seat(sync_authority_t *a, uint8_t seat) {
     memset(a->owed[seat], 0, sizeof(a->owed[seat]));
     memset(a->answer[seat], 0, sizeof(a->answer[seat]));
-    memset(a->claim_heard[seat], 0, sizeof(a->claim_heard[seat]));
+    a->claim_heard[seat] = 0;
     memset(a->forced[seat], 0, sizeof(a->forced[seat]));
     memset(a->refused[seat], 0, sizeof(a->refused[seat]));
     for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
@@ -380,6 +380,7 @@ body_sync_result_t sync_authority_claim(sync_authority_t *a, body_sync_id_t id, 
         b->claim_pending = true;
         b->claim_take = false;
         b->claim_seq = sequence;
+        b->claim_tick = a->now;
         take_local(b, false);
     }
     b->hold = (uint8_t)hold;
@@ -414,6 +415,20 @@ body_sync_result_t sync_authority_release(sync_authority_t *a, body_sync_id_t id
     b->hold = BODY_SYNC_HOLD_UNTIL_RELEASE;
     b->holder = BODY_SYNC_ID_NONE;
     return BODY_SYNC_OK;
+}
+
+void sync_authority_expire_claims(sync_authority_t *a, uint32_t tick_hz) {
+    if (sync_authority_is_host(a) || a->plant_claim_limit_off) {
+        return;
+    }
+    uint32_t limit = (uint32_t)ceilf(SYNC_POLICY_CLAIM_ANSWER_MAX_S * (float)tick_hz);
+    for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
+        sync_authority_body_t *b = &a->bodies[slot];
+        if (b->bound && b->claim_pending && a->now - b->claim_tick > limit &&
+            sync_authority_release(a, body_sync_id_make(slot, b->generation)) == BODY_SYNC_OK) {
+            a->claims_expired++;
+        }
+    }
 }
 
 bool sync_authority_poll(sync_authority_t *a, body_sync_claim_event_t *out) {
@@ -696,6 +711,13 @@ static void touch_claim(sync_authority_t *a, uint8_t seat, sync_authority_body_t
     }
 }
 
+/* `sequence` is ahead of `heard` on the claim counter's circle, which skips 0: within half of its
+   65535 steps. */
+static bool claim_ahead(uint16_t heard, uint16_t sequence) {
+    uint32_t forward = sequence >= heard ? (uint32_t)(sequence - heard) : 65535u - (uint32_t)(heard - sequence);
+    return forward != 0 && forward <= 32767u;
+}
+
 body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uint32_t tick, const uint8_t *data, uint32_t size, uint32_t *stale,
                                           char *why, size_t why_size) {
     stub_record_t r;
@@ -716,11 +738,11 @@ body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uin
             snprintf(why, why_size, "claim with an unknown hold");
             return BODY_SYNC_FORMAT;
         }
-        if (a->claim_heard[seat][slot] != 0 && (int16_t)(uint16_t)(r.sequence - a->claim_heard[seat][slot]) <= 0) {
+        if (a->claim_heard[seat] != 0 && !claim_ahead(a->claim_heard[seat], r.sequence)) {
             (*stale)++;
             break;
         }
-        a->claim_heard[seat][slot] = r.sequence;
+        a->claim_heard[seat] = r.sequence;
         if (r.hold == BODY_SYNC_HOLD_UNTIL_REST) {
             touch_claim(a, seat, b, r.sequence, tick);
             break;
@@ -902,6 +924,7 @@ body_sync_result_t sync_authority_take(sync_authority_t *a, body_sync_id_t id) {
     b->claim_pending = true;
     b->claim_take = true;
     b->claim_seq = sequence;
+    b->claim_tick = a->now;
     take_local(b, false);
     b->hold = BODY_SYNC_HOLD_UNTIL_REST;
     return BODY_SYNC_OK;

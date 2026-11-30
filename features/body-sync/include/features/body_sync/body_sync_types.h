@@ -166,6 +166,9 @@ typedef struct body_sync_traffic {
     uint32_t take_refusals;
     uint32_t reclaims;
     uint32_t returns;
+    /* On a guest, for the host: its claims the host left unanswered past
+       SYNC_POLICY_CLAIM_ANSWER_MAX_S (3 s), released as refused (body_sync_claim). */
+    uint32_t claim_timeouts;
 } body_sync_traffic_t;
 
 #ifdef __cplusplus

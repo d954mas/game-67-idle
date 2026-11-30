@@ -2624,30 +2624,34 @@ static void test_a_throw_into_an_untakable_body_returns_to_the_host(void) {
 }
 
 /* A take names a body: the host grants it only where its own world shows one of the claimant's
-   agents touching it. Claims of far bodies no agent of the guest's is near are refused; the
-   hand's real take is granted. */
+   agents touching it. Claims of far bodies no agent of the guest's is near are refused; a take of
+   the body her hand touches is granted. */
 static void test_a_take_of_a_body_no_agent_touches_is_refused(void) {
     settle_interaction();
     hand(&guest, 1, 2.0f, 0.6f);
     for (int k = 0; k < 10; k++) {
         tick_all();
     }
-    uint32_t stale = 0;
+    /* The forger's takes run ahead in its seat's one count, so the seam's own takes after them read
+       as copies: the near take below is forged in the same count. */
+    uint16_t sequence = 900;
     for (uint32_t i = 16; i < 32; i++) {
-        stub_record_t r = {.type = STUB_REC_CLAIM, .id = id_of(i), .hold = BODY_SYNC_HOLD_UNTIL_REST, .sequence = (uint16_t)(900 + i)};
+        stub_record_t r = {.type = STUB_REC_CLAIM, .id = id_of(i), .hold = BODY_SYNC_HOLD_UNTIL_REST, .sequence = sequence++};
         uint32_t size = stub_wire_put_record(&r, packet, sizeof(packet));
         TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(host.sync, GUEST, tick_no, packet, size));
         TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, seat_on_host(i), "a forged take of a far body was granted");
     }
-    (void)stale;
     body_sync_traffic_t t;
     body_sync_traffic(host.sync, GUEST, &t);
     TEST_ASSERT_EQUAL_UINT32(16, t.take_refusals);
     drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
     for (int k = 0; k < 60 && seat_on_host(2) != GUEST; k++) {
         tick_all();
+        stub_record_t r = {.type = STUB_REC_CLAIM, .id = id_of(2), .hold = BODY_SYNC_HOLD_UNTIL_REST, .sequence = sequence++};
+        uint32_t size = stub_wire_put_record(&r, packet, sizeof(packet));
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(host.sync, GUEST, tick_no, packet, size));
     }
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(GUEST, seat_on_host(2), "the hand's own take was refused");
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(GUEST, seat_on_host(2), "the take of the body the hand touches was refused");
 }
 
 /* One tick with the guest's records to the host held back while `hold`: its take waits as long

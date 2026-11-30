@@ -201,7 +201,10 @@ bool body_sync_is_local(const body_sync_t *sync, body_sync_id_t id);
    answer to an older claim of this endpoint (one it released since) changes nothing here. On
    the host a claim takes effect at once, reaches no queue, and is announced to every guest. A
    claim of a body already local only changes its hold. FULL when the queue to the host has no
-   room. */
+   room. A claim the host has not answered within 3 s (the worst honest path: its trip with one
+   resend, the answer's, each at most the 1 s evidence cap) ends as refused: the claimant releases
+   the body as body_sync_release does at its next apply, and body_sync_traffic counts it in
+   claim_timeouts; a grab never hangs on a lost answer. */
 body_sync_result_t body_sync_claim(body_sync_t *sync, body_sync_id_t id, body_sync_hold_t hold);
 
 /* The local endpoint gives the body back to the host with no holder; on the host it only

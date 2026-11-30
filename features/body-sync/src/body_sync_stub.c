@@ -520,6 +520,7 @@ static void take_over(body_sync_t *s, uint32_t slot) {
 void body_sync_apply(body_sync_t *s, uint32_t tick) {
     s->now = tick;
     s->authority.now = tick;
+    sync_authority_expire_claims(&s->authority, s->config.tick_hz);
     for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
         sync_authority_body_t *a = auth_of(s, slot);
         entry_t *e = &s->entries[slot];
@@ -852,5 +853,8 @@ bool body_sync_traffic(const body_sync_t *s, uint8_t seat, body_sync_traffic_t *
         return false;
     }
     *out = s->traffic[seat];
+    if (!sync_authority_is_host(&s->authority) && seat == BODY_SYNC_SEAT_HOST) {
+        out->claim_timeouts = s->authority.claims_expired;
+    }
     return true;
 }

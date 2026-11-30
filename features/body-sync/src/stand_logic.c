@@ -560,9 +560,6 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
         if (stamp - out->tick > STAND_CONTACT_AGE_MAX_TICKS) {
             return bad(error, error_size, "hit tick out of range");
         }
-        if (out->cue == 0) {
-            return bad(error, error_size, "hit without a cue");
-        }
         break;
     case STAND_REC_IMPACT:
         out->body = get_u32(p);
@@ -582,9 +579,6 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
             return bad(error, error_size, "impact tick out of range");
         }
         out->cue = get_u16(p + 14);
-        if (out->cue == 0) {
-            return bad(error, error_size, "impact without a cue");
-        }
         break;
     case STAND_REC_VERDICT:
         out->action = get_u16(p);

@@ -168,6 +168,81 @@ static void test_a_copied_claim_record_is_polled_once(void) {
     TEST_ASSERT_EQUAL_UINT32(A, c.id);
 }
 
+static uint16_t next_sequence(uint16_t s) { return s == 65535 ? 1 : (uint16_t)(s + 1u); }
+
+/* A seat's claims are told apart by one count across its bodies: after half the counter's circle
+   of claims of other bodies, a claim of the first body again is new and is answered. */
+static void test_a_claim_after_half_the_circle_of_other_claims_is_answered(void) {
+    start();
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(&host, C, BODY_SYNC_SEAT_HOST, 0));
+    uint8_t record[STUB_RECORD_BYTES_MAX];
+    uint32_t size = 0, stale = 0;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_TRUE(sync_authority_peek(&guest, BODY_SYNC_SEAT_HOST, record, sizeof(record), &size));
+    sync_authority_pop(&guest, BODY_SYNC_SEAT_HOST);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 1, record, size, &stale, error, sizeof(error)));
+    body_sync_claim_event_t c;
+    TEST_ASSERT_TRUE(sync_authority_poll(&host, &c));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_answer(&host, &c, false, SYNC_AUTHORITY_AS_CLAIMED));
+    uint16_t sequence = c.sequence;
+    for (uint32_t k = 0; k < 32768u; k++) {
+        sequence = next_sequence(sequence);
+        stub_record_t r = {.type = STUB_REC_CLAIM, .id = C, .hold = BODY_SYNC_HOLD_UNTIL_RELEASE, .sequence = sequence};
+        size = stub_wire_put_record(&r, record, sizeof(record));
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 2, record, size, &stale, error, sizeof(error)));
+    }
+    TEST_ASSERT_EQUAL_UINT32(0, stale);
+    sequence = next_sequence(sequence);
+    stub_record_t again = {.type = STUB_REC_CLAIM, .id = A, .hold = BODY_SYNC_HOLD_UNTIL_RELEASE, .sequence = sequence};
+    size = stub_wire_put_record(&again, record, sizeof(record));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 3, record, size, &stale, error, sizeof(error)));
+    bool answered = false;
+    while (sync_authority_poll(&host, &c)) {
+        if (c.id == A && c.sequence == sequence) {
+            answered = sync_authority_answer(&host, &c, true, SYNC_AUTHORITY_AS_CLAIMED) == BODY_SYNC_OK;
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(answered, "the claim of the first body again was taken as a copy");
+    TEST_ASSERT_EQUAL_UINT8(1, sync_authority_body(&host, A)->seat);
+}
+
+static bool plant_claim_limit_off; /* --plant-claim-limit-off: the unanswered claim case must hang and fail */
+
+/* The host's answer is lost: the claimant releases the body as refused within
+   SYNC_POLICY_CLAIM_ANSWER_MAX_S, never before, and the release reaching a host that granted the
+   claim meanwhile leaves the body with the host, so somebody simulates it. */
+static void test_an_unanswered_claim_ends_within_the_limit(void) {
+    start();
+    guest.plant_claim_limit_off = plant_claim_limit_off;
+    const uint32_t hz = 60, from = 100, limit = (uint32_t)ceilf(SYNC_POLICY_CLAIM_ANSWER_MAX_S * (float)hz);
+    guest.now = from;
+    uint8_t record[STUB_RECORD_BYTES_MAX];
+    uint32_t size = 0, stale = 0;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_TRUE(sync_authority_peek(&guest, BODY_SYNC_SEAT_HOST, record, sizeof(record), &size));
+    sync_authority_pop(&guest, BODY_SYNC_SEAT_HOST);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, from, record, size, &stale, error, sizeof(error)));
+    body_sync_claim_event_t c;
+    TEST_ASSERT_TRUE(sync_authority_poll(&host, &c));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_answer(&host, &c, true, SYNC_AUTHORITY_AS_CLAIMED));
+    sync_authority_body_t *g = sync_authority_body(&guest, A);
+    uint32_t ended = 0;
+    for (uint32_t t = 1; t <= limit + 1u && ended == 0; t++) {
+        guest.now = from + t;
+        sync_authority_expire_claims(&guest, hz);
+        ended = sync_authority_local(&guest, g) ? 0u : t;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(ended != 0, "the grab hangs on a lost answer");
+    TEST_ASSERT_EQUAL_UINT32(limit + 1u, ended);
+    TEST_ASSERT_EQUAL_UINT32(1, guest.claims_expired);
+    stub_record_t r;
+    TEST_ASSERT_TRUE(sync_authority_peek(&guest, BODY_SYNC_SEAT_HOST, record, sizeof(record), &size));
+    TEST_ASSERT_TRUE(stub_wire_read_record(record, size, SEATS, false, &r, error, sizeof(error)));
+    TEST_ASSERT_EQUAL(STUB_REC_RELEASE, r.type);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, from + ended, record, size, &stale, error, sizeof(error)));
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, sync_authority_body(&host, A)->seat, "nobody simulates the body");
+}
+
 /* A seat that left hands its bodies back still naming their carrier. */
 static void test_a_seat_that_left_keeps_the_carrier(void) {
     start();
@@ -1027,6 +1102,7 @@ int main(int argc, char **argv) {
         plant_teleport = plant_teleport || strcmp(argv[i], "--plant-teleport-keeps-ring") == 0;
         plant_target_any = plant_target_any || strcmp(argv[i], "--plant-target-any-ownership") == 0;
         plant_rewind_off = plant_rewind_off || strcmp(argv[i], "--plant-target-rewind-off") == 0;
+        plant_claim_limit_off = plant_claim_limit_off || strcmp(argv[i], "--plant-claim-limit-off") == 0;
     }
     UNITY_BEGIN();
     RUN_TEST(test_routes_and_record_kinds);
@@ -1035,6 +1111,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_take_continues_the_record_then_the_state_then_the_bind);
     RUN_TEST(test_records_carry_the_body_and_owners_keep_their_own);
     RUN_TEST(test_a_copied_claim_record_is_polled_once);
+    RUN_TEST(test_a_claim_after_half_the_circle_of_other_claims_is_answered);
+    RUN_TEST(test_an_unanswered_claim_ends_within_the_limit);
     RUN_TEST(test_a_seat_that_left_keeps_the_carrier);
     RUN_TEST(test_contact_of_a_body_owned_now);
     RUN_TEST(test_contact_after_a_voluntary_release);

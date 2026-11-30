@@ -102,18 +102,73 @@ static void test_a_copy_or_an_older_cue_is_seen_never_played(void) {
     TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&c, 0, id_of(0, 8), 3));
 }
 
+/* The host's window on a guest's cues, both ways. */
 static void test_window_edges(void) {
+    body_sync_cues_t c;
+    TEST_ASSERT_TRUE(body_sync_cues_init(&c, 0, 3, HZ));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&c, 2, id_of(2, 100), 10));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_REFUSED, body_sync_cues_take(&c, 2, id_of(2, step(100, W + 1)), 11));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_SEEN, body_sync_cues_take(&c, 2, id_of(2, step(100, -(W - 1))), 9));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_REFUSED, body_sync_cues_take(&c, 2, id_of(2, step(100, -W)), 9));
+    /* The half of the circle opposite: neither newer nor older. */
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_REFUSED, body_sync_cues_take(&c, 2, id_of(2, step(100, 32767)), 11));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_REFUSED, body_sync_cues_take(&c, 2, id_of(2, step(100, -32767)), 11));
+    /* A refusal moves nothing: the newest is still 100. */
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&c, 2, id_of(2, step(100, W)), 11));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_SEEN, body_sync_cues_take(&c, 2, id_of(2, step(100, 1)), 10));
+}
+
+/* A guest takes relays from the host's ordered lane: any forward distance plays, the rest is
+   seen, and nothing in the circle is refused for its distance. */
+static void test_relay_window_takes_any_forward_distance(void) {
     body_sync_cues_t c = guest(1);
     TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&c, 0, id_of(2, 100), 10));
-    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_REFUSED, body_sync_cues_take(&c, 0, id_of(2, step(100, W + 1)), 11));
-    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_SEEN, body_sync_cues_take(&c, 0, id_of(2, step(100, -(W - 1))), 9));
-    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_REFUSED, body_sync_cues_take(&c, 0, id_of(2, step(100, -W)), 9));
-    /* The half of the circle opposite: neither newer nor older. */
-    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_REFUSED, body_sync_cues_take(&c, 0, id_of(2, step(100, 32767)), 11));
-    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_REFUSED, body_sync_cues_take(&c, 0, id_of(2, step(100, -32767)), 11));
-    /* A refusal moves nothing: the newest is still 100. */
-    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&c, 0, id_of(2, step(100, W)), 11));
-    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_SEEN, body_sync_cues_take(&c, 0, id_of(2, step(100, 1)), 10));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&c, 0, id_of(2, step(100, 32767)), 11));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_SEEN, body_sync_cues_take(&c, 0, id_of(2, step(100, 32766)), 11));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_SEEN, body_sync_cues_take(&c, 0, id_of(2, step(100, 32767 - W)), 11));
+}
+
+/* Guest 1 makes more than a window of cues the host refuses (it never relays them), then one it
+   accepts: the host takes every one within her tick cap, and guest 2 plays the accepted one. */
+static void test_a_relay_after_a_window_of_refused_cues_plays(void) {
+    body_sync_cues_t one = guest(1), two = guest(2), host;
+    TEST_ASSERT_TRUE(body_sync_cues_init(&host, 0, 4, HZ));
+    body_sync_cue_id_t first, id;
+    TEST_ASSERT_TRUE(body_sync_cues_make(&one, 0, &first));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&host, 1, first, 0));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&two, 0, first, 0));
+    uint32_t tick = 1;
+    for (uint32_t made = 0; made < W + 100u; tick++) {
+        for (uint32_t k = 0; k < one.per_tick && made < W + 100u; k++, made++) {
+            TEST_ASSERT_TRUE(body_sync_cues_make(&one, tick, &id));
+            TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&host, 1, id, tick));
+        }
+    }
+    TEST_ASSERT_TRUE(body_sync_cues_make(&one, tick, &id));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&host, 1, id, tick));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&two, 0, id, tick));
+}
+
+/* The host refuses a guest's cues past the cap within one of her ticks, and takes the next tick's. */
+static void test_the_host_caps_a_guests_cues_per_tick(void) {
+    body_sync_cues_t host;
+    TEST_ASSERT_TRUE(body_sync_cues_init(&host, 0, 2, HZ));
+    uint32_t played = 0;
+    for (uint32_t k = 1; k <= 64; k++) {
+        played += body_sync_cues_take(&host, 1, id_of(1, k), 5) == BODY_SYNC_CUE_PLAY ? 1u : 0u;
+    }
+    TEST_ASSERT_EQUAL_UINT32(host.per_tick, played);
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&host, 1, id_of(1, 65), 6));
+}
+
+static void test_null_is_refused(void) {
+    body_sync_cue_id_t id;
+    TEST_ASSERT_FALSE(body_sync_cues_init(NULL, 0, 1, HZ));
+    TEST_ASSERT_FALSE(body_sync_cues_make(NULL, 0, &id));
+    body_sync_cues_t c = guest(1);
+    TEST_ASSERT_FALSE(body_sync_cues_make(&c, 0, NULL));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_REFUSED, body_sync_cues_take(NULL, 0, id_of(2, 1), 0));
+    body_sync_cues_reset(NULL, 2);
 }
 
 static void test_the_window_wraps(void) {
@@ -204,6 +259,10 @@ int main(void) {
     RUN_TEST(test_own_window_edge);
     RUN_TEST(test_a_copy_or_an_older_cue_is_seen_never_played);
     RUN_TEST(test_window_edges);
+    RUN_TEST(test_relay_window_takes_any_forward_distance);
+    RUN_TEST(test_a_relay_after_a_window_of_refused_cues_plays);
+    RUN_TEST(test_the_host_caps_a_guests_cues_per_tick);
+    RUN_TEST(test_null_is_refused);
     RUN_TEST(test_the_window_wraps);
     RUN_TEST(test_a_newer_cue_at_an_older_tick_is_refused);
     RUN_TEST(test_senders_speak_only_as_their_role_allows);

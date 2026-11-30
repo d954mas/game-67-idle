@@ -18,6 +18,10 @@ expect result fell hit
 expect result late rejected
 expect result walker hit
 expect cues_once
+# A relayed cue plays when the picture of its origin reaches its tick, never ahead of it: a
+# played cue's tick leads the picture by at most the tick the picture steps in.
+expect cue_lead_ticks.max <= 1t
+expect cue_early.count <= 0
 expect cue_echoes.count >= 1
 expect effects_once
 expect agree_at_rest 1cm 2deg

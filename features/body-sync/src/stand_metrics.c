@@ -433,6 +433,8 @@ static const struct {
     {"own_ticks.max", STAND_UNIT_TICKS},         {"late_drops.count", STAND_UNIT_COUNT},
     {"cues_played.count", STAND_UNIT_COUNT},     {"cues_expected.count", STAND_UNIT_COUNT},   {"cue_echoes.count", STAND_UNIT_COUNT},
     {"cue_seen.count", STAND_UNIT_COUNT},        {"cue_refused.count", STAND_UNIT_COUNT},
+    {"cues_heard.count", STAND_UNIT_COUNT},      {"cue_early.count", STAND_UNIT_COUNT},       {"cue_shed.count", STAND_UNIT_COUNT},
+    {"cue_lead_ticks.max", STAND_UNIT_TICKS},    {"cue_late_ticks.max", STAND_UNIT_TICKS},    {"claim_timeouts.count", STAND_UNIT_COUNT},
 };
 
 bool stand_metric_unit(const char *name, stand_metric_unit_t *unit) {
@@ -526,6 +528,15 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             snprintf(detail, detail_size, "%s on line %u", slowest->label[0] ? slowest->label : stand_verb_name(slowest->verb), slowest->line);
         }
         *value = owns == 0 ? (double)INFINITY : (double)slowest->own_ticks;
+        return true;
+    }
+    if (strcmp(name, "cues_heard.count") == 0) {
+        /* A floor: the guest that heard fewest. */
+        double fewest = report->guest_count > 0 ? (double)INFINITY : 0.0;
+        for (uint32_t g = 0; g < report->guest_count; g++) {
+            fewest = (double)report->guests[g].cues_heard < fewest ? (double)report->guests[g].cues_heard : fewest;
+        }
+        *value = fewest;
         return true;
     }
     for (uint32_t g = 0; g < report->guest_count; g++) {
@@ -696,6 +707,16 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = (double)m->cue_seen;
         } else if (strcmp(name, "cue_refused.count") == 0) {
             v = (double)m->cue_refused;
+        } else if (strcmp(name, "cue_early.count") == 0) {
+            v = (double)m->cue_early;
+        } else if (strcmp(name, "cue_shed.count") == 0) {
+            v = (double)m->cue_shed;
+        } else if (strcmp(name, "cue_lead_ticks.max") == 0) {
+            v = m->cue_lead_ticks_max;
+        } else if (strcmp(name, "cue_late_ticks.max") == 0) {
+            v = m->cue_late_ticks_max;
+        } else if (strcmp(name, "claim_timeouts.count") == 0) {
+            v = (double)m->claim_timeouts;
         } else if (strcmp(name, "late_drops.count") == 0) {
             v = (double)m->late_drops;
         } else if (strcmp(name, "step.count") == 0) {
@@ -1054,6 +1075,24 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "cue_refused");
         putf(&j, "%u", gm->cue_refused);
+        put(&j, ",");
+        key(&j, "cues_heard");
+        putf(&j, "%u", gm->cues_heard);
+        put(&j, ",");
+        key(&j, "cue_early");
+        putf(&j, "%u", gm->cue_early);
+        put(&j, ",");
+        key(&j, "cue_shed");
+        putf(&j, "%u", gm->cue_shed);
+        put(&j, ",");
+        key(&j, "cue_lead_ticks_max");
+        number(&j, gm->cue_lead_ticks_max);
+        put(&j, ",");
+        key(&j, "cue_late_ticks_max");
+        number(&j, gm->cue_late_ticks_max);
+        put(&j, ",");
+        key(&j, "claim_timeouts");
+        putf(&j, "%u", gm->claim_timeouts);
         put(&j, ",");
         key(&j, "claims_ended");
         putf(&j, "%u", gm->claims_ended);

@@ -20,9 +20,9 @@ target_link_libraries(game PRIVATE body_sync)
 `body_sync` brings Box3D through `features/box3d/cmake/Box3D.cmake` and links
 `nt::box3d` publicly, since its header names `b3BodyId`. `body_sync` is the
 real seam; `body_sync_stub` is the naive baseline with the same header, and a
-program links one of them, never both. Either brings `body_sync_cues`
-(`body_sync_cues.h`, the cue ids). A game that ships the seam links only
-`body_sync`; the stand (`body_sync_stand` on the real seam,
+program links one of them, never both. A game that plays cues links
+`body_sync_cues` (`body_sync_cues.h`, the cue ids) beside it. A game that ships
+the seam links only `body_sync` and, with cues, `body_sync_cues`; the stand (`body_sync_stand` on the real seam,
 `body_sync_stand_stub` on the stub, `body_sync_stand_logic`, and the command
 lines `body_sync_stand_cli` and `body_sync_stand_cli_stub`) is for tests and
 tools. Pass `body_sync_write_state` the session's `coop_session_state_max` as

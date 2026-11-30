@@ -554,14 +554,28 @@ static void test_claim_keys(void) {
     free(keys);
 }
 
-/* A hit names its tick and cue like an impact; a cue names a seat, a sequence and a kind. */
+/* A hit names its tick like an impact; a cue record names a seat, a sequence and a kind. A claim
+   past its sender's cue cap goes with cue 0, and parses. */
 static void test_cue_fields_out_of_range_are_refused(void) {
+    {
+        const stand_record_t no_cue[] = {
+            {.type = STAND_REC_HIT, .target = ID(3, 1), .origin = {1, 2, 3}, .tick = STAMP, .cue = 0},
+            {.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .speed = 6.0f, .tick = STAMP - 2, .cue = 0},
+        };
+        uint8_t bytes[STAND_RECORD_MAX];
+        stand_record_t parsed;
+        char text[96];
+        for (size_t i = 0; i < 2; i++) {
+            uint32_t size = stand_record_encode(&no_cue[i], bytes, sizeof(bytes));
+            TEST_ASSERT_TRUE_MESSAGE(stand_record_decode(bytes + 1, size - 1, false, STAMP, &limits, &parsed, text, sizeof(text)), text);
+            TEST_ASSERT_EQUAL_UINT16(0, parsed.cue);
+        }
+    }
     const struct {
         stand_record_t record;
         bool from_host;
         const char *why;
     } cases[] = {
-        {{.type = STAND_REC_HIT, .target = ID(3, 1), .origin = {1, 2, 3}, .tick = STAMP, .cue = 0}, false, "hit without a cue"},
         {{.type = STAND_REC_HIT, .target = ID(3, 1), .origin = {1, 2, 3}, .tick = STAMP + 1, .cue = 1}, false, "hit tick out of range"},
         {{.type = STAND_REC_HIT, .target = ID(3, 1), .origin = {1, 2, 3}, .tick = STAMP - STAND_CONTACT_AGE_MAX_TICKS - 1, .cue = 1}, false, "hit tick out of range"},
         {{.type = STAND_REC_CUE, .target = ID(3, 1), .cue_origin = BODY_SYNC_ENDPOINTS_MAX, .cue = 1, .cue_kind = STAND_CUE_HIT}, true, "cue out of range"},
@@ -602,7 +616,6 @@ static void test_impact_record_refusals(void) {
         {{.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .speed = 100.5f}, "impact speed out of range"},
         {{.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .speed = 6.0f, .tick = STAMP + 1}, "impact tick out of range"},
         {{.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .speed = 6.0f, .tick = STAMP - STAND_CONTACT_AGE_MAX_TICKS - 1}, "impact tick out of range"},
-        {{.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .speed = 6.0f, .tick = STAMP - 2, .cue = 0}, "impact without a cue"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         uint32_t size = stand_record_encode(&cases[i].record, buffer, sizeof(buffer));
