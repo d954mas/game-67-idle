@@ -643,8 +643,10 @@ static bool expect(parser_t *p, const line_words_t *w) {
         if (!length_word(p, w->word[2], &e.tolerance_m) || (w->count == 4 && !angle_word(p, w->word[3], &e.tolerance_deg))) {
             return false;
         }
-    } else if (strcmp(what, "no_stuck") == 0 || strcmp(what, "effects_once") == 0) {
-        e.kind = strcmp(what, "no_stuck") == 0 ? BODY_SYNC_EXPECT_NO_STUCK : BODY_SYNC_EXPECT_EFFECTS_ONCE;
+    } else if (strcmp(what, "no_stuck") == 0 || strcmp(what, "effects_once") == 0 || strcmp(what, "cues_once") == 0) {
+        e.kind = strcmp(what, "no_stuck") == 0       ? BODY_SYNC_EXPECT_NO_STUCK
+                 : strcmp(what, "cues_once") == 0    ? BODY_SYNC_EXPECT_CUES_ONCE
+                                                     : BODY_SYNC_EXPECT_EFFECTS_ONCE;
         if (w->count != 2) {
             return refuse(p, "%s takes nothing more", what);
         }

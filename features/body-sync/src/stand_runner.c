@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "features/body_sync/body_sync_cues.h"
 #include "features/body_sync/body_sync_stand.h"
 #include "features/coop_net/coop_session.h"
 #include "features/net_link/net_link_sim.h"
@@ -22,6 +23,7 @@ enum {
     /* A guest's claims the host holds for one tick: one seat's flood fills only its own. */
     SEAT_CLAIMS_MAX = 64,
     EFFECTS_MAX = 256,
+    CUES_MAX = 512, /* cues the run records; one more fails cues_once */
     EFFECT_SPAWNS_MAX = STAND_BREAK_SPAWNS_MAX,
     PACKET_MAX = 2048,
     CATCH_UP_MAX = 8,         /* ticks a stalled endpoint runs in one frame when it comes back */
@@ -192,7 +194,21 @@ typedef struct endpoint {
     uint32_t drive_id[STAND_BODIES_MAX];
     uint8_t spawn_count[STAND_BODIES_MAX];
     uint32_t claim_stale;
+    body_sync_cues_t cues;
+    uint32_t cue_echoes, cue_seen, cue_refused; /* body_sync_cues_take's OWN, SEEN and REFUSED */
+    /* stand_testing_plant_cue_replay: the last cue-bearing stand record taken, handed again after the next */
+    bool replay_held;
+    uint8_t replay_seat;
+    stand_record_t replay;
 } endpoint_t;
+
+/* A cue as the stand sees every endpoint at once: who must play it exactly once. */
+typedef struct cue_entry {
+    body_sync_cue_id_t id;
+    uint32_t tick;
+    uint8_t due; /* endpoint bits: its maker; the host and the guests seated when the host accepted it */
+    uint8_t plays[BODY_SYNC_ENDPOINTS_MAX];
+} cue_entry_t;
 
 typedef struct effect {
     stand_effect_t kind;
@@ -300,6 +316,12 @@ struct body_sync_stand {
     float plant_declared_add[3];
     effect_t effects[EFFECTS_MAX];
     uint32_t effect_count;
+    cue_entry_t cues[CUES_MAX]; /* in the order made, so one origin's run in its sequence order */
+    uint32_t cue_count, cue_unrecorded;
+    uint32_t cue_last[BODY_SYNC_ENDPOINTS_MAX][BODY_SYNC_ENDPOINTS_MAX]; /* per endpoint and origin: index + 1 of the newest played */
+    uint32_t cue_order[BODY_SYNC_ENDPOINTS_MAX]; /* cues played after a newer one of their origin */
+    bool plant_cue_dedup_off, plant_cue_echo; /* stand_testing_plant_cue_dedup_off, _echo */
+    uint8_t plant_cue_replay; /* stand_testing_plant_cue_replay: endpoint bits */
     action_track_t actions[BODY_SYNC_SCENARIO_ACTIONS_MAX];
     uint64_t seam_prev[BODY_SYNC_GUESTS_MAX][2][BODY_SYNC_TRAFFIC_COUNT];
     uint32_t now;
@@ -399,6 +421,82 @@ static void broadcast(body_sync_stand_t *st, const stand_record_t *record) {
             queue_record(st, host, (uint8_t)g, record);
         }
     }
+}
+
+static bool queue_room(const endpoint_t *ep, uint8_t seat) { return ep->queues[seat].count < QUEUE_MAX; }
+
+/* ---- cues ---- */
+
+static cue_entry_t *cue_find(body_sync_stand_t *st, body_sync_cue_id_t id) {
+    for (uint32_t i = st->cue_count; i-- > 0;) {
+        if (st->cues[i].id.origin == id.origin && st->cues[i].id.sequence == id.sequence) {
+            return &st->cues[i];
+        }
+    }
+    return NULL;
+}
+
+static void cue_play(body_sync_stand_t *st, const endpoint_t *ep, body_sync_cue_id_t id) {
+    cue_entry_t *e = cue_find(st, id);
+    if (!e) {
+        st->cue_unrecorded++;
+        return;
+    }
+    e->plays[ep->index] = (uint8_t)(e->plays[ep->index] < 255 ? e->plays[ep->index] + 1 : 255);
+    uint32_t index = (uint32_t)(e - st->cues) + 1u;
+    uint32_t *last = &st->cue_last[ep->index][id.origin];
+    if (*last > index) {
+        st->cue_order[ep->index]++;
+    } else {
+        *last = index;
+    }
+}
+
+/* `ep` makes a cue at its own `tick` and plays it at once, a guest's ahead of the host's answer. */
+static bool cue_make(body_sync_stand_t *st, endpoint_t *ep, uint32_t tick, body_sync_cue_id_t *id) {
+    if (!body_sync_cues_make(&ep->cues, tick, id)) {
+        return false;
+    }
+    if (st->cue_count < CUES_MAX) {
+        cue_entry_t *e = &st->cues[st->cue_count++];
+        memset(e, 0, sizeof(*e));
+        e->id = *id;
+        e->tick = tick;
+        e->due = (uint8_t)(1u << ep->index);
+    }
+    cue_play(st, ep, *id);
+    return true;
+}
+
+/* The host plays a cue it made or accepted and sends the same id to every seated guest, its
+   origin among them: the origin's window knows it as its own. */
+static void cue_relay(body_sync_stand_t *st, body_sync_cue_id_t id, uint32_t tick, stand_cue_kind_t kind, body_sync_id_t target) {
+    endpoint_t *host = &st->ep[0];
+    cue_entry_t *e = cue_find(st, id);
+    if (id.origin != BODY_SYNC_SEAT_HOST) {
+        cue_play(st, host, id);
+    }
+    stand_record_t r = {.type = STAND_REC_CUE, .target = target, .cue_origin = id.origin, .cue = id.sequence, .tick = tick, .cue_kind = (uint8_t)kind};
+    for (uint32_t g = 1; g < st->endpoints; g++) {
+        if (st->ep[g].active && !st->left[g]) {
+            if (e) {
+                e->due |= (uint8_t)(1u << g);
+            }
+            queue_record(st, host, (uint8_t)g, &r);
+        }
+    }
+    if (e) {
+        e->due |= 1u;
+    }
+}
+
+/* body_sync_cues_take with the plants: a dedup that lets copies through, an echo played again. */
+static body_sync_cue_verdict_t cue_take(const body_sync_stand_t *st, endpoint_t *ep, uint8_t from, body_sync_cue_id_t id, uint32_t tick) {
+    body_sync_cue_verdict_t v = body_sync_cues_take(&ep->cues, from, id, tick);
+    if ((v == BODY_SYNC_CUE_SEEN && st->plant_cue_dedup_off) || (v == BODY_SYNC_CUE_OWN && st->plant_cue_echo)) {
+        return BODY_SYNC_CUE_PLAY;
+    }
+    return v;
 }
 
 static void pose_of(const endpoint_t *ep, uint32_t slot, float position[3], float rotation[4]) {
@@ -979,6 +1077,11 @@ static void punch_landed(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
         stand_target_t t = target_of(st, ep, target);
         stand_effect_t effect;
         if (stand_rules_hit(&t, origin, st->scene.character.punch_range, &effect) && apply_effect(st, effect, target, origin) != APPLIED_REFUSED) {
+            body_sync_cue_id_t cue;
+            uint32_t tick = coop_session_tick(ep->session);
+            if (cue_make(st, ep, tick, &cue)) {
+                cue_relay(st, cue, tick, STAND_CUE_HIT, target);
+            }
             set_outcome(st, index, BODY_SYNC_OUTCOME_HIT);
             if (track) {
                 track->shows = true;
@@ -994,9 +1097,16 @@ static void punch_landed(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
         }
         return;
     }
-    stand_record_t r = {.type = STAND_REC_HIT, .target = target, .action = (uint16_t)index};
+    /* The punch's cue plays here now and rides its claim; a full queue sends neither. */
+    stand_record_t r = {.type = STAND_REC_HIT, .target = target, .action = (uint16_t)index, .tick = coop_session_tick(ep->session)};
     memcpy(r.origin, origin, sizeof(r.origin));
-    queue_record(st, ep, BODY_SYNC_SEAT_HOST, &r);
+    body_sync_cue_id_t cue;
+    if (queue_room(ep, BODY_SYNC_SEAT_HOST) && cue_make(st, ep, r.tick, &cue)) {
+        r.cue = cue.sequence;
+        queue_record(st, ep, BODY_SYNC_SEAT_HOST, &r);
+    } else {
+        ep->claim_stale++;
+    }
     if (track) {
         track->awaiting = true;
         track->shows = true;
@@ -1185,6 +1295,7 @@ static void judge_impact(body_sync_stand_t *st, uint8_t seat, const stand_record
         st->claims_rejected[seat]++;
         return;
     }
+    cue_relay(st, (body_sync_cue_id_t){.origin = seat, .sequence = r->cue}, r->tick, STAND_CUE_IMPACT, r->target);
     if (apply_impact(st, stand_rules_impact(t, r->speed), r->body, r->target, t)) {
         st->claim_effects[seat]++;
     } else {
@@ -1198,6 +1309,9 @@ static void judge_hit(body_sync_stand_t *st, uint8_t seat, const stand_record_t 
     applied_t applied = stand_rules_hit(t, r->origin, st->scene.character.punch_range, &effect) ? apply_effect(st, effect, r->target, r->origin)
                                                                                                  : APPLIED_REFUSED;
     bool accepted = applied != APPLIED_REFUSED;
+    if (accepted) {
+        cue_relay(st, (body_sync_cue_id_t){.origin = seat, .sequence = r->cue}, r->tick, STAND_CUE_HIT, r->target);
+    }
     stand_record_t verdict = {.type = STAND_REC_VERDICT, .target = r->target, .action = r->action, .accepted = accepted ? 1 : 0};
     if (seat < st->endpoints && st->ep[seat].active) {
         queue_record(st, host, seat, &verdict);
@@ -1253,6 +1367,11 @@ static void impacts(body_sync_stand_t *st, endpoint_t *ep) {
                 continue;
             }
             if (is_host_ep(ep)) {
+                body_sync_cue_id_t cue;
+                uint32_t tick = coop_session_tick(ep->session);
+                if (cue_make(st, ep, tick, &cue)) {
+                    cue_relay(st, cue, tick, STAND_CUE_IMPACT, tid);
+                }
                 apply_impact(st, effect, fid, tid, &t);
                 continue;
             }
@@ -1260,11 +1379,15 @@ static void impacts(body_sync_stand_t *st, endpoint_t *ep) {
             if (!body_sync_contact_number(ep->sync, fid, &number)) {
                 continue;
             }
-            /* Marked sent only once queued: a claim the full queue dropped goes again at the next hit. */
+            /* Marked sent only once queued: a claim the full queue dropped goes again at the next hit,
+               and its cue plays only with a claim that goes. */
             stand_claim_key_t key = {.agent = fid, .target = tid, .number = number, .seat = ep->index};
             stand_record_t r = {.type = STAND_REC_IMPACT, .target = tid, .body = fid, .number = number, .speed = h->speed,
                                 .tick = coop_session_tick(ep->session)};
-            if (!stand_claim_keys_has(&ep->claimed, key) && queue_record(st, ep, BODY_SYNC_SEAT_HOST, &r)) {
+            body_sync_cue_id_t cue;
+            if (!stand_claim_keys_has(&ep->claimed, key) && queue_room(ep, BODY_SYNC_SEAT_HOST) && cue_make(st, ep, r.tick, &cue)) {
+                r.cue = cue.sequence;
+                queue_record(st, ep, BODY_SYNC_SEAT_HOST, &r);
                 stand_claim_keys_add(&ep->claimed, key);
             }
         }
@@ -1311,7 +1434,19 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
         if (seat == BODY_SYNC_SEAT_HOST || seat >= BODY_SYNC_ENDPOINTS_MAX) {
             return;
         }
+        /* A claim's cue id is its id: a copy of one taken is a repeat and is not judged again. */
+        body_sync_cue_verdict_t v = cue_take(st, ep, seat, (body_sync_cue_id_t){.origin = seat, .sequence = r->cue}, r->tick);
+        if (v == BODY_SYNC_CUE_REFUSED) {
+            ep->cue_refused++;
+            st->claims_format[seat]++;
+            return;
+        }
         st->claims_in[seat]++;
+        if (v != BODY_SYNC_CUE_PLAY) {
+            ep->cue_seen++;
+            st->claims_repeat[seat]++;
+            return;
+        }
         if (st->claim_count[seat] < SEAT_CLAIMS_MAX) {
             st->claims[seat][st->claim_count[seat]++] = (pending_claim_t){.seat = seat, .record = *r};
         } else {
@@ -1349,6 +1484,24 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
         ep->spawn_count[slot]++;
         break;
     }
+    case STAND_REC_CUE: {
+        body_sync_cue_id_t id = {.origin = r->cue_origin, .sequence = r->cue};
+        switch (cue_take(st, ep, seat, id, r->tick)) {
+        case BODY_SYNC_CUE_PLAY:
+            cue_play(st, ep, id);
+            break;
+        case BODY_SYNC_CUE_OWN:
+            ep->cue_echoes++;
+            break;
+        case BODY_SYNC_CUE_SEEN:
+            ep->cue_seen++;
+            break;
+        case BODY_SYNC_CUE_REFUSED:
+            ep->cue_refused++;
+            break;
+        }
+        break;
+    }
     case STAND_REC_REMOVE:
         if (st->plant_keep_broken != 0 && st->plant_keep_broken == ep->index) {
             break;
@@ -1376,6 +1529,15 @@ static bool stand_bytes_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat, 
         return false;
     }
     stand_record_in(st, ep, seat, &r);
+    bool carries_cue = r.type == STAND_REC_CUE || r.type == STAND_REC_HIT || r.type == STAND_REC_IMPACT;
+    if (carries_cue && ((st->plant_cue_replay >> ep->index) & 1u)) {
+        if (ep->replay_held) {
+            stand_record_in(st, ep, ep->replay_seat, &ep->replay);
+        }
+        ep->replay = r;
+        ep->replay_seat = seat;
+        ep->replay_held = true;
+    }
     return true;
 }
 
@@ -1385,13 +1547,18 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
         switch (ev.type) {
         case COOP_EVENT_WELCOME:
             body_sync_seat_joined(ep->sync, BODY_SYNC_SEAT_HOST);
+            for (uint8_t seat = 0; seat < BODY_SYNC_ENDPOINTS_MAX; seat++) {
+                body_sync_cues_reset(&ep->cues, seat);
+            }
             break;
         case COOP_EVENT_SEAT_JOINED:
+            body_sync_cues_reset(&ep->cues, ev.seat);
             if (is_host_ep(ep)) {
                 body_sync_seat_joined(ep->sync, ev.seat);
             }
             break;
         case COOP_EVENT_SEAT_LEFT:
+            body_sync_cues_reset(&ep->cues, ev.seat);
             if (is_host_ep(ep) && ev.seat < BODY_SYNC_ENDPOINTS_MAX) {
                 body_sync_seat_left(ep->sync, ev.seat);
                 drop_carried_of(st, ev.seat);
@@ -3562,6 +3729,71 @@ static void check_effects(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
     c->passed = offenders == 0;
 }
 
+static const char *endpoint_name(uint32_t e, char *buffer, size_t size) {
+    if (e == 0) {
+        snprintf(buffer, size, "host");
+    } else {
+        snprintf(buffer, size, "g%u", e);
+    }
+    return buffer;
+}
+
+/* Every cue played exactly once where it is due and nowhere else, each origin's in its order. */
+static void check_cues(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
+    uint32_t offenders = 0, plays = 0, due = 0, echoes = 0;
+    char text[BODY_SYNC_ERROR_TEXT_MAX], who[8];
+    bool out[BODY_SYNC_ENDPOINTS_MAX] = {false};
+    for (uint32_t e = 1; e < st->endpoints; e++) {
+        out[e] = guest_out(st, e, c, &offenders);
+    }
+    if (st->cue_unrecorded > 0) {
+        offenders++;
+        snprintf(text, sizeof(text), "%u cues played that the run did not record", st->cue_unrecorded);
+        check_detail(c, text);
+    }
+    for (uint32_t i = 0; i < st->cue_count; i++) {
+        const cue_entry_t *f = &st->cues[i];
+        for (uint32_t e = 0; e < st->endpoints; e++) {
+            if (!st->ep[e].built || out[e]) {
+                continue;
+            }
+            uint32_t want = (f->due >> e) & 1u, got = f->plays[e];
+            plays += got;
+            due += want;
+            if (got != want) {
+                offenders++;
+                snprintf(text, sizeof(text), "%s played cue %u:%u %u times, expected %u", endpoint_name(e, who, sizeof(who)), f->id.origin,
+                         f->id.sequence, got, want);
+                check_detail(c, text);
+            }
+        }
+    }
+    for (uint32_t e = 0; e < st->endpoints; e++) {
+        const endpoint_t *ep = &st->ep[e];
+        if (!ep->built || out[e]) {
+            continue;
+        }
+        echoes += ep->cue_echoes;
+        if (st->cue_order[e] > 0) {
+            offenders++;
+            snprintf(text, sizeof(text), "%s played %u cues after a newer one of their origin", endpoint_name(e, who, sizeof(who)), st->cue_order[e]);
+            check_detail(c, text);
+        }
+        if (ep->cue_refused > 0) {
+            offenders++;
+            snprintf(text, sizeof(text), "%s refused %u cues", endpoint_name(e, who, sizeof(who)), ep->cue_refused);
+            check_detail(c, text);
+        }
+    }
+    if (offenders == 0) {
+        snprintf(text, sizeof(text), "%u cues, %u plays of %u due, %u own cues back unplayed", st->cue_count, plays, due, echoes);
+        check_detail(c, text);
+    }
+    c->value = (double)offenders;
+    c->limit = 0.0;
+    c->passed = offenders == 0;
+}
+
 /* The scene body's knockdown or break, applied on the host, shown once by every guest that stayed:
    effects_once holds what was applied to every endpoint, this holds that the effect happened. */
 static void check_held(const body_sync_stand_t *st, uint32_t i, const body_sync_expect_t *x, body_sync_check_metrics_t *c) {
@@ -3827,6 +4059,13 @@ static void evaluate(body_sync_stand_t *st) {
         gm->claims = st->claims_in[g];
         gm->claims_overflow = st->claims_overflow[g];
         gm->claims_repeat = st->claims_repeat[g];
+        for (uint32_t i = 0; i < st->cue_count; i++) {
+            gm->cues_played += st->cues[i].plays[g];
+            gm->cues_expected += (st->cues[i].due >> g) & 1u;
+        }
+        gm->cue_echoes = st->ep[g].cue_echoes;
+        gm->cue_seen = st->ep[g].cue_seen;
+        gm->cue_refused = st->ep[g].cue_refused;
         gm->claims_rejected = st->claims_rejected[g];
         gm->claims_idle = st->claims_idle[g];
         gm->claim_effects = st->claim_effects[g];
@@ -3873,6 +4112,9 @@ static void evaluate(body_sync_stand_t *st) {
             break;
         case BODY_SYNC_EXPECT_EFFECTS_ONCE:
             check_effects(st, c);
+            break;
+        case BODY_SYNC_EXPECT_CUES_ONCE:
+            check_cues(st, c);
             break;
         case BODY_SYNC_EXPECT_RESULT: {
             int32_t index = label_index(st, x->labels[0]);
@@ -4135,7 +4377,7 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
         memcpy(sc.bounds_min, st->limits.bounds_min, sizeof(sc.bounds_min));
         memcpy(sc.bounds_max, st->limits.bounds_max, sizeof(sc.bounds_max));
         ep->sync = body_sync_create(&sc);
-        if (!ep->sync) {
+        if (!ep->sync || !body_sync_cues_init(&ep->cues, (uint8_t)i, st->endpoints, BODY_SYNC_TICK_HZ)) {
             error_text(error, 0, "the seam refused its config");
             body_sync_stand_destroy(st);
             return NULL;
@@ -4333,6 +4575,22 @@ void stand_testing_mark_left(body_sync_stand_t *st, uint8_t seat) { mark_left(st
 
 uint32_t stand_testing_tick(body_sync_stand_t *st, uint32_t endpoint) {
     return st && endpoint < st->endpoints ? coop_session_tick(st->ep[endpoint].session) : 0u;
+}
+
+void stand_testing_plant_cue_dedup_off(body_sync_stand_t *st) { st->plant_cue_dedup_off = true; }
+
+void stand_testing_plant_cue_echo(body_sync_stand_t *st) { st->plant_cue_echo = true; }
+
+void stand_testing_plant_cue_replay(body_sync_stand_t *st, uint32_t endpoint) {
+    st->plant_cue_replay |= endpoint < st->endpoints ? (uint8_t)(1u << endpoint) : 0u;
+}
+
+uint16_t stand_testing_cue(body_sync_stand_t *st, uint8_t seat) {
+    body_sync_cue_id_t id = {0};
+    if (seat < st->endpoints) {
+        cue_make(st, &st->ep[seat], coop_session_tick(st->ep[seat].session), &id);
+    }
+    return id.sequence;
 }
 
 bool stand_testing_record(body_sync_stand_t *st, uint8_t seat, const uint8_t *data, uint32_t size) {

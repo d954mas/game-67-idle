@@ -1,0 +1,82 @@
+#include "features/body_sync/body_sync_cues.h"
+
+#include <string.h>
+
+/* Signed distance from `newest` to `sequence` on the 16-bit circle, skipping 0: sequences never
+   take 0, so the step from 65535 is 1. */
+static int32_t distance(uint16_t newest, uint16_t sequence) {
+    int32_t d = (int32_t)sequence - (int32_t)newest;
+    if (d > 32767) {
+        d -= 65535;
+    } else if (d < -32767) {
+        d += 65535;
+    }
+    return d;
+}
+
+bool body_sync_cues_init(body_sync_cues_t *cues, uint8_t seat, uint32_t seats, uint32_t tick_hz) {
+    if (!cues || seats < 1 || seats > BODY_SYNC_SEATS_MAX || seat >= seats || tick_hz < 1 || tick_hz > 1000) {
+        return false;
+    }
+    memset(cues, 0, sizeof(*cues));
+    cues->seat = seat;
+    cues->seats = (uint8_t)seats;
+    cues->per_tick = BODY_SYNC_CUE_WINDOW / (tick_hz * BODY_SYNC_CUE_LAG_MAX_S);
+    return true;
+}
+
+bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id_t *out) {
+    body_sync_cue_origin_t *m = &cues->made;
+    if (m->any && tick < m->tick) {
+        return false;
+    }
+    uint32_t count = m->any && tick == m->tick ? cues->made_count : 0u;
+    if (count >= cues->per_tick) {
+        return false;
+    }
+    uint16_t next = (uint16_t)(m->sequence + 1u);
+    m->sequence = next == 0 ? 1 : next;
+    m->tick = tick;
+    m->any = true;
+    cues->made_count = count + 1u;
+    *out = (body_sync_cue_id_t){.origin = cues->seat, .sequence = m->sequence};
+    return true;
+}
+
+body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick) {
+    bool host = cues->seat == BODY_SYNC_SEAT_HOST;
+    if (id.origin >= cues->seats || id.sequence == 0 || from >= cues->seats || from == cues->seat) {
+        return BODY_SYNC_CUE_REFUSED;
+    }
+    if (host ? from != id.origin : from != BODY_SYNC_SEAT_HOST) {
+        return BODY_SYNC_CUE_REFUSED;
+    }
+    if (id.origin == cues->seat) {
+        /* Played when made: what comes back is OWN, unless it names a cue never made here. */
+        int32_t d = cues->made.any ? distance(cues->made.sequence, id.sequence) : 1;
+        return d <= 0 && d > -(int32_t)BODY_SYNC_CUE_WINDOW ? BODY_SYNC_CUE_OWN : BODY_SYNC_CUE_REFUSED;
+    }
+    body_sync_cue_origin_t *o = &cues->heard[id.origin];
+    if (o->any) {
+        int32_t d = distance(o->sequence, id.sequence);
+        if (d <= 0) {
+            return d > -(int32_t)BODY_SYNC_CUE_WINDOW ? BODY_SYNC_CUE_SEEN : BODY_SYNC_CUE_REFUSED;
+        }
+        if (d > (int32_t)BODY_SYNC_CUE_WINDOW || tick < o->tick) {
+            return BODY_SYNC_CUE_REFUSED;
+        }
+    }
+    *o = (body_sync_cue_origin_t){.any = true, .sequence = id.sequence, .tick = tick};
+    return BODY_SYNC_CUE_PLAY;
+}
+
+void body_sync_cues_reset(body_sync_cues_t *cues, uint8_t seat) {
+    if (seat < BODY_SYNC_SEATS_MAX && seat != cues->seat) {
+        cues->heard[seat] = (body_sync_cue_origin_t){0};
+    }
+}
+
+const char *body_sync_cue_verdict_name(body_sync_cue_verdict_t verdict) {
+    static const char *names[] = {"play", "own", "seen", "refused"};
+    return (uint32_t)verdict < sizeof(names) / sizeof(names[0]) ? names[verdict] : "unknown";
+}

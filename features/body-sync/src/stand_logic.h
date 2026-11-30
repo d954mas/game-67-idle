@@ -198,7 +198,14 @@ typedef enum stand_record_type {
     STAND_REC_VERDICT, /* host to the claimant */
     STAND_REC_SPAWN,   /* host to every guest */
     STAND_REC_REMOVE,  /* host to every guest */
+    STAND_REC_CUE,     /* host to every guest, the cue's origin among them */
 } stand_record_type_t;
+
+/* What a cue presents: a punch that landed, a thrown body's contact with an effect. */
+typedef enum stand_cue_kind {
+    STAND_CUE_HIT = 1,
+    STAND_CUE_IMPACT,
+} stand_cue_kind_t;
 
 typedef struct stand_record {
     stand_record_type_t type;
@@ -210,7 +217,10 @@ typedef struct stand_record {
     uint8_t source;    /* SPAWN: template index */
     float origin[3];   /* HIT */
     float speed;       /* IMPACT */
-    uint32_t tick;     /* IMPACT: the sender's tick of the contact, the one its states are stamped with */
+    uint32_t tick;     /* HIT, IMPACT: the sender's tick of the event, the one its states are stamped with; CUE: its origin's */
+    uint16_t cue;      /* HIT, IMPACT: the claimant's cue sequence (body_sync_cues.h); CUE: the cue's; never 0 */
+    uint8_t cue_origin; /* CUE: the seat that made it */
+    uint8_t cue_kind;  /* CUE: stand_cue_kind_t */
     float position[3]; /* SPAWN */
     float rotation[4];
     float velocity[3];
@@ -223,8 +233,9 @@ uint32_t stand_record_encode(const stand_record_t *record, uint8_t *buffer, uint
    may send only its own types. False with `error` filled on anything out of range: an unknown
    type, a wrong size, a type of the other side, an id with a slot past the bodies or generation
    0, and per type its fields (an impact's agent that is its target, a speed not finite, negative
-   or past the limits, a contact tick after `stamp`, the record's own, or more than
-   STAND_CONTACT_AGE_MAX_TICKS before it). Never asserts. */
+   or past the limits, a hit's or contact's tick after `stamp`, the record's own, or more than
+   STAND_CONTACT_AGE_MAX_TICKS before it, a cue sequence 0, a cue's origin past the endpoints or
+   its kind unknown). Never asserts. */
 bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uint32_t stamp, const stand_limits_t *limits, stand_record_t *out,
                          char *error, size_t error_size);
 body_sync_stand_kind_t stand_record_kind(stand_record_type_t type);

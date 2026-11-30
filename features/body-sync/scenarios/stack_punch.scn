@@ -19,3 +19,5 @@ expect own_ticks.max <= 0t
 expect agree_at_rest 1cm 2deg
 expect no_stuck
 expect effects_once
+# Each punch and each contact with an effect plays its cue once on every endpoint it is due on.
+expect cues_once

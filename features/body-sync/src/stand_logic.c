@@ -420,15 +420,17 @@ static float get_f32(const uint8_t *p) {
 static uint32_t record_size(stand_record_type_t type) {
     switch (type) {
     case STAND_REC_HIT:
-        return 2 + 4 + 2 + 12;
+        return 2 + 4 + 2 + 12 + 4 + 2;
     case STAND_REC_IMPACT:
-        return 2 + 4 + 4 + 2 + 4 + 4;
+        return 2 + 4 + 4 + 2 + 4 + 4 + 2;
     case STAND_REC_VERDICT:
         return 2 + 4 + 2 + 1;
     case STAND_REC_SPAWN:
         return 2 + 4 + 1 + 52;
     case STAND_REC_REMOVE:
         return 2 + 4;
+    case STAND_REC_CUE:
+        return 2 + 4 + 1 + 2 + 4 + 1;
     }
     return 0;
 }
@@ -450,12 +452,21 @@ uint32_t stand_record_encode(const stand_record_t *r, uint8_t *buffer, uint32_t 
         for (int i = 0; i < 3; i++, p += 4) {
             put_f32(p, r->origin[i]);
         }
+        put_u32(p, r->tick);
+        put_u16(p + 4, r->cue);
         break;
     case STAND_REC_IMPACT:
         put_u32(p, r->body);
         put_u16(p + 4, r->number);
         put_f32(p + 6, r->speed);
         put_u32(p + 10, r->tick);
+        put_u16(p + 14, r->cue);
+        break;
+    case STAND_REC_CUE:
+        p[0] = r->cue_origin;
+        put_u16(p + 1, r->cue);
+        put_u32(p + 3, r->tick);
+        p[7] = r->cue_kind;
         break;
     case STAND_REC_VERDICT:
         put_u16(p, r->action);
@@ -514,14 +525,14 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
         return bad(error, error_size, "empty");
     }
     uint8_t type = data[0];
-    if (type < STAND_REC_HIT || type > STAND_REC_REMOVE) {
+    if (type < STAND_REC_HIT || type > STAND_REC_CUE) {
         return bad(error, error_size, "unknown type");
     }
     out->type = (stand_record_type_t)type;
     if (size + 1 != record_size(out->type)) {
         return bad(error, error_size, "wrong size");
     }
-    bool host_type = out->type == STAND_REC_VERDICT || out->type == STAND_REC_SPAWN || out->type == STAND_REC_REMOVE;
+    bool host_type = out->type == STAND_REC_VERDICT || out->type == STAND_REC_SPAWN || out->type == STAND_REC_REMOVE || out->type == STAND_REC_CUE;
     if (host_type != from_host) {
         return bad(error, error_size, "a type this side may not send");
     }
@@ -544,6 +555,14 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
         if (out->action >= BODY_SYNC_SCENARIO_ACTIONS_MAX) {
             return bad(error, error_size, "action out of range");
         }
+        out->tick = get_u32(p);
+        out->cue = get_u16(p + 4);
+        if (stamp - out->tick > STAND_CONTACT_AGE_MAX_TICKS) {
+            return bad(error, error_size, "hit tick out of range");
+        }
+        if (out->cue == 0) {
+            return bad(error, error_size, "hit without a cue");
+        }
         break;
     case STAND_REC_IMPACT:
         out->body = get_u32(p);
@@ -561,6 +580,10 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
         }
         if (stamp - out->tick > STAND_CONTACT_AGE_MAX_TICKS) {
             return bad(error, error_size, "impact tick out of range");
+        }
+        out->cue = get_u16(p + 14);
+        if (out->cue == 0) {
+            return bad(error, error_size, "impact without a cue");
         }
         break;
     case STAND_REC_VERDICT:
@@ -609,6 +632,15 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
     }
     case STAND_REC_REMOVE:
         break;
+    case STAND_REC_CUE:
+        out->cue_origin = p[0];
+        out->cue = get_u16(p + 1);
+        out->tick = get_u32(p + 3);
+        out->cue_kind = p[7];
+        if (out->cue_origin >= BODY_SYNC_ENDPOINTS_MAX || out->cue == 0 || out->cue_kind < STAND_CUE_HIT || out->cue_kind > STAND_CUE_IMPACT) {
+            return bad(error, error_size, "cue out of range");
+        }
+        break;
     }
     return true;
 }
@@ -624,6 +656,8 @@ body_sync_stand_kind_t stand_record_kind(stand_record_type_t type) {
         return BODY_SYNC_STAND_KIND_SPAWN;
     case STAND_REC_REMOVE:
         return BODY_SYNC_STAND_KIND_REMOVE;
+    case STAND_REC_CUE:
+        return BODY_SYNC_STAND_KIND_CUE;
     }
     return BODY_SYNC_STAND_KIND_CLAIM;
 }
@@ -636,11 +670,11 @@ const char *stand_verb_name(body_sync_verb_t verb) {
 }
 
 const char *stand_expect_name(body_sync_expect_kind_t kind) {
-    static const char *names[] = {"none", "agree_at_rest", "no_stuck", "effects_once", "result", "one_of", "metric", "left", "moved", "pace", "effect", "held"};
+    static const char *names[] = {"none", "agree_at_rest", "no_stuck", "effects_once", "result", "one_of", "metric", "left", "moved", "pace", "effect", "held", "cues_once"};
     return (unsigned)kind < sizeof(names) / sizeof(names[0]) ? names[kind] : "none";
 }
 
 const char *body_sync_stand_kind_name(body_sync_stand_kind_t kind) {
-    static const char *names[] = {"claim", "verdict", "spawn", "remove"};
+    static const char *names[] = {"claim", "verdict", "spawn", "remove", "cue"};
     return (unsigned)kind < sizeof(names) / sizeof(names[0]) ? names[kind] : "unknown";
 }

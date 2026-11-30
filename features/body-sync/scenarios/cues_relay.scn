@@ -1,0 +1,30 @@
+# Every guest and the host punch one box in turn over three paths that lose, double and reorder
+# packets at RTT 100, 200 and 300 ms. Each punch's cue plays at once where it lands, once on the
+# host and on every other guest when the host accepts it, and never again on its origin when the
+# host's copy comes back.
+scenario cues_relay
+scene four_chars_item
+seed 23
+guests 3
+settle 12s
+
+net g1 rtt 100ms jitter 10ms loss 5% dup 10% reorder 10% reorder_delay 40ms
+net g2 rtt 200ms jitter 20ms loss 5% dup 10% reorder 10% reorder_delay 40ms
+net g3 rtt 300ms jitter 30ms loss 10% dup 20% reorder 20% reorder_delay 60ms
+
+p1 punch box as h1
+p1 walk box speed 1 as w1
+p1 punch box as h1b
+p2 walk box speed 1.5 as w2
+p2 punch box as h2
+p3 walk box speed 1.5 as w3
+p3 punch box as h3
+p0 walk box speed 2 as w0
+p0 punch box as h0
+p0 walk box speed 1 as w0b
+p0 punch box as h0b
+
+expect cues_once
+expect cue_echoes.count >= 1
+expect agree_at_rest 2cm
+expect no_stuck

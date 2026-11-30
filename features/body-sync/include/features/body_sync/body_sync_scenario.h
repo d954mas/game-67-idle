@@ -90,6 +90,8 @@ extern "C" {
      expect no_stuck                            see body_sync_stand.h
      expect effects_once                        every accepted claim took effect exactly once
                                                 on every endpoint
+     expect cues_once                           every endpoint played every cue it should
+                                                exactly once, in its origin's order
      expect left <guest>                        that guest's session ended during the run; it
                                                 is then left out of the three checks above,
                                                 which a guest that left fails otherwise
@@ -247,6 +249,7 @@ typedef enum body_sync_expect_kind {
     BODY_SYNC_EXPECT_PACE,  /* a walk's progress against the same walk in a local reference run */
     BODY_SYNC_EXPECT_EFFECT, /* a scene body an effect took, shown on every endpoint */
     BODY_SYNC_EXPECT_HELD,   /* a scene body every endpoint showed in one of the named players' hands at once */
+    BODY_SYNC_EXPECT_CUES_ONCE, /* every cue played once where it should be, never where it should not */
 } body_sync_expect_kind_t;
 
 typedef struct body_sync_expect {

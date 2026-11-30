@@ -97,6 +97,99 @@ static body_sync_stand_t *run_offset_holds(const char *name, bool holds) {
     return stand;
 }
 
+/* A shipped cue scenario with `plants` applied before it runs. */
+typedef enum cue_plant {
+    CUE_PLANT_ECHO = 1u << 0,      /* every endpoint plays its own cue again when the host's copy comes */
+    CUE_PLANT_DEDUP_OFF = 1u << 1, /* every endpoint plays copies and older cues its window saw */
+    CUE_PLANT_REPLAY = 1u << 2,    /* the host and the slowest guest take each cue record twice, late */
+} cue_plant_t;
+
+static body_sync_stand_t *run_cues(const char *name, uint32_t plants) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s.scn", BODY_SYNC_SCENARIOS_DIR, name);
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_load(path, &scenario, &error), error.text);
+    scene_named(scenario.scene)->build(&scene);
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
+    body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
+    TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    if (plants & CUE_PLANT_ECHO) {
+        stand_testing_plant_cue_echo(stand);
+    }
+    if (plants & CUE_PLANT_DEDUP_OFF) {
+        stand_testing_plant_cue_dedup_off(stand);
+    }
+    if (plants & CUE_PLANT_REPLAY) {
+        stand_testing_plant_cue_replay(stand, 0);
+        stand_testing_plant_cue_replay(stand, scenario.guests);
+    }
+    body_sync_stand_run(stand);
+    return stand;
+}
+
+static uint32_t cues_line(body_sync_stand_t *stand) {
+    const body_sync_report_t *r = body_sync_stand_report(stand);
+    for (uint32_t i = 0; i < r->check_count; i++) {
+        if (r->checks[i].kind == BODY_SYNC_EXPECT_CUES_ONCE) {
+            return r->checks[i].line;
+        }
+    }
+    TEST_FAIL_MESSAGE("no cues_once check");
+    return 0;
+}
+
+static const char *cue_scenarios[] = {"cues_relay", "cues_refused"};
+
+/* An endpoint that plays its own cue again when the host's copy comes back fails cues_once. */
+static void test_cues_once_fails_on_an_own_cue_played_again(void) {
+    for (size_t k = 0; k < sizeof(cue_scenarios) / sizeof(cue_scenarios[0]); k++) {
+        body_sync_stand_t *clean = run_cues(cue_scenarios[k], 0);
+        TEST_ASSERT_TRUE_MESSAGE(body_sync_stand_report(clean)->passed, cue_scenarios[k]);
+        uint32_t line = cues_line(clean);
+        body_sync_stand_destroy(clean);
+        body_sync_stand_t *echo = run_cues(cue_scenarios[k], CUE_PLANT_ECHO);
+        fails(echo, line, "2 times, expected 1");
+        body_sync_stand_destroy(echo);
+    }
+}
+
+/* Copies a run's guests dropped (their own cues back and copies of others'), and the host's
+   repeated claims. */
+static void dropped_copies(const body_sync_report_t *r, uint32_t *guests, uint32_t *host) {
+    *guests = *host = 0;
+    for (uint32_t g = 0; g < r->guest_count; g++) {
+        *guests += r->guests[g].cue_seen + r->guests[g].cue_echoes;
+        *host += r->guests[g].claims_repeat;
+    }
+}
+
+/* A path that hands every cue record a second time behind the next, on the host (a punch's claim)
+   and on a guest (the host's copy): the window drops each copy, so cues_once holds while more
+   copies were dropped than in a clean run; with the window off the same path plays a guest's copy
+   of another's cue twice and fails it (cues_relay: in cues_refused the guest's only copies are her
+   own, and the host's rule refuses the punch's repeat on a fallen dummy). */
+static void test_cues_once_fails_on_dedup_off_under_a_doubling_path(void) {
+    for (size_t k = 0; k < sizeof(cue_scenarios) / sizeof(cue_scenarios[0]); k++) {
+        uint32_t clean_guests, clean_host, guests, host;
+        body_sync_stand_t *clean = run_cues(cue_scenarios[k], 0);
+        dropped_copies(body_sync_stand_report(clean), &clean_guests, &clean_host);
+        body_sync_stand_destroy(clean);
+        body_sync_stand_t *doubled = run_cues(cue_scenarios[k], CUE_PLANT_REPLAY);
+        const body_sync_report_t *r = body_sync_stand_report(doubled);
+        TEST_ASSERT_TRUE_MESSAGE(r->passed, cue_scenarios[k]);
+        dropped_copies(r, &guests, &host);
+        TEST_ASSERT_TRUE_MESSAGE(guests > clean_guests, "no guest dropped a copy of a cue");
+        TEST_ASSERT_TRUE_MESSAGE(host > clean_host, "the host judged no copy of a claim as a repeat");
+        uint32_t line = cues_line(doubled);
+        body_sync_stand_destroy(doubled);
+        if (k == 0) {
+            body_sync_stand_t *off = run_cues(cue_scenarios[k], CUE_PLANT_REPLAY | CUE_PLANT_DEDUP_OFF);
+            fails(off, line, "2 times, expected 1");
+            body_sync_stand_destroy(off);
+        }
+    }
+}
+
 /* The catch-up that does not end: throw_catch and catch_guest_throw_250 hold their derived
    catchup_ticks bound as shipped, and fail it once no offset ever closes. */
 static void test_catchup_fails_on_an_offset_that_never_closes(void) {
@@ -1041,5 +1134,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_the_world_hash_sees_what_it_names);
     RUN_TEST(test_return_jump_fails_on_a_return_placed_off);
     RUN_TEST(test_catchup_fails_on_an_offset_that_never_closes);
+    RUN_TEST(test_cues_once_fails_on_an_own_cue_played_again);
+    RUN_TEST(test_cues_once_fails_on_dedup_off_under_a_doubling_path);
     return UNITY_END();
 }

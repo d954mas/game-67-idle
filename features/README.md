@@ -238,10 +238,11 @@ possibility, not a feature.
   reliable records stamped with the tick, baselines on a low-priority lane,
   RTT and per-peer tick estimates. The game owns the loop; peer bytes are
   untrusted. [Install](coop-net/INSTALL.md).
-- [Body sync](body-sync/README.md) (`L2`, `0.7.0`, opt-in, depends on `box3d`,
+- [Body sync](body-sync/README.md) (`L2`, `0.10.0`, opt-in, depends on `box3d`,
   `net-bits` and `coop-net`): the seam through which one endpoint's Box3D bodies become
   bytes and back (ids with generations, optimistic claims answered by the
-  host, holders, settled holds): a budgeted bit-packed sender on `net-bits`
+  host, holders, settled holds, cue ids that play each one-shot event once per
+  endpoint): a budgeted bit-packed sender on `net-bits`
   with priorities and acknowledged rest poses, a playback receiver on per-owner
   clocks with a render offset, and a naive stub baseline; and the network-physics
   stand: up to four worlds in one process over `net_link_sim`, scenes as data,

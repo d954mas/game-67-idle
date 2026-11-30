@@ -98,6 +98,11 @@ extern "C" {
      takes.count take_refusals.count reclaims.count returns.count [bodies]
      claims.count claims_overflow.count claims_repeat.count claims_rejected.count claims_idle.count
      claim_effects.count claims_format.count claims_ended.count [claims]
+     cues_played.count cues_expected.count cue_echoes.count cue_seen.count cue_refused.count [cues]:
+       on this guest's world, the cues (body_sync_cues.h) it played and should have played once
+       each (its own, and the host's copies of the accepted ones), its own cues that came back
+       from the host (never played again), copies or older cues the window dropped, and cues
+       it refused
      own_ticks.max [actor ticks]: the worst own action's ticks from its input until its actor's
        own picture shows it: a walk's character or a thrown body drawn moving with the action's
        own step rather than the motion before it, a grabbed body carried in the actor's hand,
@@ -175,6 +180,7 @@ typedef enum body_sync_stand_kind {
     BODY_SYNC_STAND_KIND_VERDICT,   /* the host's answers: refusal, knockdown, rejected hit */
     BODY_SYNC_STAND_KIND_SPAWN,
     BODY_SYNC_STAND_KIND_REMOVE,
+    BODY_SYNC_STAND_KIND_CUE, /* the host's copies of cues (body_sync_cues.h) */
     BODY_SYNC_STAND_KIND_COUNT,
 } body_sync_stand_kind_t;
 /* "claim", "verdict", "spawn", "remove"; "unknown" past the last. */
@@ -280,6 +286,8 @@ typedef struct body_sync_guest_metrics {
     /* Of the claims the seam's gate let through, those it judged after the agent's ownership had
        ended (the release before the claim of a flight a heavy body ends). */
     uint32_t claims_ended;
+    /* Cues on this guest's world (see "cues" above). */
+    uint32_t cues_played, cues_expected, cue_echoes, cue_seen, cue_refused;
 } body_sync_guest_metrics_t;
 
 typedef struct body_sync_action_metrics {

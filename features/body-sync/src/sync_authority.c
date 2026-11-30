@@ -218,6 +218,7 @@ static bool queue_push(sync_authority_t *a, const stub_record_t *record);
 static void forget_seat(sync_authority_t *a, uint8_t seat) {
     memset(a->owed[seat], 0, sizeof(a->owed[seat]));
     memset(a->answer[seat], 0, sizeof(a->answer[seat]));
+    memset(a->claim_heard[seat], 0, sizeof(a->claim_heard[seat]));
     memset(a->forced[seat], 0, sizeof(a->forced[seat]));
     memset(a->refused[seat], 0, sizeof(a->refused[seat]));
     for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
@@ -715,6 +716,11 @@ body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uin
             snprintf(why, why_size, "claim with an unknown hold");
             return BODY_SYNC_FORMAT;
         }
+        if (a->claim_heard[seat][slot] != 0 && (int16_t)(uint16_t)(r.sequence - a->claim_heard[seat][slot]) <= 0) {
+            (*stale)++;
+            break;
+        }
+        a->claim_heard[seat][slot] = r.sequence;
         if (r.hold == BODY_SYNC_HOLD_UNTIL_REST) {
             touch_claim(a, seat, b, r.sequence, tick);
             break;

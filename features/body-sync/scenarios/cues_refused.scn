@@ -1,0 +1,24 @@
+# A guest fells the dummy, and her second punch, swung before her world shows it fall, lands
+# there too: her world plays its cue at once, the host refuses the claim of a body already down,
+# and no other endpoint plays it. The host punches the walker. One path at RTT 300 ms loses,
+# doubles and reorders packets.
+scenario cues_refused
+scene mannequin
+seed 29
+guests 1
+settle 10s
+
+net g1 rtt 300ms jitter 30ms loss 10% dup 20% reorder 20% reorder_delay 60ms
+
+p1 punch dummy as fell
+at 450ms p1 punch dummy as late
+at 1400ms p0 punch walker as walker
+
+expect result fell hit
+expect result late rejected
+expect result walker hit
+expect cues_once
+expect cue_echoes.count >= 1
+expect effects_once
+expect agree_at_rest 1cm 2deg
+expect no_stuck

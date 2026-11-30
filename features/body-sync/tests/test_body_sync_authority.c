@@ -130,6 +130,44 @@ static void test_records_carry_the_body_and_owners_keep_their_own(void) {
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(0x3F, gb->take_locks, "the claimant kept locks it never changed");
 }
 
+/* A claim's record handed twice is polled once: a second poll would grant again under a new
+   number. A seat that joins again counts anew. */
+static void test_a_copied_claim_record_is_polled_once(void) {
+    start();
+    uint8_t first[STUB_RECORD_BYTES_MAX], second[STUB_RECORD_BYTES_MAX];
+    uint32_t first_size = 0, second_size = 0, stale = 0;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_TRUE(sync_authority_peek(&guest, BODY_SYNC_SEAT_HOST, first, sizeof(first), &first_size));
+    sync_authority_pop(&guest, BODY_SYNC_SEAT_HOST);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 1, first, first_size, &stale, error, sizeof(error)));
+    body_sync_claim_event_t c;
+    TEST_ASSERT_TRUE(sync_authority_poll(&host, &c));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_answer(&host, &c, true, SYNC_AUTHORITY_AS_CLAIMED));
+    uint16_t number = sync_authority_body(&host, A)->number;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 2, first, first_size, &stale, error, sizeof(error)));
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_poll(&host, &c), "a copy of an answered claim was polled again");
+    TEST_ASSERT_EQUAL_UINT16(number, sync_authority_body(&host, A)->number);
+    TEST_ASSERT_EQUAL_UINT32(1, stale);
+    /* A claim of another body from the same seat is its own; the first handed again after it is
+       still a copy. */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(&host, C, BODY_SYNC_SEAT_HOST, 0));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(&guest, C, BODY_SYNC_SEAT_HOST, 0));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, C, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_TRUE(sync_authority_peek(&guest, BODY_SYNC_SEAT_HOST, second, sizeof(second), &second_size));
+    sync_authority_pop(&guest, BODY_SYNC_SEAT_HOST);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 3, second, second_size, &stale, error, sizeof(error)));
+    TEST_ASSERT_TRUE(sync_authority_poll(&host, &c));
+    TEST_ASSERT_EQUAL_UINT32(C, c.id);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 4, first, first_size, &stale, error, sizeof(error)));
+    TEST_ASSERT_FALSE(sync_authority_poll(&host, &c));
+    /* Joined again: the seat's count starts over, and its first claim is taken. */
+    sync_authority_seat_left(&host, 1);
+    sync_authority_seat_joined(&host, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 5, first, first_size, &stale, error, sizeof(error)));
+    TEST_ASSERT_TRUE(sync_authority_poll(&host, &c));
+    TEST_ASSERT_EQUAL_UINT32(A, c.id);
+}
+
 /* A seat that left hands its bodies back still naming their carrier. */
 static void test_a_seat_that_left_keeps_the_carrier(void) {
     start();
@@ -996,6 +1034,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_holder_is_named_by_its_low_generation_bits);
     RUN_TEST(test_a_take_continues_the_record_then_the_state_then_the_bind);
     RUN_TEST(test_records_carry_the_body_and_owners_keep_their_own);
+    RUN_TEST(test_a_copied_claim_record_is_polled_once);
     RUN_TEST(test_a_seat_that_left_keeps_the_carrier);
     RUN_TEST(test_contact_of_a_body_owned_now);
     RUN_TEST(test_contact_after_a_voluntary_release);

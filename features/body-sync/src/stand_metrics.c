@@ -431,6 +431,8 @@ static const struct {
     {"claims_repeat.count", STAND_UNIT_COUNT},   {"claim_effects.count", STAND_UNIT_COUNT},   {"claims_overflow.count", STAND_UNIT_COUNT},
     {"claims_idle.count", STAND_UNIT_COUNT},     {"carry_gap.max", STAND_UNIT_LENGTH},       {"claims_ended.count", STAND_UNIT_COUNT},
     {"own_ticks.max", STAND_UNIT_TICKS},         {"late_drops.count", STAND_UNIT_COUNT},
+    {"cues_played.count", STAND_UNIT_COUNT},     {"cues_expected.count", STAND_UNIT_COUNT},   {"cue_echoes.count", STAND_UNIT_COUNT},
+    {"cue_seen.count", STAND_UNIT_COUNT},        {"cue_refused.count", STAND_UNIT_COUNT},
 };
 
 bool stand_metric_unit(const char *name, stand_metric_unit_t *unit) {
@@ -684,6 +686,16 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = (double)m->claims_idle;
         } else if (strcmp(name, "claims_ended.count") == 0) {
             v = (double)m->claims_ended;
+        } else if (strcmp(name, "cues_played.count") == 0) {
+            v = (double)m->cues_played;
+        } else if (strcmp(name, "cues_expected.count") == 0) {
+            v = (double)m->cues_expected;
+        } else if (strcmp(name, "cue_echoes.count") == 0) {
+            v = (double)m->cue_echoes;
+        } else if (strcmp(name, "cue_seen.count") == 0) {
+            v = (double)m->cue_seen;
+        } else if (strcmp(name, "cue_refused.count") == 0) {
+            v = (double)m->cue_refused;
         } else if (strcmp(name, "late_drops.count") == 0) {
             v = (double)m->late_drops;
         } else if (strcmp(name, "step.count") == 0) {
@@ -1027,6 +1039,21 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "claim_effects");
         putf(&j, "%u", gm->claim_effects);
+        put(&j, ",");
+        key(&j, "cues_played");
+        putf(&j, "%u", gm->cues_played);
+        put(&j, ",");
+        key(&j, "cues_expected");
+        putf(&j, "%u", gm->cues_expected);
+        put(&j, ",");
+        key(&j, "cue_echoes");
+        putf(&j, "%u", gm->cue_echoes);
+        put(&j, ",");
+        key(&j, "cue_seen");
+        putf(&j, "%u", gm->cue_seen);
+        put(&j, ",");
+        key(&j, "cue_refused");
+        putf(&j, "%u", gm->cue_refused);
         put(&j, ",");
         key(&j, "claims_ended");
         putf(&j, "%u", gm->claims_ended);

@@ -420,11 +420,12 @@ enum { STAMP = 1000 }; /* the records' own stamp; an impact names a contact just
 
 static void test_records_round_trip_and_refuse(void) {
     const stand_record_t samples[] = {
-        {.type = STAND_REC_HIT, .target = ID(3, 1), .action = 7, .origin = {1.0f, 2.0f, 3.0f}},
-        {.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .number = 513, .speed = 6.0f, .tick = STAMP - 1},
+        {.type = STAND_REC_HIT, .target = ID(3, 1), .action = 7, .origin = {1.0f, 2.0f, 3.0f}, .tick = STAMP, .cue = 4},
+        {.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .number = 513, .speed = 6.0f, .tick = STAMP - 1, .cue = 65535},
         {.type = STAND_REC_VERDICT, .target = ID(3, 1), .action = 7, .accepted = 1},
         {.type = STAND_REC_SPAWN, .target = ID(40, 3), .source = 2, .position = {1, 2, 3}, .rotation = {0, 0, 0, 1}, .velocity = {1, 0, 0}},
         {.type = STAND_REC_REMOVE, .target = ID(9, 1)},
+        {.type = STAND_REC_CUE, .target = ID(9, 1), .cue_origin = 2, .cue = 77, .tick = 123456, .cue_kind = STAND_CUE_IMPACT},
     };
     uint8_t buffer[STAND_RECORD_MAX];
     stand_record_t out;
@@ -437,6 +438,12 @@ static void test_records_round_trip_and_refuse(void) {
         TEST_ASSERT_TRUE_MESSAGE(stand_record_decode(buffer + 1, size - 1, from_host, STAMP, &limits, &out, why, sizeof(why)), why);
         TEST_ASSERT_EQUAL(samples[i].type, out.type);
         TEST_ASSERT_EQUAL_UINT32(samples[i].target, out.target);
+        TEST_ASSERT_EQUAL_UINT16(samples[i].cue, out.cue);
+        TEST_ASSERT_EQUAL_UINT8(samples[i].cue_origin, out.cue_origin);
+        TEST_ASSERT_EQUAL_UINT8(samples[i].cue_kind, out.cue_kind);
+        if (samples[i].type == STAND_REC_HIT || samples[i].type == STAND_REC_IMPACT || samples[i].type == STAND_REC_CUE) {
+            TEST_ASSERT_EQUAL_UINT32(samples[i].tick, out.tick);
+        }
         TEST_ASSERT_FALSE(stand_record_decode(buffer + 1, size - 1, !from_host, STAMP, &limits, &out, why, sizeof(why)));
         for (uint32_t cut = 0; cut < size - 1; cut++) {
             TEST_ASSERT_FALSE(stand_record_decode(buffer + 1, cut, from_host, STAMP, &limits, &out, why, sizeof(why)));
@@ -547,10 +554,36 @@ static void test_claim_keys(void) {
     free(keys);
 }
 
+/* A hit names its tick and cue like an impact; a cue names a seat, a sequence and a kind. */
+static void test_cue_fields_out_of_range_are_refused(void) {
+    const struct {
+        stand_record_t record;
+        bool from_host;
+        const char *why;
+    } cases[] = {
+        {{.type = STAND_REC_HIT, .target = ID(3, 1), .origin = {1, 2, 3}, .tick = STAMP, .cue = 0}, false, "hit without a cue"},
+        {{.type = STAND_REC_HIT, .target = ID(3, 1), .origin = {1, 2, 3}, .tick = STAMP + 1, .cue = 1}, false, "hit tick out of range"},
+        {{.type = STAND_REC_HIT, .target = ID(3, 1), .origin = {1, 2, 3}, .tick = STAMP - STAND_CONTACT_AGE_MAX_TICKS - 1, .cue = 1}, false, "hit tick out of range"},
+        {{.type = STAND_REC_CUE, .target = ID(3, 1), .cue_origin = BODY_SYNC_ENDPOINTS_MAX, .cue = 1, .cue_kind = STAND_CUE_HIT}, true, "cue out of range"},
+        {{.type = STAND_REC_CUE, .target = ID(3, 1), .cue_origin = 1, .cue = 0, .cue_kind = STAND_CUE_HIT}, true, "cue out of range"},
+        {{.type = STAND_REC_CUE, .target = ID(3, 1), .cue_origin = 1, .cue = 1, .cue_kind = 0}, true, "cue out of range"},
+        {{.type = STAND_REC_CUE, .target = ID(3, 1), .cue_origin = 1, .cue = 1, .cue_kind = STAND_CUE_IMPACT + 1}, true, "cue out of range"},
+    };
+    uint8_t buffer[STAND_RECORD_MAX];
+    stand_record_t out;
+    char why[96];
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint32_t size = stand_record_encode(&cases[i].record, buffer, sizeof(buffer));
+        TEST_ASSERT_TRUE(size > 1);
+        TEST_ASSERT_FALSE(stand_record_decode(buffer + 1, size - 1, cases[i].from_host, STAMP, &limits, &out, why, sizeof(why)));
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(why, cases[i].why), why);
+    }
+}
+
 /* An impact claim's every field out of range is refused by name; a valid one mutated byte by
    byte, and random bytes, never crash, and whatever parses holds every field in range. */
 static void test_impact_record_refusals(void) {
-    const stand_record_t valid = {.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .number = 9, .speed = 6.0f, .tick = STAMP - 2};
+    const stand_record_t valid = {.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .number = 9, .speed = 6.0f, .tick = STAMP - 2, .cue = 1};
     uint8_t buffer[STAND_RECORD_MAX];
     stand_record_t out;
     char why[96];
@@ -569,6 +602,7 @@ static void test_impact_record_refusals(void) {
         {{.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .speed = 100.5f}, "impact speed out of range"},
         {{.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .speed = 6.0f, .tick = STAMP + 1}, "impact tick out of range"},
         {{.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .speed = 6.0f, .tick = STAMP - STAND_CONTACT_AGE_MAX_TICKS - 1}, "impact tick out of range"},
+        {{.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .speed = 6.0f, .tick = STAMP - 2, .cue = 0}, "impact without a cue"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         uint32_t size = stand_record_encode(&cases[i].record, buffer, sizeof(buffer));
@@ -588,7 +622,7 @@ static void test_impact_record_refusals(void) {
     buffer[1] = 0;
     TEST_ASSERT_FALSE(stand_record_decode(buffer + 1, size - 1, false, STAMP, &limits, &out, why, sizeof(why)));
     TEST_ASSERT_NOT_NULL(strstr(why, "unknown type"));
-    buffer[1] = STAND_REC_REMOVE + 1;
+    buffer[1] = STAND_REC_CUE + 1;
     TEST_ASSERT_FALSE(stand_record_decode(buffer + 1, size - 1, false, STAMP, &limits, &out, why, sizeof(why)));
     TEST_ASSERT_NOT_NULL(strstr(why, "unknown type"));
 
@@ -972,6 +1006,7 @@ int main(void) {
     RUN_TEST(test_impact_limits);
     RUN_TEST(test_claim_keys);
     RUN_TEST(test_impact_record_refusals);
+    RUN_TEST(test_cue_fields_out_of_range_are_refused);
     RUN_TEST(test_new_forms_are_read);
     RUN_TEST(test_unseen_delays_are_unbounded);
     RUN_TEST(test_an_own_action_unseen_by_its_actor_is_unbounded);

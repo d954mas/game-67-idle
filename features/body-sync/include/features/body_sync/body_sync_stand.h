@@ -158,9 +158,9 @@ bool body_sync_stand_body(const body_sync_stand_t *stand, uint32_t endpoint, uin
 bool body_sync_stand_write_json(body_sync_stand_t *stand, char *buffer, size_t capacity, size_t *size);
 bool body_sync_stand_save_json(body_sync_stand_t *stand, const char *path, body_sync_error_t *error);
 
-/* The checks that end a run. A guest whose session ended fails agree_at_rest, no_stuck and
-   effects_once with "gN left at tick T", unless the scenario says `expect left gN`; then it is
-   left out of them.
+/* The checks that end a run. A guest whose session ended fails agree_at_rest, no_stuck,
+   effects_once and cues_once with "gN left at tick T", unless the scenario says `expect left gN`;
+   then it is left out of them.
    - agree_at_rest: once the last item has ended and every endpoint's world has been at rest for
      0.5 s (every player idle, every awake body under 0.05 m/s and 0.5 rad/s), every moving body
      is on both worlds under one id and within the tolerance on every guest; a body only one
@@ -175,6 +175,11 @@ bool body_sync_stand_save_json(body_sync_stand_t *stand, const char *path, body_
    - effects_once: on the host every knocked body was knocked exactly once by exactly one
      accepted claim, and no break lost a spawn; every guest shows each knockdown once, has
      each broken body gone and each spawned id exactly once.
+   - cues_once: every cue (body_sync_cues.h: a punch that landed, a contact with an effect) played
+     exactly once on the endpoint that made it, at its tick; once on the host and on every guest
+     seated when the host took it, if the host accepted the intent it rode on, and nowhere else
+     otherwise; each endpoint played each origin's cues in their order; no endpoint refused a
+     cue, and no cue went unrecorded.
    - left: the guest's session ended.
    A failed check names its first offender in the report's detail. */
 

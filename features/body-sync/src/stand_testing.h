@@ -22,6 +22,17 @@ void stand_testing_mark_left(body_sync_stand_t *stand, uint8_t seat);
    would hand it, stamped with that guest's tick: parsed, then judged at the host's next tick.
    False when it was not taken. */
 bool stand_testing_record(body_sync_stand_t *stand, uint8_t seat, const uint8_t *data, uint32_t size);
+/* A cue `seat` makes now, as its own punch or contact would (played there, in the run's record):
+   its sequence, for a claim a test hands the host with stand_testing_record; 0 when none. */
+uint16_t stand_testing_cue(body_sync_stand_t *stand, uint8_t seat);
+/* Planted defects for cues: every endpoint plays a copy or an older cue its window saw
+   (dedup off), or plays its own cue when the host's copy comes back (an echo played again). */
+void stand_testing_plant_cue_dedup_off(body_sync_stand_t *stand);
+void stand_testing_plant_cue_echo(body_sync_stand_t *stand);
+/* `endpoint` takes every stand record that carries a cue a second time, right after the next one
+   that does: a late copy behind a newer cue, as a doubling and reordering path would hand it. One
+   call for each endpoint so planted. */
+void stand_testing_plant_cue_replay(body_sync_stand_t *stand, uint32_t endpoint);
 /* The tick `endpoint` stamps its states and records with now. */
 uint32_t stand_testing_tick(body_sync_stand_t *stand, uint32_t endpoint);
 /* For the next `ticks` of `endpoint`, the velocity its seam reads of `body` at collect, and so

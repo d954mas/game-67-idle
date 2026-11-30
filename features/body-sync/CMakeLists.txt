@@ -25,6 +25,12 @@ target_include_directories(body_sync_parts PUBLIC include src)
 target_link_libraries(body_sync_parts PUBLIC net_bits)
 body_sync_flags(body_sync_parts)
 
+# Cue ids: one-shot events played once per endpoint, whatever implementation of the seam is
+# linked. Pure data, so a game links it with either.
+add_library(body_sync_cues STATIC src/sync_cues.c)
+target_include_directories(body_sync_cues PUBLIC include)
+body_sync_flags(body_sync_cues)
+
 # The two implementations of body_sync.h; a program links one. body_sync is the real seam a
 # game links; body_sync_stub is the naive baseline the stand measures it against. The header
 # names b3BodyId, so Box3D's include goes with either.
@@ -36,7 +42,7 @@ foreach(impl body_sync body_sync_stub)
     endif()
     target_include_directories(${impl} PUBLIC include)
     box3d_enable(${impl})
-    target_link_libraries(${impl} PUBLIC nt::box3d PRIVATE body_sync_parts)
+    target_link_libraries(${impl} PUBLIC nt::box3d body_sync_cues PRIVATE body_sync_parts)
     body_sync_flags(${impl})
 endforeach()
 

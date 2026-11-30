@@ -192,7 +192,8 @@ static body_sync_contact_verdict_t best_contact(body_sync_stand_t *stand, body_s
 }
 
 static void send_claim_at(body_sync_stand_t *stand, body_sync_id_t agent, uint16_t number, body_sync_id_t target, float speed, uint32_t tick) {
-    stand_record_t r = {.type = STAND_REC_IMPACT, .target = target, .body = agent, .number = number, .speed = speed, .tick = tick};
+    stand_record_t r = {.type = STAND_REC_IMPACT, .target = target, .body = agent, .number = number, .speed = speed, .tick = tick,
+                        .cue = stand_testing_cue(stand, 1)};
     uint8_t bytes[STAND_RECORD_MAX];
     uint32_t size = stand_record_encode(&r, bytes, sizeof(bytes));
     TEST_ASSERT_TRUE(size > 0);
@@ -202,7 +203,7 @@ static void send_claim_at(body_sync_stand_t *stand, body_sync_id_t agent, uint16
 /* A claim naming guest 1's tick now as the contact's. */
 static void send_claim(body_sync_stand_t *stand, body_sync_id_t agent, uint16_t number, body_sync_id_t target, float speed) {
     stand_record_t r = {.type = STAND_REC_IMPACT, .target = target, .body = agent, .number = number, .speed = speed,
-                        .tick = stand_testing_tick(stand, 1)};
+                        .tick = stand_testing_tick(stand, 1), .cue = stand_testing_cue(stand, 1)};
     uint8_t bytes[STAND_RECORD_MAX];
     uint32_t size = stand_record_encode(&r, bytes, sizeof(bytes));
     TEST_ASSERT_TRUE(size > 0);
@@ -574,10 +575,11 @@ static void test_a_flood_starves_only_its_own_seat(void) {
     tick_to_flight(stand, id_of("rock"));
     bool applied = false;
     for (int t = 0; t < 300 && !applied; t++) {
-        stand_record_t r = {.type = STAND_REC_IMPACT, .target = glass, .body = rock2, .speed = 6.5f};
+        stand_record_t r = {.type = STAND_REC_IMPACT, .target = glass, .body = rock2, .speed = 6.5f, .tick = stand_testing_tick(stand, 2)};
         uint8_t bytes[STAND_RECORD_MAX];
         for (uint16_t n = 0; n < 300; n++) {
             r.number = (uint16_t)(t * 300 + n);
+            r.cue = (uint16_t)(t * 300 + n + 1);
             uint32_t size = stand_record_encode(&r, bytes, sizeof(bytes));
             TEST_ASSERT_TRUE(stand_testing_record(stand, 2, bytes, size));
         }
@@ -785,7 +787,8 @@ static void test_an_accepted_hit_that_does_nothing_is_idle(void) {
     const stand_slot_t *slot = stand_world_slot(stand_testing_world(stand, 0), rock);
     TEST_ASSERT_NOT_NULL(slot);
     b3Vec3 at = b3Body_GetPosition(slot->body);
-    stand_record_t r = {.type = STAND_REC_HIT, .target = rock, .action = BODY_SYNC_SCENARIO_ACTIONS_MAX - 1, .origin = {at.x, at.y, at.z}};
+    stand_record_t r = {.type = STAND_REC_HIT, .target = rock, .action = BODY_SYNC_SCENARIO_ACTIONS_MAX - 1, .origin = {at.x, at.y, at.z},
+                        .tick = stand_testing_tick(stand, 1), .cue = stand_testing_cue(stand, 1)};
     uint8_t bytes[STAND_RECORD_MAX];
     uint32_t size = stand_record_encode(&r, bytes, sizeof(bytes));
     TEST_ASSERT_TRUE(size > 0);
@@ -865,7 +868,7 @@ static void test_resent_claim_applies_once(void) {
     TEST_ASSERT_TRUE_MESSAGE(applied, "the honest claim never applied");
     send_claim(stand, rock, number, glass, 6.5f);
     send_claim(stand, rock, number, glass, 6.5f);
-    stand_record_t bad = {.type = STAND_REC_IMPACT, .target = glass, .body = rock, .number = number, .speed = NAN};
+    stand_record_t bad = {.type = STAND_REC_IMPACT, .target = glass, .body = rock, .number = number, .speed = NAN, .cue = stand_testing_cue(stand, 1)};
     uint8_t bytes[STAND_RECORD_MAX];
     uint32_t size = stand_record_encode(&bad, bytes, sizeof(bytes));
     TEST_ASSERT_TRUE(stand_testing_record(stand, 1, bytes, size));

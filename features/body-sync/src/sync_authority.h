@@ -169,6 +169,10 @@ typedef struct sync_authority {
     uint32_t pending_count, order;
     uint64_t owed[BODY_SYNC_SEATS_MAX][SYNC_AUTHORITY_OWED_WORDS];
     uint16_t answer[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
+    /* The newest claim sequence taken from each seat for each body, 0 none: a seat counts its
+       claims and takes in one sequence and sends them in order, so a claim of a body not newer
+       than the last one of it is a copy and is never polled again. */
+    uint16_t claim_heard[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
     bool forced[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX]; /* the owed move answers no claim */
     sync_policy_mode_t mode;
     /* Counts for body_sync_traffic: a guest's takes sent and returns, the host's answers by seat. */
