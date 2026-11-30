@@ -159,6 +159,8 @@ static void test_the_host_caps_a_guests_cues_per_tick(void) {
         played += body_sync_cues_take(&host, 1, id_of(1, k), 5, 5) == BODY_SYNC_CUE_PLAY ? 1u : 0u;
     }
     TEST_ASSERT_EQUAL_UINT32(host.per_tick, played);
+    /* Past the cap a cue is capped, not refused, and seen: its copy is SEEN. */
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_SEEN, body_sync_cues_take(&host, 1, id_of(1, 64), 5, 5));
     TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&host, 1, id_of(1, 65), 6, 6));
     /* Stamped one tick apart each, all in one host tick: still the cap. */
     played = 0;

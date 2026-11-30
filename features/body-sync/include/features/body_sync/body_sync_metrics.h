@@ -116,6 +116,8 @@ extern "C" {
        cue records to this guest a full queue shed, still owed (cues_once fails on them)
      claim_timeouts.count [claims]: this guest's claims the host left unanswered past 3 s, released
        as refused
+     cue_capped.count [claims]: this guest's claims that came past the host's cue cap in one host
+       tick: judged as intents without a cue, the cue neither played nor relayed
      own_ticks.max [actor ticks]: the worst own action's ticks from its input until its actor's
        own picture shows it: a walk's character or a thrown body drawn moving with the action's
        own step rather than the motion before it, a grabbed body carried in the actor's hand,
@@ -304,6 +306,7 @@ typedef struct body_sync_guest_metrics {
     uint32_t cues_heard, cue_early, cue_shed;
     double cue_lead_ticks_max, cue_late_ticks_max;
     uint32_t claim_timeouts; /* this guest's claims the host left unanswered past the limit */
+    uint32_t cue_capped;     /* this guest's claims whose cue the host's per-tick cap dropped */
 } body_sync_guest_metrics_t;
 
 typedef struct body_sync_action_metrics {

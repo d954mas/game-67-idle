@@ -72,12 +72,9 @@ body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from
         }
         /* The cap counts in the host's own ticks: the guest stamps `tick` herself. */
         count = now == o->counted ? o->count + 1u : 1u;
-        if (host && count > cues->per_tick) {
-            return BODY_SYNC_CUE_REFUSED;
-        }
     }
     *o = (body_sync_cue_origin_t){.any = true, .sequence = id.sequence, .tick = tick, .count = count, .counted = now};
-    return BODY_SYNC_CUE_PLAY;
+    return host && count > cues->per_tick ? BODY_SYNC_CUE_CAPPED : BODY_SYNC_CUE_PLAY;
 }
 
 void body_sync_cues_reset(body_sync_cues_t *cues, uint8_t seat) {
@@ -87,6 +84,6 @@ void body_sync_cues_reset(body_sync_cues_t *cues, uint8_t seat) {
 }
 
 const char *body_sync_cue_verdict_name(body_sync_cue_verdict_t verdict) {
-    static const char *names[] = {"play", "own", "seen", "refused"};
+    static const char *names[] = {"play", "own", "seen", "refused", "capped"};
     return (uint32_t)verdict < sizeof(names) / sizeof(names[0]) ? names[verdict] : "unknown";
 }

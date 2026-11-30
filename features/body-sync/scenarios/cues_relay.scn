@@ -27,7 +27,8 @@ p0 punch box as h0b
 expect cues_once
 # A relayed cue waits for the picture of its origin and never plays ahead of it (none early).
 # It trails the picture only when the record lane resent a lost packet: at most one resend on
-# each leg it took (the policy's honest path, SYNC_POLICY_CLAIM_LAG_GRACES), each net-link's
+# each leg it took (the policy's honest path, SYNC_POLICY_CLAIM_LAG_GRACES; a property of
+# the simulator at this seed and loss, not a net-link guarantee), each net-link's
 # retransmit of twice the one-way delay plus 50 ms, with that leg's jitter, and the longest
 # playback delay (15 ticks, 250 ms). Worst leg pair, g2 to the host to g3:
 # (250 + 20) + (350 + 30) + 250 = 900 ms = 54 ticks.

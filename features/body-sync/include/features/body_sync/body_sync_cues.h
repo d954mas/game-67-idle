@@ -56,6 +56,10 @@ typedef enum body_sync_cue_verdict {
     BODY_SYNC_CUE_OWN,      /* this endpoint made it and played it then: an echo or the host's copy */
     BODY_SYNC_CUE_SEEN,     /* played already, or older than the newest played from its origin */
     BODY_SYNC_CUE_REFUSED,  /* no honest peer sends it: dropped, nothing changes */
+    /* Host: past a guest's cap in this tick. Seen (a copy is SEEN), never played or relayed; the
+       intent it rides is still the guest's, judged as one without a cue: an honest burst arriving
+       at once after a resend loses cues, never intents. */
+    BODY_SYNC_CUE_CAPPED,
 } body_sync_cue_verdict_t;
 
 typedef struct body_sync_cue_origin {
@@ -88,8 +92,8 @@ bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id
    host a guest speaks only for itself; on a guest only the host speaks, for any origin. REFUSED
    for any other sender, an origin outside the seats, sequence 0, a newer sequence at an older
    tick, an own sequence this endpoint never made or outside the window, and on the host a
-   sequence outside the window or a guest's cue past per_tick taken in one `now`. PLAY moves that
-   origin's newest. */
+   sequence outside the window; CAPPED on the host for a guest's cue past per_tick taken in one
+   `now`. PLAY and CAPPED move that origin's newest. */
 body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now);
 
 /* The seat joined again or left: its sequences count anew (coop-net's seat session), so what
@@ -97,7 +101,7 @@ body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from
    play, which would otherwise play among the new session's. Its own seat is never reset. */
 void body_sync_cues_reset(body_sync_cues_t *cues, uint8_t seat);
 
-/* "play", "own", "seen", "refused"; "unknown" past the last. */
+/* "play", "own", "seen", "refused", "capped"; "unknown" past the last. */
 const char *body_sync_cue_verdict_name(body_sync_cue_verdict_t verdict);
 
 #ifdef __cplusplus

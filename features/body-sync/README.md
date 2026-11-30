@@ -963,9 +963,12 @@ The window. Each endpoint keeps, per origin, the newest sequence and tick it
 played. The trade: a late cue after a newer one is dropped, not played out of
 order. On the host, taking a guest's cues, a cue `[1, 16384]` sequences ahead
 plays; one at or up to 16383 behind is SEEN (a copy, or an older cue after a
-newer one); the half of the circle between is REFUSED and moves nothing, and
-so is a guest's cue past the cap within one of the host's own ticks (she
-stamps her ticks herself, so the cap counts arrivals). Why 16384: an honest
+newer one); the half of the circle between is REFUSED and moves nothing. A
+guest's cue past the cap within one of the host's own ticks (she stamps her
+ticks herself, so the cap counts arrivals) is CAPPED: seen, never played or
+relayed, while the intent it rides is judged as one without a cue, so an honest
+burst arriving at once after a resend loses cues, never intents
+(`cue_capped`). Why 16384: an honest
 guest is never further ahead of the host than the cues she makes while one of
 her records is on its way, and an open session holds a record at most 10 s
 (net-link's path timeout); `init` caps each tick at `16384 / (tick_hz x 10)`
@@ -1444,8 +1447,9 @@ hangs and fails). `test_body_sync_claims` (core) floods the host's queue to a
 guest with cues: the removal, spawns and verdict of a hit that breaks the crate
 shed cues and arrive; a removal past a queue full of removals is lost and fails
 `effects_once`; a guest's 64 hit claims in one tick relay at most the cap to the
-other guest, the rest refused, also when each is stamped a tick later than the
-last; a rejoin drops the old session's held cue; a guest with no copy of the
+other guest, the rest capped and every claim still judged, also when each is
+stamped a tick later than the last, and for an honest burst of 40 made over 40
+guest ticks; a cue shed by a full queue fails `cues_once`; a rejoin drops the old session's held cue; a guest with no copy of the
 host's character plays its cue in step, never early. `cues_relay` (three guests
 at RTT 100, 200 and 300 ms with loss, doubles and reordering, each punching one
 box, the host too) and `cues_refused` (a punch at a dummy already down: played
@@ -1632,7 +1636,7 @@ cue past the cap (cue 0), relayed cues held until the picture of their origin
 cap counted in its own ticks (`body_sync_cues_take` takes `now`), shed cues kept
 owed, a claim of sequence 0 refused, and the metrics `cues_heard`,
 `cue_lead_ticks`, `cue_late_ticks` (the host's holds included), `cue_early`,
-`cue_shed` and `claim_timeouts`; 0.9.1 one render offset
+`cue_shed`, `cue_capped` and `claim_timeouts`; 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as
 fast, with one 5 m reach (a lost take's and a handover's own reach and

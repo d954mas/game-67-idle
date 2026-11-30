@@ -834,10 +834,11 @@ static void test_state_and_verdicts_outrank_cues_in_a_full_queue(void) {
 static const char *cap_text = "scenario cap\nscene four_chars_item\nseed 23\nguests 2\nsettle 8s\nnet g1 rtt 100ms\nnet g2 rtt 100ms\n"
                               "p1 wait 3s\nexpect effects_once\nexpect no_stuck\n";
 
-/* A guest's 64 hit claims arriving in one host tick, all stamped one tick (`spread` false) or each
-   a tick later than the last: the host takes the cue cap's worth, refuses the rest with their
-   cues, relays at most the cap to the other guest, and loses none of its records. */
-static void host_caps_a_guests_cues(bool spread) {
+/* A guest's `count` hit claims arriving in one host tick, all stamped one tick (`spread` false) or
+   each a tick later than the last (an honest burst after a resend): the host judges every one,
+   takes the cue cap's worth of cues, caps the rest (judged without a cue), relays at most the cap
+   to the other guest, and loses none of its records. */
+static void host_caps_a_guests_cues(bool spread, uint16_t count) {
     body_sync_stand_t *stand = make(cap_text, MODE_HOST);
     for (int i = 0; i < 90; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
@@ -845,21 +846,51 @@ static void host_caps_a_guests_cues(bool spread) {
     const uint32_t cap = BODY_SYNC_CUE_WINDOW / (60u * BODY_SYNC_CUE_LAG_MAX_S);
     uint16_t first = stand_testing_cue(stand, 1);
     uint32_t now = stand_testing_tick(stand, 1);
-    for (uint16_t k = 0; k < 64; k++) {
-        send_hit_at(stand, 1, id_of("box"), (uint16_t)(first + k), spread ? now - 63u + k : now);
+    for (uint16_t k = 0; k < count; k++) {
+        send_hit_at(stand, 1, id_of("box"), (uint16_t)(first + k), spread ? now - (count - 1u) + k : now);
     }
     const body_sync_report_t *report = body_sync_stand_run(stand);
     uint32_t relayed = stand_testing_records_in(stand, 2, STAND_REC_CUE);
     TEST_ASSERT_TRUE_MESSAGE(relayed >= 1 && relayed <= cap, "the other guest got more cues than the cap");
-    TEST_ASSERT_EQUAL_UINT32(64u - cap, report->guests[0].claims_format);
+    TEST_ASSERT_EQUAL_UINT32(0, report->guests[0].claims_format);
+    TEST_ASSERT_EQUAL_UINT32(count, report->guests[0].claims);
+    TEST_ASSERT_EQUAL_UINT32(count - cap, report->guests[0].cue_capped);
+    buckets_add_up(report);
     TEST_ASSERT_EQUAL_UINT32(0, stand_testing_records_lost(stand, 0));
     TEST_ASSERT_EQUAL_UINT32(0, report->guests[1].cue_refused);
     TEST_ASSERT_EQUAL_UINT32(0, report->guests[1].refused);
     all_pass(report);
     body_sync_stand_destroy(stand);
 }
-static void test_the_host_caps_a_guests_cues_in_one_tick(void) { host_caps_a_guests_cues(false); }
-static void test_the_host_caps_cues_stamped_a_tick_apart(void) { host_caps_a_guests_cues(true); }
+static void test_the_host_caps_a_guests_cues_in_one_tick(void) { host_caps_a_guests_cues(false, 64); }
+static void test_the_host_caps_cues_stamped_a_tick_apart(void) { host_caps_a_guests_cues(true, 64); }
+static void test_an_honest_burst_loses_cues_never_intents(void) { host_caps_a_guests_cues(true, 40); }
+
+static const char *shed_text = "scenario shed\nscene four_chars_item\nseed 23\nguests 2\nsettle 8s\nnet g1 rtt 100ms\nnet g2 rtt 100ms\n"
+                               "p1 wait 3s\nexpect effects_once\nexpect cues_once\n";
+
+/* The host's queue to guest 2 is full of removals when guest 1's accepted hit is relayed: the cue
+   is shed, still owed, and cues_once fails on it while no record is lost. */
+static void test_a_shed_cue_fails_cues_once(void) {
+    body_sync_stand_t *stand = make(shed_text, MODE_HOST);
+    for (int i = 0; i < 60; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    TEST_ASSERT_EQUAL_UINT32(256, stand_testing_flood(stand, 2, STAND_REC_REMOVE, 256));
+    send_hit(stand, 1, id_of("box"), stand_testing_cue(stand, 1));
+    const body_sync_report_t *report = body_sync_stand_run(stand);
+    TEST_ASSERT_TRUE(report->guests[1].cue_shed >= 1);
+    TEST_ASSERT_EQUAL_UINT32(0, stand_testing_records_lost(stand, 0));
+    bool effects = false, cues_failed = false;
+    for (uint32_t i = 0; i < report->check_count; i++) {
+        const body_sync_check_metrics_t *c = &report->checks[i];
+        effects = effects || (c->kind == BODY_SYNC_EXPECT_EFFECTS_ONCE && c->passed);
+        cues_failed = cues_failed || (c->kind == BODY_SYNC_EXPECT_CUES_ONCE && !c->passed && strstr(c->detail, "0 times, expected 1") != NULL);
+    }
+    TEST_ASSERT_TRUE(effects);
+    TEST_ASSERT_TRUE_MESSAGE(cues_failed, "a shed cue passed cues_once");
+    body_sync_stand_destroy(stand);
+}
 
 /* Guest 2 holds guest 1's cue 500 for a picture at her tick 9000; guest 1 joins again and counts
    anew: the held cue is dropped with her old session, and her new cue 1 plays with nothing old
@@ -1069,6 +1100,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_state_and_verdicts_outrank_cues_in_a_full_queue);
     RUN_TEST(test_the_host_caps_a_guests_cues_in_one_tick);
     RUN_TEST(test_the_host_caps_cues_stamped_a_tick_apart);
+    RUN_TEST(test_an_honest_burst_loses_cues_never_intents);
+    RUN_TEST(test_a_shed_cue_fails_cues_once);
     RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
@@ -1113,6 +1146,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_state_and_verdicts_outrank_cues_in_a_full_queue);
     RUN_TEST(test_the_host_caps_a_guests_cues_in_one_tick);
     RUN_TEST(test_the_host_caps_cues_stamped_a_tick_apart);
+    RUN_TEST(test_an_honest_burst_loses_cues_never_intents);
+    RUN_TEST(test_a_shed_cue_fails_cues_once);
     RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);

@@ -330,6 +330,7 @@ struct body_sync_stand {
     uint32_t claims_in[BODY_SYNC_ENDPOINTS_MAX], claims_overflow[BODY_SYNC_ENDPOINTS_MAX], claims_repeat[BODY_SYNC_ENDPOINTS_MAX];
     uint32_t claims_rejected[BODY_SYNC_ENDPOINTS_MAX], claims_idle[BODY_SYNC_ENDPOINTS_MAX], claim_effects[BODY_SYNC_ENDPOINTS_MAX];
     uint32_t claims_format[BODY_SYNC_ENDPOINTS_MAX];
+    uint32_t cue_capped[BODY_SYNC_ENDPOINTS_MAX]; /* claims whose cue the host's cap dropped, judged without it */
     uint32_t claims_ended[BODY_SYNC_ENDPOINTS_MAX];
     float claim_reach_scale, claim_approach_scale; /* 1 and 1; stand_testing_plant_claim_limits */
     float plant_catch_m; /* stand_testing_plant_catch_offset */
@@ -1572,13 +1573,18 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
             return;
         }
         st->claims_in[seat]++;
-        if (v != BODY_SYNC_CUE_PLAY) {
+        if (v == BODY_SYNC_CUE_OWN || v == BODY_SYNC_CUE_SEEN) {
             ep->cue_seen++;
             st->claims_repeat[seat]++;
             return;
         }
+        pending_claim_t pending = {.seat = seat, .record = *r};
+        if (v == BODY_SYNC_CUE_CAPPED) {
+            st->cue_capped[seat]++;
+            pending.record.cue = 0; /* judged as an intent without a cue: nothing relayed */
+        }
         if (st->claim_count[seat] < SEAT_CLAIMS_MAX) {
-            st->claims[seat][st->claim_count[seat]++] = (pending_claim_t){.seat = seat, .record = *r};
+            st->claims[seat][st->claim_count[seat]++] = pending;
         } else {
             st->claims_overflow[seat]++;
         }
@@ -1627,6 +1633,7 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
             ep->cue_seen++;
             break;
         case BODY_SYNC_CUE_REFUSED:
+        case BODY_SYNC_CUE_CAPPED: /* the host's verdict alone: a guest never caps */
             ep->cue_refused++;
             break;
         }
@@ -4223,6 +4230,7 @@ static void evaluate(body_sync_stand_t *st) {
         gm->cue_late_ticks_max = st->ep[g].cue_late_max > st->ep[0].cue_late_from[g] ? st->ep[g].cue_late_max : st->ep[0].cue_late_from[g];
         gm->cue_early = st->ep[g].cue_early + st->ep[0].cue_early_from[g];
         gm->cue_shed = st->ep[0].cues_shed[g];
+        gm->cue_capped = st->cue_capped[g];
         gm->claim_timeouts = b.claim_timeouts;
         gm->claims_rejected = st->claims_rejected[g];
         gm->claims_idle = st->claims_idle[g];
