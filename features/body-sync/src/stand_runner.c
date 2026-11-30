@@ -214,15 +214,19 @@ typedef struct action_track {
     uint8_t seen_mask;
     body_sync_outcome_t outcome;
     int32_t host_ticks, echo_ticks, seen_ticks;
-    /* The own action, a walk, grab, punch or throw on its actor's world: own_ticks from its input
-       until the actor's picture shows it. own_from is its subject's drawn pose as the input acts,
-       own_step the move that shows a walk or a throw. */
+    /* The own action, a walk, grab, punch or throw on its actor's world, in the actor's ticks (its
+       seam's): own_ticks from the tick its input lands (own_k) until the actor's picture shows it.
+       A walk or a throw shows by its subject's drawn move in a tick: own_from is where it was drawn
+       as the input acted (own_acted_k), own_step the move the action's velocity makes in a tick
+       (a walk's on the floor plane), own_prior the move the subject made the tick before the input.
+       own_hold: where the carry put a grabbed body before the step. own_wall: a walk's one tick
+       held by a resting copy, not counted. */
     bool own;
+    bool own_wall;
     body_sync_id_t own_id;
-    float own_from[3];
-    float own_step;
+    uint32_t own_k, own_acted_k, own_next_k;
+    float own_from[3], own_step[3], own_prior[3], own_hold[3];
     int32_t own_ticks;
-    uint32_t plant_act_tick; /* stand_testing_plant_own_late: the stand tick a held-back input acts; 0 none */
     /* A recall or removal of a body a guest simulated: the host's count of that guest's late
        packets of it (body_sync_old_owner_drops) at the move, open until she stopped simulating it
        and the slowest one-way trip more, then what came in. late_seat 0: no window. */
@@ -287,8 +291,7 @@ struct body_sync_stand {
     int32_t plant_hold_player;
     body_sync_hold_t plant_hold;
     uint32_t plant_declared_endpoint, plant_declared_ticks; /* stand_testing_plant_declared_velocity; 0 ticks none */
-    uint8_t plant_late_endpoint; /* stand_testing_plant_own_late: its grabs and punches act late; 0 none */
-    uint32_t plant_late_ticks;
+    uint32_t plant_late_action, plant_late_ticks; /* stand_testing_plant_own_late: action index + 1, 0 none */
     body_sync_id_t plant_declared_body;
     float plant_declared_add[3];
     effect_t effects[EFFECTS_MAX];
@@ -773,23 +776,44 @@ static void fire_contacts(body_sync_stand_t *st, endpoint_t *ep) {
     }
 }
 
-/* An action's own picture starts from what its actor draws of `id` as the input acts. Box3D moves
-   a free body its set velocity times a tick (gravity adds 2.7 mm), and a walk's first step is never
-   its last to a point (one that close has arrived, STAND_ARRIVE_M): half of `speed`'s tick shows it,
-   a body nothing moved does not. */
-static void own_from(const endpoint_t *ep, action_track_t *track, body_sync_id_t id, float speed) {
-    float rot[4];
-    drawn_pose(ep, body_sync_id_slot(id), track->own_from, rot);
-    track->own = true;
-    track->own_id = id;
-    track->own_step = 0.5f * speed * STAND_DT;
+static bool drawn_at(const owner_ring_t *r, body_sync_id_t id, uint32_t k, float out[3]) {
+    if (r->id != id || r->tag[k % RING_TICKS] != k + 1u) {
+        return false;
+    }
+    memcpy(out, r->position[k % RING_TICKS], sizeof(float) * 3);
+    return true;
 }
 
-static void act_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index);
+/* The own action starts in the tick its input lands, on its actor's world (the seam's tick).
+   stand_testing_plant_own_late dates it earlier than it acts: an input that waited. */
+static void own_start(body_sync_stand_t *st, endpoint_t *ep, action_track_t *track, int32_t index, body_sync_id_t id) {
+    uint32_t k = coop_session_tick(ep->session);
+    uint32_t late = st->plant_late_action == (uint32_t)index + 1u ? st->plant_late_ticks : 0u;
+    track->own = true;
+    track->own_wall = false;
+    track->own_id = id;
+    track->own_acted_k = k;
+    track->own_k = track->own_next_k = late < k ? k - late : 0u;
+}
+
+/* A walk or a throw: its subject as drawn when the input acts, the move its velocity `v` makes in a
+   tick, and the move it made the tick before the input (none known: at rest, as a scene starts). */
+static void own_motion(body_sync_stand_t *st, endpoint_t *ep, action_track_t *track, int32_t index, body_sync_id_t id, const float v[3]) {
+    own_start(st, ep, track, index, id);
+    float rot[4], a[3], b[3];
+    drawn_pose(ep, body_sync_id_slot(id), track->own_from, rot);
+    const owner_ring_t *r = &ep->drawn_rings[body_sync_id_slot(id)];
+    bool known = track->own_k >= 2u && drawn_at(r, id, track->own_k - 1u, a) && drawn_at(r, id, track->own_k - 2u, b);
+    for (int i = 0; i < 3; i++) {
+        track->own_step[i] = v[i] * STAND_DT;
+        track->own_prior[i] = known ? a[i] - b[i] : 0.0f;
+    }
+}
 
 static void start_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
     const body_sync_action_t *a = &st->scenario.actions[index];
     action_track_t *track = &st->actions[index];
+    stand_character_t *c = player_character(st, ep, a->player);
     track->started = true;
     track->start_tick = st->now;
     track->own = false;
@@ -799,17 +823,6 @@ static void start_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
             fire_trigger(st, i, ep->ticks_run);
         }
     }
-    if (st->plant_late_ticks > 0 && ep->index == st->plant_late_endpoint && (a->verb == BODY_SYNC_VERB_GRAB || a->verb == BODY_SYNC_VERB_PUNCH)) {
-        track->plant_act_tick = st->now + st->plant_late_ticks;
-        return;
-    }
-    act_action(st, ep, index);
-}
-
-static void act_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
-    const body_sync_action_t *a = &st->scenario.actions[index];
-    action_track_t *track = &st->actions[index];
-    stand_character_t *c = player_character(st, ep, a->player);
     body_sync_id_t me = stand_world_id(ep->world, c->slot);
     float point[3];
     body_sync_id_t id;
@@ -821,7 +834,18 @@ static void act_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
             return;
         }
         stand_character_walk(c, ep->world, point[0], point[2], id, a->speed);
-        own_from(ep, track, me, stand_character_walk_speed(c, ep->world));
+        {
+            /* A walk's first step is never its last to a point (one that close has arrived,
+               STAND_ARRIVE_M), so it sets the full speed toward the target. */
+            float from[3], rot[4], v[3] = {0.0f, 0.0f, 0.0f};
+            drawn_pose(ep, c->slot, from, rot);
+            float dx = point[0] - from[0], dz = point[2] - from[2], d = sqrtf(dx * dx + dz * dz);
+            if (d > 1e-6f) {
+                v[0] = dx / d * stand_character_walk_speed(c, ep->world);
+                v[2] = dz / d * stand_character_walk_speed(c, ep->world);
+            }
+            own_motion(st, ep, track, index, me, v);
+        }
         begin_measure(st, index, me);
         return;
     case BODY_SYNC_VERB_WAIT:
@@ -833,8 +857,7 @@ static void act_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
     case BODY_SYNC_VERB_PUNCH:
         id = a->target.is_body ? body_id_by_name(st, ep, a->target.body) : BODY_SYNC_ID_NONE;
         stand_character_punch(c, ep->world, id);
-        track->own = true;
-        track->own_id = me;
+        own_start(st, ep, track, index, me);
         return;
     case BODY_SYNC_VERB_GRAB: {
         stand_character_stop(c, ep->world);
@@ -864,8 +887,7 @@ static void act_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
             body_sync_set_holder(ep->sync, id, me);
         }
         begin_measure(st, index, id);
-        track->own = true;
-        track->own_id = id;
+        own_start(st, ep, track, index, id);
         track->shows = true;
         track->answered = !is_host_ep(ep);
         if (is_host_ep(ep)) {
@@ -894,7 +916,7 @@ static void act_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
             float from[3], rot[4], velocity[3];
             pose_of(ep, body_sync_id_slot(held), from, rot);
             stand_ballistic(from, point, a->speed > 0.0f ? a->speed : st->scene.character.throw_speed, velocity);
-            own_from(ep, track, held, sqrtf(velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]));
+            own_motion(st, ep, track, index, held, velocity);
             float dx = point[0] - from[0], dz = point[2] - from[2];
             if (dx * dx + dz * dz > 1e-6f) {
                 c->yaw = atan2f(dx, dz);
@@ -964,12 +986,6 @@ static void act_player(body_sync_stand_t *st, endpoint_t *ep, uint8_t player, ui
         return;
     }
     int32_t previous = stand_schedule_active(&st->schedule, player);
-    action_track_t *late = track_of(st, previous);
-    if (late && late->plant_act_tick != 0 && st->now >= late->plant_act_tick) {
-        late->plant_act_tick = 0;
-        act_action(st, ep, previous);
-        return;
-    }
     int32_t index = stand_schedule_next(&st->schedule, player, tick);
     if (index >= 0) {
         if (previous >= 0 && previous != index) {
@@ -1685,6 +1701,127 @@ static void plant_wall(body_sync_stand_t *st, endpoint_t *ep) {
     }
 }
 
+/* The own actions of the players this endpoint simulates, not yet shown. */
+static bool own_pending(const body_sync_stand_t *st, const endpoint_t *ep, uint32_t i) {
+    const action_track_t *a = &st->actions[i];
+    return !st->local && a->started && a->own && a->own_ticks < 0 && st->scenario.actions[i].player == ep->index;
+}
+
+static void own_before_step(body_sync_stand_t *st, endpoint_t *ep) {
+    for (uint32_t i = 0; i < st->scenario.action_count; i++) {
+        const stand_character_t *c = player_character(st, ep, st->scenario.actions[i].player);
+        if (own_pending(st, ep, i) && st->scenario.actions[i].verb == BODY_SYNC_VERB_GRAB && c) {
+            stand_character_hold_point(c, ep->world, st->actions[i].own_hold);
+        }
+    }
+}
+
+/* A copy the second layer holds kinematic in its rest pressed by the character this step: the one
+   step a resting copy is a wall (README "The second layer"), its contact response, not the input's. */
+static bool pressed_on_resting_copy(const endpoint_t *ep, b3BodyId character) {
+    b3ContactData contacts[32];
+    int n = b3Body_GetContactData(character, contacts, 32);
+    for (int i = 0; i < n; i++) {
+        if (contacts[i].manifoldCount < 1 || contacts[i].manifolds[0].pointCount < 1) {
+            continue;
+        }
+        for (int side = 0; side < 2; side++) {
+            b3ShapeId shape = side ? contacts[i].shapeIdB : contacts[i].shapeIdA;
+            b3BodyId other = b3Shape_IsValid(shape) ? b3Shape_GetBody(shape) : b3_nullBodyId;
+            if (B3_IS_NULL(other) || B3_ID_EQUALS(other, character) || b3Body_GetType(other) != b3_kinematicBody) {
+                continue;
+            }
+            for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
+                const stand_slot_t *s = &ep->world->slots[slot];
+                if (s->live && B3_ID_EQUALS(s->body, other) && body_sync_is_layer_copy(ep->sync, stand_world_id(ep->world, slot))) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static float dot3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+/* A walk's or a throw's drawn move over tick k shows it when it goes at least half the action's own
+   step along that step, and lies nearer that step than the move made before the input: an input
+   that has not acted leaves the subject on its old motion (a walk running on, a body carried).
+   Box3D moves a free body its set velocity times a tick (gravity adds 2.7 mm). A walk takes the
+   floor plane only. */
+static bool own_moved(const endpoint_t *ep, const body_sync_action_t *act, const action_track_t *a, uint32_t k) {
+    float now[3], before[3], m[3], off_step[3], off_prior[3], step[3];
+    const owner_ring_t *r = &ep->drawn_rings[body_sync_id_slot(a->own_id)];
+    if (!drawn_at(r, a->own_id, k, now)) {
+        return false;
+    }
+    if (k == a->own_acted_k) {
+        memcpy(before, a->own_from, sizeof(before));
+    } else if (k == 0u || !drawn_at(r, a->own_id, k - 1u, before)) {
+        return false;
+    }
+    bool floor = act->verb == BODY_SYNC_VERB_WALK;
+    for (int i = 0; i < 3; i++) {
+        bool keep = !floor || i != 1;
+        m[i] = keep ? now[i] - before[i] : 0.0f;
+        step[i] = keep ? a->own_step[i] : 0.0f;
+        off_step[i] = m[i] - step[i];
+        off_prior[i] = m[i] - (keep ? a->own_prior[i] : 0.0f);
+    }
+    float length = sqrtf(dot3(step, step));
+    return length > 0.0f && dot3(m, step) / length >= 0.5f * length && dot3(off_step, off_step) <= dot3(off_prior, off_prior);
+}
+
+/* The grabbed body simulated here in this character's hand, the character carrying, and drawn at
+   the hold point the carry set before the step: a kinematic body the step leaves where it was put,
+   so within float noise (1 mm) and the render offset the seam glides out of a body that was a copy
+   (local_correction leaves that offset to the seam's law). */
+static bool own_held(const endpoint_t *ep, const stand_character_t *c, const action_track_t *a) {
+    body_sync_authority_t auth;
+    float at[3], rot[4], offset[3] = {0.0f, 0.0f, 0.0f}, turn[4];
+    if (!body_sync_is_local(ep->sync, a->own_id) || !body_sync_authority(ep->sync, a->own_id, &auth) ||
+        auth.holder != stand_world_id(ep->world, c->slot) || stand_character_activity(c) != BODY_SYNC_ACTIVITY_CARRY) {
+        return false;
+    }
+    drawn_pose(ep, body_sync_id_slot(a->own_id), at, rot);
+    body_sync_render_offset(ep->sync, a->own_id, offset, turn);
+    return stand_distance3(at, a->own_hold) <= 0.001f + sqrtf(dot3(offset, offset));
+}
+
+static void own_after_step(body_sync_stand_t *st, endpoint_t *ep, uint32_t k) {
+    for (uint32_t i = 0; i < st->scenario.action_count; i++) {
+        if (!own_pending(st, ep, i)) {
+            continue;
+        }
+        action_track_t *a = &st->actions[i];
+        const body_sync_action_t *act = &st->scenario.actions[i];
+        const stand_character_t *c = player_character(st, ep, act->player);
+        if (!c || !stand_world_slot(ep->world, a->own_id)) {
+            continue;
+        }
+        if (act->verb == BODY_SYNC_VERB_WALK || act->verb == BODY_SYNC_VERB_THROW) {
+            /* A dated input's ticks before it acted are read back from the drawn ring. */
+            for (; a->own_next_k <= k && a->own_ticks < 0; a->own_next_k++) {
+                if (own_moved(ep, act, a, a->own_next_k)) {
+                    a->own_ticks = (int32_t)(a->own_next_k - a->own_k) - (a->own_wall ? 1 : 0);
+                } else if (a->own_next_k == k && act->verb == BODY_SYNC_VERB_WALK && !a->own_wall &&
+                           pressed_on_resting_copy(ep, ep->world->slots[c->slot].body)) {
+                    a->own_wall = true;
+                }
+            }
+            /* A walk done unmoved had nowhere to go; one that failed unmoved was stopped. */
+            if (a->own_ticks < 0 && act->verb == BODY_SYNC_VERB_WALK && a->ended && a->outcome == BODY_SYNC_OUTCOME_DONE) {
+                a->own = false;
+            }
+            continue;
+        }
+        bool shown = act->verb == BODY_SYNC_VERB_GRAB ? own_held(ep, c, a) : stand_character_activity(c) == BODY_SYNC_ACTIVITY_PUNCH;
+        if (shown) {
+            a->own_ticks = (int32_t)(k - a->own_k);
+        }
+    }
+}
+
 static void endpoint_tick(body_sync_stand_t *st, endpoint_t *ep) {
     uint32_t k = ep->ticks_run;
     coop_session_set_time(ep->session, net_link_sim_time(st->sim));
@@ -1718,12 +1855,14 @@ static void endpoint_tick(body_sync_stand_t *st, endpoint_t *ep) {
         stand_world_walk_routes(ep->world, ep->sync);
     }
     character_tick(st, ep);
+    own_before_step(st, ep);
     stand_world_step(ep->world);
     fire_contacts(st, ep);
     note_hits(st, ep);
     note_shoves(st, ep);
     record_owner(ep, coop_session_tick(ep->session)); /* the tick its state packets carry */
     record_drawn(st, ep, coop_session_tick(ep->session));
+    own_after_step(st, ep, coop_session_tick(ep->session));
     impacts(st, ep);
     /* stand_testing_plant_declared_velocity: what collect reads, and then the body's own again. */
     b3BodyId lied = b3_nullBodyId;
@@ -1800,37 +1939,6 @@ static void fire_net(body_sync_stand_t *st, const body_sync_net_event_t *e) {
 
 static bool moved(const float a[3], const float b[3], float by) { return stand_distance3(a, b) >= by; }
 
-/* What the actor's own picture shows of its action at the end of a tick: a walk's character and a
-   thrown body moved own_step off where they were drawn as the input acted, the grabbed body
-   simulated here in this character's hand (a render offset left from its time as a copy glides by
-   the seam's law, as local_correction leaves it), the punch's swing in the activity this character
-   animates and sends. */
-static bool own_shows(body_sync_stand_t *st, endpoint_t *ep, const body_sync_action_t *act, const action_track_t *a) {
-    if (!stand_world_slot(ep->world, a->own_id)) {
-        return false;
-    }
-    const stand_character_t *c = player_character(st, ep, act->player);
-    float at[3], rot[4];
-    drawn_pose(ep, body_sync_id_slot(a->own_id), at, rot);
-    switch (act->verb) {
-    case BODY_SYNC_VERB_WALK: {
-        float dx = at[0] - a->own_from[0], dz = at[2] - a->own_from[2];
-        return sqrtf(dx * dx + dz * dz) >= a->own_step;
-    }
-    case BODY_SYNC_VERB_THROW:
-        return stand_distance3(at, a->own_from) >= a->own_step;
-    case BODY_SYNC_VERB_GRAB: {
-        body_sync_authority_t auth;
-        return c && body_sync_is_local(ep->sync, a->own_id) && body_sync_authority(ep->sync, a->own_id, &auth) &&
-               auth.holder == stand_world_id(ep->world, c->slot);
-    }
-    case BODY_SYNC_VERB_PUNCH:
-        return c && stand_character_activity(c) == BODY_SYNC_ACTIVITY_PUNCH;
-    default:
-        return false;
-    }
-}
-
 static void track_actions(body_sync_stand_t *st) {
     for (uint32_t i = 0; i < st->scenario.action_count; i++) {
         action_track_t *a = &st->actions[i];
@@ -1854,13 +1962,6 @@ static void track_actions(body_sync_stand_t *st) {
                 a->awaiting = false;
                 a->outcome = BODY_SYNC_OUTCOME_REFUSED;
                 a->echo_ticks = (int32_t)(st->now - a->start_tick);
-            }
-        }
-        if (a->own && a->own_ticks < 0 && actor_ep->built && actor_ep->active) {
-            if (own_shows(st, actor_ep, act_desc, a)) {
-                a->own_ticks = (int32_t)(st->now - a->start_tick);
-            } else if (act_desc->verb == BODY_SYNC_VERB_WALK && a->ended) {
-                a->own = false; /* a walk that ended unmoved had nowhere to go */
             }
         }
         if (!a->measuring) {
@@ -3664,6 +3765,7 @@ static void evaluate(body_sync_stand_t *st) {
         m->echo_ticks = t->started ? t->echo_ticks : -1;
         m->seen_ticks = t->started ? t->seen_ticks : -1;
         m->own = t->started && t->own;
+        m->own_wall = m->own && t->own_wall;
         m->own_ticks = m->own ? t->own_ticks : -1;
         m->shows = t->started && t->shows;
         m->answered = t->started && t->answered;
@@ -4177,8 +4279,8 @@ void stand_testing_plant_claim_limits(body_sync_stand_t *st, float reach_scale, 
 }
 
 void stand_testing_plant_shift(body_sync_stand_t *st, uint32_t ticks) { st->plant_shift = ticks; }
-void stand_testing_plant_own_late(body_sync_stand_t *st, uint8_t endpoint, uint32_t ticks) {
-    st->plant_late_endpoint = endpoint;
+void stand_testing_plant_own_late(body_sync_stand_t *st, uint32_t action, uint32_t ticks) {
+    st->plant_late_action = action + 1u;
     st->plant_late_ticks = ticks;
 }
 void stand_testing_plant_keep_broken(body_sync_stand_t *st, uint8_t endpoint) { st->plant_keep_broken = endpoint; }

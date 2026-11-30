@@ -889,40 +889,78 @@ static void test_mug_table_host_margins_cover_the_hits_phase_and_the_grid(void) 
     }
 }
 
-/* A guest's grab or punch that acts on her own world a tick after its input lands fails own_ticks
-   by exactly that tick; the same scene unplanted reads 0. */
+/* A guest's own action whose input waited a tick before it acted fails own_ticks by exactly that
+   tick; the same scene unplanted reads 0. The walks and the throw are the cases a move threshold
+   alone would pass late: a walk turned 32 degrees off a 3.6 m/s run (6 cm a tick, 5 cm of it along
+   the new heading, past half a 2.5 m/s step), and a throw at 6 m/s along a 3.6 m/s carry (18
+   degrees up: 5.7 cm of the carry along it, past half its 10 cm step). */
 static const char *own_grab_text = "scenario planted\nscene dummy_wall\nguests 1\nnet g1 rtt 100ms jitter 20ms loss 2%\n"
                                    "p1 grab rock_a as lift\nexpect result lift granted\nexpect own_ticks.max <= 0t\n";
 static const char *own_punch_text = "scenario planted\nscene mannequin\nguests 1\nnet g1 rtt 120ms jitter 20ms loss 2%\n"
                                     "p1 punch dummy as hit\nexpect result hit hit\nexpect own_ticks.max <= 0t\n";
+static const char *own_walk_text = "scenario planted\nscene dummy_wall\nguests 1\nnet g1 rtt 100ms jitter 20ms loss 2%\n"
+                                   "p1 walk 0 -4 as go\nexpect result go done\nexpect own_ticks.max <= 0t\n";
+static const char *own_turn_text = "scenario planted\nscene dummy_wall\nguests 1\nnet g1 rtt 100ms jitter 20ms loss 2%\n"
+                                   "p1 walk 0 -4 speed 3.6 as run\nat 500ms p1 walk 2 -5 speed 2.5 as turn\nexpect result turn done\n"
+                                   "expect own_ticks.max <= 0t\n";
+static const char *own_throw_text = "scenario planted\nscene dummy_wall\nguests 1\nnet g1 rtt 100ms jitter 20ms loss 2%\n"
+                                    "p1 grab rock_a as lift\np1 wait 300ms\np1 throw wall speed 9 as toss\nexpect result toss done\n"
+                                    "expect own_ticks.max <= 0t\n";
+static const char *own_carry_throw_text = "scenario planted\nscene dummy_wall\nguests 1\nnet g1 rtt 100ms jitter 20ms loss 2%\n"
+                                          "p1 grab rock_a as lift\np1 walk 0 -4 speed 3.6 as carry\nat 500ms p1 throw 0 0.5 -4.5 speed 6 as toss\n"
+                                          "expect result toss done\nexpect own_ticks.max <= 0t\n";
 
-static body_sync_stand_t *run_late(const char *text, uint32_t ticks) {
+static body_sync_stand_t *run_late(const char *text, uint32_t action, uint32_t ticks) {
     body_sync_error_t error;
     TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_parse(text, strlen(text), &scenario, &error), error.text);
     scene_named(scenario.scene)->build(&scene);
     body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
     body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
     TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
-    stand_testing_plant_own_late(stand, 1, ticks);
+    if (ticks > 0) {
+        stand_testing_plant_own_late(stand, action, ticks);
+    }
     body_sync_stand_run(stand);
     return stand;
 }
 
-static void own_late_fails(const char *text, const char *why) {
-    body_sync_stand_t *clean = run_late(text, 0);
-    body_sync_stand_t *late = run_late(text, 1);
+static const body_sync_check_metrics_t *own_check(body_sync_stand_t *stand) {
+    const body_sync_report_t *r = body_sync_stand_report(stand);
+    for (uint32_t i = 0; i < r->check_count; i++) {
+        if (r->checks[i].kind == BODY_SYNC_EXPECT_METRIC_AT_MOST && strncmp(r->checks[i].detail, "own_ticks.max", 13) == 0) {
+            return &r->checks[i];
+        }
+    }
+    TEST_FAIL_MESSAGE("no own_ticks check");
+    return NULL;
+}
+
+static void own_late_fails(const char *text, uint32_t action, const char *why) {
+    body_sync_stand_t *clean = run_late(text, action, 0);
+    body_sync_stand_t *late = run_late(text, action, 1);
     const body_sync_report_t *r = body_sync_stand_report(clean);
-    TEST_ASSERT_TRUE_MESSAGE(r->passed, r->checks[r->check_count - 1].detail);
-    TEST_ASSERT_TRUE(r->checks[r->check_count - 1].value == 0.0);
-    fails(late, 7, why);
-    TEST_ASSERT_TRUE(body_sync_stand_report(late)->checks[body_sync_stand_report(late)->check_count - 1].value == 1.0);
+    for (uint32_t i = 0; i < r->check_count; i++) {
+        TEST_ASSERT_TRUE_MESSAGE(r->checks[i].passed, r->checks[i].detail);
+    }
+    TEST_ASSERT_TRUE(own_check(clean)->value == 0.0);
+    const body_sync_check_metrics_t *c = own_check(late);
+    fails(late, c->line, why);
+    TEST_ASSERT_TRUE_MESSAGE(c->value == 1.0, c->detail);
     body_sync_stand_destroy(clean);
     body_sync_stand_destroy(late);
 }
 
-static void test_own_ticks_fails_on_a_guests_grab_acting_a_tick_late(void) { own_late_fails(own_grab_text, "own_ticks.max: lift on line 5"); }
+static void test_own_ticks_fails_on_a_guests_grab_acting_a_tick_late(void) { own_late_fails(own_grab_text, 0, "own_ticks.max: lift on line 5"); }
 
-static void test_own_ticks_fails_on_a_guests_punch_acting_a_tick_late(void) { own_late_fails(own_punch_text, "own_ticks.max: hit on line 5"); }
+static void test_own_ticks_fails_on_a_guests_punch_acting_a_tick_late(void) { own_late_fails(own_punch_text, 0, "own_ticks.max: hit on line 5"); }
+
+static void test_own_ticks_fails_on_a_guests_walk_acting_a_tick_late(void) { own_late_fails(own_walk_text, 0, "own_ticks.max: go on line 5"); }
+
+static void test_own_ticks_fails_on_a_walk_turning_off_a_run_a_tick_late(void) { own_late_fails(own_turn_text, 1, "own_ticks.max: turn on line 6"); }
+
+static void test_own_ticks_fails_on_a_guests_throw_acting_a_tick_late(void) { own_late_fails(own_throw_text, 2, "own_ticks.max: toss on line 7"); }
+
+static void test_own_ticks_fails_on_a_throw_along_a_carry_a_tick_late(void) { own_late_fails(own_carry_throw_text, 2, "own_ticks.max: toss on line 7"); }
 
 /* --mug-table runs the mug_table cases alone: twenty stand runs, a slow test of their own. */
 int main(int argc, char **argv) {
@@ -940,6 +978,10 @@ int main(int argc, char **argv) {
     RUN_TEST(test_local_turn_fails_on_a_turn_of_a_local_body);
     RUN_TEST(test_own_ticks_fails_on_a_guests_grab_acting_a_tick_late);
     RUN_TEST(test_own_ticks_fails_on_a_guests_punch_acting_a_tick_late);
+    RUN_TEST(test_own_ticks_fails_on_a_guests_walk_acting_a_tick_late);
+    RUN_TEST(test_own_ticks_fails_on_a_walk_turning_off_a_run_a_tick_late);
+    RUN_TEST(test_own_ticks_fails_on_a_guests_throw_acting_a_tick_late);
+    RUN_TEST(test_own_ticks_fails_on_a_throw_along_a_carry_a_tick_late);
     RUN_TEST(test_rest_breaks_fails_on_a_copy_knocked_after_rest);
     RUN_TEST(test_rest_breaks_fails_on_a_held_copy_churned_in_steps);
     RUN_TEST(test_rest_jitter_fails_on_a_copy_of_an_awake_still_host_body);

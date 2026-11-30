@@ -1178,19 +1178,27 @@ its render offset's change): the thrower's own corrections, 0 by construction
 under interaction outside a contest; `local_turn.max` is the same of its
 rotation, in degrees. A guest that threw and simulated no body has no sample
 of either, and a check of them fails: a thrower simulates what it throws.
-`own_ticks.max` is the other half of an own action's zero delay: the ticks from
-a walk's, grab's, punch's or throw's input until its actor's own picture shows
-it, against what that picture drew as the input acted. A walk's character and a
-thrown body show half their first step on (a free step moves a body its set
-velocity times a tick, and a walk's first step is never its last), a grab shows
-the body simulated in the actor's hand, a punch its swing in the activity the
-character animates and sends. An input acts in its endpoint's tick before that
-tick's step, and a guest's character and what she claims are hers at once, so
-the bound is 0; a walk that starts pressed against a copy resting in the hold
-meets a wall for one step (`layer_nudge`, `layer_leave`: 1). A walk that ended unmoved had
-nowhere to go and is not measured; a run with no own action measured fails a
-check. Planted in `test_body_sync_checks`: a guest's grab and punch that act a
-tick after their input fail it by that tick.
+`own_ticks.max` is the other half of an own action's zero delay: the actor's
+own ticks (a catch-up burst counts each) from a walk's, grab's, punch's or
+throw's input until its actor's own picture shows it. A walk's character or a
+thrown body shows by its drawn move in a tick: at least half the action's own
+step along that step (a free step moves a body its set velocity times a tick,
+and a walk's first step is never its last), and nearer that step than the move
+it made the tick before the input, so a walk running on or a body carried along
+is not taken for the action (a walk takes the floor plane). A grab shows the body
+carried in the actor's hand: local, her character its holder and carrying, drawn
+at the hold point the carry set within 1 mm and the render offset the seam glides
+out of a former copy. A punch shows its swing in the activity the character
+animates and sends. An input acts in its endpoint's tick before that tick's
+step, and a guest's character and what she claims are hers at once, so the bound
+is 0. The one tick a walk presses a copy the layer holds kinematic in its rest
+(the wall for one step above) is that copy's response, bounded by
+`response_ticks`, and is not counted, once a walk. A walk done unmoved had nowhere
+to go and is not measured; one that failed unmoved (stalled against what never
+yields) never showed and fails, as a run with no own action measured does.
+Planted in `test_body_sync_checks`: a guest's grab, punch, walk and throw whose
+input is dated a tick before they act fail it by that tick, among them a walk
+turned off a run and a throw along a carry, which a move threshold alone passes.
 An offset left from the body's time as a
 copy only decays by the seam's law, that copy's correction ending, and is not
 counted; once the seam sets the offset while the guest simulates the body,

@@ -415,6 +415,13 @@ void stand_character_walk(stand_character_t *c, const stand_world_t *w, float x,
     c->stall = 0;
 }
 
+void stand_character_hold_point(const stand_character_t *c, const stand_world_t *w, float out[3]) {
+    stand_character_position(c, w, out);
+    out[0] += sinf(c->yaw) * tuning(w)->hold_forward;
+    out[1] += tuning(w)->hold_up;
+    out[2] += cosf(c->yaw) * tuning(w)->hold_forward;
+}
+
 float stand_character_walk_speed(const stand_character_t *c, const stand_world_t *w) {
     return c->speed > 0.0f ? c->speed : (c->held_heavy ? tuning(w)->heavy_speed : tuning(w)->speed);
 }
@@ -478,7 +485,6 @@ bool stand_character_in_reach(const stand_character_t *c, const stand_world_t *w
 }
 
 stand_char_status_t stand_character_tick(stand_character_t *c, stand_world_t *w) {
-    const body_sync_character_tuning_t *t = tuning(w);
     stand_char_status_t status = STAND_CHAR_BUSY;
     c->now++;
     stand_slot_t *me = &w->slots[c->slot];
@@ -563,12 +569,10 @@ stand_char_status_t stand_character_tick(stand_character_t *c, stand_world_t *w)
         if (!held) {
             c->held = BODY_SYNC_ID_NONE;
         } else {
-            b3Vec3 p = b3Body_GetPosition(me->body);
-            float forward[3] = {sinf(c->yaw), 0.0f, cosf(c->yaw)};
-            float rot[4];
+            float at[3], rot[4];
+            stand_character_hold_point(c, w, at);
             stand_quat_yaw(c->yaw, rot);
-            b3Body_SetTransform(held->body, (b3Vec3){p.x + forward[0] * t->hold_forward, p.y + t->hold_up, p.z + forward[2] * t->hold_forward},
-                                quat_of(rot));
+            b3Body_SetTransform(held->body, (b3Vec3){at[0], at[1], at[2]}, quat_of(rot));
             b3Body_SetLinearVelocity(held->body, (b3Vec3){0.0f, 0.0f, 0.0f});
             b3Body_SetAngularVelocity(held->body, (b3Vec3){0.0f, 0.0f, 0.0f});
         }

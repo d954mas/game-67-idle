@@ -1148,8 +1148,8 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "outcome");
         string(&j, body_sync_outcome_name(a->outcome));
-        putf(&j, ",\"host_ticks\":%d,\"echo_ticks\":%d,\"seen_ticks\":%d,\"own\":%s,\"own_ticks\":%d,\"shows\":%s,\"answered\":%s}", a->host_ticks,
-             a->echo_ticks, a->seen_ticks, a->own ? "true" : "false", a->own_ticks, a->shows ? "true" : "false", a->answered ? "true" : "false");
+        putf(&j, ",\"host_ticks\":%d,\"echo_ticks\":%d,\"seen_ticks\":%d,\"own\":%s,\"own_wall\":%s,\"own_ticks\":%d,\"shows\":%s,\"answered\":%s}",
+             a->host_ticks, a->echo_ticks, a->seen_ticks, a->own ? "true" : "false", a->own_wall ? "true" : "false", a->own_ticks, a->shows ? "true" : "false", a->answered ? "true" : "false");
     }
     put(&j, "],");
     key(&j, "checks");

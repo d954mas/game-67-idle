@@ -40,9 +40,9 @@ void stand_testing_plant_catch_hold(body_sync_stand_t *stand, uint32_t player, b
    names), and what a guest draws of the bodies it simulates is moved `metres` along x from what it
    simulates and sends (a render offset that never decays on a local body). */
 void stand_testing_plant_shift(body_sync_stand_t *st, uint32_t ticks);
-/* Guest `endpoint`'s grabs and punches act on her own world `ticks` after their input lands: an own
-   action that waits for something first. */
-void stand_testing_plant_own_late(body_sync_stand_t *st, uint8_t endpoint, uint32_t ticks);
+/* The stand dates action `action`'s input (its index in the scenario) `ticks` of its actor's ticks
+   before the tick it acts in, the actor's world running on meanwhile: an own action that waited. */
+void stand_testing_plant_own_late(body_sync_stand_t *st, uint32_t action, uint32_t ticks);
 /* Guest `endpoint` ignores the host's removals: a body the host broke stays on its world. */
 void stand_testing_plant_keep_broken(body_sync_stand_t *st, uint8_t endpoint);
 void stand_testing_plant_drift(body_sync_stand_t *st, float metres);
