@@ -122,7 +122,7 @@ void sync_soft_decide(sync_soft_t *s, const sync_soft_in_t *now, bool hit, const
         uint16_t pause = now->pause_ticks ? now->pause_ticks : (uint16_t)SYNC_SOFT_PAUSE_TICKS;
         s->pause = pause > s->pause ? pause : s->pause;
     }
-    if (distance > SYNC_SOFT_SNAP_M && !now->owner_in_agent) {
+    if ((distance > SYNC_SOFT_SNAP_M && !now->owner_in_agent) || now->place_now) {
         s->pause = 0;
         s->chain = 0;
         s->spent = false;

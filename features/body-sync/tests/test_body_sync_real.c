@@ -598,14 +598,34 @@ static void test_a_claim_goes_on_from_the_pose_the_claimant_shows(void) {
 /* The offset a guest's claim leaves on a copy that glides out of a placement (its owner teleported
    3 m, past what max_speed reaches in a step), and how far the claim moved what is drawn. `plant`
    1 keeps the offset at the take, 2 bakes unchecked; `onto_her` stands her own body on the drawn
-   pose before the claim. */
-static void claim_a_gliding_copy(int plant, bool onto_her, float *offset_left, float *drawn_moved) {
+   pose before the claim; `ground` lays a static triangle mesh on the guest's floor (1) and gives
+   the box a second shape on both sides, a compound of two (2). */
+static b3MeshData *ground_mesh;
+
+static void claim_a_gliding_copy(int plant, bool onto_her, int ground, float *offset_left, float *drawn_moved) {
     tearDown();
     setUp();
     if (plant == 1) {
         body_sync_plant_take_unbaked(guest.sync);
     } else if (plant == 2) {
         body_sync_plant_bake_unchecked(guest.sync);
+    }
+    if (ground & 1) {
+        if (!ground_mesh) {
+            ground_mesh = b3CreateGridMesh(20, 20, 1.0f, 0, false);
+        }
+        b3BodyDef d = b3DefaultBodyDef();
+        b3BodyId level = b3CreateBody(guest.world, &d);
+        b3ShapeDef def = b3DefaultShapeDef();
+        b3CreateMeshShape(level, &def, ground_mesh, (b3Vec3){1.0f, 1.0f, 1.0f});
+    }
+    if (ground & 2) {
+        side_t *sides[] = {&host, &guest};
+        for (int k = 0; k < 2; k++) {
+            b3ShapeDef def = b3DefaultShapeDef();
+            b3BoxHull knob = b3MakeOffsetBoxHull(0.1f, 0.1f, 0.1f, (b3Vec3){0.0f, 0.3f, 0.0f});
+            b3CreateHullShape(sides[k]->bodies[2], &def, &knob.base);
+        }
     }
     if (onto_her) {
         grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
@@ -639,11 +659,28 @@ static void claim_a_gliding_copy(int plant, bool onto_her, float *offset_left, f
    nothing drawn moves and no glide goes on in her own hand. Planted to keep the offset, it fails. */
 static void test_a_claim_bakes_the_drawn_offset(void) {
     float left, moved;
-    claim_a_gliding_copy(0, false, &left, &moved);
+    claim_a_gliding_copy(0, false, 0, &left, &moved);
     TEST_ASSERT_TRUE_MESSAGE(left < 1e-4f, "the claim left the copy's glide in the offset");
     TEST_ASSERT_TRUE_MESSAGE(moved < 1e-3f, "the claim moved what is drawn");
-    claim_a_gliding_copy(1, false, &left, &moved);
+    claim_a_gliding_copy(1, false, 0, &left, &moved);
     TEST_ASSERT_TRUE_MESSAGE(left >= 0.5f, "the check passed a claim planted to keep its offset");
+}
+
+/* The bake's check meets a level of any shape: on a triangle mesh floor (which the manifold
+   cannot measure: Box3D's own overlap of the shrunk box answers) a claim still bakes, and so does
+   a box of two shapes resting on it. */
+static void test_a_claim_bakes_on_a_mesh_ground(void) {
+    float left, moved;
+    claim_a_gliding_copy(0, false, 1, &left, &moved);
+    TEST_ASSERT_TRUE_MESSAGE(left < 1e-4f, "a claim on a mesh floor did not bake");
+    TEST_ASSERT_TRUE_MESSAGE(moved < 1e-3f, "the claim moved what is drawn");
+    claim_a_gliding_copy(0, false, 3, &left, &moved);
+    TEST_ASSERT_TRUE_MESSAGE(left < 1e-4f, "a claim of a compound box on a mesh floor did not bake");
+    TEST_ASSERT_TRUE_MESSAGE(moved < 1e-3f, "the claim moved what is drawn");
+    tearDown();
+    b3DestroyMesh(ground_mesh);
+    ground_mesh = NULL;
+    setUp();
 }
 
 /* A bake is a placement: where the drawn pose lies inside a body this side simulates (her own body
@@ -651,10 +688,10 @@ static void test_a_claim_bakes_the_drawn_offset(void) {
    Planted to bake unchecked, the body goes into hers. */
 static void test_a_bake_never_lands_inside_this_sides_body(void) {
     float left, moved;
-    claim_a_gliding_copy(0, true, &left, &moved);
+    claim_a_gliding_copy(0, true, 0, &left, &moved);
     TEST_ASSERT_TRUE_MESSAGE(left >= 0.5f, "the claim baked the copy into this side's body");
     TEST_ASSERT_TRUE_MESSAGE(moved < 1e-3f, "the claim moved what is drawn");
-    claim_a_gliding_copy(2, true, &left, &moved);
+    claim_a_gliding_copy(2, true, 0, &left, &moved);
     TEST_ASSERT_TRUE_MESSAGE(left < 1e-4f, "the check passed a bake planted unchecked");
 }
 
@@ -1374,15 +1411,15 @@ static inside_run_t snap_onto_her(bool planted) {
     return watch_copy(5, spot, (int)SYNC_SOFT_PAUSE_MAX_TICKS - 5, 3 * (int)SYNC_SOFT_PAUSE_MAX_TICKS + 30);
 }
 
-/* No placement puts a copy inside a body this side simulates (README "The second layer", Snap):
-   the copy stays beside it, two cubes of 0.4 m touching at most, for the longest pause. One that
-   stays there longer is where its owner holds the body: the snap's wait, the pull's stall
-   (SYNC_SOFT_STALL_TICKS) and the stall's wait place it within 2 x 60 + 30 ticks. Planted to place
-   at once, the copy lands inside her body. */
+/* No placement puts a copy inside a body this side simulates (README "Playback", No placement
+   inside this side's bodies): the copy stays beside it, two cubes of 0.4 m touching at most, for
+   the longest pause. One that stays there longer is where its owner holds the body: the wait
+   begins at the snap's first tick and counts on, so the copy is placed within it and a tick of
+   the harness's. Planted to place at once, the copy lands inside her body. */
 static void test_a_copy_is_never_placed_inside_this_sides_body(void) {
     inside_run_t clean = snap_onto_her(false);
     TEST_ASSERT_TRUE_MESSAGE(clean.early_nearest >= 0.4f - B3_LINEAR_SLOP, "a copy was placed inside this side's body");
-    TEST_ASSERT_TRUE_MESSAGE(clean.placed_at >= 0 && clean.placed_at <= 2 * (int)SYNC_SOFT_PAUSE_MAX_TICKS + (int)SYNC_SOFT_STALL_TICKS + 3,
+    TEST_ASSERT_TRUE_MESSAGE(clean.placed_at >= 0 && clean.placed_at <= (int)SYNC_SOFT_PAUSE_MAX_TICKS + 3,
                              "a copy waited past its bound on a pose inside this side's body");
     TEST_ASSERT_TRUE_MESSAGE(snap_onto_her(true).early_nearest < 0.2f, "the check passed a copy planted to be placed inside");
 }
@@ -2324,10 +2361,16 @@ static void test_a_body_returned_at_rest_stays_on_the_hosts_first_state(void) {
     drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
     TEST_ASSERT_TRUE(tick_until_local(&guest, 2, 60));
     put_away(&guest, 1);
+    float returned_moved = 0.0f;
     for (int k = 0; k < 240 && seat_on_host(2) != BODY_SYNC_SEAT_HOST; k++) {
+        b3Vec3 was = b3Body_GetPosition(host.bodies[2]);
         tick_all();
+        returned_moved = seat_on_host(2) == BODY_SYNC_SEAT_HOST ? apart_from(host.bodies[2], was) : 0.0f;
     }
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, seat_on_host(2), "the box never went back: the case is not met");
+    /* The host takes a body returned at rest from her rest pose, its own picture gliding there by
+       the law: no bake moves it by its offset at the return. */
+    TEST_ASSERT_TRUE_MESSAGE(returned_moved < 1e-3f, "the host baked its picture of a body returned at rest");
     const b3Vec3 left = b3Body_GetPosition(guest.bodies[2]);
     const b3Quat turned = b3Body_GetRotation(guest.bodies[2]);
     float moved = 0.0f, offset_m = 0.0f, host_gap = 0.0f;
@@ -3294,6 +3337,7 @@ int main(void) {
     RUN_TEST(test_a_claim_goes_on_from_the_pose_the_claimant_shows);
     RUN_TEST(test_a_claim_bakes_the_drawn_offset);
     RUN_TEST(test_a_bake_never_lands_inside_this_sides_body);
+    RUN_TEST(test_a_claim_bakes_on_a_mesh_ground);
     RUN_TEST(test_a_copy_is_never_driven_past_max_speed);
     RUN_TEST(test_a_relayed_state_carries_its_age);
     RUN_TEST(test_a_guests_body_is_dynamic_on_the_host);

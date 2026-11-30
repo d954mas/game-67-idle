@@ -139,6 +139,7 @@ typedef struct sync_soft_in {
     uint16_t pause_ticks; /* the pause after a touch or hit; 0 for SYNC_SOFT_PAUSE_TICKS */
     bool owner_rests;     /* the turn's dead zone is SYNC_SOFT_REST_RAD */
     bool owner_in_agent;  /* a placement waits: the pose lies inside a body this endpoint simulates */
+    bool place_now;       /* that wait ran out: placed this tick, as a snap, wherever the pose lies */
 } sync_soft_in_t;
 
 typedef enum sync_soft_action {
