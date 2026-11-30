@@ -210,6 +210,8 @@ const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, u
 /* The owner tick the slot plays; false while it has nothing to play (sync_play_t.known): a
    timeline's tick is no picture of a body whose snapshots were all dropped. */
 bool sync_playback_tick(const sync_playback_t *p, uint16_t slot, double *owner_tick);
+/* The owner tick `seat`'s timeline plays now, whatever bodies it carries; false before it starts. */
+bool sync_playback_seat_tick(const sync_playback_t *p, uint8_t seat, double *owner_tick);
 
 /* False for a sample further ahead of the timeline's clock line than SYNC_FAR_TICKS, from the
    timeline's first sample on. */

@@ -160,6 +160,13 @@ static void test_a_copied_claim_record_is_polled_once(void) {
     TEST_ASSERT_EQUAL_UINT32(C, c.id);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 4, first, first_size, &stale, error, sizeof(error)));
     TEST_ASSERT_FALSE(sync_authority_poll(&host, &c));
+    /* A claim naming sequence 0 is refused whole and does not reset what the seat was heard at. */
+    stub_record_t zero = {.type = STUB_REC_CLAIM, .id = C, .hold = BODY_SYNC_HOLD_UNTIL_RELEASE, .sequence = 0};
+    uint8_t bytes[STUB_RECORD_BYTES_MAX];
+    uint32_t zero_size = stub_wire_put_record(&zero, bytes, sizeof(bytes));
+    TEST_ASSERT_EQUAL(BODY_SYNC_FORMAT, sync_authority_receive(&host, 1, 5, bytes, zero_size, &stale, error, sizeof(error)));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 5, first, first_size, &stale, error, sizeof(error)));
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_poll(&host, &c), "a claim of sequence 0 reset the seat's count");
     /* Joined again: the seat's count starts over, and its first claim is taken. */
     sync_authority_seat_left(&host, 1);
     sync_authority_seat_joined(&host, 1);

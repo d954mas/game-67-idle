@@ -36,6 +36,14 @@ void stand_testing_plant_cue_replay(body_sync_stand_t *stand, uint32_t endpoint)
 /* The host queues `count` stand records of `type` (a cue of its own, or a removal of an id no
    endpoint binds) for guest `seat` now, as a burst would fill the queue; returns how many it took. */
 uint32_t stand_testing_flood(body_sync_stand_t *stand, uint8_t seat, stand_record_type_t type, uint32_t count);
+/* Guest `endpoint` takes a cue record from the host now: origin, sequence and the origin's tick. */
+void stand_testing_cue_in(body_sync_stand_t *stand, uint32_t endpoint, uint8_t origin, uint16_t sequence, uint32_t tick);
+/* `endpoint` resets seat `seat`'s cues as a leave or a rejoin does. */
+void stand_testing_cues_reset(body_sync_stand_t *stand, uint32_t endpoint, uint8_t seat);
+/* Cues of `origin` (`sequence`, or any for 0) `endpoint` holds for its picture now. */
+uint32_t stand_testing_held(const body_sync_stand_t *stand, uint32_t endpoint, uint8_t origin, uint16_t sequence);
+/* `endpoint` loses its copy of `player`'s character: unbound and destroyed there alone. */
+void stand_testing_drop_copy(body_sync_stand_t *stand, uint32_t endpoint, uint8_t player);
 /* Stand records of `type` `endpoint` took so far, and the records its full queues lost. */
 uint32_t stand_testing_records_in(const body_sync_stand_t *stand, uint32_t endpoint, stand_record_type_t type);
 uint32_t stand_testing_records_lost(const body_sync_stand_t *stand, uint32_t endpoint);

@@ -806,6 +806,27 @@ bool body_sync_playback(const body_sync_t *s, body_sync_id_t id, double *owner_t
     return true;
 }
 
+bool body_sync_seat_playback(const body_sync_t *s, uint8_t seat, double *owner_tick) {
+    if (seat >= s->config.seats) {
+        return false;
+    }
+    if (seat == s->config.seat) {
+        *owner_tick = (double)s->now;
+        return true;
+    }
+    /* The stub plays every copy at its newest state: the newest a body of that seat played. */
+    bool any = false;
+    for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
+        const entry_t *e = &s->entries[slot];
+        if (e->has_in && e->in_played && !local_slot(s, slot) && s->authority.bodies[slot].seat == seat &&
+            (!any || (int32_t)(e->in_tick - (uint32_t)*owner_tick) > 0)) {
+            *owner_tick = (double)e->in_tick;
+            any = true;
+        }
+    }
+    return any;
+}
+
 bool body_sync_is_predicted(const body_sync_t *s, body_sync_id_t id) {
     (void)s;
     (void)id;

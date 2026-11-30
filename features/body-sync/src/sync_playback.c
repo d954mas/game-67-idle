@@ -549,6 +549,16 @@ bool sync_playback_tick(const sync_playback_t *p, uint16_t slot, double *owner_t
     return true;
 }
 
+bool sync_playback_seat_tick(const sync_playback_t *p, uint8_t seat, double *owner_tick) {
+    if (seat >= BODY_SYNC_SEATS_MAX || !p->timelines[seat].started) {
+        return false;
+    }
+    const sync_timeline_t *t = &p->timelines[seat];
+    double tick = (double)t->base + t->playback; /* in the owner's count, which wraps at 2^32 */
+    *owner_tick = tick < 0.0 ? tick + 4294967296.0 : tick >= 4294967296.0 ? tick - 4294967296.0 : tick;
+    return true;
+}
+
 bool sync_playback_plausible(const sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t local) {
     if (timeline >= BODY_SYNC_SEATS_MAX) {
         return false;

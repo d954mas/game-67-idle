@@ -772,18 +772,22 @@ static void old_contact_tick_has_no_evidence(int mode) {
 static void test_an_old_contact_tick_has_no_evidence_host(void) { old_contact_tick_has_no_evidence(MODE_HOST); }
 static void test_an_old_contact_tick_has_no_evidence_interaction(void) { old_contact_tick_has_no_evidence(MODE_INTERACTION); }
 
-/* A hit claim from guest `seat` on `target`, swung from where the host has the target, at the
-   guest's tick now, under `cue` (0: none). */
-static void send_hit(body_sync_stand_t *stand, uint8_t seat, body_sync_id_t target, uint16_t cue) {
+/* A hit claim from guest `seat` on `target`, swung from where the host has the target, stamped
+   with the guest's tick `tick`, under `cue` (0: none). */
+static void send_hit_at(body_sync_stand_t *stand, uint8_t seat, body_sync_id_t target, uint16_t cue, uint32_t tick) {
     const stand_slot_t *slot = stand_world_slot(stand_testing_world(stand, 0), target);
     TEST_ASSERT_NOT_NULL(slot);
     b3Vec3 at = b3Body_GetPosition(slot->body);
     stand_record_t r = {.type = STAND_REC_HIT, .target = target, .action = BODY_SYNC_SCENARIO_ACTIONS_MAX - 1, .origin = {at.x, at.y, at.z},
-                        .tick = stand_testing_tick(stand, seat), .cue = cue};
+                        .tick = tick, .cue = cue};
     uint8_t bytes[STAND_RECORD_MAX];
     uint32_t size = stand_record_encode(&r, bytes, sizeof(bytes));
     TEST_ASSERT_TRUE(size > 0);
     TEST_ASSERT_TRUE(stand_testing_record(stand, seat, bytes, size));
+}
+
+static void send_hit(body_sync_stand_t *stand, uint8_t seat, body_sync_id_t target, uint16_t cue) {
+    send_hit_at(stand, seat, target, cue, stand_testing_tick(stand, seat));
 }
 
 static const char *idle_text = "scenario idle\nscene breakables\nseed 17\nguests 1\nsettle 6s\nnet g1 rtt 100ms\np1 wait 3s\n"
@@ -830,17 +834,19 @@ static void test_state_and_verdicts_outrank_cues_in_a_full_queue(void) {
 static const char *cap_text = "scenario cap\nscene four_chars_item\nseed 23\nguests 2\nsettle 8s\nnet g1 rtt 100ms\nnet g2 rtt 100ms\n"
                               "p1 wait 3s\nexpect effects_once\nexpect no_stuck\n";
 
-/* A guest's 64 hit claims in one of her ticks: the host takes the cue cap's worth, refuses the rest
-   with their cues, relays at most the cap to the other guest, and loses none of its records. */
-static void test_the_host_caps_a_guests_cues_in_one_tick(void) {
+/* A guest's 64 hit claims arriving in one host tick, all stamped one tick (`spread` false) or each
+   a tick later than the last: the host takes the cue cap's worth, refuses the rest with their
+   cues, relays at most the cap to the other guest, and loses none of its records. */
+static void host_caps_a_guests_cues(bool spread) {
     body_sync_stand_t *stand = make(cap_text, MODE_HOST);
-    for (int i = 0; i < 30; i++) {
+    for (int i = 0; i < 90; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     }
     const uint32_t cap = BODY_SYNC_CUE_WINDOW / (60u * BODY_SYNC_CUE_LAG_MAX_S);
     uint16_t first = stand_testing_cue(stand, 1);
+    uint32_t now = stand_testing_tick(stand, 1);
     for (uint16_t k = 0; k < 64; k++) {
-        send_hit(stand, 1, id_of("box"), (uint16_t)(first + k));
+        send_hit_at(stand, 1, id_of("box"), (uint16_t)(first + k), spread ? now - 63u + k : now);
     }
     const body_sync_report_t *report = body_sync_stand_run(stand);
     uint32_t relayed = stand_testing_records_in(stand, 2, STAND_REC_CUE);
@@ -849,6 +855,48 @@ static void test_the_host_caps_a_guests_cues_in_one_tick(void) {
     TEST_ASSERT_EQUAL_UINT32(0, stand_testing_records_lost(stand, 0));
     TEST_ASSERT_EQUAL_UINT32(0, report->guests[1].cue_refused);
     TEST_ASSERT_EQUAL_UINT32(0, report->guests[1].refused);
+    all_pass(report);
+    body_sync_stand_destroy(stand);
+}
+static void test_the_host_caps_a_guests_cues_in_one_tick(void) { host_caps_a_guests_cues(false); }
+static void test_the_host_caps_cues_stamped_a_tick_apart(void) { host_caps_a_guests_cues(true); }
+
+/* Guest 2 holds guest 1's cue 500 for a picture at her tick 9000; guest 1 joins again and counts
+   anew: the held cue is dropped with her old session, and her new cue 1 plays with nothing old
+   after it. */
+static void test_a_rejoin_drops_the_old_sessions_held_cues(void) {
+    body_sync_stand_t *stand = make(cap_text, MODE_HOST);
+    for (int i = 0; i < 60; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    stand_testing_cue_in(stand, 2, 1, 500, 9000);
+    TEST_ASSERT_EQUAL_UINT32(1, stand_testing_held(stand, 2, 1, 500));
+    stand_testing_cues_reset(stand, 2, 1);
+    TEST_ASSERT_EQUAL_UINT32(0, stand_testing_held(stand, 2, 1, 0));
+    stand_testing_cue_in(stand, 2, 1, 1, stand_testing_tick(stand, 1));
+    for (int i = 0; i < 60; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_held(stand, 2, 1, 500), "an old session's cue came back");
+    }
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_held(stand, 2, 1, 0), "the new session's cue never played");
+    body_sync_stand_destroy(stand);
+}
+
+static const char *walker_text = "scenario walker\nscene mannequin\nseed 13\nguests 1\nsettle 8s\nnet g1 rtt 120ms jitter 20ms\n"
+                                 "at 1400ms p0 punch walker as walker\nexpect result walker hit\nexpect cues_once\n"
+                                 "expect cue_early.count <= 0\n";
+
+/* The guest has no copy of the host's character: the host's cue still plays when the host's
+   timeline on her side reaches it, never early. */
+static void test_a_cue_plays_in_step_without_its_origins_character(void) {
+    body_sync_stand_t *stand = make(walker_text, MODE_HOST);
+    for (int i = 0; i < 30; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    stand_testing_drop_copy(stand, 1, 0);
+    const body_sync_report_t *report = body_sync_stand_run(stand);
+    TEST_ASSERT_TRUE(report->guests[0].cues_heard >= 1);
+    TEST_ASSERT_EQUAL_UINT32(0, report->guests[0].cue_early);
     all_pass(report);
     body_sync_stand_destroy(stand);
 }
@@ -1020,6 +1068,9 @@ int main(int argc, char **argv) {
     RUN_TEST(test_an_accepted_hit_that_does_nothing_is_idle);
     RUN_TEST(test_state_and_verdicts_outrank_cues_in_a_full_queue);
     RUN_TEST(test_the_host_caps_a_guests_cues_in_one_tick);
+    RUN_TEST(test_the_host_caps_cues_stamped_a_tick_apart);
+    RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
+    RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
     RUN_TEST(test_an_old_contact_tick_has_no_evidence_host);
     RUN_TEST(test_a_carried_rock_follows_its_carrier_host);
@@ -1061,6 +1112,9 @@ int main(int argc, char **argv) {
     RUN_TEST(test_an_accepted_hit_that_does_nothing_is_idle);
     RUN_TEST(test_state_and_verdicts_outrank_cues_in_a_full_queue);
     RUN_TEST(test_the_host_caps_a_guests_cues_in_one_tick);
+    RUN_TEST(test_the_host_caps_cues_stamped_a_tick_apart);
+    RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
+    RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_interaction);
     RUN_TEST(test_an_old_contact_tick_has_no_evidence_host);

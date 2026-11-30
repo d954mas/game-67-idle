@@ -109,9 +109,11 @@ extern "C" {
        reaches the cue's tick; the most a played cue's tick led that picture (cue tick - picture
        tick: 0 or just under when it waited for it, above 0 when it played early)
      cue_late_ticks.max [ticks]: the most a relayed cue trailed its picture, one that came after
-       the picture had passed its tick (the record lane resending a lost packet): reported only
+       the picture had passed its tick (the record lane resending a lost packet), on this guest's
+       world or, for this guest's cues, on the host's
      cue_early.count [cues]: relayed cues played before their picture (the hold full, or 30 ticks
-       waited); cue_shed.count: the host's cue records to this guest a full queue shed, owed no more
+       waited), on this guest's world or, for her cues, on the host's; cue_shed.count: the host's
+       cue records to this guest a full queue shed, still owed (cues_once fails on them)
      claim_timeouts.count [claims]: this guest's claims the host left unanswered past 3 s, released
        as refused
      own_ticks.max [actor ticks]: the worst own action's ticks from its input until its actor's

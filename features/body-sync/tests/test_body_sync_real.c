@@ -2632,8 +2632,10 @@ static void test_a_take_of_a_body_no_agent_touches_is_refused(void) {
     for (int k = 0; k < 10; k++) {
         tick_all();
     }
-    /* The forger's takes run ahead in its seat's one count, so the seam's own takes after them read
-       as copies: the near take below is forged in the same count. */
+    /* This case tests the host's gate on takes, not the guest's own: the forger's takes run ahead in
+       its seat's one count, so the seam's own takes after them read as copies, and the near take
+       below is forged in the same count. A real hand's take is granted in
+       test_a_take_at_the_edge_of_its_reach_is_granted. */
     uint16_t sequence = 900;
     for (uint32_t i = 16; i < 32; i++) {
         stub_record_t r = {.type = STUB_REC_CLAIM, .id = id_of(i), .hold = BODY_SYNC_HOLD_UNTIL_REST, .sequence = sequence++};

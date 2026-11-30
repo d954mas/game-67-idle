@@ -418,15 +418,21 @@ body_sync_result_t sync_authority_release(sync_authority_t *a, body_sync_id_t id
 }
 
 void sync_authority_expire_claims(sync_authority_t *a, uint32_t tick_hz) {
-    if (sync_authority_is_host(a) || a->plant_claim_limit_off) {
+    /* Without a host there is nobody to release to: the caller ends the run (seat_left). */
+    if (sync_authority_is_host(a) || a->plant_claim_limit_off || !a->joined[BODY_SYNC_SEAT_HOST]) {
         return;
     }
     uint32_t limit = (uint32_t)ceilf(SYNC_POLICY_CLAIM_ANSWER_MAX_S * (float)tick_hz);
     for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
         sync_authority_body_t *b = &a->bodies[slot];
-        if (b->bound && b->claim_pending && a->now - b->claim_tick > limit &&
-            sync_authority_release(a, body_sync_id_make(slot, b->generation)) == BODY_SYNC_OK) {
+        if (!b->bound || !b->claim_pending || a->now - b->claim_tick <= limit) {
+            continue;
+        }
+        body_sync_result_t r = sync_authority_release(a, body_sync_id_make(slot, b->generation));
+        if (r == BODY_SYNC_OK) {
             a->claims_expired++;
+        } else if (r != BODY_SYNC_FULL) {
+            b->claim_pending = false; /* nothing to release: the claim ends here, once */
         }
     }
 }
@@ -736,6 +742,10 @@ body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uin
     case STUB_REC_CLAIM:
         if (r.hold > BODY_SYNC_HOLD_UNTIL_REST) {
             snprintf(why, why_size, "claim with an unknown hold");
+            return BODY_SYNC_FORMAT;
+        }
+        if (r.sequence == 0) {
+            snprintf(why, why_size, "claim with sequence 0");
             return BODY_SYNC_FORMAT;
         }
         if (a->claim_heard[seat] != 0 && !claim_ahead(a->claim_heard[seat], r.sequence)) {

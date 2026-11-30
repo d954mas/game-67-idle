@@ -367,6 +367,12 @@ body_sync_result_t body_sync_teleported(body_sync_t *sync, body_sync_id_t id);
    since the body turned into a copy has driven it. */
 bool body_sync_playback(const body_sync_t *sync, body_sync_id_t id, double *owner_tick);
 
+/* The tick of `seat`'s own clock this endpoint's copies of that seat's bodies show now (its
+   playback timeline), whatever bodies it has; this endpoint's own seat reads its last apply tick.
+   False while unknown. The stub reads the newest state a copy of that seat played. A game holds a
+   relayed cue (body_sync_cues.h) until this reaches the cue's tick. */
+bool body_sync_seat_playback(const body_sync_t *sync, uint8_t seat, double *owner_tick);
+
 /* Measurement: true for a copy this side simulates itself now and pulls toward its owner (the
    second layer, light_mass_max), whose drawn pose is a prediction rather than its playback pose;
    false for one held on its owner's pose. Always false for the stub and with the layer off. */

@@ -43,7 +43,7 @@ bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id
     return true;
 }
 
-body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick) {
+body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now) {
     if (!cues) {
         return BODY_SYNC_CUE_REFUSED;
     }
@@ -70,12 +70,13 @@ body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from
         if ((host && d > window) || tick < o->tick) {
             return BODY_SYNC_CUE_REFUSED;
         }
-        count = tick == o->tick ? o->count + 1u : 1u;
+        /* The cap counts in the host's own ticks: the guest stamps `tick` herself. */
+        count = now == o->counted ? o->count + 1u : 1u;
         if (host && count > cues->per_tick) {
             return BODY_SYNC_CUE_REFUSED;
         }
     }
-    *o = (body_sync_cue_origin_t){.any = true, .sequence = id.sequence, .tick = tick, .count = count};
+    *o = (body_sync_cue_origin_t){.any = true, .sequence = id.sequence, .tick = tick, .count = count, .counted = now};
     return BODY_SYNC_CUE_PLAY;
 }
 

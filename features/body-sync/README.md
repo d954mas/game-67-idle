@@ -944,13 +944,18 @@ bits, never 0), and tells each endpoint whether to play one:
 - When the host accepts the intent it sends the same id, with the origin's
   tick, to every seated guest, the origin among them. The origin's `take`
   returns OWN: its own cue is never played twice. Every other endpoint, the
-  host included, holds the cue until its picture of the origin (the playback
-  tick of the origin's character copy) reaches the cue's tick, then plays it:
-  in step with what is drawn and in the origin's order. A full hold (64 cues in
-  the stand) plays its oldest early, and so does a wait past 30 ticks (twice
-  the longest playback delay): early, counted, never dropped. A cue that comes
-  after its picture passed (the record lane resending a lost packet) plays at
-  once and is reported as late.
+  host included, holds the cue until its picture of the origin (that seat's
+  playback timeline, `body_sync_seat_playback`, with or without a copy of its
+  character) reaches the cue's tick, then plays it: in step with what is drawn
+  and in the origin's order. A full hold (64 cues in the stand) plays its
+  oldest early, and so does a wait past 30 ticks (twice the longest playback
+  delay): early, counted, never dropped. That is the hold; a full out-queue
+  sheds cues instead (below): dropped there, counted, and still owed, so
+  `cues_once` fails on them. A cue that comes after its picture passed (the
+  record lane resending a lost packet) plays at once and is measured as late
+  (`cue_late_ticks`, bounded in the cue scenarios by one resend a leg). A seat
+  reset drops that origin's held cues: an old session's cue never plays among
+  the new one's.
 - A refused intent sends nothing: the origin played its prediction once and no
   one else plays it.
 
@@ -959,7 +964,8 @@ played. The trade: a late cue after a newer one is dropped, not played out of
 order. On the host, taking a guest's cues, a cue `[1, 16384]` sequences ahead
 plays; one at or up to 16383 behind is SEEN (a copy, or an older cue after a
 newer one); the half of the circle between is REFUSED and moves nothing, and
-so is a cue past the cap within one of the guest's ticks. Why 16384: an honest
+so is a guest's cue past the cap within one of the host's own ticks (she
+stamps her ticks herself, so the cap counts arrivals). Why 16384: an honest
 guest is never further ahead of the host than the cues she makes while one of
 her records is on its way, and an open session holds a record at most 10 s
 (net-link's path timeout); `init` caps each tick at `16384 / (tick_hz x 10)`
@@ -976,10 +982,10 @@ with its session, so a caller also drops that seat's intents it still holds
 unjudged (the stand clears its pending claims on SEAT_LEFT).
 
 The stand's out-queues put state before cues: a queue full when a removal,
-spawn, verdict or claim comes sheds its oldest cue (that guest is no longer
-owed it, counted in `cue_shed`), and a cue that finds a queue full of other
-records is shed itself. A record other than a cue that still does not fit is
-lost, counted, and fails `effects_once`.
+spawn, verdict or claim comes sheds its oldest cue (counted in `cue_shed`, still
+owed, so `cues_once` fails on a congested run), and a cue that finds a queue
+full of other records is shed itself. A record other than a cue that still
+does not fit is lost, counted, and fails `effects_once`.
 
 The seam's grab claims use the same idea: the host keeps each seat's newest
 claim sequence (one count across its claims and takes, sent in order and once),
@@ -991,8 +997,11 @@ back within one more, each grace at most the 1 s evidence cap) the claimant
 releases the body as refused, the same release `body_sync_release` sends (the
 host withdraws the claim, or keeps the body where the release crosses its
 grant), and `body_sync_traffic` counts it in `claim_timeouts`. A grab never
-hangs on a lost answer; an outage longer than 3 s refuses it. The stand's
-`no_stuck` fails on any such timeout.
+hangs on a lost answer; an outage longer than 3 s refuses it, and so does a
+host game that defers `body_sync_answer`: a claim it answers more than 3 s
+after the claim was made has already ended as refused on the claimant, and the
+host's grant meets her release. A claim record naming sequence 0 is FORMAT.
+The stand's `no_stuck` fails on any such timeout.
 
 ## Running the stand
 
@@ -1435,13 +1444,16 @@ hangs and fails). `test_body_sync_claims` (core) floods the host's queue to a
 guest with cues: the removal, spawns and verdict of a hit that breaks the crate
 shed cues and arrive; a removal past a queue full of removals is lost and fails
 `effects_once`; a guest's 64 hit claims in one tick relay at most the cap to the
-other guest, the rest refused. `cues_relay` (three guests at RTT 100, 200 and
-300 ms with loss, doubles and reordering, each punching one box, the host too)
-and `cues_refused` (a punch at a dummy already down: played by its guest,
-refused by the host, played nowhere else) check `expect cues_once`, relayed
-cues played never ahead of their picture (`cue_lead_ticks.max <= 1t`, none
-early) and, in `cues_relay`, a floor of cues every guest heard from others; the
-punch and impact scenarios check `cues_once` too.
+other guest, the rest refused, also when each is stamped a tick later than the
+last; a rejoin drops the old session's held cue; a guest with no copy of the
+host's character plays its cue in step, never early. `cues_relay` (three guests
+at RTT 100, 200 and 300 ms with loss, doubles and reordering, each punching one
+box, the host too) and `cues_refused` (a punch at a dummy already down: played
+by its guest, refused by the host, played nowhere else) check `expect
+cues_once`, no relayed cue played early, a late bound derived from one record
+lane resend a leg plus the longest playback delay (54 and 38 ticks), and, in
+`cues_relay`, a floor of cues every guest heard from others; the punch and
+impact scenarios check `cues_once` too.
 `test_body_sync_checks` plants, on both cue scenarios, an endpoint that plays
 its own cue again when the host's copy comes (cues_once fails), and a path
 that hands the host and the slowest guest every cue record a second time
@@ -1615,8 +1627,11 @@ copy (one count per seat, not per body), a claim unanswered for
 a field added at the end), `body_sync_cue_origin_t.count` (a field added, the
 `made_count` field gone: a layout change), `body_sync_cues` linked by its callers
 only, the stand's out-queues shedding cues before state, intents sent without a
-cue past the cap (cue 0), relayed cues held until the picture of their origin,
-and the metrics `cues_heard`, `cue_lead_ticks`, `cue_late_ticks`, `cue_early`,
+cue past the cap (cue 0), relayed cues held until the picture of their origin
+(`body_sync_seat_playback`) and dropped with their seat's reset, the host's cue
+cap counted in its own ticks (`body_sync_cues_take` takes `now`), shed cues kept
+owed, a claim of sequence 0 refused, and the metrics `cues_heard`,
+`cue_lead_ticks`, `cue_late_ticks` (the host's holds included), `cue_early`,
 `cue_shed` and `claim_timeouts`; 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as
