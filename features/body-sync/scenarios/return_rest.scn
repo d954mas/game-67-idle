@@ -19,7 +19,10 @@ p1 throw 5 0.2 3 speed 4 as throw
 
 expect result lift granted
 expect result throw done
-expect agree_at_rest 5cm
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
+expect agree_at_rest 1cm 2deg
 expect no_stuck
 # Derived: both sides hold one rest pose when the body goes back. The guest's rest state carries its
 # pose to the bit, the host's copy rests on it or, within the second layer's dead zone (1 cm), goes

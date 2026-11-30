@@ -889,6 +889,41 @@ static void test_mug_table_host_margins_cover_the_hits_phase_and_the_grid(void) 
     }
 }
 
+/* A guest's grab or punch that acts on her own world a tick after its input lands fails own_ticks
+   by exactly that tick; the same scene unplanted reads 0. */
+static const char *own_grab_text = "scenario planted\nscene dummy_wall\nguests 1\nnet g1 rtt 100ms jitter 20ms loss 2%\n"
+                                   "p1 grab rock_a as lift\nexpect result lift granted\nexpect own_ticks.max <= 0t\n";
+static const char *own_punch_text = "scenario planted\nscene mannequin\nguests 1\nnet g1 rtt 120ms jitter 20ms loss 2%\n"
+                                    "p1 punch dummy as hit\nexpect result hit hit\nexpect own_ticks.max <= 0t\n";
+
+static body_sync_stand_t *run_late(const char *text, uint32_t ticks) {
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_parse(text, strlen(text), &scenario, &error), error.text);
+    scene_named(scenario.scene)->build(&scene);
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
+    body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
+    TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    stand_testing_plant_own_late(stand, 1, ticks);
+    body_sync_stand_run(stand);
+    return stand;
+}
+
+static void own_late_fails(const char *text, const char *why) {
+    body_sync_stand_t *clean = run_late(text, 0);
+    body_sync_stand_t *late = run_late(text, 1);
+    const body_sync_report_t *r = body_sync_stand_report(clean);
+    TEST_ASSERT_TRUE_MESSAGE(r->passed, r->checks[r->check_count - 1].detail);
+    TEST_ASSERT_TRUE(r->checks[r->check_count - 1].value == 0.0);
+    fails(late, 7, why);
+    TEST_ASSERT_TRUE(body_sync_stand_report(late)->checks[body_sync_stand_report(late)->check_count - 1].value == 1.0);
+    body_sync_stand_destroy(clean);
+    body_sync_stand_destroy(late);
+}
+
+static void test_own_ticks_fails_on_a_guests_grab_acting_a_tick_late(void) { own_late_fails(own_grab_text, "own_ticks.max: lift on line 5"); }
+
+static void test_own_ticks_fails_on_a_guests_punch_acting_a_tick_late(void) { own_late_fails(own_punch_text, "own_ticks.max: hit on line 5"); }
+
 /* --mug-table runs the mug_table cases alone: twenty stand runs, a slow test of their own. */
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--mug-table") == 0) {
@@ -903,6 +938,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_local_correction_fails_on_a_seam_move_of_a_local_body);
     RUN_TEST(test_local_correction_fails_on_an_offset_set_on_a_local_body);
     RUN_TEST(test_local_turn_fails_on_a_turn_of_a_local_body);
+    RUN_TEST(test_own_ticks_fails_on_a_guests_grab_acting_a_tick_late);
+    RUN_TEST(test_own_ticks_fails_on_a_guests_punch_acting_a_tick_late);
     RUN_TEST(test_rest_breaks_fails_on_a_copy_knocked_after_rest);
     RUN_TEST(test_rest_breaks_fails_on_a_held_copy_churned_in_steps);
     RUN_TEST(test_rest_jitter_fails_on_a_copy_of_an_awake_still_host_body);

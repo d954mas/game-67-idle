@@ -25,6 +25,9 @@ expect result throw done
 # end (1), plus one step when it rested in the hold and the body met it from standstill (a wall
 # for one step: README "The second layer"): 2.
 expect response_ticks.max <= 2t
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
 expect agree_at_rest 1cm 2deg
 expect no_stuck
 expect rest_wakes.count <= 0

@@ -20,6 +20,9 @@ at 600ms p0 walk 3.4 -0.2 speed 3 as host_push
 expect result grab granted
 expect result throw done
 expect result host_push done
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
 expect agree_at_rest 1cm 2deg
 expect no_stuck
 # Derived: a body this guest simulates is moved by the seam only at a take, which keeps its pose

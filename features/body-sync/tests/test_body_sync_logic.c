@@ -687,9 +687,10 @@ static void test_unseen_delays_are_unbounded(void) {
     free(r);
 }
 
-/* A throw is a thrower's own: one never drawn moving on it, none at all, or a thrower with no
-   body it simulates measured reads unbounded, never 0. */
-static void test_a_throw_unseen_by_its_thrower_is_unbounded(void) {
+/* An own action never shown on its actor, none measured at all, or a thrower with no body it
+   simulates measured reads unbounded, never 0; an action not measured as an own one is no
+   evidence either way. */
+static void test_an_own_action_unseen_by_its_actor_is_unbounded(void) {
     body_sync_report_t *r = calloc(1, sizeof(*r));
     r->guest_count = 1;
     r->guests[0].seat = 1;
@@ -697,12 +698,16 @@ static void test_a_throw_unseen_by_its_thrower_is_unbounded(void) {
     char why[128];
     TEST_ASSERT_TRUE(stand_metric_value(r, NULL, "own_ticks.max", &v, why, sizeof(why)));
     TEST_ASSERT_TRUE(isinf(v));
-    TEST_ASSERT_NOT_NULL(strstr(why, "no throw"));
+    TEST_ASSERT_NOT_NULL(strstr(why, "no own action"));
     TEST_ASSERT_TRUE(stand_metric_value(r, NULL, "local_correction.max", &v, why, sizeof(why)));
     TEST_ASSERT_TRUE(v < 0.5); /* nothing thrown: no body to simulate is no defect */
     r->action_count = 1;
     r->actions[0] = (body_sync_action_metrics_t){.line = 3, .player = 1, .verb = BODY_SYNC_VERB_THROW, .start_tick = 5, .outcome = BODY_SYNC_OUTCOME_DONE,
                                                  .host_ticks = -1, .echo_ticks = -1, .seen_ticks = -1, .own_ticks = -1};
+    TEST_ASSERT_TRUE(stand_metric_value(r, NULL, "own_ticks.max", &v, why, sizeof(why)));
+    TEST_ASSERT_TRUE(isinf(v));
+    TEST_ASSERT_NOT_NULL(strstr(why, "no own action"));
+    r->actions[0].own = true;
     TEST_ASSERT_TRUE(stand_metric_value(r, NULL, "own_ticks.max", &v, why, sizeof(why)));
     TEST_ASSERT_TRUE(isinf(v));
     TEST_ASSERT_NOT_NULL(strstr(why, "line 3"));
@@ -969,7 +974,7 @@ int main(void) {
     RUN_TEST(test_impact_record_refusals);
     RUN_TEST(test_new_forms_are_read);
     RUN_TEST(test_unseen_delays_are_unbounded);
-    RUN_TEST(test_a_throw_unseen_by_its_thrower_is_unbounded);
+    RUN_TEST(test_an_own_action_unseen_by_its_actor_is_unbounded);
     RUN_TEST(test_a_driven_body_rests_by_its_window);
     RUN_TEST(test_histogram_quantiles);
     RUN_TEST(test_json_is_complete_and_repeatable);

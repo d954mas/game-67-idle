@@ -415,6 +415,10 @@ void stand_character_walk(stand_character_t *c, const stand_world_t *w, float x,
     c->stall = 0;
 }
 
+float stand_character_walk_speed(const stand_character_t *c, const stand_world_t *w) {
+    return c->speed > 0.0f ? c->speed : (c->held_heavy ? tuning(w)->heavy_speed : tuning(w)->speed);
+}
+
 void stand_character_threw(stand_character_t *c) { c->throw_shown_until = c->now + 1u + (uint32_t)lroundf(0.3f * (float)BODY_SYNC_TICK_HZ); }
 
 uint8_t stand_character_activity(const stand_character_t *c) {
@@ -520,8 +524,7 @@ stand_char_status_t stand_character_tick(stand_character_t *c, stand_world_t *w)
             status = STAND_CHAR_FAILED;
             break;
         }
-        float speed = c->speed > 0.0f ? c->speed : (c->held_heavy ? t->heavy_speed : t->speed);
-        speed = fminf(speed, distance / STAND_DT);
+        float speed = fminf(stand_character_walk_speed(c, w), distance / STAND_DT);
         c->yaw = atan2f(dx, dz);
         vx = dx / distance * speed;
         vz = dz / distance * speed;

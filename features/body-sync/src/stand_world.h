@@ -116,6 +116,8 @@ typedef struct stand_character {
 
 void stand_character_init(stand_character_t *c, const stand_world_t *world, uint8_t player);
 void stand_character_walk(stand_character_t *c, const stand_world_t *world, float x, float z, body_sync_id_t body, float speed);
+/* The speed a walk sets on the floor plane, short of its last step to a point. */
+float stand_character_walk_speed(const stand_character_t *c, const stand_world_t *world);
 void stand_character_wait(stand_character_t *c, uint32_t ticks);
 void stand_character_punch(stand_character_t *c, stand_world_t *world, body_sync_id_t target);
 /* Stops whatever the character was doing; carrying goes on. */

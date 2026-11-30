@@ -15,5 +15,8 @@ at 4s p0 throw 2 1 0 speed 6 as pass
 
 expect one_of granted g0 g1
 expect one_of refused g0 g1
-expect agree_at_rest 5cm 5deg
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
+expect agree_at_rest 1cm 2deg
 expect no_stuck

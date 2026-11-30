@@ -28,6 +28,9 @@ expect late_drops.count >= 1
 # move's trip to her, a lost record's resend and her release.
 expect late_drops.count <= 30
 # Gone everywhere: a body only a guest still had would fail the agreement.
-expect agree_at_rest 5cm 5deg
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
+expect agree_at_rest 1cm 2deg
 expect no_stuck
 expect effects_once

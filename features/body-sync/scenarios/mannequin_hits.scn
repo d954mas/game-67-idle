@@ -14,5 +14,8 @@ expect result dummy hit
 expect result walker hit
 expect echo_ticks.max <= 120t
 expect effects_once
-expect agree_at_rest 5cm 5deg
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
+expect agree_at_rest 1cm 2deg
 expect no_stuck

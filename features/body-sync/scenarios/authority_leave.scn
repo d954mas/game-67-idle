@@ -19,6 +19,9 @@ at 700ms cut g1 for 10s
 expect result grab granted
 expect result throw done
 expect left g1
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
 expect no_stuck
 # Measured 20 takes before the cut (seed 62).
 expect takes.count >= 1

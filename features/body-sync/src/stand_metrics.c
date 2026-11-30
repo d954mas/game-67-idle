@@ -492,26 +492,31 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
         return true;
     }
     if (strcmp(name, "own_ticks.max") == 0) {
-        uint32_t throws = 0;
+        uint32_t owns = 0;
+        const body_sync_action_metrics_t *slowest = NULL;
         for (uint32_t i = 0; i < report->action_count; i++) {
             const body_sync_action_metrics_t *a = &report->actions[i];
-            if (a->start_tick == UINT32_MAX || a->verb != BODY_SYNC_VERB_THROW || a->outcome != BODY_SYNC_OUTCOME_DONE) {
+            if (a->start_tick == UINT32_MAX || !a->own) {
                 continue;
             }
-            throws++;
+            owns++;
             if (a->own_ticks < 0) {
                 if (detail && detail_size) {
-                    snprintf(detail, detail_size, "%s on line %u never flew on its thrower", a->label[0] ? a->label : "throw", a->line);
+                    snprintf(detail, detail_size, "%s on line %u never showed on its actor", a->label[0] ? a->label : stand_verb_name(a->verb), a->line);
                 }
                 *value = (double)INFINITY;
                 return true;
             }
-            worst = (double)a->own_ticks > worst ? (double)a->own_ticks : worst;
+            if (!slowest || a->own_ticks > slowest->own_ticks) {
+                slowest = a;
+            }
         }
-        if (throws == 0 && detail && detail_size) {
-            snprintf(detail, detail_size, "no throw was measured");
+        if (owns == 0 && detail && detail_size) {
+            snprintf(detail, detail_size, "no own action was measured");
+        } else if (slowest && detail && detail_size) {
+            snprintf(detail, detail_size, "%s on line %u", slowest->label[0] ? slowest->label : stand_verb_name(slowest->verb), slowest->line);
         }
-        *value = throws == 0 ? (double)INFINITY : worst;
+        *value = owns == 0 ? (double)INFINITY : (double)slowest->own_ticks;
         return true;
     }
     for (uint32_t g = 0; g < report->guest_count; g++) {
@@ -1143,9 +1148,8 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "outcome");
         string(&j, body_sync_outcome_name(a->outcome));
-        putf(&j, ",\"host_ticks\":%d,\"echo_ticks\":%d,\"seen_ticks\":%d,\"own_ticks\":%d,\"shows\":%s,\"answered\":%s}", a->host_ticks, a->echo_ticks,
-             a->seen_ticks, a->own_ticks,
-             a->shows ? "true" : "false", a->answered ? "true" : "false");
+        putf(&j, ",\"host_ticks\":%d,\"echo_ticks\":%d,\"seen_ticks\":%d,\"own\":%s,\"own_ticks\":%d,\"shows\":%s,\"answered\":%s}", a->host_ticks,
+             a->echo_ticks, a->seen_ticks, a->own ? "true" : "false", a->own_ticks, a->shows ? "true" : "false", a->answered ? "true" : "false");
     }
     put(&j, "],");
     key(&j, "checks");

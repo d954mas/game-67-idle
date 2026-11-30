@@ -29,7 +29,10 @@ expect one_of granted c2 c3
 expect one_of refused c2 c3
 # No endpoint but the loser's own shows the box in her hand: the host never moved it to her.
 expect held box p2 p3
-expect agree_at_rest 5cm
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
+expect agree_at_rest 1cm 2deg
 expect no_stuck
 expect late_drops.count >= 1
 expect late_drops.count <= 30

@@ -21,7 +21,10 @@ at 6s p1 walk box as p1_box
 expect result p0_home done
 expect result p1_home done
 expect result p1_box done
-expect agree_at_rest 5cm 3deg
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
+expect agree_at_rest 1cm 2deg
 expect no_stuck
 expect host_ticks.max <= 30t
 expect divergence.p95 <= 1.1m

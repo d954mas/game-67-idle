@@ -18,7 +18,10 @@ at 1200ms stall host for 200ms
 
 expect result lift granted
 expect result throw done
-expect agree_at_rest 5cm 5deg
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
+expect agree_at_rest 1cm 2deg
 expect no_stuck
 expect jump.max <= 0.45m
 # behind_ticks: a copy plays at most delay_max (15 ticks, before the clock knows the path)

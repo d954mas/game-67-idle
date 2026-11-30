@@ -25,6 +25,9 @@ expect result a1 granted
 expect result a2 granted
 # Derived: at rest each copy lies within the second layer's dead zone of its owner (1 cm, 2 degrees,
 # README "The second layer"), as in every layer scene.
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
 expect agree_at_rest 1cm 2deg
 expect no_stuck
 # Derived: as in authority_host_push, a take keeps the pose: 1 cm.

@@ -96,8 +96,11 @@ extern "C" {
      takes.count take_refusals.count reclaims.count returns.count [bodies]
      claims.count claims_overflow.count claims_repeat.count claims_rejected.count claims_idle.count
      claim_effects.count claims_format.count claims_ended.count [claims]
-     own_ticks.max [ticks]: the worst throw's ticks from its start until the thrower's own world
-       draws the body 5 cm from where it was (a throw never drawn so fails a check)
+     own_ticks.max [ticks]: the worst own action's ticks from its input until its actor's own
+       picture shows it: a walk's character and a thrown body drawn half their first step off
+       where they were as the input acted, a grabbed body simulated in the actor's hand, a
+       punch's swing in the actor's activity. A walk that ended unmoved is not measured; one
+       never shown, or no own action at all, fails a check
      late_drops.count [records]: for each recall or removal (the scenario's p0 recall and remove)
        of a body the guest simulated, the guest's states and records of that body the host's seam
        dropped as speaking for her ended ownership (body_sync_old_owner_drops: her old number, or
@@ -284,7 +287,8 @@ typedef struct body_sync_action_metrics {
     uint32_t start_tick;          /* UINT32_MAX when it never started */
     body_sync_outcome_t outcome;
     int32_t host_ticks, echo_ticks, seen_ticks; /* -1: never seen */
-    int32_t own_ticks; /* a throw: until the actor's own world shows the body move; -1 never or not a throw */
+    bool own;          /* a walk, grab, punch or throw measured on its actor's own picture */
+    int32_t own_ticks; /* from its input until that picture shows it; -1 never or not measured */
     bool shows;    /* counts for host_ticks and seen_ticks */
     bool answered; /* counts for echo_ticks */
 } body_sync_action_metrics_t;
