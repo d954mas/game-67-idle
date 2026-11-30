@@ -401,7 +401,7 @@ static uint32_t offset_closes(float length, float hz) {
     uint32_t ticks = 0;
     while (o.position[0] != 0.0f && ticks < 1000u) {
         float before = o.position[0];
-        sync_offset_decay(&o, dt, SYNC_OFFSET_SPEED_MAX);
+        sync_offset_decay(&o, dt);
         float step = before - o.position[0], share = 1.0f - powf(0.9f, frame);
         float cap = 0.05f * frame + share * fmaxf(before - 1.0f, 0.0f);
         TEST_ASSERT_TRUE(o.position[0] >= 0.0f);
@@ -413,39 +413,41 @@ static uint32_t offset_closes(float length, float hz) {
     return ticks;
 }
 
-/* One tick's step of an offset of `length` at 60 Hz under the cap `speed_max`. */
-static float offset_step(float length, float speed_max) {
+/* One tick's step of an offset of `length` at 60 Hz. */
+static float offset_step(float length) {
     sync_offset_t o;
     sync_offset_clear(&o);
     o.position[0] = length;
-    sync_offset_decay(&o, 1.0f / 60.0f, speed_max);
+    sync_offset_decay(&o, 1.0f / 60.0f);
     return length - o.position[0];
 }
 
 /* The law's cap as a check: no offset up to 1 m steps past 5 cm a tick, and the step grows with
    the length without a break, never faster than the length (a step of the cap at 1 m would be a
-   jump of its own). Run on the law
-   with its cap and on one planted without it, which the check must refuse. */
-static bool offset_law_holds(float speed_max) {
+   jump of its own). Run on the law with its cap and on one planted without it
+   (sync_offset_plant_uncapped), which the check must refuse. */
+static bool offset_law_holds(bool uncapped) {
+    sync_offset_plant_uncapped(uncapped);
     float last = 0.0f;
-    for (float d = 0.001f; d <= SYNC_OFFSET_SNAP_M; d += 0.001f) {
-        float step = offset_step(d, speed_max);
-        if ((d <= 1.0f && step > 0.05f * 1.0001f) || step < last - 1e-6f || step > last + 0.001f + 1e-5f) {
-            return false;
-        }
+    bool holds = true;
+    for (float d = 0.001f; d <= SYNC_OFFSET_SNAP_M && holds; d += 0.001f) {
+        float step = offset_step(d);
+        holds = !((d <= 1.0f && step > 0.05f * 1.0001f) || step < last - 1e-6f || step > last + 0.001f + 1e-5f);
         last = step;
     }
-    return true;
+    sync_offset_plant_uncapped(false);
+    return holds;
 }
 
 static void test_offset_cap_holds_and_fails_planted(void) {
-    TEST_ASSERT_TRUE_MESSAGE(offset_law_holds(SYNC_OFFSET_SPEED_MAX), "the law steps past 5 cm under 1 m or breaks");
-    TEST_ASSERT_FALSE_MESSAGE(offset_law_holds(INFINITY), "the check passed the law without its cap");
+    TEST_ASSERT_TRUE_MESSAGE(offset_law_holds(false), "the law steps past 5 cm under 1 m or breaks");
+    TEST_ASSERT_FALSE_MESSAGE(offset_law_holds(true), "the check passed the law without its cap");
 }
 
 /* The offset keeps the drawn pose where it was and gives it back by one law, whatever set it: a
-   tenth of its length a tick at 60 Hz, never less than 2 cm and up to 1 m never more than 5 cm, its turn likewise and never less
-   than 4 degrees; past 5 m it is cleared and the copy is seen to jump. */
+   tenth of its length a tick at 60 Hz, never less than 2 cm and up to 1 m never more than 5 cm,
+   its turn by the tenth and never less than 4 degrees; past 5 m it is cleared and the copy is
+   seen to jump. */
 static void test_render_offset(void) {
     sync_offset_t o;
     sync_offset_clear(&o);
@@ -468,7 +470,7 @@ static void test_render_offset(void) {
     uint32_t ticks = 0;
     float angle = 3.14159265f;
     while (o.rotation[3] < 1.0f && ticks < 1000u) {
-        sync_offset_decay(&o, 1.0f / 60.0f, SYNC_OFFSET_SPEED_MAX);
+        sync_offset_decay(&o, 1.0f / 60.0f);
         float left = 2.0f * atan2f(sqrtf(o.rotation[0] * o.rotation[0] + o.rotation[1] * o.rotation[1] + o.rotation[2] * o.rotation[2]), fabsf(o.rotation[3]));
         TEST_ASSERT_TRUE(angle - left <= fmaxf(0.1f * angle, 0.0698f) * 1.001f + 1e-5f);
         angle = left;
@@ -485,7 +487,7 @@ static void test_render_offset(void) {
     o.rotation[3] = -cosf(half);
     angle = 0.5236f;
     for (ticks = 0; o.rotation[3] != 1.0f && fabsf(o.rotation[3]) < 1.0f && ticks < 1000u; ticks++) {
-        sync_offset_decay(&o, 1.0f / 60.0f, SYNC_OFFSET_SPEED_MAX);
+        sync_offset_decay(&o, 1.0f / 60.0f);
         float v = sqrtf(o.rotation[0] * o.rotation[0] + o.rotation[1] * o.rotation[1] + o.rotation[2] * o.rotation[2]);
         float left = 2.0f * atan2f(v, fabsf(o.rotation[3]));
         TEST_ASSERT_TRUE(left < angle);
@@ -505,10 +507,10 @@ static void test_render_offset(void) {
     sync_offset_absorb(&o, a, q, far, q);
     SAME(0.0f, o.position[0]);
     o.position[0] = SYNC_OFFSET_SNAP_M * 1.01f;
-    sync_offset_decay(&o, 1.0f / 60.0f, SYNC_OFFSET_SPEED_MAX);
+    sync_offset_decay(&o, 1.0f / 60.0f);
     SAME(0.0f, o.position[0]);
     o.position[0] = NAN;
-    sync_offset_decay(&o, 1.0f / 60.0f, SYNC_OFFSET_SPEED_MAX);
+    sync_offset_decay(&o, 1.0f / 60.0f);
     SAME(0.0f, o.position[0]);
 }
 

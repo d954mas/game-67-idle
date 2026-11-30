@@ -2666,7 +2666,7 @@ static void sample_local(body_sync_stand_t *st) {
             if (local && continues) {
                 sync_offset_t law = {.position = {t->local_offset[0], t->local_offset[1], t->local_offset[2]},
                                      .rotation = {t->local_offset_rot[0], t->local_offset_rot[1], t->local_offset_rot[2], t->local_offset_rot[3]}};
-                sync_offset_decay(&law, STAND_DT, SYNC_OFFSET_SPEED_MAX);
+                sync_offset_decay(&law, STAND_DT);
                 float r[3], c[3];
                 /* An offset gone to nothing is no offset the seam set: a take that bakes the drawn
                    pose into the body moves the body by what the offset held, which r takes back. */
@@ -2936,9 +2936,12 @@ static void sample_playback(body_sync_stand_t *st) {
                caught moving is not a jump by its own speed. With no owner tick before, all of it
                is jump. A placement the offset takes moves nothing drawn. */
             if (t->valid && t->id == id && t->owner != a.seat) {
-                float before[3];
-                double owner_step = owner_at(ring, played - 1.0, before) ? (double)stand_distance3(truth, before) : 0.0;
-                stand_metrics_correction(&st->metrics, gi, (double)stand_distance3(drawn, t->drawn) - owner_step);
+                float before[3], d[3];
+                bool stepped = owner_at(ring, played - 1.0, before);
+                for (int i = 0; i < 3; i++) {
+                    d[i] = drawn[i] - t->drawn[i] - (stepped ? truth[i] - before[i] : 0.0f);
+                }
+                stand_metrics_correction(&st->metrics, gi, (double)sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
             }
             const endpoint_t *owner = &st->ep[a.seat];
             double behind = owner->ring_any ? (double)owner->ring_newest - played : 0.0;

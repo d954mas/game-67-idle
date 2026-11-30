@@ -347,10 +347,14 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
   and a local body turning back into a copy hand it the jump so the drawn pose
   stays; a body that turned local keeps it until it has decayed, or until the caller
   teleports it (`body_sync_teleported` after its own `b3Body_SetTransform`: a recall
-  home is drawn there at once). A guest that takes a copy over (a claim, a take
-  by interaction) goes on from its drawn pose instead: the offset goes into the
-  body, so nothing drawn moves and no glide goes on in her own hand; the host
-  and the other guests close their pictures by the law. One law gives the move
+  home is drawn there at once). The side that takes a copy over from its own
+  picture (a guest's claim or take by interaction, the host's take-back of a
+  body owned by interaction) goes on from its drawn pose instead: the offset
+  goes into the body, so nothing drawn moves and no glide goes on in a body it
+  now simulates. That bake is a placement: where the drawn pose lies inside a
+  body this side simulates or static geometry, the body keeps its pose and the
+  offset glides out by the law. The other sides close their pictures by the
+  law. One law gives the move
   back, whatever set it: each tick the offset closes a tenth of its length at
   60 Hz, never less than 2 cm, a smaller remainder whole, and never more than
   5 cm plus a tenth of what lies past 1 m (the share, the least step and the cap
@@ -359,11 +363,23 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
   where its growth takes over from that same 5 cm, so the step grows with the
   offset and never in a jump of its own. Its turn closes the same share about
   its own axis on the shorter arc, never less than 4 degrees. An offset up to
-  1 m so steps at most 5 cm a tick (the card's target for a jump), one of L past
+  1 m so steps at most 5 cm a tick, one of L past
   it 5 cm plus a tenth of L - 1 m; 1 m closes in 29 ticks, 2 m in 39 and 5 m in
   50, 0.83 s: a copy arrives slower rather than jumps. Past
   5 m the offset is cleared and the body is seen to jump: a glide of more is no
   longer read as one body moving. `catchup_ticks.max` holds the scenes to it.
+- **No placement inside this side's bodies.** On the host and on a guest, a
+  placement of a copy (a first one, one past the speed cap or the dynamic
+  hold's 2 m, after a jump of the timeline, the layer's snap and stalled pull)
+  waits while its pose lies inside a body this side simulates: its own
+  characters, what it owns, the game's own unbound bodies (anything not static
+  that is not a copy of this seam), shape against shape deeper than Box3D's
+  linear slop. Placed there, the copy would fling that body. It stays where it
+  is drawn and is placed once the pose is clear, or after 60 ticks in a row
+  (`SYNC_SOFT_PAUSE_MAX_TICKS`, the longest pause: the host's answer to this
+  side's touch lands within it, so a pose inside this side's body for longer
+  is where the owner holds the body, not this side's push seen a loop late). A
+  copy never drawn has no pose to keep and is placed at once.
 - **A handover between guests.** On the host, a copy that moves from one guest to
   another (a catch, `body_sync_answer`; an `assign`) plays the old owner's
   snapshots no further than the one after its playback time and holds there, frozen:
@@ -518,14 +534,11 @@ A soft copy is steered to the owner's playback pose:
   (paused ticks of one prediction in any 120, between two take-backs) checks
   it at 90.
 - **Snap.** Past 1 m from the owner's pose it is placed, the render offset
-  taking the jump, except where that pose lies inside a body this side
-  simulates (as No overlap below keeps a driven copy out; a stalled pull and a
-  copy's first placement alike): the copy stays this side's, beside it, and is
-  placed once the pose is clear. A runner who pushes bodies she may not take
-  sits on the host's picture of them, her own push a loop late; placed there,
-  a copy was pushed off again by her, held by her touch's pause while its owner
-  ran on, and placed again past 1 m, every 15 to 18 ticks while she ran
-  (`authority_three_guest`: catch-up runs of 90 ticks, 40 since).
+  taking the jump, within the wait of "No placement inside this side's
+  bodies" (Playback): a runner who pushes bodies she may not take sits on the
+  host's picture of them, her own push a loop late, and a copy placed into her
+  would be pushed off, held by her touch's pause while its owner runs on, and
+  placed again.
 - **Dead zone.** It is pulled only past 1 cm or 2 degrees, and the pull stops
   under half of each.
 - **Pull.** `v += 0.3 * (v_owner + clamp(error / 0.25 s, 2 m/s) - v)`, spin
@@ -1155,9 +1168,9 @@ exceeds 1.25 times the owner's move over the same playback interval plus
 1 cm, counted in body-ticks; those while the copy's render offset gives a
 move back are `offset_step.count`, a slide by design), `jump.max` (the drawn
 move less the owner's, largest; the tick a copy's owner changes, its drawn move
-less the new owner's move over one owner tick at the tick it shows, all of it
-when the new owner has no tick before: a flight caught moving is no jump by its
-own speed), `snap.count` (drawn moves past 5 m, the
+less, as a vector, the new owner's move over one owner tick at the tick it
+shows, all of it when the new owner has no tick before: a flight caught moving
+is no jump by its own speed), `snap.count` (drawn moves past 5 m, the
 offset's reach, not counted as jumps), `catchup_ticks.max` (the longest run of
 consecutive ticks one body is drawn more than 1 cm or 2 degrees off its physics
 by its render offset, on every body a guest draws and on the host's pictures of
@@ -1471,9 +1484,9 @@ body returned at rest held where it lies within the dead zone of the host's firs
 `snap.count` past 5 m, and the metric `catchup_ticks.max`
 (`body_sync_guest_metrics_t.catchup_max_ticks`, a field inserted after `soft_places_max`: a
 layout change; the JSON field `catchup_ticks_max`), no placement of a copy inside a body this side
-simulates (the layer's snap, a stalled pull, a first placement), a guest's take-over from the drawn
-pose with its offset baked in, and `jump.max` at an owner change set against the new owner's
-move; 0.7.0 the second layer: `light_mass_max`,
+simulates for up to 60 ticks (every placement, on the host and on a guest), the side taking a copy
+over going on from the drawn pose with its offset baked in where that pose is clear, and
+`jump.max` at an owner change set against the new owner's move; 0.7.0 the second layer: `light_mass_max`,
 `body_sync_is_predicted`, `body_sync_is_layer_copy`, `body_sync_round_trip`,
 the scenario word `light_mass`, `expect moved ...
 layer <length>`, the CLI and viewer flag `--light-mass`, and the layer

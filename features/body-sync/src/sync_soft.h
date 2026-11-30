@@ -28,10 +28,11 @@
                of W ticks it is paused at most (W + SYNC_SOFT_PAUSE_MAX_TICKS) / 2 of them (paused
                ticks less drained ones never pass the cap, and the two share the window).
      snap      position error |e| past SYNC_SOFT_SNAP_M, paused or not: placed at the playback
-               pose with the owner's velocities, the render offset taking the move; never while
-               that pose lies inside a body this side simulates (owner_in_agent), where a runner
-               who pushes the copy sits on the host's late picture of it: placed into her, it is
-               pushed off, held by her touch's pause while its owner runs on, and placed again.
+               pose with the owner's velocities, the render offset taking the move; not while the
+               shell holds the placement (owner_in_agent: that pose lies inside a body this side
+               simulates, for a bounded wait), where a runner who pushes the copy sits on the
+               host's late picture of it: placed into her, it is pushed off, held by her touch's
+               pause while its owner runs on, and placed again.
      dead zone pulled only once the error passes SYNC_SOFT_DEAD_M or SYNC_SOFT_DEAD_RAD, until it
                is back under half of each: the hysteresis keeps a body near the edge from waking
                and stopping by turns.
@@ -39,7 +40,7 @@
                w likewise with SYNC_SOFT_PULL_SPIN; v_owner and w_owner are the playback's. A pull
                not done in SYNC_SOFT_STALL_TICKS (an unhindered one ends in about 20: a body pinned,
                dragged by friction or packed among others its owner no longer has) places it, the
-               offset taking the move, unless that pose lies inside a body this side simulates.
+               offset taking the move, unless the shell holds the placement likewise.
      speed     whatever moves it, its speed stays under the seam's max_speed and max_spin (a
                character driven by velocity can fling what it walks into).
    Nothing sets a soft copy's pose but the snap and a stalled pull, so the guest's own contacts
@@ -137,7 +138,7 @@ typedef struct sync_soft_in {
     float max_speed, max_spin;
     uint16_t pause_ticks; /* the pause after a touch or hit; 0 for SYNC_SOFT_PAUSE_TICKS */
     bool owner_rests;     /* the turn's dead zone is SYNC_SOFT_REST_RAD */
-    bool owner_in_agent;  /* the playback pose lies inside a body this endpoint simulates */
+    bool owner_in_agent;  /* a placement waits: the pose lies inside a body this endpoint simulates */
 } sync_soft_in_t;
 
 typedef enum sync_soft_action {

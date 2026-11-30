@@ -261,8 +261,15 @@ void sync_offset_clear(sync_offset_t *o);
    pose stays; past SYNC_OFFSET_SNAP_M it is cleared and the copy is seen to jump. */
 void sync_offset_absorb(sync_offset_t *o, const float before_position[3], const float before_rotation[4], const float after_position[3],
                         const float after_rotation[4]);
-/* Once per local tick of `dt` seconds, its step capped by `speed_max` (SYNC_OFFSET_SPEED_MAX; a
-   test plants another). Physics never sees the offset; body_sync_render_offset reports it. */
-void sync_offset_decay(sync_offset_t *o, float dt, float speed_max);
+/* Once per local tick of `dt` seconds. Physics never sees the offset; body_sync_render_offset
+   reports it. */
+void sync_offset_decay(sync_offset_t *o, float dt);
+/* The drawn pose of a body at physics pose (p, q): drawn = offset + physics, its rotation the
+   offset's turn times the physics rotation, normalized. */
+void sync_offset_drawn(const sync_offset_t *o, const float p[3], const float q[4], float drawn[3], float turned[4]);
+bool sync_offset_is_none(const sync_offset_t *o);
+/* A planted defect for the law's check (body_sync_plant_offset_uncapped): with `on`, every offset
+   in the process closes by the share alone, past the cap. Not for games. */
+void sync_offset_plant_uncapped(bool on);
 
 #endif

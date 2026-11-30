@@ -38,7 +38,8 @@ expect catchup_ticks.max <= 50t
 # 21, plus the 180-tick cut: 201. Derived.
 expect behind_ticks.max <= 201t
 expect behind_ticks.p95 <= 201t
-# lag_divergence.p95: measured (0.61 m: the cut's catch-up, up to 5 m, glides for up to 50 ticks,
-# at most 5 cm a tick within its last metre), with a margin: a copy that holds its last snapshot or
-# draws a stale moment reads several times that.
+# lag_divergence.p95: measured, not derived (0.61-0.66 m over 20 seeds: the cut's catch-up, up to
+# 5 m, glides for up to 50 ticks, at most 5 cm a tick within its last metre). 0.75 m holds them
+# with 9 cm to spare and still fails what the bound is for: a copy that holds its last snapshot
+# through the 3 s cut draws its owner's travel meanwhile, metres off.
 expect lag_divergence.p95 <= 0.75m

@@ -71,6 +71,8 @@ typedef struct entry {
     uint32_t agent_tick;
     uint32_t flight_ticks; /* collects in a row this side has flown it (a hold until settled) */
     bool keep_own;
+    uint16_t place_wait;     /* ticks in a row a placement has waited on a body this side simulates */
+    uint32_t place_wait_at;  /* the tick of its last wait */
     bool returned_at_rest; /* released at a rest pose the host acknowledged, nothing played since */
     bool returned_pressed; /* released under this side's own press (sync_policy_take_in_t), still pressed */
     /* A lost take's hand-back (body_sync_lost_take): how many, the latest one's drawn distance to
@@ -116,9 +118,9 @@ struct body_sync {
     bool plant_flight_catch_up; /* body_sync_plant_flight_catch_up */
     bool plant_frozen_drive;    /* body_sync_plant_frozen_drive */
     bool plant_offset_holds;    /* body_sync_plant_offset_holds */
-    bool plant_offset_uncapped; /* body_sync_plant_offset_uncapped */
     bool plant_place_in_agent;  /* body_sync_plant_place_in_agent */
     bool plant_take_unbaked;    /* body_sync_plant_take_unbaked */
+    bool plant_bake_unchecked;  /* body_sync_plant_bake_unchecked */
     marking_t marking;
     float dt;
     uint32_t now; /* the last apply's or collect's tick */
@@ -138,8 +140,6 @@ struct body_sync {
        open addressing, BODY_SLOTS_HASH entries for at most BODY_SYNC_BODIES_MAX bodies. */
     int32_t hash_index[BODY_SLOTS_HASH];
     uint16_t hash_slot[BODY_SLOTS_HASH];
-    uint16_t agents[BODY_SYNC_BODIES_MAX]; /* gather_agents, once an apply */
-    uint32_t agent_count;
 };
 
 const char *body_sync_implementation(void) { return "real 0.8.0"; }
@@ -237,7 +237,11 @@ void body_sync_plant_resume_newest(body_sync_t *s) { s->plant_resume_newest = tr
 void body_sync_plant_flight_catch_up(body_sync_t *s) { s->plant_flight_catch_up = true; }
 void body_sync_plant_frozen_drive(body_sync_t *s) { s->plant_frozen_drive = true; }
 void body_sync_plant_offset_holds(body_sync_t *s) { s->plant_offset_holds = true; }
-void body_sync_plant_offset_uncapped(body_sync_t *s) { s->plant_offset_uncapped = true; }
+void body_sync_plant_offset_uncapped(body_sync_t *s) {
+    (void)s;
+    sync_offset_plant_uncapped(true);
+}
+void body_sync_plant_bake_unchecked(body_sync_t *s) { s->plant_bake_unchecked = true; }
 void body_sync_plant_place_in_agent(body_sync_t *s) { s->plant_place_in_agent = true; }
 void body_sync_plant_take_unbaked(body_sync_t *s) { s->plant_take_unbaked = true; }
 void body_sync_plant_recall_keeps_number(body_sync_t *s) { s->authority.plant_recall_keeps_number = true; }
@@ -782,21 +786,6 @@ static void stop(b3BodyId body) {
     b3Body_SetAngularVelocity(body, (b3Vec3){0.0f, 0.0f, 0.0f});
 }
 
-/* This side's agents for the overlap rule (lands_in_agent): the bound bodies it simulates. */
-static void gather_agents(body_sync_t *s) {
-    s->agent_count = 0;
-    if (s->config.light_mass_max <= 0.0f || is_host(s)) {
-        return;
-    }
-    for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
-        const entry_t *e = &s->entries[slot];
-        if (s->authority.bodies[slot].bound && b3Body_IsValid(e->body) && b3Body_GetType(e->body) == b3_dynamicBody &&
-            sync_authority_local(&s->authority, &s->authority.bodies[slot])) {
-            s->agents[s->agent_count++] = (uint16_t)slot;
-        }
-    }
-}
-
 /* How deep two shapes on these transforms overlap, as Box3D's contact manifold measures it: the
    depth its solver pushes out and contact data reports. 0 when apart; false for a pair without a
    convex manifold (a compound, a mesh). */
@@ -856,59 +845,97 @@ static bool overlap_depth(b3ShapeId a, b3WorldTransform ta, b3ShapeId b, b3World
     return true;
 }
 
-/* Whether a copy set on the pose (p, q) lies inside one of this side's agents, shape against
-   shape where the two collide, deeper than Box3D's linear slop. Two pictures of a resting
-   contact differ by the copy grid (SYNC_SOFT_HOLD_M, 3.4 mm) and by how each world settled its
-   pile: under the slop that is a resting contact, not an overlap. The depth is the manifold's,
-   not a shrunk shape's: pulling a hull's corners in by the slop moves its faces in by less (a
-   cube's by slop / sqrt(3)). A pair the manifold cannot measure counts as inside once the boxes
-   meet. */
-static bool lands_in_agent(const body_sync_t *s, b3BodyId copy, const float p[3], const float q[4]) {
-    if (s->agent_count == 0) {
+typedef struct overlap_query {
+    const body_sync_t *s;
+    b3BodyId copy;
+    b3ShapeId mine[4];
+    int own;
+    b3WorldTransform target;
+    bool statics;
+    bool whole; /* the copy has more shapes than mine holds: a body near it counts */
+    bool hit;
+} overlap_query_t;
+
+/* A shape near the pose: inside it counts when its body is one this side simulates (anything
+   not static that is not one of this seam's copies: its characters, what it owns, the game's
+   own unbound bodies) or, when asked, static. */
+static bool overlap_found(b3ShapeId shape, void *context) {
+    overlap_query_t *q = context;
+    b3BodyId body = b3Shape_GetBody(shape);
+    if (B3_ID_EQUALS(body, q->copy) || b3Shape_IsSensor(shape)) {
+        return true;
+    }
+    if (b3Body_GetType(body) == b3_staticBody) {
+        if (!q->statics) {
+            return true;
+        }
+    } else {
+        uint32_t slot = hash_get(q->s, body);
+        if (slot < BODY_SYNC_BODIES_MAX && !sync_authority_local(&q->s->authority, &q->s->authority.bodies[slot])) {
+            return true;
+        }
+    }
+    if (q->whole) {
+        q->hit = true;
         return false;
     }
-    b3ShapeId mine[4];
-    int own = b3Body_GetShapes(copy, mine, 4);
+    b3Filter f = b3Shape_GetFilter(shape);
+    b3WorldTransform t = b3Body_GetTransform(body);
+    for (int i = 0; i < q->own; i++) {
+        b3Filter g = b3Shape_GetFilter(q->mine[i]);
+        if (b3Shape_IsSensor(q->mine[i]) || (f.categoryBits & g.maskBits) == 0 || (g.categoryBits & f.maskBits) == 0) {
+            continue;
+        }
+        float depth;
+        if (!overlap_depth(shape, t, q->mine[i], q->target, &depth) || depth > B3_LINEAR_SLOP) {
+            q->hit = true;
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Whether a copy set on the pose (p, q) lies inside a body this side simulates (with `statics`,
+   or inside static geometry), shape against shape where the two collide, deeper than Box3D's
+   linear slop. Two pictures of a resting contact differ by the copy grid (SYNC_SOFT_HOLD_M,
+   3.4 mm) and by how each world settled its pile: under the slop that is a resting contact, not
+   an overlap. The depth is the manifold's, not a shrunk shape's: pulling a hull's corners in by
+   the slop moves its faces in by less (a cube's by slop / sqrt(3)). A pair the manifold cannot
+   measure, or a copy of more than 4 shapes, counts as inside once the boxes meet. */
+static bool lands_inside(const body_sync_t *s, b3BodyId copy, const float p[3], const float q[4], bool statics) {
+    overlap_query_t query = {.s = s, .copy = copy, .target = {{p[0], p[1], p[2]}, quat_of(q)}, .statics = statics};
+    query.own = b3Body_GetShapes(copy, query.mine, 4);
     b3Vec3 at = b3Body_GetPosition(copy);
     b3AABB box = b3Body_ComputeAABB(copy);
     float half[3] = {0.5f * (box.upperBound.x - box.lowerBound.x), 0.5f * (box.upperBound.y - box.lowerBound.y), 0.5f * (box.upperBound.z - box.lowerBound.z)};
     float off[3] = {0.5f * (box.upperBound.x + box.lowerBound.x) - at.x, 0.5f * (box.upperBound.y + box.lowerBound.y) - at.y, 0.5f * (box.upperBound.z + box.lowerBound.z) - at.z};
     /* Its reach from its origin, whatever the target rotation. */
     float reach = sqrtf(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]) + sqrtf(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]);
-    b3WorldTransform target = {{p[0], p[1], p[2]}, quat_of(q)};
-    for (uint32_t k = 0; k < s->agent_count; k++) {
-        b3BodyId body = s->entries[s->agents[k]].body;
-        b3AABB ab = b3Body_ComputeAABB(body);
-        const float lo[3] = {ab.lowerBound.x, ab.lowerBound.y, ab.lowerBound.z}, hi[3] = {ab.upperBound.x, ab.upperBound.y, ab.upperBound.z};
-        float d2 = 0.0f;
-        for (int i = 0; i < 3; i++) {
-            float d = p[i] < lo[i] ? lo[i] - p[i] : p[i] > hi[i] ? p[i] - hi[i] : 0.0f;
-            d2 += d * d;
-        }
-        if (d2 > reach * reach) {
-            continue;
-        }
-        b3ShapeId shapes[4];
-        if (b3Body_GetShapeCount(copy) > 4 || b3Body_GetShapeCount(body) > 4) {
-            return true;
-        }
-        int n = b3Body_GetShapes(body, shapes, 4);
-        b3WorldTransform t = b3Body_GetTransform(body);
-        for (int j = 0; j < n; j++) {
-            b3Filter f = b3Shape_GetFilter(shapes[j]);
-            for (int i = 0; i < own; i++) {
-                b3Filter g = b3Shape_GetFilter(mine[i]);
-                if (b3Shape_IsSensor(shapes[j]) || b3Shape_IsSensor(mine[i]) || (f.categoryBits & g.maskBits) == 0 || (g.categoryBits & f.maskBits) == 0) {
-                    continue;
-                }
-                float depth;
-                if (!overlap_depth(shapes[j], t, mine[i], target, &depth) || depth > B3_LINEAR_SLOP) {
-                    return true;
-                }
-            }
-        }
+    b3AABB around = {{p[0] - reach, p[1] - reach, p[2] - reach}, {p[0] + reach, p[1] + reach, p[2] + reach}};
+    query.whole = b3Body_GetShapeCount(copy) > 4;
+    b3World_OverlapAABB(s->config.world, around, b3DefaultQueryFilter(), overlap_found, &query);
+    return query.hit;
+}
+
+/* The longest a placement waits on a body this side simulates: the host's answer to this side's
+   touch lands within the longest pause (SYNC_SOFT_PAUSE_MAX_TICKS), so a pose inside this side's
+   body for longer is no picture of its own push a loop late but where the owner holds the body. */
+#define SYNC_PLACE_WAIT_TICKS SYNC_SOFT_PAUSE_MAX_TICKS
+
+/* Whether a placement of this copy on (p, q) waits: the pose lies inside a body this side
+   simulates, where the copy would fling it. A copy never drawn has no pose to keep and is placed
+   at once. A drawn one waits at most SYNC_PLACE_WAIT_TICKS in a row, then is placed all the same. */
+static bool place_waits(body_sync_t *s, entry_t *e, const float p[3], const float q[4]) {
+    if (e->place_wait_at + 1u != s->now) {
+        e->place_wait = 0;
     }
-    return false;
+    if (!e->shown || s->plant_place_in_agent || e->place_wait >= SYNC_PLACE_WAIT_TICKS || !lands_inside(s, e->body, p, q, false)) {
+        e->place_wait = 0;
+        return false;
+    }
+    e->place_wait++;
+    e->place_wait_at = s->now;
+    return true;
 }
 
 static void pose_now(b3BodyId body, float position[3], float rotation[4]) {
@@ -976,18 +1003,23 @@ static void place(entry_t *e, const float position[3], const float rotation[4]) 
     }
     e->placed = true;
     e->shown = true;
+    e->place_wait = 0;
 }
 
-/* The drawn pose becomes the physics pose: nothing drawn moves. */
-static void bake_offset(entry_t *e) {
-    float p[3], q[4], r[4];
+/* The drawn pose becomes the physics pose, nothing drawn moving, unless that pose lies inside a
+   body this side simulates or static geometry: a bake is a placement, and the copy then keeps its
+   pose and glides its offset out by the law. */
+static void bake_offset(const body_sync_t *s, entry_t *e) {
+    if (sync_offset_is_none(&e->offset)) {
+        return;
+    }
+    float p[3], q[4], drawn[3], turned[4];
     pose_now(e->body, p, q);
-    const float *o = e->offset.rotation;
-    r[0] = o[3] * q[0] + o[0] * q[3] + o[1] * q[2] - o[2] * q[1];
-    r[1] = o[3] * q[1] - o[0] * q[2] + o[1] * q[3] + o[2] * q[0];
-    r[2] = o[3] * q[2] + o[0] * q[1] - o[1] * q[0] + o[2] * q[3];
-    r[3] = o[3] * q[3] - o[0] * q[0] - o[1] * q[1] - o[2] * q[2];
-    b3Body_SetTransform(e->body, (b3Vec3){p[0] + e->offset.position[0], p[1] + e->offset.position[1], p[2] + e->offset.position[2]}, quat_of(r));
+    sync_offset_drawn(&e->offset, p, q, drawn, turned);
+    if (!s->plant_bake_unchecked && lands_inside(s, e->body, drawn, turned, true)) {
+        return;
+    }
+    b3Body_SetTransform(e->body, (b3Vec3){drawn[0], drawn[1], drawn[2]}, quat_of(turned));
     sync_offset_clear(&e->offset);
 }
 
@@ -1039,11 +1071,12 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
        the host has not come yet). The host's take-back goes on from its own simulation alike. */
     bool keep_own = e->keep_own || (was_copy && a->hold == BODY_SYNC_HOLD_UNTIL_REST);
     e->keep_own = false;
-    /* A guest taking a copy over (a claim, a take) goes on from what she saw, its offset included:
-       left in the offset, that glide would go on in her own body, and a grab would carry it off
-       her hand. The host and the other guests close their pictures by the law. */
-    if (keep_own && was_copy && !is_host(s) && !s->plant_take_unbaked) {
-        bake_offset(e);
+    /* The side taking a copy over from its own picture (a guest's claim or take, the host's
+       take-back) goes on from what it drew, its offset included: left in the offset, that glide
+       would go on in a body it now simulates, and a grab would carry it off the hand. The other
+       sides close their pictures by the law. */
+    if (keep_own && was_copy && !s->plant_take_unbaked) {
+        bake_offset(s, e);
     }
     /* A copy this side simulated (driven dynamic) within the dead zone of that state keeps its
        pose, where its neighbours here let it lie: a body returned at rest, whose owner's pose sits
@@ -1133,7 +1166,7 @@ static void drive_soft(body_sync_t *s, uint32_t slot, const float p[3], const fl
     /* Only a placement asks, and only the snap's distance or a stall's last tick may place. */
     float err[3] = {play->position[0] - p[0], play->position[1] - p[1], play->position[2] - p[2]};
     bool may_place = sqrtf(err[0] * err[0] + err[1] * err[1] + err[2] * err[2]) > SYNC_SOFT_SNAP_M || e->soft_state.stall + 1u >= SYNC_SOFT_STALL_TICKS;
-    in.owner_in_agent = may_place && !s->plant_place_in_agent && lands_in_agent(s, e->body, play->position, play->rotation);
+    in.owner_in_agent = may_place && place_waits(s, e, play->position, play->rotation);
     sync_soft_out_t out;
     sync_soft_decide(&e->soft_state, &in, e->soft_hit, play, &out);
     e->soft_hit = false;
@@ -1253,7 +1286,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
        it would fling it. It stays soft that step; the contact parts them, and it is driven again
        once its pose is clear. */
     bool driven = flight_driven || rest_hold;
-    bool lands = e->light && driven && play.known && lands_in_agent(s, e->body, play.position, play.rotation);
+    bool lands = e->light && driven && play.known && lands_inside(s, e->body, play.position, play.rotation, false);
     sync_hold_kind_t kind = sync_authority_hold_kind(&s->authority, a, in->has && (in->known & SYNC_RARE_MOTION) && in->rare.kinematic,
                                                      e->light && (!driven || lands));
     bool dynamic = kind != SYNC_HOLD_DRIVEN, soft = kind == SYNC_HOLD_SOFT;
@@ -1388,15 +1421,16 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     if (handed) {
         e->placed = false;
     }
-    /* A first placement never lands inside a body this side simulates (as No overlap keeps a
-       driven copy out): the copy waits where it is drawn until its pose is clear. */
-    if (!e->placed && !play.jumped && reachable && !s->plant_place_in_agent && lands_in_agent(s, e->body, play.position, play.rotation)) {
+    /* No placement lands inside a body this side simulates (as No overlap keeps a driven copy
+       out): the copy waits where it is drawn until its pose is clear, within place_waits' bound. */
+    bool placing = play.jumped || !e->placed || !reachable;
+    if (placing && place_waits(s, e, play.position, play.rotation)) {
         if (!dynamic && b3Body_IsAwake(e->body)) {
             stop(e->body);
         }
         return;
     }
-    if (play.jumped || !e->placed || !reachable) {
+    if (placing) {
         place(e, play.position, play.rotation);
         e->handover = e->handover && !handed;
         memset(e->carried_fix, 0, sizeof(e->carried_fix));
@@ -1634,7 +1668,6 @@ void body_sync_apply(body_sync_t *s, uint32_t tick) {
     s->authority.now = tick;
     sync_playback_advance(&s->playback, tick);
     mark_reached(s);
-    gather_agents(s);
     for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
         sync_authority_body_t *a = &s->authority.bodies[slot];
         entry_t *e = &s->entries[slot];
@@ -1642,7 +1675,7 @@ void body_sync_apply(body_sync_t *s, uint32_t tick) {
             continue;
         }
         if (!s->plant_offset_holds) {
-            sync_offset_decay(&e->offset, s->dt, s->plant_offset_uncapped ? INFINITY : SYNC_OFFSET_SPEED_MAX);
+            sync_offset_decay(&e->offset, s->dt);
         }
         /* The glide is over once what is left of the hand-back is inside the layer's dead zone. */
         const float *o = e->offset.position;

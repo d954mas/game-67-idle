@@ -49,12 +49,13 @@ expect local_turn.max <= 0.25deg
 # lost take's hand-back, up to the offset's 5 m reach (3.1 m in the random three-participant sweep):
 # 0.05 m + 0.1 x 4 m, 0.45 m.
 expect jump.max <= 0.45m
-# Derived: a predicted copy is never placed where it would lie inside the runner (README "The
-# second layer", Snap), so no placement hands it back into her path to be pushed and placed again;
-# its placements come while she runs through the bodies she may not take. She meets the pile (from
-# x 1.38) 2.58 m into the run, 0.65 s after 1.3 s at 4 m/s, and stops at 3.5 s: 93 ticks of
-# contact, and 50 more for the last placement to close: 143.
-expect catchup_ticks.max <= 143t
+# Derived: a copy is never placed where it would lie inside the runner (README "Playback", No
+# placement inside this side's bodies), so no placement hands it back into her path to be pushed
+# and placed again; its placements come while she runs through the bodies she may not take, or at
+# most 60 ticks (the wait) after. She meets the pile (from x 1.38) 2.58 m into the run, 0.65 s
+# after 1.3 s at 4 m/s, and stops at 3.5 s: 93 ticks of contact, 60 of wait, and 50 more for the
+# last placement to close: 203.
+expect catchup_ticks.max <= 203t
 # Derived for every copy, predicted or not, against its owner's drawn picture at the copy's
 # playback tick: at the apply its physics lies within 2 m of the owner's physics there (the
 # host's dynamic copy of a guest's body is placed past 2 m, SYNC_CORRECT_PLACE_M), and the
