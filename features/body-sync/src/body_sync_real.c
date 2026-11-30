@@ -1349,12 +1349,11 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     float err[3] = {play.position[0] - p[0], play.position[1] - p[1], play.position[2] - p[2]};
     bool far = sqrtf(err[0] * err[0] + err[1] * err[1] + err[2] * err[2]) > SYNC_CORRECT_PLACE_M;
     bool reachable = !(dynamic && far) && sync_drive_reachable(p, q, &play, s->dt, s->config.max_speed, s->config.max_spin);
-    /* A copy in the rest hold within a step of the copy grid of its pose lies where its owner rests:
-       a body returned at rest meets the host's first state of it up to a step off, and a first
-       placement would move it by that step out of the rest it was handed back in. */
-    bool held_within_step = rest_hold && !dynamic && sqrtf(home_e[0] * home_e[0] + home_e[1] * home_e[1] + home_e[2] * home_e[2]) <= SYNC_SOFT_HOLD_M &&
-                            sqrtf(home_r[0] * home_r[0] + home_r[1] * home_r[1] + home_r[2] * home_r[2]) <= SYNC_SOFT_HOLD_RAD;
-    e->placed = e->placed || held_within_step;
+    /* A body returned at rest meets the host's first state of it off by the copy grid and by how
+       each world settled it: inside the dead zone, which the layer would not correct, a first
+       placement would only move it out of the rest it was handed back in (and the offset closes
+       a remainder under 2 cm in one tick, a move seen at rest). */
+    e->placed = e->placed || (rest_hold && !dynamic && home);
     /* The handover ends at the new owner's first pose: her snapshots replaced the old owner's. */
     bool handed = e->handover && s->playback.bodies[slot].timeline == a->seat && !s->playback.bodies[slot].ended;
     if (handed) {

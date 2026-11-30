@@ -443,6 +443,29 @@ static void test_render_offset(void) {
         ticks++;
     }
     TEST_ASSERT_TRUE(ticks <= 25u);
+    /* A turn stored on the w < 0 hemisphere (-q is the same turn) shortens the same way: its angle
+       falls every tick and its axis stays, never flipping to the other side. */
+    sync_offset_clear(&o);
+    const float half = 0.5f * 0.5236f, axis[3] = {0.6f, 0.0f, 0.8f};
+    for (int i = 0; i < 3; i++) {
+        o.rotation[i] = -axis[i] * sinf(half);
+    }
+    o.rotation[3] = -cosf(half);
+    angle = 0.5236f;
+    for (ticks = 0; o.rotation[3] != 1.0f && fabsf(o.rotation[3]) < 1.0f && ticks < 1000u; ticks++) {
+        sync_offset_decay(&o, 1.0f / 60.0f);
+        float v = sqrtf(o.rotation[0] * o.rotation[0] + o.rotation[1] * o.rotation[1] + o.rotation[2] * o.rotation[2]);
+        float left = 2.0f * atan2f(v, fabsf(o.rotation[3]));
+        TEST_ASSERT_TRUE(left < angle);
+        if (v > 0.0f) {
+            /* the turn as the same rotation on the w >= 0 side: the axis it turns about */
+            float side = o.rotation[3] < 0.0f ? -1.0f : 1.0f;
+            float dot = side * (o.rotation[0] * axis[0] + o.rotation[1] * axis[1] + o.rotation[2] * axis[2]) / v;
+            TEST_ASSERT_TRUE_MESSAGE(dot > 0.999f, "the turn's axis flipped or drifted");
+        }
+        angle = left;
+    }
+    TEST_ASSERT_TRUE(ticks <= 25u && angle == 0.0f);
     /* Past the reach: cleared on the jump, and an offset the caller left past it, or not a number,
        is cleared on the next tick. */
     const float far[3] = {SYNC_OFFSET_SNAP_M + 0.5f, 0, 0};

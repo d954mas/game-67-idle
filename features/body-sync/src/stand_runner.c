@@ -14,7 +14,7 @@
 #include "sync_soft.h"
 
 _Static_assert(STAND_BODIES_MAX == BODY_SYNC_BODIES_MAX, "stand_logic.h repeats the slot count");
-_Static_assert((int)STAND_SNAP_M == (int)SYNC_OFFSET_SNAP_M, "the stand counts a snap past the seam's render offset reach");
+_Static_assert(STAND_SNAP_MM == SYNC_OFFSET_SNAP_MM, "the stand counts a snap past the seam's render offset reach");
 _Static_assert(BODY_SYNC_SEAM_KINDS == BODY_SYNC_TRAFFIC_COUNT, "body_sync_metrics.h repeats the seam's kind count");
 
 enum {
@@ -2687,7 +2687,12 @@ static void sample_local(body_sync_stand_t *st) {
                 stand_quat_mul(turn, back, by_offset);
                 stand_quat_mul(t->acted_rot, unturn, by_seam);
                 stand_quat_mul(by_offset, by_seam, both);
-                stand_metrics_local_correction(&st->metrics, e - 1u, (double)sqrtf(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]), (double)stand_quat_angle_deg(both, none));
+                /* The law only shortens a turn: a tick of it that turns the drawn pose further than
+                   the offset's whole turn went past identity (a flip), whatever the seam matches. */
+                float flip = stand_quat_angle_deg(law.rotation, t->local_offset_rot) - stand_quat_angle_deg(t->local_offset_rot, none);
+                float turn_deg = stand_quat_angle_deg(both, none);
+                turn_deg = !t->local_own_offset && flip > turn_deg ? flip : turn_deg;
+                stand_metrics_local_correction(&st->metrics, e - 1u, (double)sqrtf(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]), (double)turn_deg);
             }
             t->local_valid = true;
             t->local_now = local;
@@ -2859,6 +2864,7 @@ static void sample_catchup(body_sync_stand_t *st) {
     for (uint32_t e = 0; e < st->endpoints; e++) {
         endpoint_t *ep = &st->ep[e];
         if (!ep->built || !ep->active) {
+            memset(ep->catchup, 0, sizeof(ep->catchup)); /* a run is of consecutive drawn ticks */
             continue;
         }
         for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {

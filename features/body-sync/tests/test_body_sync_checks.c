@@ -415,10 +415,10 @@ static void test_aligned_gap_fails_on_a_guest_drawing_its_bodies_off_what_it_sen
 /* A predicted copy in its pause is the guest's own answer to its touch, drawn ahead of the tick it
    plays: the lead leaves aligned_gap as it was and shows in prediction_gap. The pile is the host's,
    so the guest predicts it, and the ball's hit pauses copies at rest. The plant moves no body, so
-   the gap equals the clean run's to the bit. A 26 m lead puts a sample past 13 m: the unplanted
-   copy lies within 12.7 m of the host's picture (the soft snap's 1 m and a tick of travel at the
-   seam's 100 m/s, its offset's 5 m and the host's own offset's 5 m), and the clean run stays
-   under 13 m. */
+   the gap equals the clean run's to the bit. An 18 m lead puts a sample past 9 m: the unplanted
+   copy lies within 8.5 m of the host's picture (the soft snap's 1 m and a tick of travel at the
+   seam's 100 m/s, its offset of that placement again, and the host's own offset of at most 3.1 m,
+   README "Metrics"), and the clean run stays under 9 m. */
 static const char *host_pile_text = "scenario planted\nscene pile60\nseed 52\nguests 1\nend 6s\nlight_mass 20kg\nauthority host\n"
                                     "net g1 rtt 100ms jitter 20ms loss 2%\np1 grab ball\np1 wait 300ms\np1 throw pile31 speed 12\n";
 
@@ -430,13 +430,13 @@ static void test_a_paused_predictions_lead_stays_out_of_aligned_gap(void) {
     body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
     body_sync_stand_t *led = body_sync_stand_create(&config, &error);
     TEST_ASSERT_NOT_NULL_MESSAGE(led, error.text);
-    stand_testing_plant_lead(led, 26.0f);
+    stand_testing_plant_lead(led, 18.0f);
     body_sync_stand_run(led);
     const body_sync_guest_metrics_t *c = &body_sync_stand_report(clean)->guests[0], *l = &body_sync_stand_report(led)->guests[0];
     TEST_ASSERT_TRUE_MESSAGE(c->aligned_samples > 0, "no aligned sample: the case is not met");
     TEST_ASSERT_TRUE_MESSAGE(c->aligned_gap_max_m == l->aligned_gap_max_m && c->aligned_gap_p95_m == l->aligned_gap_p95_m, "a paused prediction's lead raised aligned_gap");
-    TEST_ASSERT_TRUE_MESSAGE(l->prediction_gap_max_m > 13.0, "a paused prediction's lead from rest is missing from prediction_gap");
-    TEST_ASSERT_TRUE_MESSAGE(c->prediction_gap_max_m < 13.0, "the clean run already reads the lead");
+    TEST_ASSERT_TRUE_MESSAGE(l->prediction_gap_max_m > 9.0, "a paused prediction's lead from rest is missing from prediction_gap");
+    TEST_ASSERT_TRUE_MESSAGE(c->prediction_gap_max_m < 9.0, "the clean run already reads the lead");
     body_sync_stand_destroy(clean);
     body_sync_stand_destroy(led);
 }

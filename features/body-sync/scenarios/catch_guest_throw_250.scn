@@ -46,9 +46,10 @@ expect local_correction.max <= 1cm
 # tenth of at most its 5 m reach a tick: 0.5 m (measured 0.24-0.45 over 20 seeds, the jump counted
 # from the tick the owner changes). The bound asserts the glide is used: a handover drawn whole
 # steps 1.7-2.5 m. The stub draws a copy at its newest state with no offset, so the handover shows
-# whole: a jump up to the 5 m reach, a snap past it, once.
-expect jump.max <= 0.5m stub 5m
-expect snap.count <= 0 stub 1
+# whole: the flight a round trip and its jitter past her hand, 9 m/s over 280 ms, 2.52 m (measured
+# 1.68-2.47 over 20 seeds), short of a snap.
+expect jump.max <= 0.5m stub 2.6m
+expect snap.count <= 0
 # Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
 # offset); a body placed again before its offset closed reads as one longer run.
 expect catchup_ticks.max <= 41t

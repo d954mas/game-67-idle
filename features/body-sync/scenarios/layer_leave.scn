@@ -40,15 +40,17 @@ expect rest_lag_ticks.max <= 98t
 # (walking in, standing, walking out). 3 x 3 = 9.
 expect soft_places.max <= 9
 expect rest_jitter.max <= 0m
-# Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same
-# event time, or less its own step for a predicted copy) is at most a render offset's release,
-# a tenth of its 5 m reach: 0.5 m. A placement the offset does not take shows as its whole move.
-expect jump.max <= 0.5m
+# Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
+# time, or less its own step for a predicted copy) is at most its render offset's release, a tenth
+# of the largest placement the offset took, 2 cm at least. The largest here: the host's dynamic copy
+# of a guest's body is placed past 2 m (SYNC_CORRECT_PLACE_M), its error reaching that by a tick of
+# the fastest body here at most (2.5 m/s: 0.04 m), the layer's snap past 1 m less: 0.1 x 2.04 m,
+# 0.21 m.
+expect jump.max <= 0.21m
 # Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
-# offset), and a run lasts while placements keep coming before it closed: the layer places a copy
-# at most three times in an episode of contact (a snap, a stalled pull, a rest-hold entry, as
-# soft_places): 123.
-expect catchup_ticks.max <= 123t
+# offset), and a run lasts while placements keep coming before it closed: at most the 9 a copy
+# takes here (soft_places), 41 x 9 = 369.
+expect catchup_ticks.max <= 369t
 # Derived: between two take-backs a prediction's pull is paused at most (120 + 60) / 2 of any
 # 120 ticks (sync_soft.h: the chain cap 60, drained a tick per tick without a touch): 90.
 expect pause_window.max <= 90t

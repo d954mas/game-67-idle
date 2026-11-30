@@ -711,9 +711,10 @@ void sync_offset_decay(sync_offset_t *o, float dt) {
         o->rotation[3] = 1.0f;
         return;
     }
+    /* written on the w >= 0 hemisphere: the shorter arc, shortened */
     float r = sign * sinf(0.5f * left) / s;
     for (int i = 0; i < 3; i++) {
         o->rotation[i] *= r;
     }
-    o->rotation[3] = sign * cosf(0.5f * left);
+    o->rotation[3] = cosf(0.5f * left);
 }

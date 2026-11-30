@@ -83,15 +83,16 @@ enum {
    10 % at 60 Hz, 1 - e^(-SYNC_OFFSET_RATE dt), and never less than SYNC_OFFSET_SPEED_MIN dt (2 cm
    at 60 Hz), a smaller remainder closing whole; its turn likewise, never less than
    SYNC_OFFSET_SPIN_MIN dt (4 degrees at 60 Hz: the layer's dead zone pairs 1 cm with 2). An offset
-   up to 0.5 m so steps at most 5 cm a tick, and 5 m closes in 41 ticks at 60 Hz: a copy arrives
-   slower rather than jumps, and never sits in a catch-up that does not end. Past
+   up to 0.5 m so steps at most 5 cm a tick, and each offset up to 5 m closes in at most 41 ticks
+   at 60 Hz: a copy arrives slower rather than jumps. Past
    SYNC_OFFSET_SNAP_M it is cleared and the copy is seen to jump: a glide of more is no longer read
    as one body moving (two simulations of one contested body part by up to 3.1 m in the random
    three-participant sweep). */
 #define SYNC_OFFSET_RATE 6.3216f      /* 1/s: e^(-6.3216 / 60) = 0.9 */
 #define SYNC_OFFSET_SPEED_MIN 1.2f    /* m/s */
 #define SYNC_OFFSET_SPIN_MIN 4.1888f  /* rad/s */
-#define SYNC_OFFSET_SNAP_M 5.0f
+#define SYNC_OFFSET_SNAP_MM 5000 /* in millimetres, which the stand checks it against */
+#define SYNC_OFFSET_SNAP_M (SYNC_OFFSET_SNAP_MM / 1000.0f)
 
 /* A dynamic copy's velocity: the owner's plus the error closed over SYNC_CORRECT_TICKS, the
    correction no faster than SYNC_CORRECT_SPEED (m/s) and SYNC_CORRECT_SPIN (rad/s). */

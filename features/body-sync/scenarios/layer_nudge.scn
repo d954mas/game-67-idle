@@ -40,18 +40,22 @@ expect rest_lag_ticks.max <= 98t
 # pull (30 ticks unpressed) and one rest-hold entry off the dead zone: 3. Episodes here: 3
 # (the approach, the stop against it, the push). 3 x 3 = 9.
 expect soft_places.max <= 9
-# Derived: she stands against the pile while its copies join the rest hold, and a copy joining it
-# inside the dead zone is set on its owner's pose (sync_soft.h): at most 1 cm, once.
+# Derived: she stands against the pile while its copies join the rest hold, and a soft copy joining
+# it inside the dead zone is set on its owner's pose: at most 1 cm, once. Kept rather than left
+# where it lies: a copy kinematic up to 1 cm off its owner's pose wakes the guest's own bodies
+# against it at 200 and 300 ms (rest_breaks).
 expect rest_jitter.max <= 1cm
-# Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same
-# event time, or less its own step for a predicted copy) is at most a render offset's release,
-# a tenth of its 5 m reach: 0.5 m. A placement the offset does not take shows as its whole move.
-expect jump.max <= 0.5m
+# Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
+# time, or less its own step for a predicted copy) is at most its render offset's release, a tenth
+# of the largest placement the offset took, 2 cm at least. The largest here: the host's dynamic copy
+# of a guest's body is placed past 2 m (SYNC_CORRECT_PLACE_M), its error reaching that by a tick of
+# the fastest body here at most (0.5 m/s: 0.01 m), the layer's snap past 1 m less: 0.1 x 2.01 m,
+# 0.21 m.
+expect jump.max <= 0.21m
 # Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
-# offset), and a run lasts while placements keep coming before it closed: the layer places a copy
-# at most three times in an episode of contact (a snap, a stalled pull, a rest-hold entry, as
-# soft_places): 123.
-expect catchup_ticks.max <= 123t
+# offset), and a run lasts while placements keep coming before it closed: at most the 9 a copy
+# takes here (soft_places), 41 x 9 = 369.
+expect catchup_ticks.max <= 369t
 # Derived: a body this guest simulates is moved by the seam only when it becomes local, and the
 # render offset takes that move under either policy (a take by interaction keeps its pose): float
 # noise, 1 cm.

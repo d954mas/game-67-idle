@@ -351,9 +351,10 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
   each tick the offset closes a tenth of its length at 60 Hz, never less than
   2 cm, a smaller remainder whole (the share and the least step are set per
   second, 1 - e^(-6.32 dt) and 1.2 m/s, so another tick rate closes as fast);
-  its turn likewise, never less than 4 degrees. An offset up to 0.5 m so steps at
-  most 5 cm a tick, and any up to 5 m closes in 41 ticks, 0.68 s (2 m in 0.53 s):
-  a copy arrives slower rather than jumps, and its catch-up always ends. Past
+  its turn closes the same share about its own axis on the shorter arc, never
+  less than 4 degrees. An offset up to 0.5 m so steps at most 5 cm a tick, and
+  each offset up to 5 m closes in at most 41 ticks, 0.68 s (2 m in 0.53 s): a
+  copy arrives slower rather than jumps. Past
   5 m the offset is cleared and the body is seen to jump: a glide of more is no
   longer read as one body moving. `catchup_ticks.max` holds the scenes to it.
 - **A handover between guests.** On the host, a copy that moves from one guest to
@@ -410,7 +411,7 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
   `flight_catch_up` at one pair). A flight that coasts through a long cut
   meets whatever is in its way: in `edge_throw_cut` (3 s) it flies on into the
   wall rather than hovering where its states stopped, and `aligned_gap.p95`
-  rose from 1.99 to 4.51 m over seeds 1-6, under the derived 13.7 m. `test_body_sync_real` drives a
+  rose from 1.99 to 4.51 m over seeds 1-6, under the 10.5 m bound. `test_body_sync_real` drives a
   frozen flight back (`frozen_drive`) and requires the copy to fly on.
 - **Data and characters.** `body_sync_set_data` gives a local body up to 8
   opaque bytes (the stand's character activity), sent as the fifth rare group
@@ -461,8 +462,11 @@ holds on a guest (`src/sync_soft.h`):
   creeping owner only by a pull her lean pins, which stalls into a placement
   while the world rests. A body this side
   returned at rest rests in the hold where it shows it until the host's first
-  state of it comes, and a state within a step of that pose does not place it. On the host, a light copy of a guest's body whose owner
-  rests within that step stays as the host's world settled it, uncorrected.
+  state of it comes, and a state within the dead zone of that pose (1 cm, 2 degrees:
+  the copy grid and how each world settled it) does not place it; placed, the offset
+  would close that remainder in one tick, a move seen at rest. On the host, a light
+  copy of a guest's body whose owner rests within a step of the copy grid stays as the
+  host's world settled it, uncorrected.
 - **Soft.** Every body of this side's moving faster than a lean (0.25 m/s at
   any point, spin times its extent counted: its own character and bodies, soft
   copies a hit set going, a copy in flight; not a copy in the rest hold, whose step
@@ -1025,9 +1029,10 @@ expect agree_at_rest 1cm 2deg
 expect no_stuck
 expect effects_once
 expect host_ticks.max <= 120t
-# Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same
-# event time, or less its own step for a predicted copy) is at most a render offset's release,
-# a tenth of its 5 m reach: 0.5 m. A placement the offset does not take shows as its whole move.
+# Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
+# time, or less its own step for a predicted copy) is at most its render offset's release, a tenth
+# of the largest placement the offset took, 2 cm at least. The largest here: the timeline's jump
+# after the 3 s cut places the 9 m/s flight up to the offset's 5 m reach: 0.5 m.
 expect jump.max <= 0.5m
 ```
 
@@ -1161,10 +1166,12 @@ dynamic copy of a guest's body is placed past 2 m (`SYNC_CORRECT_PLACE_M`). The
 step then moves a dynamic copy with its owner's velocity plus a correction that
 closes, never passes, the error, so it ends at most a tick of its owner's travel
 further: the owner's speed on the wire is within max_speed, 100 m/s on the
-stand, 1.67 m a tick. The copy's render offset adds at most its 5 m reach, and
-the owner's drawn picture carries the owner's own offset, at most 5 m more (a
-placement on the owner, as the host's take-over of a guest's grab, glides there
-as well): 12 m and a tick of travel, 13.7 m. A host-mode grab in the 100-throw sweep reached
+stand, 1.67 m a tick. The copy's render offset adds at most what its own
+placements carried, that 2 m and a tick again (a lost take's glide leaves the
+gap), and the owner's drawn picture carries the owner's own offset (a placement
+on the owner, as the host's take-over of a guest's grab, glides there as well),
+at most 3.1 m, the farthest the random three-participant sweep made, measured:
+10.5 m. A host-mode grab in the 100-throw sweep reached
 4.79 m, a copy's 1.26 m glide against the host's own. Against the host at the
 guest's moment a copy would be off by its speed times the round trip and two
 delays however true it plays. A predicted copy in its pause
@@ -1439,7 +1446,8 @@ contact, and the catch:
 bound on drawing metrics and the scene `four_chars_item`; 0.9.x (unreleased) one render offset
 law for every offset, a tenth of it a tick at 60 Hz and never less than 2 cm, set per second so
 another tick rate closes as fast, with one 5 m reach (a lost take's and a handover's own reach and
-their 0.15 m glide past 2 m are gone, and an offset of 2-5 m glides where it used to jump),
+their 0.15 m glide past 2 m are gone, and an offset of 2-5 m glides where it used to jump), a
+body returned at rest held where it lies within the dead zone of the host's first state of it,
 `snap.count` past 5 m, and the metric `catchup_ticks.max`
 (`body_sync_guest_metrics_t.catchup_max_ticks`, a field inserted after `soft_places_max`: a
 layout change; the JSON field `catchup_ticks_max`); 0.7.0 the second layer: `light_mass_max`,

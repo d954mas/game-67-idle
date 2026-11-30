@@ -33,13 +33,21 @@ expect local_correction.max <= 1cm
 # which three float products of unit turns stay within; the least turn a placement shows is a
 # hundredth of a radian, 0.57 deg: 0.25 deg.
 expect local_turn.max <= 0.25deg
-# Derived as in layer_pile: a render offset's release, a tenth of its 5 m reach.
-expect jump.max <= 0.5m
+# Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
+# time, or less its own step for a predicted copy) is at most its render offset's release, a tenth
+# of the largest placement the offset took, 2 cm at least. The largest here: the host's dynamic copy
+# of a guest's body is placed past 2 m (SYNC_CORRECT_PLACE_M), its error reaching that by a tick of
+# the fastest body here at most (12 m/s: 0.2 m), the layer's snap past 1 m less: 0.1 x 2.2 m, 0.22
+# m.
+expect jump.max <= 0.22m
+# Derived: per episode of this side's contact a copy may take one snap (past 1 m), one stalled
+# pull (30 ticks unpressed) and one rest-hold entry off the dead zone: 3. Episodes here: 2
+# (the ball's hit, and the runner walking into what it set going). 3 x 2 = 6.
+expect soft_places.max <= 6
 # Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
-# offset), and a run lasts while placements keep coming before it closed: the layer places a copy
-# at most three times in an episode of contact (a snap, a stalled pull, a rest-hold entry, as
-# soft_places): 123.
-expect catchup_ticks.max <= 123t
+# offset), and a run lasts while placements keep coming before it closed: at most the 6 a copy
+# takes here (soft_places), 41 x 6 = 246.
+expect catchup_ticks.max <= 246t
 # Measured 58 takes, 4 bodies taken back by the host's heroine and 56 returns at rest (seed 61);
 # the bounds say each rule ran at all.
 expect takes.count >= 20

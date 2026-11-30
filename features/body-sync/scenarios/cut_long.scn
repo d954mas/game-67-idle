@@ -23,8 +23,11 @@ expect result throw done
 expect own_ticks.max <= 0t
 expect agree_at_rest 1cm 2deg
 expect no_stuck
-# Derived: a copy's visible correction in a tick is at most a render offset's release, a tenth of
-# its 5 m reach: 0.5 m (the cut's catch-up glides: 0.26 m measured).
+# Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
+# time, or less its own step for a predicted copy) is at most its render offset's release, a tenth
+# of the largest placement the offset took, 2 cm at least. The largest here: the timeline's jump
+# after the 3 s cut places a copy by its owner's travel meanwhile, up to the offset's 5 m reach (a
+# walker's 7.5 m snaps): 0.5 m (0.26 m measured).
 expect jump.max <= 0.5m
 # Derived: an offset up to its 5 m reach closes in 41 ticks at 60 Hz (README "Playback", the render
 # offset); a body placed again before its offset closed reads as one longer run.

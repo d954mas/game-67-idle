@@ -33,7 +33,8 @@ stand_limits_t stand_limits_of(const body_sync_scene_t *scene);
 #define STAND_GRAVITY 12.0f
 #define STAND_DT (1.0f / 60.0f)
 /* A drawn move past the render offset's reach (the seam's SYNC_OFFSET_SNAP_M) is a snap, not a jump. */
-#define STAND_SNAP_M 5.0
+#define STAND_SNAP_MM 5000
+#define STAND_SNAP_M (STAND_SNAP_MM / 1000.0)
 /* The game's upward lift that makes a throw at a point arc onto it. */
 #define STAND_THROW_LIFT 1.2f
 /* Slack the host grants a claim measured on its own, older, world: it shows a guest's
