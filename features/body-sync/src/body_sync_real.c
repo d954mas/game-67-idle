@@ -885,8 +885,8 @@ typedef struct overlap_query {
 
 /* A convex shape of the copy as a GJK proxy turned to the target's rotation, its points relative
    to the target's origin, shrunk by Box3D's linear slop: a hull's points toward its centre by the
-   slop times sqrt(3) (a cube's faces then come in by the slop), a sphere's or a capsule's radius
-   by the slop. False for any other shape. */
+   slop on each local axis, so a thin side of a long hull comes in by the slop as well as its ends;
+   a sphere's or a capsule's radius by the slop. False for any other shape. */
 static bool shrunk_proxy(b3ShapeId shape, b3Quat turn, b3Vec3 points[B3_MAX_SHAPE_CAST_POINTS], b3ShapeProxy *proxy) {
     proxy->points = points;
     proxy->radius = 0.0f;
@@ -912,11 +912,13 @@ static bool shrunk_proxy(b3ShapeId shape, b3Quat turn, b3Vec3 points[B3_MAX_SHAP
             return false;
         }
         const b3Vec3 *at = b3GetHullPoints(hull);
-        const float in = 1.7320508f * B3_LINEAR_SLOP;
         for (int i = 0; i < hull->vertexCount; i++) {
             b3Vec3 d = b3Sub(at[i], hull->center);
-            float length = b3Length(d);
-            b3Vec3 v = length > in ? b3Sub(at[i], b3MulSV(in / length, d)) : hull->center;
+            b3Vec3 v = {
+                hull->center.x + copysignf(fmaxf(fabsf(d.x) - B3_LINEAR_SLOP, 0.0f), d.x),
+                hull->center.y + copysignf(fmaxf(fabsf(d.y) - B3_LINEAR_SLOP, 0.0f), d.y),
+                hull->center.z + copysignf(fmaxf(fabsf(d.z) - B3_LINEAR_SLOP, 0.0f), d.z),
+            };
             points[i] = b3RotateVector(turn, v);
         }
         proxy->count = hull->vertexCount;
@@ -1158,6 +1160,8 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
     const sync_received_t *in = &s->receiver.bodies[slot];
     e->copy_mode = false;
     e->handover = false;
+    /* A wait run out as a copy would force a placement once the body turns back into one. */
+    e->place_wait = 0;
     a->resume = false;
     sync_masks_restore(&e->masks, e->body);
     if (was_copy) {

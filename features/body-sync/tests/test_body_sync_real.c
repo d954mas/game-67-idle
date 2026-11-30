@@ -599,7 +599,8 @@ static void test_a_claim_goes_on_from_the_pose_the_claimant_shows(void) {
    3 m, past what max_speed reaches in a step), and how far the claim moved what is drawn. `plant`
    1 keeps the offset at the take, 2 bakes unchecked; `onto_her` stands her own body on the drawn
    pose before the claim; `ground` lays a static triangle mesh on the guest's floor (1) and gives
-   the box a second shape on both sides, a compound of two (2). */
+   the box a second shape on both sides, a compound of two (2), or a long thin plank flush with its
+   bottom (4). */
 static b3MeshData *ground_mesh;
 
 static void claim_a_gliding_copy(int plant, bool onto_her, int ground, float *offset_left, float *drawn_moved) {
@@ -619,12 +620,13 @@ static void claim_a_gliding_copy(int plant, bool onto_her, int ground, float *of
         b3ShapeDef def = b3DefaultShapeDef();
         b3CreateMeshShape(level, &def, ground_mesh, (b3Vec3){1.0f, 1.0f, 1.0f});
     }
-    if (ground & 2) {
+    if (ground & 6) {
         side_t *sides[] = {&host, &guest};
         for (int k = 0; k < 2; k++) {
             b3ShapeDef def = b3DefaultShapeDef();
             b3BoxHull knob = b3MakeOffsetBoxHull(0.1f, 0.1f, 0.1f, (b3Vec3){0.0f, 0.3f, 0.0f});
-            b3CreateHullShape(sides[k]->bodies[2], &def, &knob.base);
+            b3BoxHull plank = b3MakeOffsetBoxHull(1.0f, 0.02f, 0.1f, (b3Vec3){0.0f, -0.18f, 0.0f});
+            b3CreateHullShape(sides[k]->bodies[2], &def, (ground & 4) ? &plank.base : &knob.base);
         }
     }
     if (onto_her) {
@@ -676,6 +678,9 @@ static void test_a_claim_bakes_on_a_mesh_ground(void) {
     TEST_ASSERT_TRUE_MESSAGE(moved < 1e-3f, "the claim moved what is drawn");
     claim_a_gliding_copy(0, false, 3, &left, &moved);
     TEST_ASSERT_TRUE_MESSAGE(left < 1e-4f, "a claim of a compound box on a mesh floor did not bake");
+    TEST_ASSERT_TRUE_MESSAGE(moved < 1e-3f, "the claim moved what is drawn");
+    claim_a_gliding_copy(0, false, 5, &left, &moved);
+    TEST_ASSERT_TRUE_MESSAGE(left < 1e-4f, "a claim of a box with a long thin plank on a mesh floor did not bake");
     TEST_ASSERT_TRUE_MESSAGE(moved < 1e-3f, "the claim moved what is drawn");
     tearDown();
     b3DestroyMesh(ground_mesh);
