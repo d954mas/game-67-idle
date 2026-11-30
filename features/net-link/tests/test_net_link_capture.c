@@ -4,8 +4,10 @@
 
 #include "features/net_link/net_link_capture.h"
 #include "features/net_link/net_link_sim.h"
+#include "net_link_capture_internal.h"
 
 /* Before unity.h: its noreturn macro breaks the CRT's __declspec(noreturn). */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,7 +87,7 @@ static void record_session(const char *path, uint32_t flags) {
     net_link_peer_t to_guest = 0, to_host = 0;
     for (uint32_t tick = 0; tick < 120; tick++) {
         net_link_capture_set_time(capture, net_link_sim_time(sim));
-        clock_us = (uint64_t)(net_link_sim_time(sim) * 1e6);
+        clock_us = (uint64_t)llround(net_link_sim_time(sim) * 1e6);
         if (tick == 60) {
             /* A clock that steps back must not make the file go back in time. */
             net_link_capture_set_time(capture, 0.001);
@@ -260,6 +262,42 @@ static void test_cut_and_garbage_files_are_refused_cleanly(void) {
     remove("net_link_capture_source.nlcp");
 }
 
+/* A time read back (n * 1e-6 seconds) lands a hair under n microseconds: written again it keeps
+   n, so a copy of a capture keeps its times. */
+static void test_a_time_read_back_survives_a_round_trip(void) {
+    static const uint64_t times_us[] = {15, 16667, 1000001, 86400000000ull};
+    enum { COUNT = sizeof(times_us) / sizeof(times_us[0]) };
+    const char *paths[] = {"net_link_capture_time.nlcp", "net_link_capture_time_copy.nlcp"};
+    const uint8_t byte = 7;
+    net_link_capture_t *capture = net_link_capture_open(paths[0], 0);
+    TEST_ASSERT_NOT_NULL(capture);
+    for (uint32_t i = 0; i < COUNT; i++) {
+        net_link_capture_set_time(capture, (double)times_us[i] * 1e-6);
+        net_link_capture_record(capture, 0, NET_LINK_CAPTURE_OUT, 1, 0, true, &byte, 1);
+    }
+    net_link_capture_close(capture);
+    for (int pass = 0; pass < 2; pass++) {
+        net_link_capture_reader_t *reader = net_link_capture_reader_open(paths[pass]);
+        TEST_ASSERT_NOT_NULL(reader);
+        net_link_capture_t *copy = pass == 0 ? net_link_capture_open(paths[1], 0) : NULL;
+        net_link_capture_record_t record;
+        for (uint32_t i = 0; i < COUNT; i++) {
+            TEST_ASSERT_TRUE(net_link_capture_reader_next(reader, &record));
+            TEST_ASSERT_TRUE_MESSAGE(record.time_s == (double)times_us[i] * 1e-6, "a time lost a microsecond");
+            if (copy) {
+                net_link_capture_set_time(copy, record.time_s);
+                net_link_capture_record(copy, 0, NET_LINK_CAPTURE_OUT, 1, 0, true, &byte, 1);
+            }
+        }
+        net_link_capture_reader_close(reader);
+        if (copy) {
+            net_link_capture_close(copy);
+        }
+    }
+    remove(paths[0]);
+    remove(paths[1]);
+}
+
 static void test_capture_calls_tolerate_missing_pieces(void) {
     TEST_ASSERT_NULL(net_link_capture_open(".", 0));
     TEST_ASSERT_NULL(net_link_capture_open(NULL, 0));
@@ -279,6 +317,7 @@ int main(void) {
     RUN_TEST(test_capture_without_payload_keeps_the_sizes);
     RUN_TEST(test_cut_and_garbage_files_are_refused_cleanly);
     RUN_TEST(test_capture_calls_tolerate_missing_pieces);
+    RUN_TEST(test_a_time_read_back_survives_a_round_trip);
     remove("net_link_capture_payload.nlcp");
     remove("net_link_capture_sizes.nlcp");
     return UNITY_END();

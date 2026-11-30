@@ -350,6 +350,37 @@ All four suites run on `net_link_sim` in virtual time, label `core`:
 
 `node features/validate_contracts.mjs` checks this contract.
 
+## Fuzzing
+
+`tests/fuzz/` holds libFuzzer harnesses for the session's parsing of a peer's
+packets: a CMake project of its own for clang on Linux (WSL works), which no
+consumer adds. Every library is built under ASan and UBSan (float division by
+zero included) with `-fno-sanitize-recover=all`, so undefined behaviour aborts
+like a crash; it refuses a `CMAKE_BUILD_TYPE`, which would define `NDEBUG` and
+drop the asserts. A harness started with `FUZZ_SEED_DIR` set writes packets from
+the real writers there and exits; that seeds its corpus.
+
+```sh
+cmake -S features/coop-net/tests/fuzz -B ~/g67-fuzz/coop-net -G Ninja -DCMAKE_C_COMPILER=clang
+cmake --build ~/g67-fuzz/coop-net
+mkdir -p corpus/fuzz_coop_wire
+FUZZ_SEED_DIR=corpus/fuzz_coop_wire ~/g67-fuzz/coop-net/fuzz_coop_wire
+~/g67-fuzz/coop-net/fuzz_coop_wire -max_total_time=600 -rss_limit_mb=2048 corpus/fuzz_coop_wire
+```
+
+- `fuzz_coop_wire`: `coop_wire_parse` on any lane, reliability and direction; an
+  accepted packet came on its kind's lane and reliability, in a direction its
+  kind may go (from the host anything but HELLO, from a guest HELLO, RECORD and
+  STATE), and written again is the same bytes (a hello of another protocol is
+  read no further than its number).
+- `fuzz_coop_session`: a raw peer attacks a host (beside an honest guest) or a
+  guest, with messages up to the link's size, mixed with honest ticks and
+  sends; a shadow of every seat holds the session to `coop_session.h`: seats and
+  sizes in range, WELCOME first with a seat in 1..seats-1, SEAT_JOINED before
+  anything from a seat and SEAT_LEFT its last, nothing after CLOSED, an honest
+  seat's records once and in order and its states never twice, each with the
+  bytes sent, and no attack that closes the honest guest or unseats it.
+
 ## Compatibility
 
 `feature.json.version` is exact SemVer. A PATCH fixes behaviour to match this

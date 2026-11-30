@@ -114,6 +114,28 @@ refuses cut and garbage files. Both carry the CTest label `core` in the
 feature consumer, and `node features/validate_contracts.mjs` checks this
 contract.
 
+## Fuzzing
+
+The capture reader is the one parser of foreign bytes here: a capture holds
+another machine's traffic. `tests/fuzz/fuzz_capture` feeds it whole files under
+libFuzzer, ASan and UBSan (float division by zero included,
+`-fno-sanitize-recover=all`) and writes every record it reads again through the
+capture writer; the copy must read back the same records, every field and
+payload byte, the time exactly below 1e9 s (1e15 us: a time read back and
+written again keeps its microsecond there) and within 2^-50 of itself past it.
+It is a CMake project of its own for clang on Linux (WSL works), which no
+consumer adds and which refuses a `CMAKE_BUILD_TYPE` (it would define `NDEBUG`);
+`FUZZ_SEED_DIR` makes it write seed captures and exit. Its files go to `/dev/shm`
+or `FUZZ_WORK_DIR`.
+
+```sh
+cmake -S features/net-link/tests/fuzz -B ~/g67-fuzz/net-link -G Ninja -DCMAKE_C_COMPILER=clang
+cmake --build ~/g67-fuzz/net-link
+mkdir -p corpus/fuzz_capture
+FUZZ_SEED_DIR=corpus/fuzz_capture ~/g67-fuzz/net-link/fuzz_capture
+~/g67-fuzz/net-link/fuzz_capture -max_total_time=600 -rss_limit_mb=2048 corpus/fuzz_capture
+```
+
 ## Compatibility
 
 `feature.json.version` is exact SemVer. A PATCH fixes behaviour to match this

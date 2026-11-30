@@ -892,7 +892,7 @@ static void test_a_shed_cue_fails_cues_once(void) {
     body_sync_stand_destroy(stand);
 }
 
-/* Guest 2 holds guest 1's cue 500 for a picture at her tick 9000; guest 1 joins again and counts
+/* Guest 2 holds guest 1's cue 500 for a picture 300 ticks on; guest 1 joins again and counts
    anew: the held cue is dropped with her old session, and her new cue 1 plays with nothing old
    after it. */
 static void test_a_rejoin_drops_the_old_sessions_held_cues(void) {
@@ -900,7 +900,7 @@ static void test_a_rejoin_drops_the_old_sessions_held_cues(void) {
     for (int i = 0; i < 60; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     }
-    stand_testing_cue_in(stand, 2, 1, 500, 9000);
+    stand_testing_cue_in(stand, 2, 1, 500, stand_testing_tick(stand, 1) + 300u);
     TEST_ASSERT_EQUAL_UINT32(1, stand_testing_held(stand, 2, 1, 500));
     stand_testing_cues_reset(stand, 2, 1);
     TEST_ASSERT_EQUAL_UINT32(0, stand_testing_held(stand, 2, 1, 0));
@@ -910,6 +910,23 @@ static void test_a_rejoin_drops_the_old_sessions_held_cues(void) {
         TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_held(stand, 2, 1, 500), "an old session's cue came back");
     }
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_held(stand, 2, 1, 0), "the new session's cue never played");
+    body_sync_stand_destroy(stand);
+}
+
+/* Guest 2 takes cues of guest 1 stamped far from her picture of guest 1 (the last tick of the
+   circle, half the circle on): refused, so neither stands as guest 1's newest, and guest 1's next
+   cue at an honest tick still waits for its picture. */
+static void test_a_cue_stamped_far_from_its_origin_is_refused(void) {
+    body_sync_stand_t *stand = make(cap_text, MODE_HOST);
+    for (int i = 0; i < 60; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    uint32_t now = stand_testing_tick(stand, 1);
+    stand_testing_cue_in(stand, 2, 1, 7, 0xFFFFFFFFu);
+    stand_testing_cue_in(stand, 2, 1, 8, now + 0x7FFFFFF0u);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_held(stand, 2, 1, 0), "a far-stamped cue was taken");
+    stand_testing_cue_in(stand, 2, 1, 9, now + 300u);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, stand_testing_held(stand, 2, 1, 9), "a far-stamped cue blocked its origin's next one");
     body_sync_stand_destroy(stand);
 }
 
@@ -1103,6 +1120,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_an_honest_burst_loses_cues_never_intents);
     RUN_TEST(test_a_shed_cue_fails_cues_once);
     RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
+    RUN_TEST(test_a_cue_stamped_far_from_its_origin_is_refused);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
     RUN_TEST(test_an_old_contact_tick_has_no_evidence_host);
@@ -1149,6 +1167,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_an_honest_burst_loses_cues_never_intents);
     RUN_TEST(test_a_shed_cue_fails_cues_once);
     RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
+    RUN_TEST(test_a_cue_stamped_far_from_its_origin_is_refused);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_interaction);

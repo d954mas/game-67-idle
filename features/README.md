@@ -216,7 +216,7 @@ possibility, not a feature.
   grid within half a step, smallest-three rotations with a stated error bound,
   and record tables whose hash names the wire format for a session handshake.
   [Install](net-bits/INSTALL.md).
-- [Net link](net-link/README.md) (`L0`, `0.2.0`, opt-in): a message transport
+- [Net link](net-link/README.md) (`L0`, `0.2.1`, opt-in): a message transport
   contract shaped like `ISteamNetworkingSockets` (peers, lanes, reliable and
   unreliable sends, close reasons, stats), a seeded in-process network
   simulator with per-direction delay, jitter, loss, duplicates, reorder, rate
@@ -238,7 +238,7 @@ possibility, not a feature.
   reliable records stamped with the tick, baselines on a low-priority lane,
   RTT and per-peer tick estimates. The game owns the loop; peer bytes are
   untrusted. [Install](coop-net/INSTALL.md).
-- [Body sync](body-sync/README.md) (`L2`, `0.11.0`, opt-in, depends on `box3d`,
+- [Body sync](body-sync/README.md) (`L2`, `0.11.1`, opt-in, depends on `box3d`,
   `net-bits` and `coop-net`): the seam through which one endpoint's Box3D bodies become
   bytes and back (ids with generations, optimistic claims answered by the
   host, holders, settled holds, cue ids that play each one-shot event once per

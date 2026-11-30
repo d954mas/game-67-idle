@@ -14,6 +14,10 @@ static int32_t distance(uint16_t newest, uint16_t sequence) {
     return d;
 }
 
+/* Ticks run on a 32-bit circle: `tick` is before `than` within half of it. A plain compare would
+   let one cue stamped near 2^32 stand as its origin's newest and refuse every later one. */
+static bool before(uint32_t tick, uint32_t than) { return (int32_t)(tick - than) < 0; }
+
 bool body_sync_cues_init(body_sync_cues_t *cues, uint8_t seat, uint32_t seats, uint32_t tick_hz) {
     if (!cues || seats < 1 || seats > BODY_SYNC_SEATS_MAX || seat >= seats || tick_hz < 1 || tick_hz > 1000) {
         return false;
@@ -30,7 +34,7 @@ bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id
         return false;
     }
     body_sync_cue_origin_t *m = &cues->made;
-    if (m->any && tick < m->tick) {
+    if (m->any && before(tick, m->tick)) {
         return false;
     }
     uint32_t count = m->any && tick == m->tick ? m->count : 0u;
@@ -67,7 +71,7 @@ body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from
         if (d <= 0) {
             return !host || d > -window ? BODY_SYNC_CUE_SEEN : BODY_SYNC_CUE_REFUSED;
         }
-        if ((host && d > window) || tick < o->tick) {
+        if ((host && d > window) || before(tick, o->tick)) {
             return BODY_SYNC_CUE_REFUSED;
         }
         /* The cap counts in the host's own ticks: the guest stamps `tick` herself. */

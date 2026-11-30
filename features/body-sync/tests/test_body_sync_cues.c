@@ -258,6 +258,19 @@ static void test_a_doubling_reordering_lane_plays_each_once_in_order(void) {
     }
 }
 
+/* Ticks compare on their 32-bit circle: a cue stamped 0xFFFFFFFF is one tick before 0, so it
+   blocks nothing after it; a plain compare would refuse every later cue of that origin. */
+static void test_a_cue_at_the_last_tick_blocks_nothing_after_it(void) {
+    body_sync_cues_t c = guest(1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&c, 0, id_of(2, 7), 0xFFFFFFFFu, 60));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&c, 0, id_of(2, 8), 61, 61));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&c, 0, id_of(2, 9), 62, 62));
+    body_sync_cue_id_t id;
+    TEST_ASSERT_TRUE(body_sync_cues_make(&c, 0xFFFFFFFFu, &id));
+    TEST_ASSERT_TRUE(body_sync_cues_make(&c, 3, &id));
+    TEST_ASSERT_FALSE(body_sync_cues_make(&c, 0xFFFFFFFEu, &id));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_init_refuses_what_is_out_of_range);
@@ -277,5 +290,6 @@ int main(void) {
     RUN_TEST(test_senders_speak_only_as_their_role_allows);
     RUN_TEST(test_a_seat_that_joins_again_counts_anew);
     RUN_TEST(test_a_doubling_reordering_lane_plays_each_once_in_order);
+    RUN_TEST(test_a_cue_at_the_last_tick_blocks_nothing_after_it);
     return UNITY_END();
 }

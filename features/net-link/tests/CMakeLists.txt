@@ -12,6 +12,8 @@ nt_set_sanitizer_flags(test_net_link_sim)
 add_test(NAME test_net_link_sim COMMAND test_net_link_sim)
 add_executable(test_net_link_capture test_net_link_capture.c)
 target_link_libraries(test_net_link_capture PRIVATE net_link unity)
+# The round-trip case writes records straight through the capture's internal call.
+target_include_directories(test_net_link_capture PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../src")
 nt_set_warning_flags(test_net_link_capture)
 nt_set_sanitizer_flags(test_net_link_capture)
 add_test(NAME test_net_link_capture COMMAND test_net_link_capture WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")

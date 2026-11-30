@@ -7,6 +7,7 @@
 #include "features/net_link/net_link_transport.h"
 #include "net_link_capture_internal.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -107,7 +108,10 @@ void net_link_capture_set_time(net_link_capture_t *capture, double seconds) {
         return;
     }
     const double us = seconds * 1e6;
-    const uint64_t time_us = us >= 1.8e19 ? UINT64_MAX : (uint64_t)us;
+    /* Rounded, not truncated: a time read back from a capture (n * 1e-6) lands a hair under n
+       microseconds. From 2^53 on a double holds whole numbers only, and llround stops at 2^63;
+       from 2^64 on no count holds it. */
+    const uint64_t time_us = us >= 18446744073709551616.0 ? UINT64_MAX : us < 9007199254740992.0 ? (uint64_t)llround(us) : (uint64_t)us;
     /* A reader may rely on order, so a clock that steps back holds the last time. */
     if (time_us > capture->time_us) {
         capture->time_us = time_us;
@@ -200,16 +204,24 @@ bool net_link_capture_reader_next(net_link_capture_reader_t *reader, net_link_ca
     }
     const uint8_t *payload = NULL;
     if ((reader->flags & NET_LINK_CAPTURE_PAYLOAD) != 0) {
-        if (size > reader->payload_capacity) {
-            uint8_t *grown = realloc(reader->payload, size);
-            if (!grown) {
+        /* The size is the file's word: the buffer grows only as its bytes arrive, so a damaged
+           size in a short file costs no more memory than twice what the file holds. */
+        for (uint32_t done = 0; done < size;) {
+            if (done == reader->payload_capacity) {
+                uint32_t want = reader->payload_capacity < 4096u ? 4096u : reader->payload_capacity * 2u;
+                want = want > size ? size : want;
+                uint8_t *grown = realloc(reader->payload, want);
+                if (!grown) {
+                    return reader_fail(reader);
+                }
+                reader->payload = grown;
+                reader->payload_capacity = want;
+            }
+            const uint32_t chunk = (size < reader->payload_capacity ? size : reader->payload_capacity) - done;
+            if (fread(reader->payload + done, 1, chunk, reader->file) != chunk) {
                 return reader_fail(reader);
             }
-            reader->payload = grown;
-            reader->payload_capacity = size;
-        }
-        if (fread(reader->payload, 1, size, reader->file) != size) {
-            return reader_fail(reader);
+            done += chunk;
         }
         payload = reader->payload;
     }

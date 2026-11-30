@@ -534,6 +534,15 @@ static bool origin_picture(const body_sync_stand_t *st, const endpoint_t *ep, ui
     return body_sync_seat_playback(ep->sync, origin, tick);
 }
 
+/* A relayed cue's tick against this endpoint's picture of its origin: no open session holds a
+   record longer than BODY_SYNC_CUE_LAG_MAX_S, so an honest one lies within that many seconds of
+   ticks of it either way. One past it would stand as the origin's newest in body_sync_cues_take
+   and refuse its later cues as older until the seat resets. Unknown picture: nothing to judge by. */
+static bool cue_tick_plausible(const body_sync_stand_t *st, const endpoint_t *ep, uint8_t origin, uint32_t tick) {
+    double picture;
+    return !origin_picture(st, ep, origin, &picture) || fabs((double)tick - picture) <= (double)BODY_SYNC_TICK_HZ * (double)BODY_SYNC_CUE_LAG_MAX_S;
+}
+
 static void cue_release(body_sync_stand_t *st, endpoint_t *ep, uint32_t i, bool early) {
     held_cue_t h = ep->held[i];
     double picture;
@@ -1622,6 +1631,10 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
     }
     case STAND_REC_CUE: {
         body_sync_cue_id_t id = {.origin = r->cue_origin, .sequence = r->cue};
+        if (!cue_tick_plausible(st, ep, id.origin, r->tick)) {
+            ep->cue_refused++;
+            break;
+        }
         switch (cue_take(st, ep, seat, id, r->tick)) {
         case BODY_SYNC_CUE_PLAY:
             cue_hold(st, ep, id, r->tick);

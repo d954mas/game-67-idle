@@ -955,7 +955,10 @@ bits, never 0), and tells each endpoint whether to play one:
   record lane resending a lost packet) plays at once and is measured as late
   (`cue_late_ticks`, bounded in the cue scenarios by one resend a leg). A seat
   reset drops that origin's held cues: an old session's cue never plays among
-  the new one's.
+  the new one's. A relayed cue whose tick lies further than
+  `BODY_SYNC_CUE_LAG_MAX_S` of ticks from that picture, either way, is refused
+  before `take`: no open session delivers one, and as its origin's newest it
+  would refuse that origin's later cues as older.
 - A refused intent sends nothing: the origin played its prediction once and no
   one else plays it.
 
@@ -1580,6 +1583,34 @@ ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "bod
 
 The Box3D-free tests also run under ASan and UBSan with gcc and clang on Linux.
 
+## Fuzzing
+
+`tests/fuzz/` holds a libFuzzer harness for every parser of a peer's bytes. It is a
+CMake project of its own for clang on Linux (WSL works); no consumer adds it.
+Every library is built under ASan and UBSan (float division by zero included)
+with `-fno-sanitize-recover=all`, so undefined behaviour aborts like a crash; it
+refuses a `CMAKE_BUILD_TYPE`, which would define `NDEBUG` and drop the asserts. A
+harness started with `FUZZ_SEED_DIR` set writes packets from the real encoders
+there and exits; that seeds its corpus.
+
+```sh
+cmake -S features/body-sync/tests/fuzz -B ~/g67-fuzz/body-sync -G Ninja -DCMAKE_C_COMPILER=clang
+cmake --build ~/g67-fuzz/body-sync
+mkdir -p corpus/fuzz_sync_packet
+FUZZ_SEED_DIR=corpus/fuzz_sync_packet ~/g67-fuzz/body-sync/fuzz_sync_packet
+~/g67-fuzz/body-sync/fuzz_sync_packet -max_total_time=600 -rss_limit_mb=2048 corpus/fuzz_sync_packet
+```
+
+| Harness | Parser | Invariant past "no crash, no UB" |
+| --- | --- | --- |
+| `fuzz_sync_packet` | `sync_packet_read` | every record within the limits; written again, reads back the same records, the rotation within `net_bits_quat_error` at its width |
+| `fuzz_stub_state` | `stub_wire_read_state` | written again, the same bytes; the normalised rotation keeps the direction sent |
+| `fuzz_stub_record` | `stub_wire_read_record` | written again, the same bytes; a claim's sequence never 0 |
+| `fuzz_stand_record` | `stand_record_decode` | every rule `stand_logic.h` states per kind; encoded again, the same bytes; a spawn's normalised rotation keeps the direction sent |
+| `fuzz_cues` | `body_sync_cues_take`, `_make` | a shadow from `body_sync_cues.h` predicts every verdict and every id made or refused, ticks anywhere on the 32-bit circle |
+| `fuzz_authority` | `sync_authority_receive` among honest claims, answers and moves, stamps near or anywhere | a record moves at most the body it names, on the host only to its seat or the host; the host's number rises on every move; a seat that left owns nothing; no claim waits past `SYNC_POLICY_CLAIM_ANSWER_MAX_S` |
+| `fuzz_seam_real`, `fuzz_seam_stub` | `body_sync_receive_state` and `_record` on Box3D worlds, payloads to 1200 bytes, stamps near or anywhere | OK or FORMAT only; no Box3D assert; every body's seat and hold in range |
+
 ## Compatibility
 
 `feature.json.version` is exact SemVer; before 1.0 a MINOR may break. A PATCH
@@ -1636,7 +1667,11 @@ cue past the cap (cue 0), relayed cues held until the picture of their origin
 cap counted in its own ticks (`body_sync_cues_take` takes `now`), shed cues kept
 owed, a claim of sequence 0 refused, and the metrics `cues_heard`,
 `cue_lead_ticks`, `cue_late_ticks` (the host's holds included), `cue_early`,
-`cue_shed`, `cue_capped` and `claim_timeouts`; 0.9.1 one render offset
+`cue_shed`, `cue_capped` and `claim_timeouts`; 0.11.1 cue ticks compared on
+their 32-bit circle in `body_sync_cues_take` and `_make` (a cue stamped at the
+last tick no longer refuses its origin's later ones) and the stand's guests
+refusing a relayed cue further than `BODY_SYNC_CUE_LAG_MAX_S` of ticks from
+their picture of its origin; 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as
 fast, with one 5 m reach (a lost take's and a handover's own reach and

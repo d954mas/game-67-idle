@@ -84,16 +84,20 @@ bool body_sync_cues_init(body_sync_cues_t *cues, uint8_t seat, uint32_t seats, u
 
 /* The id of a cue this endpoint makes at `tick`, its own tick of the event; the caller plays it
    now. False, no id and nothing played, when `tick` is before the last one made (one origin's
-   ticks never run back) or this tick already made per_tick cues: a cue dropped, never doubled.
-   The intent the cue would ride still goes, without one. */
+   ticks never run back; ticks compare on their 32-bit circle, within half of it) or this tick
+   already made per_tick cues: a cue dropped, never doubled. The intent the cue would ride still
+   goes, without one. */
 bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id_t *out);
 
 /* A cue `id` at its origin's `tick`, as `from` handed it in this endpoint's tick `now`: on the
    host a guest speaks only for itself; on a guest only the host speaks, for any origin. REFUSED
    for any other sender, an origin outside the seats, sequence 0, a newer sequence at an older
-   tick, an own sequence this endpoint never made or outside the window, and on the host a
-   sequence outside the window; CAPPED on the host for a guest's cue past per_tick taken in one
-   `now`. PLAY and CAPPED move that origin's newest. */
+   tick (on the 32-bit circle), an own sequence this endpoint never made or outside the window,
+   and on the host a sequence outside the window; CAPPED on the host for a guest's cue past
+   per_tick taken in one `now`. PLAY and CAPPED move that origin's newest, its tick included: a
+   caller refuses first a relayed cue whose tick is further from its picture of the origin
+   (body_sync_seat_playback) than BODY_SYNC_CUE_LAG_MAX_S of ticks, which no open session
+   delivers and which would stand as that origin's newest until its seat resets. */
 body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now);
 
 /* The seat joined again or left: its sequences count anew (coop-net's seat session), so what
