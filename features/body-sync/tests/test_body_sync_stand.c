@@ -4,7 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "box3d/box3d.h"
 #include "features/body_sync/body_sync_stand.h"
+#include "stand_testing.h"
+#include "stand_world.h"
 #include "unity.h"
 
 void setUp(void) {}
@@ -224,7 +227,142 @@ static void test_create_refuses_what_the_scene_lacks(void) {
     }
 }
 
-int main(void) {
+static bool plant_hold_fixed;        /* --plant-hold-fixed: the hold case must fail */
+static bool plant_heavy_throw_light; /* --plant-heavy-throw-light: the heavy throw case must fail */
+
+/* Whether any shape of `body` overlaps the character's capsule grown by `margin`. Measured in the
+   body's frame by Box3D, not by the hold point's arithmetic. */
+static bool overlaps_capsule(b3BodyId body, b3BodyId character, float margin) {
+    b3ShapeId her;
+    TEST_ASSERT_EQUAL_INT(1, b3Body_GetShapes(character, &her, 1));
+    TEST_ASSERT_EQUAL_INT(b3_capsuleShape, b3Shape_GetType(her));
+    b3Capsule cap = b3Shape_GetCapsule(her);
+    b3Vec3 at = b3Body_GetPosition(body), centre = b3Body_GetPosition(character);
+    b3Vec3 off = {centre.x - at.x, centre.y - at.y, centre.z - at.z};
+    const b3Vec3 points[2] = {{off.x + cap.center1.x, off.y + cap.center1.y, off.z + cap.center1.z},
+                              {off.x + cap.center2.x, off.y + cap.center2.y, off.z + cap.center2.z}};
+    b3ShapeProxy proxy = {.points = points, .count = 2, .radius = cap.radius + margin};
+    b3Transform frame = {.p = {0.0f, 0.0f, 0.0f}, .q = b3Body_GetRotation(body)};
+    b3ShapeId shapes[4];
+    int count = b3Body_GetShapes(body, shapes, 4);
+    for (int i = 0; i < count; i++) {
+        switch (b3Shape_GetType(shapes[i])) {
+        case b3_sphereShape: {
+            b3Sphere sphere = b3Shape_GetSphere(shapes[i]);
+            if (b3OverlapSphere(&sphere, frame, &proxy)) {
+                return true;
+            }
+            break;
+        }
+        case b3_capsuleShape: {
+            b3Capsule capsule = b3Shape_GetCapsule(shapes[i]);
+            if (b3OverlapCapsule(&capsule, frame, &proxy)) {
+                return true;
+            }
+            break;
+        }
+        case b3_hullShape:
+            if (b3OverlapHull(b3Shape_GetHull(shapes[i]), frame, &proxy)) {
+                return true;
+            }
+            break;
+        default:
+            TEST_FAIL_MESSAGE("a held shape the check cannot measure");
+        }
+    }
+    return false;
+}
+
+/* Every grabbable body of every catalog scene, held by every player at several facings, is clear
+   of her capsule by a millimetre: a released body starts outside her, as the game's does. */
+static void test_a_held_body_never_overlaps_its_holder(void) {
+    uint32_t count = 0, held = 0, deep = 0;
+    const body_sync_scene_entry_t *catalog = body_sync_scene_catalog(&count);
+    const float yaws[] = {0.0f, 0.7f, 1.9f, 3.1f, -2.4f};
+    static stand_world_t w;
+    for (uint32_t i = 0; i < count; i++) {
+        catalog[i].build(&scene);
+        body_sync_error_t error;
+        TEST_ASSERT_TRUE_MESSAGE(stand_world_build(&w, &scene, scene.player_count, &error), error.text);
+        if (plant_hold_fixed) {
+            stand_testing_plant_hold_forward(&w, 0.6f);
+        }
+        for (uint8_t p = 0; p < scene.player_count; p++) {
+            for (uint32_t slot = 0; slot < scene.body_count; slot++) {
+                const body_sync_body_desc_t *b = &scene.bodies[slot];
+                if (!(b->flags & BODY_SYNC_BODY_GRABBABLE)) {
+                    continue;
+                }
+                for (size_t k = 0; k < sizeof(yaws) / sizeof(yaws[0]); k++) {
+                    stand_character_t c;
+                    stand_character_init(&c, &w, p);
+                    TEST_ASSERT_TRUE(c.present);
+                    c.yaw = yaws[k];
+                    stand_character_attach(&c, &w, stand_world_id(&w, slot));
+                    stand_character_tick(&c, &w);
+                    char what[96];
+                    snprintf(what, sizeof(what), "%s: %s held by p%u at yaw %.1f", scene.name, b->name, (unsigned)p, (double)yaws[k]);
+                    TEST_ASSERT_FALSE_MESSAGE(overlaps_capsule(w.slots[slot].body, w.slots[c.slot].body, 0.001f), what);
+                    held++;
+                    deep += (b->shape == BODY_SYNC_SHAPE_BOX ? b->size[2] : b->size[0]) >= scene.character.radius ? 1u : 0u;
+                    stand_character_release(&c, &w, NULL);
+                }
+            }
+        }
+        stand_world_destroy(&w);
+    }
+    TEST_ASSERT_TRUE(held > 0);
+    TEST_ASSERT_TRUE(deep > 0); /* a body at least as deep as her radius was among them */
+}
+
+/* A heavy throw leaves at the game's heavy speed on the floor plane, inside its range, with its
+   lift; a light throw's would be about twice that. Read off the host's world after the release,
+   thrown on along her walk to it (from -3 -1.5) so the metre-wide cabinet sweeps clear of her. */
+static void test_a_heavy_throw_flies_at_the_games_heavy_speed(void) {
+    const char *text = "scenario heavy_throw\nscene cabinet_mug\nguests 1\nsettle 2s\n"
+                       "p0 walk cabinet\np0 grab cabinet as lift\np0 wait 300ms\np0 throw 7 1 1.5 as throw\n"
+                       "expect result lift granted\nexpect result throw done\n";
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_parse(text, strlen(text), &scenario, &error), error.text);
+    scene_named("cabinet_mug")->build(&scene);
+    const body_sync_character_tuning_t *t = &scene.character;
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
+    body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
+    TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    if (plant_heavy_throw_light) {
+        stand_testing_plant_heavy_throw_light(stand);
+    }
+    stand_world_t *w = stand_testing_world(stand, 0);
+    uint32_t cabinet = UINT32_MAX;
+    for (uint32_t slot = 0; slot < scene.body_count; slot++) {
+        cabinet = strcmp(scene.bodies[slot].name, "cabinet") == 0 ? slot : cabinet;
+    }
+    TEST_ASSERT_TRUE(cabinet != UINT32_MAX);
+    bool was_held = false, thrown = false;
+    float floor_speed = 0.0f, up = 0.0f;
+    for (uint32_t tick = 0; tick < 1200 && !thrown && body_sync_stand_tick(stand); tick++) {
+        bool held_now = b3Body_GetType(w->slots[cabinet].body) == b3_kinematicBody;
+        if (was_held && !held_now) {
+            b3Vec3 v = b3Body_GetLinearVelocity(w->slots[cabinet].body);
+            floor_speed = sqrtf(v.x * v.x + v.z * v.z);
+            up = v.y + STAND_GRAVITY * STAND_DT; /* one step of gravity since the release */
+            thrown = true;
+        }
+        was_held = held_now;
+    }
+    TEST_ASSERT_TRUE_MESSAGE(thrown, "the cabinet was never held and let go");
+    char what[96];
+    snprintf(what, sizeof(what), "heavy throw at %.2f m/s on the floor plane", (double)floor_speed);
+    TEST_ASSERT_TRUE_MESSAGE(floor_speed >= t->heavy_throw_speed - 0.01f && floor_speed <= t->heavy_throw_speed_max + 0.01f, what);
+    TEST_ASSERT_TRUE(up > 0.0f && up <= t->heavy_throw_lift + 0.01f);
+    body_sync_stand_destroy(stand);
+}
+
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        plant_hold_fixed = plant_hold_fixed || strcmp(argv[i], "--plant-hold-fixed") == 0;
+        plant_heavy_throw_light = plant_heavy_throw_light || strcmp(argv[i], "--plant-heavy-throw-light") == 0;
+    }
     UNITY_BEGIN();
     RUN_TEST(test_every_scene_builds_identically_on_every_endpoint);
     RUN_TEST(test_damping_is_built_and_hashed);
@@ -233,5 +371,7 @@ int main(void) {
     RUN_TEST(test_one_seed_twice_in_one_process_gives_equal_metrics);
     RUN_TEST(test_facing_and_activity_travel_to_the_other_endpoint);
     RUN_TEST(test_create_refuses_what_the_scene_lacks);
+    RUN_TEST(test_a_held_body_never_overlaps_its_holder);
+    RUN_TEST(test_a_heavy_throw_flies_at_the_games_heavy_speed);
     return UNITY_END();
 }

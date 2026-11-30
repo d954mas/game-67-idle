@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "features/body_sync/body_sync_stand.h"
+#include "stand_testing.h"
 #include "stand_world.h"
 
 static b3Quat quat_of(const float q[4]) { return (b3Quat){{q[0], q[1], q[2]}, q[3]}; }
@@ -416,11 +417,18 @@ void stand_character_walk(stand_character_t *c, const stand_world_t *w, float x,
 }
 
 void stand_character_hold_point(const stand_character_t *c, const stand_world_t *w, float out[3]) {
-    stand_character_position(c, w, out);
-    out[0] += sinf(c->yaw) * tuning(w)->hold_forward;
-    out[1] += tuning(w)->hold_up;
-    out[2] += cosf(c->yaw) * tuning(w)->hold_forward;
+    float at[3];
+    stand_character_position(c, w, at);
+    uint32_t slot = body_sync_id_slot(c->held);
+    const stand_slot_t *held = c->held && stand_world_id(w, slot) == c->held ? &w->slots[slot] : NULL;
+    stand_hold_point(tuning(w), held ? &held->desc : NULL, at, c->yaw, out);
+    if (w->plant_hold_forward > 0.0f) {
+        out[0] = at[0] + sinf(c->yaw) * w->plant_hold_forward;
+        out[2] = at[2] + cosf(c->yaw) * w->plant_hold_forward;
+    }
 }
+
+void stand_testing_plant_hold_forward(stand_world_t *w, float metres) { w->plant_hold_forward = metres; }
 
 float stand_character_walk_speed(const stand_character_t *c, const stand_world_t *w) {
     return c->speed > 0.0f ? c->speed : (c->held_heavy ? tuning(w)->heavy_speed : tuning(w)->speed);
@@ -624,7 +632,7 @@ void stand_character_attach(stand_character_t *c, stand_world_t *w, body_sync_id
     b3Body_SetType(s->body, b3_kinematicBody);
     stand_world_set_held(w, body_sync_id_slot(id), true, 0);
     c->held = id;
-    c->held_heavy = (s->desc.flags & BODY_SYNC_BODY_HEAVY) != 0;
+    c->held_heavy = stand_body_heavy(tuning(w), &s->desc);
 }
 
 body_sync_id_t stand_character_release(stand_character_t *c, stand_world_t *w, const float velocity[3]) {

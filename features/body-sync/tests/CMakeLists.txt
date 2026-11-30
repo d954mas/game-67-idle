@@ -166,6 +166,16 @@ add_test(NAME test_body_sync_claims_mf_recall_keeps_number
 add_test(NAME test_body_sync_claims_loss_sweep COMMAND test_body_sync_claims --sweep WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 box3d_enable(test_body_sync_stand)
 box3d_enable(test_body_sync_free_step)
+# A carry at a fixed reach puts a deep body inside its holder; a heavy body thrown as a light one
+# leaves at about twice the game's heavy speed. Each must fail the case meant for it.
+add_test(NAME test_body_sync_stand_mf_hold_fixed
+    COMMAND "${CMAKE_COMMAND}" -DEXE=$<TARGET_FILE:test_body_sync_stand> -DARGS=--plant-hold-fixed
+            "-DCASES=test_a_held_body_never_overlaps_its_holder"
+            -P "${CMAKE_CURRENT_LIST_DIR}/expect_unity_fail.cmake")
+add_test(NAME test_body_sync_stand_mf_heavy_throw_light
+    COMMAND "${CMAKE_COMMAND}" -DEXE=$<TARGET_FILE:test_body_sync_stand> -DARGS=--plant-heavy-throw-light
+            "-DCASES=test_a_heavy_throw_flies_at_the_games_heavy_speed"
+            -P "${CMAKE_CURRENT_LIST_DIR}/expect_unity_fail.cmake")
 
 # Every shipped scenario is a named case of the command line, on each implementation: its
 # checks are its invariants. The real seam's cases keep the plain names; the stub's say stub.
@@ -189,7 +199,8 @@ set(BODY_SYNC_TWICE_SCENARIOS two_walk bounce_wall cut_short cut_long hitch_gues
 set(BODY_SYNC_IMPLS "body_sync_stand_cli|" "body_sync_stand_cli_stub|stub_")
 
 set(core_tests test_body_sync_logic test_body_sync_playback test_body_sync_soft test_body_sync_policy test_body_sync_wire test_body_sync_stub test_body_sync_seam_real test_body_sync_codec test_body_sync_sender test_body_sync_authority test_body_sync_real
-    test_body_sync_stand test_body_sync_checks test_body_sync_authority_mf_revoked_as_arbitrated
+    test_body_sync_stand test_body_sync_stand_mf_hold_fixed test_body_sync_stand_mf_heavy_throw_light
+    test_body_sync_checks test_body_sync_authority_mf_revoked_as_arbitrated
     test_body_sync_authority_mf_evidence_grows_over_gaps
     test_body_sync_claims test_body_sync_claims_stub test_body_sync_claims_stub_mf_reach_unbounded test_body_sync_claims_mf_end_grace_zero
     test_body_sync_claims_mf_approach_scale0 test_body_sync_claims_mf_reach_unbounded

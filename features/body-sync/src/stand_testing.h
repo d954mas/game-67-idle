@@ -8,6 +8,11 @@
 #include "stand_world.h"
 
 stand_world_t *stand_testing_world(body_sync_stand_t *stand, uint32_t endpoint);
+/* Every carry in `world` holds its body `metres` in front of the capsule's centre, whatever the
+   body's depth: a deep body ends up inside her. */
+void stand_testing_plant_hold_forward(stand_world_t *world, float metres);
+/* A heavy body is thrown as a light one: the ballistic arc at the light throw speed. */
+void stand_testing_plant_heavy_throw_light(body_sync_stand_t *stand);
 body_sync_t *stand_testing_sync(body_sync_stand_t *stand, uint32_t endpoint);
 /* Applies a host effect to `target` as if a claim from 1 m away had been accepted. */
 bool stand_testing_effect(body_sync_stand_t *stand, stand_effect_t effect, body_sync_id_t target);

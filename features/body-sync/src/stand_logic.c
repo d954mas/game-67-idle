@@ -137,6 +137,41 @@ void stand_ballistic(const float from[3], const float to[3], float speed, float 
     out[1] += 0.5f * STAND_GRAVITY * t + STAND_THROW_LIFT * (1.0f - t);
 }
 
+void stand_heavy_throw(const float from[3], const float to[3], float yaw, float speed, float lift, float out[3]) {
+    float dx = to[0] - from[0], dz = to[2] - from[2];
+    float length = sqrtf(dx * dx + dz * dz);
+    if (length < 1e-3f) {
+        dx = sinf(yaw);
+        dz = cosf(yaw);
+        length = 1.0f;
+    }
+    out[0] = dx * speed / length;
+    out[1] = lift;
+    out[2] = dz * speed / length;
+}
+
+float stand_body_mass(const body_sync_body_desc_t *body) {
+    if (body->mass > 0.0f) {
+        return body->mass;
+    }
+    return (body->density > 0.0f ? body->density : 1000.0f) * stand_shape_volume(body->shape, body->size);
+}
+
+bool stand_body_heavy(const body_sync_character_tuning_t *t, const body_sync_body_desc_t *body) {
+    return (body->flags & BODY_SYNC_BODY_HEAVY) != 0 || stand_body_mass(body) >= t->heavy_mass;
+}
+
+void stand_hold_point(const body_sync_character_tuning_t *t, const body_sync_body_desc_t *body, const float at[3], float yaw, float out[3]) {
+    /* Turned to the yaw, a box's depth along the facing is its local z; a sphere or an upright
+       capsule reaches its radius every way. */
+    float depth = !body ? 0.0f : body->shape == BODY_SYNC_SHAPE_BOX ? body->size[2] : body->size[0];
+    float clear = t->radius + t->hold_gap + depth;
+    float forward = clear > t->hold_forward ? clear : t->hold_forward;
+    out[0] = at[0] + sinf(yaw) * forward;
+    out[1] = at[1] + t->hold_up;
+    out[2] = at[2] + cosf(yaw) * forward;
+}
+
 /* ---- schedule ---- */
 
 void stand_schedule_init(stand_schedule_t *schedule, const body_sync_scenario_t *scenario) {

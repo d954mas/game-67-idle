@@ -15,7 +15,12 @@ body_sync_character_tuning_t body_sync_character_tuning_default(void) {
         .reach = 1.65f,
         .hold_forward = 0.6f,
         .hold_up = 0.25f,
+        .hold_gap = 0.012f,
         .throw_speed = 11.5f,
+        .heavy_mass = 5.0f,
+        .heavy_throw_speed = 5.0f,
+        .heavy_throw_speed_max = 7.0f,
+        .heavy_throw_lift = 2.0f,
         .punch_windup_s = 0.35f,
         .punch_recover_s = 0.57f,
         .punch_range = 1.4f,
@@ -254,7 +259,8 @@ bool body_sync_scene_validate(const body_sync_scene_t *scene, body_sync_error_t 
         return fail(error, 0, "scene name must be [a-z0-9_], 1..31 characters", NULL);
     }
     const body_sync_character_tuning_t *t = &scene->character;
-    const float knobs[] = {t->radius, t->height, t->mass, t->speed, t->heavy_speed, t->reach, t->hold_forward, t->throw_speed,
+    const float knobs[] = {t->radius, t->height, t->mass, t->speed, t->heavy_speed, t->reach, t->hold_forward, t->hold_gap, t->throw_speed,
+                           t->heavy_mass, t->heavy_throw_speed, t->heavy_throw_speed_max,
                            t->punch_windup_s, t->punch_recover_s, t->punch_range, t->punch_cone_deg};
     for (size_t i = 0; i < sizeof(knobs) / sizeof(knobs[0]); i++) {
         if (!(isfinite(knobs[i]) && knobs[i] > 0.0f && knobs[i] <= 1000.0f)) {
@@ -262,7 +268,8 @@ bool body_sync_scene_validate(const body_sync_scene_t *scene, body_sync_error_t 
         }
     }
     if (!(t->height > 2.0f * t->radius) || !(t->punch_cone_deg <= 180.0f) || !isfinite(t->hold_up) || fabsf(t->hold_up) > 5.0f ||
-        !(t->punch_push >= 0.0f && t->punch_push <= 100.0f) || !(t->knock_speed >= 0.0f && t->knock_speed <= 100.0f)) {
+        !(t->punch_push >= 0.0f && t->punch_push <= 100.0f) || !(t->knock_speed >= 0.0f && t->knock_speed <= 100.0f) ||
+        !(t->heavy_throw_speed_max >= t->heavy_throw_speed) || !(t->heavy_throw_lift >= 0.0f && t->heavy_throw_lift <= 100.0f)) {
         return fail(error, 0, "character tuning out of range", NULL);
     }
     for (int i = 0; i < 3; i++) {

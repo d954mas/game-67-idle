@@ -58,7 +58,7 @@ typedef enum body_sync_role {
 
 enum {
     BODY_SYNC_BODY_GRABBABLE = 1u << 0,
-    BODY_SYNC_BODY_HEAVY = 1u << 1,        /* carried at heavy speed; its copy blocks a character */
+    BODY_SYNC_BODY_HEAVY = 1u << 1,        /* carried and thrown as heavy; its copy blocks a character */
     BODY_SYNC_BODY_START_AWAKE = 1u << 2,  /* dynamic bodies start asleep otherwise */
     BODY_SYNC_BODY_PUNCH_BREAKS = 1u << 3, /* breakable: a punch breaks it, not only an impact */
 };
@@ -113,8 +113,16 @@ typedef struct body_sync_character_tuning {
     float radius, height, mass;   /* the dynamic capsule, rotation locked */
     float speed, heavy_speed;     /* m/s set as velocity on the floor plane */
     float reach;                  /* grab: the nearest grabbable within this of the capsule's axis */
-    float hold_forward, hold_up;  /* the hold point from the capsule's centre, facing yaw */
-    float throw_speed;            /* m/s when a throw names none */
+    /* The held body faces the yaw, its centre hold_forward ahead of the capsule's and hold_up
+       above it; a body deep enough to reach her from there goes farther, its near face hold_gap
+       out of the capsule: never inside her. */
+    float hold_forward, hold_up, hold_gap;
+    float throw_speed;            /* m/s when a light throw names none: a ballistic arc onto the point */
+    /* Heavy: flagged BODY_SYNC_BODY_HEAVY or of at least heavy_mass kg. A heavy throw goes
+       straight out toward the point at a floor-plane speed in [heavy_throw_speed,
+       heavy_throw_speed_max] (the slowest when it names none) plus heavy_throw_lift m/s up. */
+    float heavy_mass;
+    float heavy_throw_speed, heavy_throw_speed_max, heavy_throw_lift;
     float punch_windup_s, punch_recover_s;
     float punch_range, punch_cone_deg; /* the cone query in front; no physics shape */
     float punch_push;             /* m/s given to a dynamic item that is punched */

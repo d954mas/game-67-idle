@@ -191,7 +191,7 @@ typedef struct body_sync_action {
     body_sync_verb_t verb;
     bool has_target;
     body_sync_target_t target;
-    float speed;        /* m/s; zero takes the tuning's */
+    float speed;        /* m/s; zero takes the tuning's; a heavy throw's must lie in its range */
     uint32_t wait_ticks; /* WAIT */
     bool has_home;       /* RECALL `to`: where the host puts the body, else its spawn pose */
     float home[3];

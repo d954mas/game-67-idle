@@ -45,6 +45,7 @@ typedef struct stand_world {
     stand_slot_t slots[STAND_BODIES_MAX];
     uint32_t hit_count;
     stand_hit_t hits[STAND_HITS_MAX];
+    float plant_hold_forward; /* stand_testing_plant_hold_forward; 0 none */
 } stand_world_t;
 
 /* Builds the scene's bodies and the characters of players below `players`. False with `error`
@@ -116,7 +117,7 @@ typedef struct stand_character {
 
 void stand_character_init(stand_character_t *c, const stand_world_t *world, uint8_t player);
 void stand_character_walk(stand_character_t *c, const stand_world_t *world, float x, float z, body_sync_id_t body, float speed);
-/* Where the carry puts a held body, from the character's pose and facing now. */
+/* Where the carry puts the body she holds (stand_hold_point), from her pose and facing now. */
 void stand_character_hold_point(const stand_character_t *c, const stand_world_t *world, float out[3]);
 /* The speed a walk sets on the floor plane, short of its last step to a point. */
 float stand_character_walk_speed(const stand_character_t *c, const stand_world_t *world);

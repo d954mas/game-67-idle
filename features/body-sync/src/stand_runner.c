@@ -321,6 +321,7 @@ struct body_sync_stand {
     uint32_t ref_shift;
     uint8_t ref_walker;
     bool plant_pace_on_time; /* stand_testing_plant_pace_on_time */
+    bool plant_heavy_throw_light; /* stand_testing_plant_heavy_throw_light */
     /* `expect moved ... solo`: the travel of each scene body in one reference run with every
        player on time, run once the first such check is evaluated; negative: gone or never run. */
     bool solo_ran;
@@ -919,7 +920,17 @@ static void start_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
             target_point(st, ep, &a->target, point, &id);
             float from[3], rot[4], velocity[3];
             pose_of(ep, body_sync_id_slot(held), from, rot);
-            stand_ballistic(from, point, a->speed > 0.0f ? a->speed : st->scene.character.throw_speed, velocity);
+            const body_sync_character_tuning_t *t = &st->scene.character;
+            if (c->held_heavy && !st->plant_heavy_throw_light) {
+                float speed = a->speed > 0.0f ? a->speed : t->heavy_throw_speed;
+                if (!(speed >= t->heavy_throw_speed && speed <= t->heavy_throw_speed_max)) {
+                    finish_action(st, ep, index, BODY_SYNC_OUTCOME_FAILED);
+                    return;
+                }
+                stand_heavy_throw(from, point, c->yaw, speed, t->heavy_throw_lift, velocity);
+            } else {
+                stand_ballistic(from, point, a->speed > 0.0f ? a->speed : t->throw_speed, velocity);
+            }
             own_motion(st, ep, track, index, held, velocity);
             float dx = point[0] - from[0], dz = point[2] - from[2];
             if (dx * dx + dz * dz > 1e-6f) {
@@ -2541,17 +2552,17 @@ static void sample_carry(body_sync_stand_t *st) {
         }
         float at[3], rot[4];
         pose_of(host, c, at, rot);
-        /* The facing yaw's forward, (0, 0, 1) turned by the character's rotation. */
-        const float forward[3] = {2.0f * (rot[0] * rot[2] + rot[3] * rot[1]), 0.0f, 1.0f - 2.0f * (rot[0] * rot[0] + rot[1] * rot[1])};
-        const float hold[3] = {at[0] + forward[0] * t->hold_forward, at[1] + t->hold_up, at[2] + forward[2] * t->hold_forward};
+        /* The facing yaw of (0, 0, 1) turned by the character's rotation. */
+        const float yaw = atan2f(2.0f * (rot[0] * rot[2] + rot[3] * rot[1]), 1.0f - 2.0f * (rot[0] * rot[0] + rot[1] * rot[1]));
         for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
             body_sync_id_t id = stand_world_id(host->world, slot);
             body_sync_authority_t a;
             if (slot == c || !host->world->slots[slot].live || !id || !body_sync_authority(host->sync, id, &a) || a.holder != character) {
                 continue;
             }
-            float p[3], q[4];
+            float p[3], q[4], hold[3];
             pose_of(host, slot, p, q);
+            stand_hold_point(t, &host->world->slots[slot].desc, at, yaw, hold);
             stand_metrics_carry(&st->metrics, g - 1u, (double)stand_distance3(p, hold));
         }
     }
@@ -4350,6 +4361,8 @@ void stand_testing_plant_keep_broken(body_sync_stand_t *st, uint8_t endpoint) { 
 void stand_testing_plant_drift(body_sync_stand_t *st, float metres) { st->plant_drift = metres; }
 void stand_testing_plant_lead(body_sync_stand_t *st, float metres) { st->plant_lead = metres; }
 void stand_testing_plant_pace_on_time(body_sync_stand_t *st) { st->plant_pace_on_time = true; }
+
+void stand_testing_plant_heavy_throw_light(body_sync_stand_t *st) { st->plant_heavy_throw_light = true; }
 
 void stand_testing_plant_wall(body_sync_stand_t *st, uint32_t endpoint, const char *body) {
     uint32_t slot = body_sync_scene_find_body(&st->scene, body);

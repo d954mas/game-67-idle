@@ -93,8 +93,14 @@ The test character mirrors a game's mechanics: a dynamic capsule moved by
 setting its velocity, rotation locked, its facing written into its rotation
 as a yaw (so it travels with the pose) and its activity into the seam flags'
 bits 1..3 (bit 0 is the knock); carrying makes the body kinematic with
-collision mask 0 and teleports it to the hold point each step; a throw makes it
-dynamic again with a ballistic velocity and a settled hold; a punch is a cone
+collision mask 0 and teleports it to the hold point each step (`hold_forward`
+ahead, or farther for a body deep enough to reach her, its near face
+`hold_gap` out of her capsule: a held body is never inside her); a throw makes
+it dynamic again with a settled hold, a light body on a ballistic arc onto the
+point, a heavy one (flagged heavy or of `heavy_mass` kg, the game's class)
+straight out at the game's heavy speed (`heavy_throw_speed` to
+`heavy_throw_speed_max` on the floor plane, a throw naming a speed outside
+fails) plus `heavy_throw_lift` up; a punch is a cone
 test in front, with no physics shape. Host rules stand in for a game's: first
 grab claim wins, the loser is refused; a hit claim knocks a mannequin down,
 breaks a breakable or pushes an item; an impact of a flying body breaks a
@@ -1475,7 +1481,12 @@ contact, and the catch:
 `body_sync_answer_as` (a grant under another hold than the claimed one),
 `body_sync_agent_overflow`, `body_sync_contact_t.slop` (a field inserted after
 `reach`: a layout change), the scenario check `expect held`, the `stub <value>`
-bound on drawing metrics and the scene `four_chars_item`; 0.9.1 one render offset
+bound on drawing metrics and the scene `four_chars_item`; 0.9.2 the stand's
+carry and throw as the game's: a hold point clear of the holder's capsule
+(`hold_gap`), a heavy class by mass (`heavy_mass`) and the heavy throw
+(`heavy_throw_speed`, `heavy_throw_speed_max`, `heavy_throw_lift`), fields
+added to `body_sync_character_tuning_t` (a layout change), and `wall_plank`'s
+ball at 4 kg so it stays a light throw; 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as
 fast, with one 5 m reach (a lost take's and a handover's own reach and
