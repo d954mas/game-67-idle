@@ -86,3 +86,11 @@ own per-vertex animation targets directly to `cloth_step_shaped`.
 Use the same garment instance across clip transitions and reset or rebase
 both position buffers at a known teleport. Author alternate meshes, motion
 limits and collision sets through data. See the [install guide](INSTALL.md).
+
+## Secondary bone motion
+
+The independent bone-chain targets simulate caller-owned skeleton joints from a named preset.
+Bind model-space rest matrices once, call `lin_chains_step` after sampling the skeleton, then apply
+`lin_chains_pose` or read joint offsets. Keep the preset alive for the state lifetime. Joints
+use row-major 3-by-4 matrices, Y up, and meters. The caller owns rig data, animation ordering,
+and reset timing. Binding returns the count of missing or invalid entries.

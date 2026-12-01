@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "garment-cloth",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "title": "Garment cloth",
   "status": "opt-in",
   "kind": "gameplay-foundation",
@@ -12,6 +12,9 @@
   "dependencies": ["engine nt_core and nt_math", "engine nt_skeletal and nt_hash for skeletal actors", "Python with NumPy for authoring", "SciPy for the optional SectionGuide fitter and surface projection"],
   "provides": [
     "garment_cloth",
+    "lin_chains_bind",
+    "lin_chains_step",
+    "lin_chains_pose",
     "garment_actor_prepare",
     "garment_actor_update",
     "garment_actor_update_supported",
@@ -69,7 +72,7 @@
   "manuals": {"install": "features/garment-cloth/INSTALL.md"},
   "commands": {
     "owner": "node ai_studio/feature_testing/run.mjs",
-    "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_garment_(actor|cloth|cook|binding|shape|keyframes|pose|render|proxy)$\" --output-on-failure"
+    "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_garment_(actor|bone_chain|cloth|cook|binding|shape|keyframes|pose|render|proxy)$\" --output-on-failure"
   },
-  "registers": {"cmake_targets": ["garment_cloth"], "ctest_targets": ["test_garment_actor", "test_garment_cloth", "test_garment_cook", "test_garment_binding", "test_garment_shape", "test_garment_keyframes", "test_garment_pose", "test_garment_render", "test_garment_proxy"]}
+  "registers": {"cmake_targets": ["garment_cloth", "garment_bone_chain", "garment_bone_chain_surface"], "ctest_targets": ["test_garment_bone_chain", "test_garment_actor", "test_garment_cloth", "test_garment_cook", "test_garment_binding", "test_garment_shape", "test_garment_keyframes", "test_garment_pose", "test_garment_render", "test_garment_proxy"]}
 }

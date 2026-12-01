@@ -546,12 +546,14 @@ function referenceTemplatePackageMetadata(gameDir) {
     },
     dependencies,
     proof: "reference-template",
+    webReadinessAsset: dependencies.features.some(feature => feature.id === "startup-pack") ? "assets/game.ntpack" : undefined,
   };
 }
 
 function gamePackageMetadata(gameDir, templateProof) {
   if (templateProof) return referenceTemplatePackageMetadata(gameDir);
-  return { dependencies: validateDependencies(readJson(join(gameDir, "dependencies.json"), "dependencies")), proof: "game" };
+  const { webReadinessAsset } = readJson(join(gameDir, "game.json"), "game identity");
+  return { dependencies: validateDependencies(readJson(join(gameDir, "dependencies.json"), "dependencies")), proof: "game", webReadinessAsset };
 }
 
 async function auditGameReleaseAssets({ gameDir, artifactDir: releaseArtifactDir, studioRoot, dependencies, target, assertText = false }) {
@@ -698,6 +700,10 @@ export async function executeGameCommand(args, dependencies = {}, gates = {}) {
     zipPath: result.zipPath, expectedTarget: args.target, mode: "full", frameExpectation: args.templateProof ? "blank" : "rendered",
     allowedRemoteUrls: remoteEndpoints(gameDir, args.target, { artifactDir: (dir, target) => artifactDirFor(dir, target, args.assertText) }),
     ...(memoryBudget ? { memoryBudget } : {}),
+    ...(metadata.webReadinessAsset !== undefined ? {
+      readinessAsset: metadata.webReadinessAsset, expectSdkReady: metadata.proof !== "reference-template",
+    } : {}),
+    ...(metadata.dependencies.features?.some(feature => feature.id === "startup-pack") ? { readinessAttempts: 10 } : {}),
   });
   const memory = memorySummary(observation?.memory);
   return { message: `verify passed: ${result.zipPath}${summary ? `; tests: ${summary}` : ""}${memory ? `; memory: ${memory}` : ""}`, result };

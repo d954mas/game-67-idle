@@ -37,11 +37,14 @@ typedef struct shell_shown_t {
 /* Returns 0 to continue, otherwise the process exit code. */
 int shell_platform_parse_args(int argc, char **argv, shell_options_t *options);
 bool shell_platform_start(const shell_options_t *options);
-void shell_platform_frame_begin(game_input_frame_t *input);
+bool shell_platform_frame_begin(game_input_frame_t *input);
 void shell_platform_frame_end(shell_shown_t shown);
 void shell_platform_shutdown(void);
 
 void shell_boot_init(void);
+#ifdef NT_PLATFORM_WEB
+bool shell_boot_step_pack(void);
+#endif
 void shell_boot_shutdown(void);
 
 void shell_tick_init(World *world);

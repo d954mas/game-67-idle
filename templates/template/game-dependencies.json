@@ -6,6 +6,12 @@
   },
   "features": [
     {
+      "id": "startup-pack",
+      "source": "features/startup-pack",
+      "version": "1.0.0",
+      "compatibility": "required web pack and first playable frame"
+    },
+    {
       "id": "game-state",
       "source": "features/game-state",
       "version": "4.14.1",

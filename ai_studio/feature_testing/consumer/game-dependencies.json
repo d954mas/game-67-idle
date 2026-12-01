@@ -68,7 +68,7 @@
     {
       "id": "garment-cloth",
       "source": "features/garment-cloth",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "compatibility": "validated with hinge, pinned seam, capsule contact, finite support, shape-limit and pose-driven mask fixtures"
     },
     {

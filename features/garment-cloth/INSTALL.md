@@ -308,3 +308,11 @@ ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "^te
 
 Then run the consuming game's animation and body-fit fixtures. To uninstall,
 remove its cook rules, target link, frame calls and dependency record.
+
+## Bone chains
+
+Link `garment_bone_chain` for particle-only presets, or `garment_bone_chain_surface` for
+sampled garment contacts. Each executable links one variant. Their public compile definitions
+select the matching state layout in `garment/bone_chain.h`. The compact variant uses four
+surface slots and accepts particle-only presets. The surface variant supports 4096 samples.
+Both targets are independent of the triangle-cloth library and require only the C runtime.

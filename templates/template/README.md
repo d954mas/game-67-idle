@@ -65,6 +65,10 @@ cycles. Normal game verification requires rendered content. The foundation has
 no persistent GPU resources; after recovery it acknowledges the first presented
 frame so the web bootstrap can clear its recovery overlay.
 
+## Required web pack
+
+The web starter loads `assets/game.ntpack` through `startup-pack` before running the first gameplay tick. If ten network attempts fail, the loading screen offers Reload. The first playable frame releases background downloads.
+
 ## Optional music delivery
 
 Place licensed, game-owned MP3 tracks under `assets/audio/music/`. The native
@@ -89,8 +93,7 @@ with `audio_clip_stream`. Playback also needs a real browser gesture and the
 game's pause/attention policy. The integration consumer demonstrates that
 catalog wiring without putting demonstration audio into this blank starter.
 
-Without tracks, the starter links no resource HTTP/FS loader, downloads no
-music and emits no music pack. Removing the last track removes stale staged
+Without tracks, the starter omits the music pack. Removing the last track removes stale staged
 music and its generated header. Web export already stages the optional pack;
 the copied game owns its music files, licenses and later catalog changes.
 

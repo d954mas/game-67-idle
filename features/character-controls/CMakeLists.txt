@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.25)
+project(character_controls LANGUAGES C)
+
+add_library(character_controls STATIC src/character_controls.c)
+target_include_directories(character_controls PUBLIC include)
+target_compile_features(character_controls PUBLIC c_std_11)
+if(UNIX)
+    target_link_libraries(character_controls PUBLIC m)
+endif()
+
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+    add_executable(test_character_controls tests/test_character_controls.c)
+    target_link_libraries(test_character_controls PRIVATE character_controls)
+    add_test(NAME test_character_controls COMMAND test_character_controls)
+    set_tests_properties(test_character_controls PROPERTIES LABELS "core")
+endif()

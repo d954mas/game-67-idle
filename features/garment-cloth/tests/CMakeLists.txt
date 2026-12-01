@@ -29,3 +29,10 @@ add_test(NAME test_garment_shape COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CUR
 add_test(NAME test_garment_keyframes COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_keyframes.py")
 add_test(NAME test_garment_proxy COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_proxy.py")
 set_tests_properties(test_garment_actor test_garment_cloth test_garment_cook test_garment_binding test_garment_shape test_garment_keyframes test_garment_proxy test_garment_pose test_garment_render PROPERTIES LABELS "core")
+
+add_executable(test_garment_bone_chain test_bone_chain.c)
+target_link_libraries(test_garment_bone_chain PRIVATE garment_bone_chain unity)
+nt_set_warning_flags(test_garment_bone_chain)
+nt_set_sanitizer_flags(test_garment_bone_chain)
+add_test(NAME test_garment_bone_chain COMMAND test_garment_bone_chain)
+set_tests_properties(test_garment_bone_chain PROPERTIES LABELS "core")
