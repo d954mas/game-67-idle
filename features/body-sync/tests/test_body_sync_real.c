@@ -44,6 +44,8 @@ typedef struct drive {
 static drive_t drives[4];
 static uint32_t drive_count;
 static bool lose_guest_fates; /* the guest's packets arrive, but it hears each lost */
+/* The host's word that its copy stands on a guest's rest pose, lost on its way for these bodies. */
+static bool drop_rest_word[BODIES];
 static uint32_t playback_delay = 1; /* ticks; the harness delivers every packet in its tick */
 static const body_sync_id_t ID0 = 1u << 16;
 
@@ -102,6 +104,7 @@ void setUp(void) {
     box3d_asserts = 0;
     drive_count = 0;
     lose_guest_fates = false;
+    memset(drop_rest_word, 0, sizeof(drop_rest_word));
     build(&host, BODY_SYNC_SEAT_HOST);
     build(&guest, GUEST);
     build(&other, OTHER);
@@ -162,7 +165,11 @@ static void state(side_t *from, side_t *to) {
 static void records(side_t *from, side_t *to) {
     uint32_t size = 0;
     while (body_sync_peek_record(from->sync, to->seat, packet, sizeof(packet), &size)) {
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(to->sync, from->seat, tick_no, packet, size));
+        uint32_t slot = size >= 6 ? (uint32_t)(packet[2] | packet[3] << 8) : BODIES;
+        bool dropped = size >= 6 && packet[1] == STUB_REC_REST && slot < BODIES && drop_rest_word[slot];
+        if (!dropped) {
+            TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(to->sync, from->seat, tick_no, packet, size));
+        }
         body_sync_pop_record(from->sync, to->seat);
     }
 }
@@ -2237,8 +2244,8 @@ static void test_a_leaned_copy_rests_in_the_hold(void) {
 }
 
 /* Her held box lies on a copy of the host's box, held in the rest hold; the host's box slips
-   0.03 rad under it, within twice a hold step (creep: it rests on), and the held copy follows in
-   one tick, a sweep of 1.8 rad/s that drags her box past a lean's speed. */
+   0.03 rad under it, within twice a hold step (creep: it rests on), and the held copy follows it at
+   once by a placement, never a sweep. */
 static const uint32_t slip_copy = 0, slip_mine = 1;
 static void slip_under_her_box(void) {
     layer_on();
@@ -2260,11 +2267,19 @@ static void slip_under_her_box(void) {
 
 static float spin_of(b3BodyId body) { return b3Length(b3Body_GetAngularVelocity(body)); }
 
-/* Carried by that step her box marks nothing: the copy never turns soft, so nothing places it
-   back. What its offset takes is the owner's settling after the slip, its exact rest pose set at
-   rest, within a step of the copy grid. */
+/* The turn between a body's rotation and `was`, radians. */
+static float turned_from(b3BodyId body, b3Quat was) {
+    b3Quat q = b3Body_GetRotation(body);
+    float d = fabsf(q.v.x * was.v.x + q.v.y * was.v.y + q.v.z * was.v.z + q.s * was.s);
+    return 2.0f * acosf(fminf(1.0f, d));
+}
+
+/* The held copy follows its owner's slip by a placement, so it never carries a velocity (no
+   sweep), and her box, shoved only as far as that step reaches, marks nothing: the copy never
+   turns soft. Its offset never passes a step of the grid. */
 static void test_a_hold_step_under_her_box_is_no_mark(void) {
     slip_under_her_box();
+    const b3Quat before = b3Body_GetRotation(guest.bodies[slip_copy]);
     int soft = 0;
     float offset_m = 0.0f, offset_rad = 0.0f, sweep = 0.0f;
     for (int i = 0; i < 60; i++) {
@@ -2277,19 +2292,18 @@ static void test_a_hold_step_under_her_box_is_no_mark(void) {
             offset_rad = fmaxf(offset_rad, 2.0f * acosf(fminf(1.0f, fabsf(spin[3]))));
         }
     }
-    TEST_ASSERT_TRUE_MESSAGE(sweep > SYNC_SOFT_HOLD_RAD * 60.0f, "the held copy never swept a step after its owner: the case is not met");
+    TEST_ASSERT_TRUE_MESSAGE(turned_from(guest.bodies[slip_copy], before) > SYNC_SOFT_HOLD_RAD, "the held copy never followed its owner's slip: the case is not met");
     char what[128];
-    snprintf(what, sizeof(what), "the held copy was soft for %d ticks, its offset reached %.4f m %.4f rad", soft, (double)offset_m, (double)offset_rad);
-    TEST_ASSERT_TRUE_MESSAGE(soft == 0 && offset_m <= 0.0034f && offset_rad <= 0.0195f, what); /* a step: SYNC_SOFT_HOLD_M, _RAD */
+    snprintf(what, sizeof(what), "the held copy spun at %.3f rad/s, was soft for %d ticks, its offset reached %.4f m %.4f rad", (double)sweep, soft,
+             (double)offset_m, (double)offset_rad);
+    TEST_ASSERT_TRUE_MESSAGE(sweep < 1e-3f && soft == 0 && offset_m <= 0.0034f && offset_rad <= 0.0195f, what); /* a step: SYNC_SOFT_HOLD_M, _RAD */
 }
 
 /* Her box beside the held copy, in contact 1 cm off its side (inside Box3D's speculative
-   distance; the step's 6 mm corner swing stays out of her), as the copy sweeps a hold step after
-   its owner's slip: her box set going along that side at a walk, 1 m/s, outruns anything the
-   step moves, the copy's fastest point (1.8 rad/s over its 0.35 m half-diagonal: 0.62 m/s), so
-   it is her own mover and marks the copy at the apply that reads the sweep. The drag read at her
-   centre (0.72 m/s, 0.4 m off the axis) plus the spin over her own half-diagonal (0.62 m/s)
-   passes her 1 m/s, and she would mark nothing there. */
+   distance; the step's 6 mm corner swing stays out of her), as the copy follows its owner's slip
+   by a placement: her box set going along that side at a walk, 1 m/s, outruns anything the step
+   shoves, the step's fastest point read as a sweep over its tick (0.03 rad over the copy's
+   0.35 m half-diagonal: 0.62 m/s), so it is her own mover and marks the copy at the next apply. */
 static void test_a_walk_along_a_held_copys_side_marks_it(void) {
     layer_on();
     place_everywhere(slip_copy, 4.0f, 0.2f, -1.5f);
@@ -2307,37 +2321,38 @@ static void test_a_walk_along_a_held_copys_side_marks_it(void) {
     b3Quat slip = {{0.0f, sinf(half), 0.0f}, cosf(half)};
     b3Body_SetTransform(host.bodies[slip_copy], b3Body_GetPosition(host.bodies[slip_copy]), b3MulQuat(slip, b3Body_GetRotation(host.bodies[slip_copy])));
     b3Body_SetAwake(host.bodies[slip_copy], true);
-    bool swept = false;
-    for (int i = 0; i < 30 && !swept; i++) {
+    const b3Quat before = b3Body_GetRotation(guest.bodies[slip_copy]);
+    bool stepped = false;
+    for (int i = 0; i < 30 && !stepped; i++) {
         tick_all();
-        swept = spin_of(guest.bodies[slip_copy]) > SYNC_SOFT_HOLD_RAD * 60.0f;
+        stepped = turned_from(guest.bodies[slip_copy], before) > SYNC_SOFT_HOLD_RAD;
         TEST_ASSERT_FALSE_MESSAGE(body_sync_is_predicted(guest.sync, id), "the copy left the hold before the walk: the case is not met");
     }
-    TEST_ASSERT_TRUE_MESSAGE(swept, "the held copy never swept a step after its owner: the case is not met");
+    TEST_ASSERT_TRUE_MESSAGE(stepped, "the held copy never followed its owner's slip: the case is not met");
     b3Body_SetLinearVelocity(guest.bodies[slip_mine], (b3Vec3){0.0f, 0.0f, 1.0f});
     tick_all();
-    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_predicted(guest.sync, id), "a walk along the side of a sweeping held copy marked nothing");
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_predicted(guest.sync, id), "a walk along the side of a held copy that just stepped marked nothing");
 }
 
-/* Her box set going at a walk as the held copy sweeps under it is her own motion, faster than the
-   drag: it marks the copy, which turns soft from kinematic at that apply. It starts from its
-   owner's motion (the owner turned by a set, not a spin), never from the sweep's 1.8 rad/s, which
-   would spin it and the box on it for the step. */
+/* Her box set going at a walk as the held copy steps under it is her own motion: it marks the
+   copy, which turns soft from kinematic at that apply. A held copy is never swept, so it starts
+   from its owner's motion (the owner turned by a set, not a spin) and spins nothing it carries. */
 static void test_a_held_copy_turned_soft_leaves_the_sweep_behind(void) {
     slip_under_her_box();
     const body_sync_id_t id = body_sync_id_make(slip_copy, 1);
-    bool swept = false, turned = false;
+    const b3Quat before = b3Body_GetRotation(guest.bodies[slip_copy]);
+    bool stepped = false, turned = false;
     float spin_then = 0.0f;
     for (int i = 0; i < 60 && !turned; i++) {
         tick_no++;
         step(&host);
         body_sync_apply(guest.sync, tick_no);
-        if (swept && body_sync_is_predicted(guest.sync, id)) {
+        if (stepped && body_sync_is_predicted(guest.sync, id)) {
             turned = true;
             spin_then = spin_of(guest.bodies[slip_copy]);
         }
-        if (!swept && b3Body_GetType(guest.bodies[slip_copy]) == b3_kinematicBody && spin_of(guest.bodies[slip_copy]) > SYNC_SOFT_HOLD_RAD * 60.0f) {
-            swept = true;
+        if (!stepped && b3Body_GetType(guest.bodies[slip_copy]) == b3_kinematicBody && turned_from(guest.bodies[slip_copy], before) > SYNC_SOFT_HOLD_RAD) {
+            stepped = true;
             b3Body_SetLinearVelocity(guest.bodies[slip_mine], (b3Vec3){1.0f, 0.0f, 0.0f});
         }
         b3World_Step(guest.world, 1.0f / 60.0f, 4);
@@ -2352,57 +2367,279 @@ static void test_a_held_copy_turned_soft_leaves_the_sweep_behind(void) {
         records(&guest, &host);
         records(&other, &host);
     }
-    TEST_ASSERT_TRUE_MESSAGE(swept && turned, "her box's walk never turned the swept copy soft: the case is not met");
+    TEST_ASSERT_TRUE_MESSAGE(stepped && turned, "her box's walk never turned the stepped copy soft: the case is not met");
     char what[80];
     snprintf(what, sizeof(what), "the copy turned soft spinning at %.3f rad/s", (double)spin_then);
     TEST_ASSERT_TRUE_MESSAGE(spin_then < 0.1f, what);
 }
 
-/* A body this guest returned at rest lies where she left it, and stays there when the host's
-   first states of it come: the host's copy of her body settled within a step of the copy grid of
-   her pose (a light copy of a still owner is left as the host's world settled it), and a first
-   placement there would move it by that step out of the rest it was handed back in. Watched for
-   the first 10 states, before the host's still body goes out as a rest record, whose exact pose a
-   copy at rest is set on by design. */
-static void test_a_body_returned_at_rest_stays_on_the_hosts_first_state(void) {
+/* Her held box lies on the host's box, held in the rest hold. The host's box is set 5 mm aside
+   (past a step of the copy grid, still a rest: its owner's creep) and the held copy follows. The
+   correction places it without velocity: her box, which friction would drag along a sweep of
+   5 mm in a tick (0.3 m/s), gains less speed than a lean (SYNC_SOFT_LEAN_SPEED, a stop from
+   nothing). */
+static float hold_step_drags(bool sweep) {
+    layer_on();
+    if (sweep) {
+        body_sync_plant_hold_sweep(guest.sync);
+    }
+    place_everywhere(slip_copy, 4.0f, 0.2f, -1.5f);
+    place_everywhere(slip_mine, 4.0f, 0.6f, -1.5f);
+    for (int i = 0; i < 90; i++) {
+        tick_all();
+    }
+    grant(&guest, body_sync_id_make(slip_mine, 1), BODY_SYNC_HOLD_UNTIL_RELEASE);
+    for (int i = 0; i < 150; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_FALSE_MESSAGE(body_sync_is_predicted(guest.sync, body_sync_id_make(slip_copy, 1)), "the copy is not in the rest hold: the case is not met");
+    const b3Vec3 at = b3Body_GetPosition(guest.bodies[slip_copy]);
+    b3Vec3 p = b3Body_GetPosition(host.bodies[slip_copy]);
+    b3Body_SetTransform(host.bodies[slip_copy], (b3Vec3){p.x + 0.005f, p.y, p.z}, b3Body_GetRotation(host.bodies[slip_copy]));
+    b3Body_SetAwake(host.bodies[slip_copy], true);
+    float fastest = 0.0f;
+    for (int i = 0; i < 60; i++) {
+        tick_all();
+        fastest = fmaxf(fastest, speed_of(guest.bodies[slip_mine]));
+    }
+    TEST_ASSERT_TRUE_MESSAGE(apart_from(guest.bodies[slip_copy], at) > SYNC_SOFT_HOLD_M, "the held copy never followed its owner: the case is not met");
+    return fastest;
+}
+
+static void test_a_correction_at_rest_gives_her_box_no_speed(void) {
+    float fastest = hold_step_drags(false);
+    char what[80];
+    snprintf(what, sizeof(what), "her box reached %.4f m/s", (double)fastest);
+    TEST_ASSERT_TRUE_MESSAGE(fastest < SYNC_SOFT_LEAN_SPEED, what);
+}
+
+static void test_a_correction_at_rest_planted_as_a_sweep_drags_her_box(void) {
+    TEST_ASSERT_TRUE_MESSAGE(hold_step_drags(true) > SYNC_SOFT_LEAN_SPEED, "the planted sweep dragged nothing: the check cannot see the defect");
+}
+
+/* The guest's box goes back at rest while her own pose and the host's are apart by the copy
+   grid and by how each world settled it (`host_off`: the host's copy set aside, as its world may
+   have settled it). The host settles its copy exactly on her rest pose and says so; only then
+   does she give it up, so at the return the two worlds hold one pose: her body moves by nothing
+   when it turns into a copy, nor when the host's first states of it come, and the host goes on
+   from her very pose. Returns the most her body moved from her release on. */
+typedef struct return_run {
+    float moved;     /* her body from its pose at the release, metres (and quaternion components) */
+    float host_gap;  /* the host's body from hers at the release */
+    float offset_m;  /* her copy's render offset, the most it reached */
+    bool returned;
+} return_run_t;
+
+static return_run_t return_at_rest(float host_off, void (*plant)(body_sync_t *)) {
     settle_interaction();
+    if (plant) {
+        plant(host.sync);
+        plant(guest.sync);
+    }
     hand(&guest, 1, 2.0f, 0.6f);
     drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
     TEST_ASSERT_TRUE(tick_until_local(&guest, 2, 60));
     put_away(&guest, 1);
-    float returned_moved = 0.0f;
-    for (int k = 0; k < 240 && seat_on_host(2) != BODY_SYNC_SEAT_HOST; k++) {
-        b3Vec3 was = b3Body_GetPosition(host.bodies[2]);
+    return_run_t run = {0};
+    bool moved_aside = host_off == 0.0f;
+    b3Vec3 left = {0};
+    b3Quat turned = b3Quat_identity;
+    for (int k = 0; k < 300 && !run.returned; k++) {
         tick_all();
-        returned_moved = seat_on_host(2) == BODY_SYNC_SEAT_HOST ? apart_from(host.bodies[2], was) : 0.0f;
-    }
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, seat_on_host(2), "the box never went back: the case is not met");
-    /* The host takes a body returned at rest from her rest pose, its own picture gliding there by
-       the law: no bake moves it by its offset at the return. */
-    TEST_ASSERT_TRUE_MESSAGE(returned_moved < 1e-3f, "the host baked its picture of a body returned at rest");
-    const b3Vec3 left = b3Body_GetPosition(guest.bodies[2]);
-    const b3Quat turned = b3Body_GetRotation(guest.bodies[2]);
-    float moved = 0.0f, offset_m = 0.0f, host_gap = 0.0f;
-    double played = 0.0;
-    int heard = 0;
-    for (int k = 0; k < 120 && heard < 10; k++) {
-        tick_all();
-        heard += body_sync_playback(guest.sync, id_of(2), &played) ? 1 : 0;
-        moved = fmaxf(moved, apart_from(guest.bodies[2], left));
-        b3Quat q = b3Body_GetRotation(guest.bodies[2]);
-        moved = fmaxf(moved, fabsf(q.v.x - turned.v.x) + fabsf(q.v.y - turned.v.y) + fabsf(q.v.z - turned.v.z) + fabsf(q.s - turned.s));
-        host_gap = fmaxf(host_gap, apart(host.bodies[2], guest.bodies[2]));
-        float offset[3], spin[4];
-        if (body_sync_render_offset(guest.sync, id_of(2), offset, spin)) {
-            offset_m = fmaxf(offset_m, sqrtf(offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]));
+        if (!moved_aside && speed_of(guest.bodies[2]) < 1e-3f && k > 30) {
+            b3Vec3 p = b3Body_GetPosition(host.bodies[2]);
+            b3Body_SetTransform(host.bodies[2], (b3Vec3){p.x + host_off, p.y, p.z}, b3Body_GetRotation(host.bodies[2]));
+            moved_aside = true;
+        }
+        if (!body_sync_is_local(guest.sync, id_of(2))) {
+            run.returned = true;
+            left = b3Body_GetPosition(guest.bodies[2]);
+            turned = b3Body_GetRotation(guest.bodies[2]);
+            run.host_gap = apart(host.bodies[2], guest.bodies[2]);
         }
     }
-    TEST_ASSERT_TRUE_MESSAGE(heard == 10, "no state of the host's came: the case is not met");
-    TEST_ASSERT_TRUE_MESSAGE(host_gap > 0.0f && host_gap <= SYNC_SOFT_HOLD_M, "the host's pose is not within a grid step of hers: the case is not met");
-    char what[96];
-    snprintf(what, sizeof(what), "the returned body moved %.5f, its offset reached %.5f m", (double)moved, (double)offset_m);
-    /* A placement of a step shows as millimetres; under a tenth of one is float noise. */
-    TEST_ASSERT_TRUE_MESSAGE(moved < 1e-4f && offset_m < 1e-4f, what);
+    TEST_ASSERT_TRUE_MESSAGE(run.returned, "the box never went back: the case is not met");
+    double played = 0.0;
+    int heard = 0;
+    for (int k = 0; k < 240 && heard < 120; k++) {
+        tick_all();
+        heard += body_sync_playback(guest.sync, id_of(2), &played) ? 1 : 0;
+        run.moved = fmaxf(run.moved, apart_from(guest.bodies[2], left));
+        b3Quat q = b3Body_GetRotation(guest.bodies[2]);
+        run.moved = fmaxf(run.moved, fabsf(q.v.x - turned.v.x) + fabsf(q.v.y - turned.v.y) + fabsf(q.v.z - turned.v.z) + fabsf(q.s - turned.s));
+        float offset[3], spin[4];
+        if (body_sync_render_offset(guest.sync, id_of(2), offset, spin)) {
+            run.offset_m = fmaxf(run.offset_m, sqrtf(offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]));
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(heard == 120, "the host's states of the returned box did not come: the case is not met");
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, seat_on_host(2), "the host never took the return: the case is not met");
+    return run;
+}
+
+/* A move under a tenth of a millimetre no eye sees: float noise, and a held body's own settling
+   within its step before it is set back; a correction shows as millimetres. */
+#define RETURN_STILL_M 1e-4f
+
+static void test_a_body_returned_at_rest_moves_on_neither_side(void) {
+    return_run_t run = return_at_rest(0.003f, NULL);
+    char what[128];
+    snprintf(what, sizeof(what), "at her release the host's body was %.6f m off hers; hers moved %.6f, its offset reached %.6f m", (double)run.host_gap,
+             (double)run.moved, (double)run.offset_m);
+    TEST_ASSERT_TRUE_MESSAGE(run.host_gap <= RETURN_STILL_M && run.moved <= RETURN_STILL_M && run.offset_m <= RETURN_STILL_M, what);
+}
+
+/* The old return, planted: the host leaves its copy as its world settled it within a step of the
+   grid and the guest gives the body up on her rest pose's arrival alone. Her body then moves by
+   the host's 3 mm once it is a copy. */
+static void plant_old_return(body_sync_t *s) {
+    body_sync_plant_rest_dead_zone(s);
+    body_sync_plant_rest_unconfirmed(s);
+}
+
+static void test_a_return_planted_without_confirmation_moves_her_body(void) {
+    return_run_t run = return_at_rest(0.003f, plant_old_return);
+    TEST_ASSERT_TRUE_MESSAGE(run.moved > 1e-3f || run.host_gap > 1e-3f, "the planted return moved nothing: the check cannot see the defect");
+}
+
+/* The host confirms her rest only on a copy that stands on it. A body of the host's game in the
+   way (the seam does not bind it; a placement waits beside it, README "No placement inside this
+   side's bodies") knocks the host's copy off her pose: she keeps the body however long her rest
+   pose has been acknowledged. Once the way is clear the host sets its copy on her pose, confirms,
+   and she returns the body onto a copy that stands on her pose. The host's word from before the
+   knock is lost on its way, so only a word said with the copy off her pose could let her go. */
+static bool rest_unconfirmed_planted;
+
+static void test_the_host_confirms_her_rest_only_once_its_copy_stands_on_it(void) {
+    settle_interaction();
+    if (rest_unconfirmed_planted) {
+        body_sync_plant_rest_unconfirmed(guest.sync);
+    }
+    drop_rest_word[2] = true;
+    hand(&guest, 1, 2.0f, 0.6f);
+    drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
+    TEST_ASSERT_TRUE(tick_until_local(&guest, 2, 60));
+    put_away(&guest, 1);
+    for (int k = 0; k < 90; k++) {
+        tick_all();
+    }
+    if (rest_unconfirmed_planted && !body_sync_is_local(guest.sync, id_of(2))) {
+        return; /* the planted return let her go with the host's word lost: what the check sees */
+    }
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)) && speed_of(guest.bodies[2]) < 1e-3f, "her box is not hers at rest: the case is not met");
+    b3Vec3 box = b3Body_GetPosition(guest.bodies[2]);
+    b3BodyDef d = b3DefaultBodyDef();
+    d.type = b3_kinematicBody;
+    d.position = (b3Vec3){box.x + 0.35f, box.y, box.z};
+    b3BodyId blocker = b3CreateBody(host.world, &d);
+    b3ShapeDef shape = b3DefaultShapeDef();
+    b3BoxHull cube = b3MakeBoxHull(0.2f, 0.2f, 0.2f);
+    b3CreateHullShape(blocker, &shape, &cube.base);
+    for (int k = 0; k < 3; k++) {
+        tick_all();
+    }
+    drop_rest_word[2] = false;
+    float off = 0.0f;
+    for (int k = 0; k < 45; k++) {
+        tick_all();
+        off = fmaxf(off, apart(host.bodies[2], guest.bodies[2]));
+        if (rest_unconfirmed_planted && !body_sync_is_local(guest.sync, id_of(2))) {
+            b3DestroyBody(blocker);
+            return; /* the planted return let her go off the host's copy: what the check sees */
+        }
+        TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)), "she gave the box up while the host's copy stood off her rest pose");
+    }
+    TEST_ASSERT_FALSE_MESSAGE(rest_unconfirmed_planted, "the planted return waited for the host's copy: the check cannot see the defect");
+    TEST_ASSERT_TRUE_MESSAGE(off > 1e-3f, "the blocker never knocked the host's copy off her pose: the case is not met");
+    b3DestroyBody(blocker);
+    bool returned = false;
+    for (int k = 0; k < 120 && !returned; k++) {
+        float gap = apart(host.bodies[2], guest.bodies[2]);
+        tick_all();
+        if (!body_sync_is_local(guest.sync, id_of(2))) {
+            returned = true;
+            char what[96];
+            snprintf(what, sizeof(what), "she returned the box onto a host copy %.6f m off her pose", (double)gap);
+            /* Read after both steps: each world settles its body off the rest pose it was set on by
+               at most a cell of the sim grid's diagonal before the return sets both back on it;
+               knocked, the host's copy lay centimetres off. */
+            TEST_ASSERT_TRUE_MESSAGE(gap <= 2.0f * 1.7320508f * SYNC_SIM_POSITION_STEP, what);
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(returned, "the box never went back once the host's copy stood on her pose");
+}
+
+static void test_a_return_planted_without_the_word_leaves_the_hosts_copy_off(void) {
+    rest_unconfirmed_planted = true;
+    test_the_host_confirms_her_rest_only_once_its_copy_stands_on_it();
+    rest_unconfirmed_planted = false;
+}
+
+/* Without the host's word she keeps the body at rest (it goes back only by the age bound), and no
+   grab of it hangs on the missing word: her own grab is hers at once, and another guest's claim is
+   answered as any claim. */
+static void test_a_guest_without_the_hosts_word_keeps_the_body_and_no_grab_hangs(void) {
+    settle_interaction();
+    drop_rest_word[2] = true;
+    hand(&guest, 1, 2.0f, 0.6f);
+    drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
+    TEST_ASSERT_TRUE(tick_until_local(&guest, 2, 60));
+    put_away(&guest, 1);
+    for (int k = 0; k < 240; k++) {
+        tick_all();
+        TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)), "she gave the box up without the host's word");
+    }
+    TEST_ASSERT_TRUE_MESSAGE(speed_of(guest.bodies[2]) < 1e-3f, "the box never came to rest: the case is not met");
+    TEST_ASSERT_EQUAL_UINT8(GUEST, seat_on_host(2));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, id_of(2), BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)), "her own grab of the kept box waited");
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, id_of(2)));
+    for (int k = 0; k < 30; k++) {
+        tick_all();
+    }
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, seat_on_host(2), "her let-go after the grab never reached the host");
+}
+
+/* A body she owns by interaction that rested carries no action of hers: set going by a correction
+   (here a velocity the test gives it, as a pull or a shove would) it touches the host's box at a
+   walk and takes nothing. Planted, the rule's undoing takes it. */
+static uint32_t correction_takes(bool planted) {
+    settle_interaction();
+    if (planted) {
+        body_sync_plant_correction_takes(guest.sync);
+    }
+    drop_rest_word[2] = true; /* she keeps the box at rest */
+    hand(&guest, 1, 2.0f, 0.6f);
+    drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
+    TEST_ASSERT_TRUE(tick_until_local(&guest, 2, 60));
+    put_away(&guest, 1);
+    for (int k = 0; k < 120; k++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)) && speed_of(guest.bodies[2]) < 1e-3f, "her box is not hers at rest: the case is not met");
+    b3Vec3 box = b3Body_GetPosition(guest.bodies[2]);
+    place_everywhere(3, box.x + 0.45f, 0.2f, box.z);
+    for (int k = 0; k < 30; k++) {
+        tick_all();
+    }
+    const float was = b3Body_GetPosition(guest.bodies[3]).x;
+    body_sync_traffic_t before;
+    body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &before);
+    for (int k = 0; k < 30; k++) {
+        b3Body_SetLinearVelocity(guest.bodies[2], (b3Vec3){0.6f, 0.0f, 0.0f});
+        tick_all();
+    }
+    TEST_ASSERT_TRUE_MESSAGE(b3Body_GetPosition(guest.bodies[3]).x > was + 0.002f || body_sync_is_local(guest.sync, id_of(3)),
+                             "her box never reached the host's: the case is not met");
+    body_sync_traffic_t after;
+    body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &after);
+    return after.takes - before.takes;
+}
+
+static void test_a_body_moved_by_a_correction_takes_nothing(void) { TEST_ASSERT_EQUAL_UINT32(0, correction_takes(false)); }
+
+static void test_a_correction_planted_as_an_action_takes(void) {
+    TEST_ASSERT_TRUE_MESSAGE(correction_takes(true) > 0, "the planted rule took nothing: the check cannot see the defect");
 }
 
 /* A guest that never hears the host hold its rest pose keeps the body; it returns once it does. */
@@ -3411,7 +3648,15 @@ int main(void) {
     RUN_TEST(test_a_throw_into_an_untakable_body_returns_to_the_host);
     RUN_TEST(test_a_held_copy_turned_soft_leaves_the_sweep_behind);
     RUN_TEST(test_a_knocked_soft_copy_is_pulled_back_within_the_pulls_lag);
-    RUN_TEST(test_a_body_returned_at_rest_stays_on_the_hosts_first_state);
+    RUN_TEST(test_a_body_returned_at_rest_moves_on_neither_side);
+    RUN_TEST(test_a_return_planted_without_confirmation_moves_her_body);
+    RUN_TEST(test_the_host_confirms_her_rest_only_once_its_copy_stands_on_it);
+    RUN_TEST(test_a_return_planted_without_the_word_leaves_the_hosts_copy_off);
+    RUN_TEST(test_a_guest_without_the_hosts_word_keeps_the_body_and_no_grab_hangs);
+    RUN_TEST(test_a_correction_at_rest_gives_her_box_no_speed);
+    RUN_TEST(test_a_correction_at_rest_planted_as_a_sweep_drags_her_box);
+    RUN_TEST(test_a_body_moved_by_a_correction_takes_nothing);
+    RUN_TEST(test_a_correction_planted_as_an_action_takes);
     RUN_TEST(test_a_return_waits_for_the_hosts_acknowledgement);
     RUN_TEST(test_the_hosts_character_is_stopped_by_a_guests_body);
     RUN_TEST(test_a_state_from_before_the_grant_is_dropped);

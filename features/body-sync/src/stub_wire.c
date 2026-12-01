@@ -200,7 +200,7 @@ bool stub_wire_read_state(const uint8_t *data, uint32_t size, uint32_t seats, co
 
 /* STUB_RECORD_FORMAT, the type, then the type's fields. */
 static uint32_t record_size(stub_record_type_t type) {
-    return type == STUB_REC_CLAIM ? 9u : type == STUB_REC_RELEASE ? 21u : type == STUB_REC_ASSIGN ? 28u : 0u;
+    return type == STUB_REC_CLAIM ? 9u : type == STUB_REC_RELEASE ? 21u : type == STUB_REC_ASSIGN ? 28u : type == STUB_REC_REST ? (uint32_t)STUB_REST_RECORD_BYTES : 0u;
 }
 
 /* Eleven bytes: flags in bits 0..3, kinematic in 4, motion known in 5, base kinematic in 6; the
@@ -250,6 +250,9 @@ uint32_t stub_wire_put_record(const stub_record_t *r, uint8_t *buffer, uint32_t 
         put_u32(buffer + 11, r->holder);
         buffer[15] = r->forced;
         put_body(buffer + 16, r);
+    } else if (r->type == STUB_REC_REST) {
+        put_u16(buffer + 5, r->number);
+        put_u32(buffer + 7, r->tick);
     }
     return size;
 }
@@ -262,7 +265,7 @@ bool stub_wire_read_record(const uint8_t *data, uint32_t size, uint32_t seats, b
     if (data[0] != STUB_RECORD_FORMAT) {
         return fail(error, error_size, "seam record of another format");
     }
-    if (data[1] < STUB_REC_CLAIM || data[1] > STUB_REC_ASSIGN) {
+    if (data[1] < STUB_REC_CLAIM || data[1] > STUB_REC_REST) {
         return fail(error, error_size, "unknown seam record");
     }
     out->type = (stub_record_type_t)data[1];
@@ -270,7 +273,7 @@ bool stub_wire_read_record(const uint8_t *data, uint32_t size, uint32_t seats, b
         return fail(error, error_size, "seam record of the wrong size");
     }
     data++;
-    if ((out->type == STUB_REC_ASSIGN) != from_host) {
+    if ((out->type == STUB_REC_ASSIGN || out->type == STUB_REC_REST) != from_host) {
         return fail(error, error_size, "a seam record this side may not send");
     }
     out->id = get_u32(data + 1);
@@ -305,6 +308,9 @@ bool stub_wire_read_record(const uint8_t *data, uint32_t size, uint32_t seats, b
         if ((out->holder != 0 && !id_ok(out->holder)) || out->forced > 1) {
             return fail(error, error_size, "holder or forced out of range");
         }
+    } else if (out->type == STUB_REC_REST) {
+        out->number = get_u16(data + 5);
+        out->tick = get_u32(data + 7);
     }
     if (out->hold > STUB_HOLD_MAX) {
         return fail(error, error_size, "hold out of range");

@@ -43,6 +43,8 @@ expect rest_lag_ticks.max <= 98t
 # pull (30 ticks unpressed) and one rest-hold entry off the dead zone: 3. Episodes here: 1
 # (the crate's hit). 3 x 1 = 3.
 expect soft_places.max <= 3
+# Derived: the boxes the crate set going go back at rest on the very pose the host confirmed, so the
+# return moves nothing, and a copy at rest is never swept after its owner: no drawn move at rest, 0.
 expect rest_jitter.max <= 0m
 # Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
 # time, or less its own step for a predicted copy) is at most its render offset's release: 5 cm up

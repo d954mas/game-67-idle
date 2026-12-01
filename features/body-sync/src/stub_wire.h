@@ -29,6 +29,7 @@ enum {
     STUB_LOCKS_ALL = 0x3F,
     STUB_RECORD_FORMAT = 0xC2, /* a seam record's first byte: one of another format is refused whole */
     STUB_RECORD_BYTES_MAX = 28,
+    STUB_REST_RECORD_BYTES = 12,
     STUB_HOLD_MAX = 2, /* body_sync_hold_t's largest, BODY_SYNC_HOLD_UNTIL_REST */
     STUB_SLOTS = 1024, /* BODY_SYNC_BODIES_MAX; asserted in the stub */
 };
@@ -82,17 +83,21 @@ typedef enum stub_record_type {
     STUB_REC_RELEASE,   /* guest to host: id, the number it saw, its last claim's sequence */
     /* host to a guest: id, seat, number, hold, holder, forced, the claim of that guest it answers */
     STUB_REC_ASSIGN,
+    /* host to the guest that owns the body by interaction: id, the ownership's number, and the
+       guest's stamp of the rest state the host's copy now stands on exactly */
+    STUB_REC_REST,
 } stub_record_type_t;
 
 typedef struct stub_record {
     stub_record_type_t type;
     uint32_t id;
     uint8_t seat;
-    uint16_t number;   /* RELEASE: the sender's; ASSIGN: the new one */
+    uint16_t number;   /* RELEASE: the sender's; ASSIGN: the new one; REST: the ownership's */
     uint8_t hold;
     uint16_t sequence; /* CLAIM: the claim's; RELEASE: the last claim's; ASSIGN: the answered claim's, 0 when none */
     uint32_t holder;   /* ASSIGN */
     uint8_t forced;    /* ASSIGN: the move answers no claim */
+    uint32_t tick;     /* REST: the owner's stamp of the rest state the host holds */
     /* RELEASE and ASSIGN: the body as its owner left it, so a handover never waits for the
        unreliable state that would carry them. motion_known false: the sender never saw it. */
     uint8_t flags;

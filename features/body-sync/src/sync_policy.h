@@ -201,7 +201,7 @@ typedef struct sync_policy_rest_in {
     bool host;            /* the host ends its hold; a guest releases the body to the host */
     bool quiet;
     bool neighbours_quiet; /* every body of this side's owned by interaction it touches is quiet */
-    bool rest_acked;      /* guest: the host acknowledged the rest pose and every rare group */
+    bool rest_acked;      /* guest: the host acknowledged every rare group and confirmed its copy stands on the rest pose */
     uint32_t age;         /* ticks since its last agent contact or its take */
     bool out_of_box;
     uint32_t released;    /* releases this side sent this tick */

@@ -86,6 +86,7 @@ static void take_local(sync_authority_body_t *b, bool keep_holder) {
     b->base_mine = false;
     b->take_motion = false;
     b->resume = true;
+    b->rest_heard = false;
 }
 
 /* A record's flags, locks and base type, for a body that becomes or stays local through it. Its
@@ -150,6 +151,9 @@ static void host_move_to(sync_authority_t *a, sync_authority_body_t *b, uint8_t 
     }
     a->owned_by[b->seat] -= b->seat != BODY_SYNC_SEAT_HOST && b->hold == BODY_SYNC_HOLD_UNTIL_REST ? 1u : 0u;
     uint64_t bit = 1ull << (slot % 64);
+    for (uint8_t s = 0; s < BODY_SYNC_SEATS_MAX; s++) {
+        a->rest_owed[s][slot / 64] &= ~bit; /* a confirmation speaks for the ownership that ends here */
+    }
     bool skip = seat != BODY_SYNC_SEAT_HOST && (a->refused[seat][slot / 64] & bit);
     a->refused[seat][slot / 64] &= ~bit;
     uint8_t from = b->seat;
@@ -209,6 +213,7 @@ static void guest_authority(sync_authority_t *a, sync_authority_body_t *b, const
     b->take_refused = b->take_refused || (answers_take && r->seat != me);
     bool stale_grant = r->seat == me && !answers_mine && r->sequence != 0 && !r->forced;
     if (newer16(r->number, b->number)) {
+        b->rest_heard = false;
         b->number = r->number;
         b->number_lag = b->number_lag == SYNC_LAG_ONE ? SYNC_LAG_NONE : b->number_lag;
         b->seat = stale_grant ? BODY_SYNC_SEAT_HOST : r->seat;
@@ -239,6 +244,7 @@ static bool queue_push(sync_authority_t *a, const stub_record_t *record);
 
 static void forget_seat(sync_authority_t *a, uint8_t seat) {
     memset(a->owed[seat], 0, sizeof(a->owed[seat]));
+    memset(a->rest_owed[seat], 0, sizeof(a->rest_owed[seat]));
     memset(a->answer[seat], 0, sizeof(a->answer[seat]));
     a->claim_heard[seat] = 0;
     memset(a->forced[seat], 0, sizeof(a->forced[seat]));
@@ -250,6 +256,7 @@ static void forget_seat(sync_authority_t *a, uint8_t seat) {
         }
         if (seat == BODY_SYNC_SEAT_HOST) {
             a->bodies[slot].take_refused = false; /* the host forgot this seat's refusals too */
+            a->bodies[slot].rest_heard = false;
         }
     }
     if (seat == BODY_SYNC_SEAT_HOST) {
@@ -370,6 +377,7 @@ body_sync_result_t sync_authority_unbind(sync_authority_t *a, body_sync_id_t id,
     a->unbound_tick[slot][b->generation & 15u] = a->now;
     for (uint8_t seat = 0; seat < BODY_SYNC_SEATS_MAX; seat++) {
         a->owed[seat][slot / 64] &= ~(1ull << (slot % 64));
+        a->rest_owed[seat][slot / 64] &= ~(1ull << (slot % 64));
         a->refused[seat][slot / 64] &= ~(1ull << (slot % 64));
         a->answer[seat][slot] = 0;
         a->ended[seat][slot] = (sync_authority_ended_t){0};
@@ -452,6 +460,7 @@ body_sync_result_t sync_authority_release(sync_authority_t *a, body_sync_id_t id
     b->number_lag = b->seat == a->self ? SYNC_LAG_ONE : SYNC_LAG_UNKNOWN;
     b->seat = BODY_SYNC_SEAT_HOST;
     b->claim_pending = false;
+    b->rest_heard = false;
     b->hold = BODY_SYNC_HOLD_UNTIL_RELEASE;
     b->holder = BODY_SYNC_ID_NONE;
     return BODY_SYNC_OK;
@@ -825,6 +834,15 @@ body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uin
     }
     case STUB_REC_ASSIGN:
         guest_authority(a, b, &r, true);
+        break;
+    case STUB_REC_REST:
+        /* Only for what this guest owns now under that very number; anything else is late. */
+        if (sync_authority_local(a, b) && b->seat == a->self && !b->claim_pending && b->hold == BODY_SYNC_HOLD_UNTIL_REST && r.number == b->number) {
+            b->rest_tick = b->rest_heard && (int32_t)(b->rest_tick - r.tick) > 0 ? b->rest_tick : r.tick;
+            b->rest_heard = true;
+        } else {
+            (*stale)++;
+        }
         break;
     }
     return BODY_SYNC_OK;
@@ -1324,10 +1342,10 @@ uint8_t sync_authority_settled(sync_authority_t *a, body_sync_id_t id) {
     return b->hold;
 }
 
-/* The lowest slot owed to `seat`, or BODY_SYNC_BODIES_MAX. */
-static uint32_t first_owed(const sync_authority_t *a, uint8_t seat) {
+/* The lowest slot set in `owed`, or BODY_SYNC_BODIES_MAX. */
+static uint32_t first_owed(const uint64_t owed[SYNC_AUTHORITY_OWED_WORDS]) {
     for (uint32_t w = 0; w < SYNC_AUTHORITY_OWED_WORDS; w++) {
-        uint64_t bits = a->owed[seat][w];
+        uint64_t bits = owed[w];
         if (bits) {
             uint32_t bit = 0;
             while (!(bits & 1ull)) {
@@ -1350,9 +1368,16 @@ bool sync_authority_peek(const sync_authority_t *a, uint8_t seat, uint8_t *buffe
         *size = a->queue_size[a->queue_head];
         return true;
     }
-    uint32_t slot = first_owed(a, seat);
+    uint32_t slot = first_owed(a->owed[seat]);
     if (slot >= BODY_SYNC_BODIES_MAX) {
-        return false;
+        slot = first_owed(a->rest_owed[seat]);
+        if (slot >= BODY_SYNC_BODIES_MAX) {
+            return false;
+        }
+        const sync_authority_body_t *b = &a->bodies[slot];
+        stub_record_t r = {.type = STUB_REC_REST, .id = body_sync_id_make(slot, b->generation), .number = b->number, .tick = a->rest_owed_tick[slot]};
+        *size = stub_wire_put_record(&r, buffer, capacity);
+        return *size > 0;
     }
     const sync_authority_body_t *b = &a->bodies[slot];
     stub_record_t r = {.type = STUB_REC_ASSIGN,
@@ -1378,12 +1403,31 @@ uint32_t sync_authority_pop(sync_authority_t *a, uint8_t seat) {
         a->queue_count--;
         return size;
     }
-    uint32_t slot = first_owed(a, seat);
+    uint32_t slot = first_owed(a->owed[seat]);
     if (slot >= BODY_SYNC_BODIES_MAX) {
-        return 0;
+        slot = first_owed(a->rest_owed[seat]);
+        if (slot >= BODY_SYNC_BODIES_MAX) {
+            return 0;
+        }
+        a->rest_owed[seat][slot / 64] &= ~(1ull << (slot % 64));
+        return STUB_REST_RECORD_BYTES;
     }
     a->owed[seat][slot / 64] &= ~(1ull << (slot % 64));
     a->answer[seat][slot] = 0;
     a->forced[seat][slot] = false;
     return SYNC_AUTHORITY_RECORD_BYTES;
 }
+
+void sync_authority_rest_held(sync_authority_t *a, body_sync_id_t id, uint32_t owner_tick) {
+    const sync_authority_body_t *b = sync_authority_body_const(a, id);
+    /* The hold the owner declares: a grab she threw into a pile is hers by interaction since. */
+    if (!b || !sync_authority_is_host(a) || b->seat == BODY_SYNC_SEAT_HOST || (b->has_in ? b->in_hold : b->hold) != BODY_SYNC_HOLD_UNTIL_REST ||
+        !a->joined[b->seat]) {
+        return;
+    }
+    uint32_t slot = body_sync_id_slot(id);
+    a->rest_owed[b->seat][slot / 64] |= 1ull << (slot % 64);
+    a->rest_owed_tick[slot] = owner_tick;
+}
+
+bool sync_authority_rest_confirmed(const sync_authority_body_t *b, uint32_t since) { return b->rest_heard && (int32_t)(b->rest_tick - since) >= 0; }

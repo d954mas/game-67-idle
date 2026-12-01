@@ -104,6 +104,10 @@ typedef struct sync_authority_body {
     uint8_t pose_count, pose_next;
     sync_authority_pose_t poses[SYNC_AUTHORITY_POSES];
     uint8_t agent_ring; /* host: its agent ring's index plus one (sync_authority_set_agent), 0 none */
+    /* Guest: the host's word that its copy stands exactly on this ownership's rest state stamped
+       rest_tick, the newest heard; forgotten whenever authority moves. */
+    bool rest_heard;
+    uint32_t rest_tick;
 } sync_authority_body_t;
 
 /* Host: an agent's older taken states, every `agent_stride`-th of one ownership's, starting over
@@ -172,6 +176,10 @@ typedef struct sync_authority {
     uint32_t pending_count, order;
     uint64_t owed[BODY_SYNC_SEATS_MAX][SYNC_AUTHORITY_OWED_WORDS];
     uint16_t answer[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
+    /* host: the rest confirmations owed to each body's owner, after its announcements, and the
+       owner's stamp each names (sync_authority_rest_held) */
+    uint64_t rest_owed[BODY_SYNC_SEATS_MAX][SYNC_AUTHORITY_OWED_WORDS];
+    uint32_t rest_owed_tick[BODY_SYNC_BODIES_MAX];
     /* The newest claim sequence taken from each seat, 0 none: a seat counts its claims and takes
        in one sequence and sends them in order and once, so the next is one step on and a claim not
        ahead of the last is a copy, never polled again. */
@@ -498,5 +506,12 @@ uint8_t sync_authority_settled(sync_authority_t *a, body_sync_id_t id);
    the bytes it removed, zero when none. */
 bool sync_authority_peek(const sync_authority_t *a, uint8_t seat, uint8_t *buffer, uint32_t capacity, uint32_t *size);
 uint32_t sync_authority_pop(sync_authority_t *a, uint8_t seat);
+/* Host: its copy of a guest's body owned by interaction stands exactly on that guest's rest state
+   stamped `owner_tick`: the confirmation the guest's return waits for goes to her once, after any
+   announcement owed to her, and is dropped when the body moves first. */
+void sync_authority_rest_held(sync_authority_t *a, body_sync_id_t id, uint32_t owner_tick);
+/* Guest: the host confirmed this ownership's rest state stamped at or after `since` (its owner's
+   own tick). */
+bool sync_authority_rest_confirmed(const sync_authority_body_t *b, uint32_t since);
 
 #endif

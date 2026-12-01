@@ -523,12 +523,16 @@ holds on a guest (`src/sync_soft.h`):
   overlap below keeps soft; kept soft under her lean, it could follow its
   creeping owner only by a pull her lean pins, which stalls into a placement
   while the world rests. A body this side
-  returned at rest rests in the hold where it shows it until the host's first
-  state of it comes, and a state within the dead zone of that pose (1 cm, 2 degrees:
-  the copy grid and how each world settled it) does not place it; placed, the offset
-  would close that remainder in one tick, a move seen at rest. On the host, a light
-  copy of a guest's body whose owner rests within a step of the copy grid stays as the
-  host's world settled it, uncorrected.
+  returned at rest stands on the very pose the host confirmed (Authority follows
+  interaction, the return), so it stays where it lies: the host's first states of it,
+  rounded to the copy grid while the host's body is awake, are that pose within a step
+  of the grid. An owner's rest is held exactly: a copy off its owner's rest pose,
+  driven here or dynamic on the host, is set on it, with no dead zone; a still, awake
+  owner's rounded pose is followed only past a step of the grid. Every correction of a
+  copy at rest sets physics on the pose without velocity, never a kinematic sweep: a
+  step of 3.4 mm in a tick is 0.2 m/s, which drags what lies on the copy and wakes it.
+  A remainder within the render offset's least step (2 cm a tick, Playback), which the
+  offset would close whole at the next apply, is drawn at once; a larger one glides.
 - **Soft.** Every body of this side's moving faster than a lean (0.25 m/s at
   any point, spin times its extent counted: its own character and bodies, soft
   copies a hit set going, a copy in flight; not a copy in the rest hold, whose step
@@ -549,10 +553,10 @@ holds on a guest (`src/sync_soft.h`):
   behind it (not its impulse: a lean pushed out of an overlap, or a weight
   borne, has a large one and no approach);
   pushed or pressed, a copy's pull waits. A resting copy is a wall for one step
-  at most. A body of this side's dragged or shoved by a held copy's step marks
-  nothing: one touching that copy and moving no faster than the copy's fastest
-  point, its speed plus its spin times its own half-diagonal, however large the
-  body. A copy that turns soft from
+  at most. A body of this side's shoved by a held copy's step marks nothing and
+  takes nothing: one touching that copy and moving no faster than the step would
+  have swept in its tick (its move plus its turn times the copy's half-diagonal),
+  however large the body. A copy that turns soft from
   kinematic starts from its owner's motion, never from its drive's sweep.
 
 A soft copy is steered to the owner's playback pose:
@@ -610,8 +614,10 @@ A soft copy is steered to the owner's playback pose:
   the two pictures of their contact a few millimetres apart, is no overlap
   and stays in the rest hold.
 
-Going back to the rest hold inside the dead zone sets the copy on the pose
-exactly; further off it is placed and the offset takes it. The layer never
+A soft copy going back to the rest hold stays where it lies within a step of
+the copy grid of its awake owner's pose; further off, or off its owner's exact
+rest pose, it is set on that pose by the law above (a stalled pull's placement
+of a copy whose owner rests too). The layer never
 puts a body to sleep (that sleeps its whole island, this side's own bodies
 with it). Grab and release of a soft copy keep its pose.
 
@@ -620,7 +626,8 @@ character or carried body) of an owner standing still leaves an error under
 1 mm and 0.2 degrees alone instead of correcting it every tick: any velocity
 set wakes the island, so a pile against a standing heroine never slept. With
 the layer the guest's heroine is pressed by her soft copies by a hair, which
-is what kept the host's pile awake.
+is what kept the host's pile awake. An owner at rest is no owner standing still:
+its copy is set on the rest pose, velocities nil (the rest hold above).
 
 Layer copies keep the character bits; `body_sync_is_layer_copy` names them,
 so a game that sets its own filters does not take the bits off them. On the
@@ -668,7 +675,12 @@ ignores the mode.
   on each other, so an owned body takes only by its motion, and only a body
   that rests at its owner: one its owner moves was set going by someone else,
   and taking it on would hand a contested heap between two guests through the
-  host. A character standing in a pile owns nothing.
+  host. A character standing in a pile owns nothing. Only a player's action
+  confers authority: a body owned by interaction carries the action that set it
+  going until it rests, and what moves it after (a correction pushing it, a held
+  copy's step) is nobody's action until an agent's touch sets it going again; an
+  agent a held copy's step shoves (no faster than that step) takes nothing, as it
+  marks nothing.
 - **The take.** On a guest it is optimistic: at collect after the step of the
   contact the body becomes local (a claim with the hold until rest), simulated
   on from what this side shows (a take never moves the body; the newest state
@@ -771,15 +783,41 @@ ignores the mode.
   way, its first state one playback delay before the host plays the contact,
   so the body holds its first snapshot until the thrower's ball, on the same
   timeline, reaches it.
-- **The return.** A guest releases a body once it is quiet (asleep, or within
-  2 mm and 0.004 rad of one pose for 15 ticks: the second layer's stillness),
-  every body it owns by interaction that touches it is quiet, and the host has
-  acknowledged its rest pose and every rare group: the host then continues from
-  the very pose the guest has, or, when its own copy lies within the second
-  layer's dead zone of it (1 cm, 0.035 rad), from its copy's pose with the
-  guest's velocities: placed a fraction of a millimetre off its neighbours
-  there, the body would drop or be pushed out and wake the heap. A quiet body
-  goes out as a rest pose though awake. The host ends its own hold the same way, without the
+- **The return.** By confirmation: the owner's state is the truth, and a hand-over at
+  rest moves nothing, since the receiver already holds that state. A body goes out at
+  rest when it is asleep or, owned by interaction on a guest, quiet (within 2 mm and
+  0.004 rad of one pose for 15 ticks: the second layer's stillness; a pile leaning on a
+  character never sleeps). Under this mode, where bodies change hands at rest, an
+  endpoint sets a free body it owns that goes out at rest, as the rest begins, on the
+  very pose its rest record decodes to (the sim grid, taken to the pose that encodes to
+  itself), velocities nil, and sends that pose while the rest lasts: both worlds hold the
+  same numbers, so neither grid's tolerance stacks on the other's.
+  Its own physics goes on meanwhile; once it has moved further than a cell of that
+  grid's diagonal (its solver settling a pose so set stays within it) or turned past a
+  quiet body's creep in a tick, the rest ends and the next is quantized anew, and one
+  anew on the very pose keeps its first tick. Setting the body on that pose at every
+  tick of its rest instead held piles leaning on a character off their balance and was
+  measured no better (`layer_nudge`, 24 seeds at 200 and 300 ms: 23 failures against
+  20). Under the host's authority nothing goes back at rest and bodies keep their poses:
+  set on the grid as they fell asleep, the host's changed what a loaded heap's copies
+  show (`load_overflow`: 20 steps against 13). The host sets its copy of a guest's body exactly on her
+  rest pose, with no dead zone, and once its copy stands there sends her its word: a
+  `STUB_REC_REST` record naming the body, the ownership's number and her stamp of the
+  rest state it holds, once per pose and ownership, and again when its copy, knocked off
+  the pose, stands on it again. She gives the body up once it is quiet, every body she
+  owns by interaction that touches it is quiet, the host has acknowledged every rare
+  group and its word names a stamp of this rest (at or after the rest's first tick):
+  she sets her body back on that pose (its settling since, within a grid cell), the
+  host goes on from her very pose, which its copy already holds, and her body, now a
+  copy, stays where it lies. It takes the type its hold gives (kinematic in the rest
+  hold), which drops its contacts for Box3D to build again: keeping it dynamic until
+  nothing of hers touched it was measured and left out, since no sag showed (her box
+  kept awake on one returned: 0 mm either way) and the sweep was no better
+  (`layer_nudge`, 24 seeds at 200 and 300 ms: 25 failures with it against 20 and 23
+  without). A word that never comes keeps the body hers: it goes back
+  by the age bound (600 ticks), and no claim waits on the word (her own grab of a body
+  she owns is hers at once, another's claim is answered as any). The cost is about a
+  round trip more than an acknowledgement of her rest pose alone. The host ends its own hold the same way, without the
   acknowledgement, and only once its agents have been off the body for 15 ticks plus the farthest
   guest's measured round trip (`sync_policy_host_hold_ticks`): an agent leaving at the slowest
   speed that marks (0.25 m/s) is inside the marking walk's reach (three steps of travel plus 5 cm)
@@ -806,7 +844,8 @@ ignores the mode.
   body the caller gave the guest under another hold, is refused, never asserted;
   a duplicate take of a body the guest owns this way is answered and moves
   nothing. A caller's claim with the hold until rest is
-  INVALID.
+  INVALID. A rest word from a guest is FORMAT; one for a body the guest does not
+  own by interaction under that number now is stale, counted and dropped.
 
 - **Contact claims.** The owner of a body judges its contacts and the host
   checks the claim with `body_sync_check_contact(seat, agent, number, target)`;
@@ -1507,7 +1546,8 @@ ticks after the scenario's last action, stops resting. A rest that ends only
 because host bodies moved (a pile creeping against a character slips) is the
 host's physics: it counts in `host_wakes.count`, and `creep_max` reports the
 fastest an awake host body moved while the world rested. A driven (kinematic)
-body rests by its mean speed over 15 ticks, a tick's move past 6.8 mm counting
+body rests by its mean speed over 15 ticks, read from its moves (a placement carries no
+velocity), a tick's move past 6.8 mm counting
 whole: a copy of a still or creeping owner steps on the copy grid, 3.4 mm in a
 tick (`src/stand_logic.h`). Planted in `test_body_sync_checks`: copies
 shown a tick early and a guest drawing its own bodies 10 cm off what it sends
@@ -1906,7 +1946,11 @@ none, and `body_sync_bind_t.hold`, `.holder` and `.flags` (fields added); the me
 `join_drift_max`, `join_ticks`); the stand's evidence (lost records, shed cues, every cue and claim
 counter its checks read, the pause window, the guest seam's traffic, stalls and deafness) kept
 across a rejoin, its held records sized from the session's largest, a player's carry dropped from
-rest by the rule, a refused table's reason in the closed sessions, and the host's own leave there; 0.9.1 one render offset
+rest by the rule, a refused table's reason in the closed sessions, and the host's own leave there;
+the return by confirmation (the host's rest word, seam record type 4 of 12 bytes, which an older
+reader refuses as an unknown record; under interaction a body at rest set on its rest record's pose; a
+copy at rest set on its owner's rest pose without a dead zone or a sweep; motion gained after a
+rest no action of a player's); 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as
 fast, with one 5 m reach (a lost take's and a handover's own reach and

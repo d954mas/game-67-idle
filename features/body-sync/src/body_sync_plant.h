@@ -74,5 +74,17 @@ void body_sync_plant_bake_unchecked(body_sync_t *sync);
 /* This host's late-joiner table names every body free, with no hold and no holder: a joiner binds
    a body in a hand as a free one, and it falls before its owner's first state. */
 void body_sync_plant_table_drops_hold(body_sync_t *sync);
+/* This guest gives a body back at rest once its rest pose arrived, without the host's word that
+   its copy stands on it. */
+void body_sync_plant_rest_unconfirmed(body_sync_t *sync);
+/* This host leaves its copy of a resting guest's body where its world settled it within a step of
+   the copy grid, and goes on from that pose at the return. */
+void body_sync_plant_rest_dead_zone(body_sync_t *sync);
+/* This side's body at rest keeps its own pose, not the one its rest record decodes to. */
+void body_sync_plant_rest_unquantized(body_sync_t *sync);
+/* This guest drives a copy in the rest hold to its owner's step as a kinematic sweep. */
+void body_sync_plant_hold_sweep(body_sync_t *sync);
+/* This side lets a body it owns by interaction take with motion gained after it rested. */
+void body_sync_plant_correction_takes(body_sync_t *sync);
 
 #endif

@@ -41,9 +41,9 @@ expect rest_lag_ticks.max <= 98t
 # (the approach, the stop against it, the push). 3 x 3 = 9.
 expect soft_places.max <= 9
 # Derived: she stands against the pile while its copies join the rest hold, and a soft copy joining
-# it inside the dead zone is set on its owner's pose: at most 1 cm, once. Kept rather than left
-# where it lies: a copy kinematic up to 1 cm off its owner's pose wakes the guest's own bodies
-# against it at 200 and 300 ms (rest_breaks).
+# it off its owner's pose is set on that pose without velocity, drawn there at once inside the dead
+# zone: at most 1 cm, once. A body she returns at rest moves by nothing (README "The return"),
+# and a held copy's step is a placement that drags nothing.
 expect rest_jitter.max <= 1cm
 # Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
 # time, or less its own step for a predicted copy) is at most its render offset's release: 5 cm up

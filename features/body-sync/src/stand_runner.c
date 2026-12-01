@@ -240,6 +240,8 @@ typedef struct endpoint {
     float rest_here[STAND_BODIES_MAX][3];  /* ...and where its physics lay */
     float rest_here_q[STAND_BODIES_MAX][4];
     stand_drive_t drives[STAND_BODIES_MAX]; /* every body's last speeds: a driven body's rest */
+    float drive_at[STAND_BODIES_MAX][7];   /* a driven body's pose as last noted: its moves are placements */
+    bool drive_seen[STAND_BODIES_MAX];
     uint32_t drive_id[STAND_BODIES_MAX];
     uint8_t spawn_count[STAND_BODIES_MAX];
     body_sync_cues_t cues;
@@ -332,6 +334,10 @@ struct body_sync_stand {
     uint32_t plant_creep_tick, plant_creep_ticks, plant_creep_slot; /* stand_testing_plant_creep; slot + 1, 0 none */
     float plant_creep_m, plant_creep_turn; /* turn: radians a tick, stand_testing_plant_turn */
     bool plant_creep_copy; /* the creep moves guest 1's copy, held as stand_testing_plant_wall holds one, not the host body */
+    float plant_creep_at[3]; /* the crept copy's pose, set again after every apply of guest 1 */
+    bool plant_jolt_due;     /* a jitter's move waits for guest 1's next apply */
+    float plant_jolt_due_m;
+    uint32_t plant_jolt_due_slot;
     uint8_t authority; /* body_sync_authority_mode_t of every seam */
     uint8_t plant_return_endpoint; /* stand_testing_plant_return_place: endpoint + 1, 0 none */
     float plant_return_m;
@@ -2463,6 +2469,21 @@ static void note_hits(body_sync_stand_t *st, endpoint_t *ep) {
 
 /* stand_testing_plant_wall: the copy stays where it is, driven, whatever the seam or a push does. */
 static void plant_wall(body_sync_stand_t *st, endpoint_t *ep) {
+    /* A held copy's planted moves land after the seam's apply, which would set a copy at rest
+       back on its owner's pose before anything is drawn. */
+    if (ep->index == 1u && st->plant_jolt_due) {
+        stand_slot_t *s = &ep->world->slots[st->plant_jolt_due_slot];
+        if (s->live && !body_sync_is_local(ep->sync, stand_world_id(ep->world, st->plant_jolt_due_slot))) {
+            b3Vec3 p = b3Body_GetPosition(s->body);
+            b3Body_SetTransform(s->body, (b3Vec3){p.x + st->plant_jolt_due_m, p.y, p.z}, b3Body_GetRotation(s->body));
+            b3Body_SetAwake(s->body, true);
+        }
+        st->plant_jolt_due = false;
+    }
+    if (ep->index == 1u && st->plant_creep_slot && st->plant_creep_copy && st->now > st->plant_creep_tick && st->now - st->plant_creep_tick < st->plant_creep_ticks) {
+        stand_slot_t *c = &ep->world->slots[st->plant_creep_slot - 1u];
+        b3Body_SetTransform(c->body, (b3Vec3){st->plant_creep_at[0], st->plant_creep_at[1], st->plant_creep_at[2]}, b3Body_GetRotation(c->body));
+    }
     for (uint32_t k = 0; k < st->plant_wall_count && ep->index == st->plant_wall_endpoint; k++) {
         uint32_t slot = st->plant_wall_slots[k];
         stand_slot_t *s = &ep->world->slots[slot];
@@ -3109,10 +3130,25 @@ static void note_drives(body_sync_stand_t *st) {
             if (ep->drive_id[slot] != id) {
                 memset(&ep->drives[slot], 0, sizeof(ep->drives[slot]));
                 ep->drive_id[slot] = id;
+                ep->drive_seen[slot] = false;
             }
+            /* A driven copy at rest moves by placements, which carry no velocity: its speed is its
+               move since the last tick's note. */
+            float at[7];
+            pose_of(ep, slot, at, at + 3);
+            bool driven = b3Body_GetType(s->body) == b3_kinematicBody;
+            float moved = 0.0f, turned = 0.0f;
+            if (driven && ep->drive_seen[slot]) {
+                moved = stand_distance3(at, ep->drive_at[slot]) / STAND_DT;
+                float d = fabsf(at[3] * ep->drive_at[slot][3] + at[4] * ep->drive_at[slot][4] + at[5] * ep->drive_at[slot][5] + at[6] * ep->drive_at[slot][6]);
+                turned = 2.0f * acosf(d >= 1.0f ? 1.0f : d) / STAND_DT;
+            }
+            memcpy(ep->drive_at[slot], at, sizeof(at));
+            ep->drive_seen[slot] = true;
             bool awake = b3Body_IsAwake(s->body);
             b3Vec3 w = b3Body_GetAngularVelocity(s->body);
-            stand_drive_note(&ep->drives[slot], awake ? stand_world_speed(ep->world, slot) : 0.0f, awake ? sqrtf(w.x * w.x + w.y * w.y + w.z * w.z) : 0.0f);
+            float speed = awake ? stand_world_speed(ep->world, slot) : 0.0f, spin = awake ? sqrtf(w.x * w.x + w.y * w.y + w.z * w.z) : 0.0f;
+            stand_drive_note(&ep->drives[slot], driven ? fmaxf(speed, moved) : speed, driven ? fmaxf(spin, turned) : spin);
         }
     }
 }
@@ -3268,13 +3304,18 @@ static void sample_layer(body_sync_stand_t *st) {
                 ep->host_awake[slot] = b3Body_IsAwake(hs->body);
                 ep->host_flip[slot] = st->now;
             }
-            /* Released but not yet taken back, it is still hers: the host simulates its copy of her
-               body, held within the dead zone of her pose, until it takes the return. */
+            /* Released but not yet taken back, it is still hers: the host holds its copy of her body
+               on her rest pose until it takes the return. */
             body_sync_authority_t held_by;
             if (body_sync_is_local(ep->sync, id) || (body_sync_authority(host->sync, id, &held_by) && held_by.seat == g)) {
                 ep->local_tick[slot] = st->now + 1u; /* this guest's own action: no rest of the layer's */
                 ep->was_resting[slot] = false;
                 ep->rest_lag[slot] = 0;
+                /* A copy's jitter is its drawn move in a tick: the first tick it is measured again
+                   counts from where it was drawn the tick before, not from before it was hers. */
+                float drawn_now[3], turn_now[4];
+                drawn_pose(ep, slot, drawn_now, turn_now);
+                memcpy(ep->layer_prev[slot], drawn_now, sizeof(drawn_now));
                 /* ...and while it moves (her throw in flight), no rest of her world either: what it
                    hits is her doing, not a break of a rest. */
                 bool still = !b3Body_IsAwake(s->body) || stand_world_speed(ep->world, slot) < REST_STILL;
@@ -5686,6 +5727,14 @@ static void plant_pause_creep(body_sync_stand_t *st) {
         stand_slot_t *c = &st->ep[st->plant_creep_copy ? 1 : 0].world->slots[st->plant_creep_slot - 1u];
         b3Vec3 p = b3Body_GetPosition(c->body);
         b3Quat q = b3Body_GetRotation(c->body);
+        if (st->plant_creep_copy) {
+            /* The copy creeps from where the plant left it, whatever the seam did since. */
+            if (st->now == st->plant_creep_tick) {
+                st->plant_creep_at[0] = p.x, st->plant_creep_at[1] = p.y, st->plant_creep_at[2] = p.z;
+            }
+            p = (b3Vec3){st->plant_creep_at[0], st->plant_creep_at[1], st->plant_creep_at[2]};
+            st->plant_creep_at[0] += st->plant_creep_m;
+        }
         if (st->plant_creep_turn != 0.0f) {
             q = b3NormalizeQuat(b3MulQuat(b3MakeQuatFromAxisAngle((b3Vec3){0.0f, 1.0f, 0.0f}, st->plant_creep_turn), q));
         }
@@ -5732,6 +5781,12 @@ static void plant_jolt(body_sync_stand_t *st) {
         bool driven = hs && b3Body_IsAwake(hs->body); /* the jitter's copy: driven on an awake owner's pose */
         if (s->live && !s->character && s->desc.motion != BODY_SYNC_MOTION_STATIC && !(s->desc.flags & BODY_SYNC_BODY_HEAVY) &&
             body_sync_is_local(ep->sync, id) == st->plant_jolt_local && (st->plant_jolt_every == 0 || driven)) {
+            if (st->plant_jolt_every != 0) {
+                st->plant_jolt_due = true; /* plant_wall moves it after the next apply */
+                st->plant_jolt_due_m = metres;
+                st->plant_jolt_due_slot = slot;
+                return;
+            }
             b3Vec3 p = b3Body_GetPosition(s->body);
             b3Body_SetTransform(s->body, (b3Vec3){p.x + metres, p.y, p.z}, b3Body_GetRotation(s->body));
             b3Body_SetAwake(s->body, true);
