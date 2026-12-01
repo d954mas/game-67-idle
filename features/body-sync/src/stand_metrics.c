@@ -436,7 +436,7 @@ static const struct {
     {"aligned_gap.max", STAND_UNIT_LENGTH},      {"aligned_gap.p95", STAND_UNIT_LENGTH},      {"local_correction.max", STAND_UNIT_LENGTH},
     {"local_turn.max", STAND_UNIT_ANGLE},
     {"takes.count", STAND_UNIT_COUNT},           {"take_refusals.count", STAND_UNIT_COUNT},   {"reclaims.count", STAND_UNIT_COUNT},
-    {"returns.count", STAND_UNIT_COUNT},         {"lost_takes.count", STAND_UNIT_COUNT},      {"lost_takes.max", STAND_UNIT_LENGTH},
+    {"returns.count", STAND_UNIT_COUNT},         {"takes_unended.count", STAND_UNIT_COUNT},         {"lost_takes.count", STAND_UNIT_COUNT},      {"lost_takes.max", STAND_UNIT_LENGTH},
     {"claims.count", STAND_UNIT_COUNT},          {"claims_rejected.count", STAND_UNIT_COUNT}, {"claims_format.count", STAND_UNIT_COUNT},
     {"claims_repeat.count", STAND_UNIT_COUNT},   {"claim_effects.count", STAND_UNIT_COUNT},   {"claims_overflow.count", STAND_UNIT_COUNT},
     {"claims_idle.count", STAND_UNIT_COUNT},     {"carry_gap.max", STAND_UNIT_LENGTH},       {"join_drift.max", STAND_UNIT_LENGTH},       {"claims_ended.count", STAND_UNIT_COUNT},
@@ -703,6 +703,8 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = (double)m->reclaims;
         } else if (strcmp(name, "returns.count") == 0) {
             v = (double)m->returns;
+        } else if (strcmp(name, "takes_unended.count") == 0) {
+            v = (double)m->takes_unended;
         } else if (strcmp(name, "lost_takes.count") == 0) {
             v = (double)m->lost_takes;
         } else if (strcmp(name, "lost_takes.max") == 0) {
@@ -1069,6 +1071,8 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "returns");
         putf(&j, "%u", gm->returns);
+        key(&j, "takes_unended");
+        putf(&j, "%u", gm->takes_unended);
         put(&j, ",");
         key(&j, "lost_takes");
         putf(&j, "%u", gm->lost_takes);

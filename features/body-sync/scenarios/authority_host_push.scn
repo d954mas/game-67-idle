@@ -48,11 +48,14 @@ expect soft_places.max <= 6
 # offset), and a run lasts while placements keep coming before it closed: at most the 6 a copy takes
 # here (soft_places), 50 x 6 = 300.
 expect catchup_ticks.max <= 300t
-# Measured 58 takes, 4 bodies taken back by the host's heroine and 56 returns at rest (seed 61);
-# the bounds say each rule ran at all.
-expect takes.count >= 20
+# Derived: every take ends. A body the host granted her by a take leaves her by her own release
+# (at rest, or her player letting go), a reclaim of the host's heroine, or a forced move, or she
+# still holds it at the end: granted takes less those ends less those held is 0. How many of each
+# a run counts is the pile's doing and moves with the network; each rule running at all is 1.
+expect takes_unended.count <= 0
+expect takes.count >= 1
 expect reclaims.count >= 1
-expect returns.count >= 20
+expect returns.count >= 1
 # Derived: between two take-backs a prediction's pull is paused at most (120 + 60) / 2 of any
 # 120 ticks (sync_soft.h: the chain cap 60, drained a tick per tick without a touch): 90.
 expect pause_window.max <= 90t

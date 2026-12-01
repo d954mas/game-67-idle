@@ -107,6 +107,8 @@ typedef struct sync_authority_body {
     uint8_t pose_count, pose_next;
     sync_authority_pose_t poses[SYNC_AUTHORITY_POSES];
     uint8_t agent_ring; /* host: its agent ring's index plus one (sync_authority_set_agent), 0 none */
+    /* Host: a guest owns it by a take this side granted, until that ownership ends. */
+    bool granted_take;
     /* Guest: the rest episode this ownership's body is in (its owner's tick the rest began on its
        pose, sync_authority_rest_episode), and whether the host's word for exactly that episode
        came. Both are forgotten whenever authority moves or the hold enters or leaves UNTIL_REST. */
@@ -195,6 +197,9 @@ typedef struct sync_authority {
     uint32_t takes_sent, returns_sent;
     uint32_t claims_expired; /* guest: claims released unanswered past SYNC_POLICY_CLAIM_ANSWER_MAX_S */
     uint32_t granted[BODY_SYNC_SEATS_MAX], refused_takes[BODY_SYNC_SEATS_MAX], reclaimed[BODY_SYNC_SEATS_MAX];
+    /* Host: how the ownerships its granted takes gave each seat ended: all of them, by the seat's
+       own release (at rest or by its player), by a reclaim of the host's agents. */
+    uint32_t take_ends[BODY_SYNC_SEATS_MAX], take_releases[BODY_SYNC_SEATS_MAX], take_reclaims[BODY_SYNC_SEATS_MAX];
     /* Host: bodies each seat owns by interaction, kept as they move; each seat's take budget
        (SYNC_POLICY_TAKE_BURST_TICKS) and the tick it was last topped up. The budget runs on
        `now`, the shell's last apply or collect tick: a record's tick is its sender's stamp, and

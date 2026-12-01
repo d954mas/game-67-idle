@@ -2865,6 +2865,63 @@ static void test_a_rest_resettled_on_its_pose_gets_a_word_of_its_own(void) {
     TEST_ASSERT_TRUE_MESSAGE(run.returned_after < 300, "the resettled rest waited for the age bound");
 }
 
+/* The host's word crosses a knock: its copy, confirmed on her rest pose, is pushed off it by a body
+   of the host's game that now stands there, and her release comes on the word already on its way.
+   The host goes on from its copy's own pose, never set back on hers inside the blocker. Planted,
+   the host places it on her pose all the same. Returns the farthest the host's body moved in one
+   tick from the word's arrival on. */
+static float return_into_blocker(bool planted) {
+    settle_interaction();
+    if (planted) {
+        body_sync_plant_return_placed(host.sync);
+    }
+    hold_rest_word[2] = true;
+    hand(&guest, 1, 2.0f, 0.6f);
+    drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
+    TEST_ASSERT_TRUE(tick_until_local(&guest, 2, 60));
+    put_away(&guest, 1);
+    for (int k = 0; k < 120; k++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)) && held_word_size > 0, "the host's word for her rest is not on its way: the case is not met");
+    hold_rest_word[2] = false;
+    b3Vec3 box = b3Body_GetPosition(guest.bodies[2]);
+    b3BodyDef d = b3DefaultBodyDef();
+    d.type = b3_kinematicBody;
+    d.position = (b3Vec3){box.x + 0.35f, box.y, box.z};
+    b3BodyId blocker = b3CreateBody(host.world, &d);
+    b3ShapeDef shape = b3DefaultShapeDef();
+    b3BoxHull cube = b3MakeBoxHull(0.2f, 0.2f, 0.2f);
+    b3CreateHullShape(blocker, &shape, &cube.base);
+    for (int k = 0; k < 10; k++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE_MESSAGE(apart(host.bodies[2], guest.bodies[2]) > 0.01f, "the blocker never knocked the host's copy off her pose: the case is not met");
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(guest.sync, held_word_from, tick_no, held_word, held_word_size));
+    float jump = 0.0f;
+    bool returned = false;
+    for (int k = 0; k < 60; k++) {
+        b3Vec3 was = b3Body_GetPosition(host.bodies[2]);
+        tick_all();
+        jump = fmaxf(jump, apart_from(host.bodies[2], was));
+        returned = returned || seat_on_host(2) == BODY_SYNC_SEAT_HOST;
+    }
+    b3DestroyBody(blocker);
+    TEST_ASSERT_TRUE_MESSAGE(returned, "she never gave the box up on the word: the case is not met");
+    return jump;
+}
+
+static void test_a_return_after_a_knock_goes_on_from_the_hosts_copy(void) {
+    float jump = return_into_blocker(false);
+    char what[96];
+    snprintf(what, sizeof(what), "the host's body moved %.4f m in one tick at the return", (double)jump);
+    TEST_ASSERT_TRUE_MESSAGE(jump < 0.01f, what);
+}
+
+static void test_a_return_planted_onto_her_pose_lands_inside_the_blocker(void) {
+    TEST_ASSERT_TRUE_MESSAGE(return_into_blocker(true) > 0.01f, "the planted placement moved nothing: the check cannot see the defect");
+}
+
 /* A guest that never hears the host hold its rest pose keeps the body; it returns once it does. */
 static void test_a_return_waits_for_the_hosts_acknowledgement(void) {
     settle_interaction();
@@ -3886,6 +3943,8 @@ int main(void) {
     RUN_TEST(test_a_release_checks_the_rest_still_holds);
     RUN_TEST(test_a_release_planted_on_the_last_collects_rest_sets_her_body_back);
     RUN_TEST(test_a_rest_resettled_on_its_pose_gets_a_word_of_its_own);
+    RUN_TEST(test_a_return_after_a_knock_goes_on_from_the_hosts_copy);
+    RUN_TEST(test_a_return_planted_onto_her_pose_lands_inside_the_blocker);
     RUN_TEST(test_the_hosts_character_is_stopped_by_a_guests_body);
     RUN_TEST(test_a_state_from_before_the_grant_is_dropped);
     RUN_TEST(test_a_quiet_body_waits_for_its_moving_neighbour);

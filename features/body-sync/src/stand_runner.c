@@ -4901,6 +4901,7 @@ static void evaluate(body_sync_stand_t *st) {
         gm->take_refusals = a.take_refusals;
         gm->reclaims = a.reclaims;
         gm->returns = b.returns;
+        gm->takes_unended = a.takes - a.take_ends - a.takes_held;
         gm->stale = a.stale + b.stale;
         gm->rejected = a.rejected + b.rejected;
         gm->late_drops = late_drops_of(st, (uint8_t)g);

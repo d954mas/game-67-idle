@@ -106,9 +106,8 @@ typedef struct entry {
     bool sleep_anchored;
     float sleep_at[3], sleep_turn[4];
     /* A local body that goes out at rest is set on the pose its rest record decodes to
-       (hold_own_rest): in that rest now, whether it is still within REST_HOLD_DRIFT_M of that
-       pose (its anchor), the pose (position, rotation) and the collect its episode began: the
-       stamp its rest records carry. */
+       (hold_own_rest): in that rest now, whether it still stands on that pose, the pose (position,
+       rotation) and the collect its episode began: the stamp its rest records carry. */
     bool rest_own;
     bool rest_known;
     float rest_at[7];
@@ -1396,12 +1395,10 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
        that pose now lies inside a body this side simulates or static geometry: its word may have
        crossed a knock that moved the copy (a word in flight is not taken back), and set back there
        the body would be flung. Then the copy is the truth it goes on from and her copy follows the
-       host's. Her pose stays its rest anchor either way, so a settle within REST_HOLD_DRIFT_M
-       rests on her very numbers (hold_own_rest). */
+       host's. */
     if (returned_resting && was_copy && !keep_own) {
-        memcpy(e->rest_at, in->newest.position, 3 * sizeof(float));
+        memcpy(e->rest_at, in->newest.position, 3 * sizeof(float)); /* what within_rest_drift measures from */
         memcpy(e->rest_at + 3, in->newest.rotation, 4 * sizeof(float));
-        e->rest_known = true;
         float p[3], q[4];
         pose_now(e->body, p, q);
         if (s->plant_return_placed || within_rest_drift(e, p, q) || !lands_inside(s, e->body, in->newest.position, in->newest.rotation, true)) {
@@ -1994,7 +1991,7 @@ static void note_shoves(body_sync_t *s, uint32_t step) {
             entry_t *o = other < BODY_SYNC_BODIES_MAX ? &s->entries[other] : NULL;
             if (!o || o->shoved || o->corrected_step == step || !s->authority.bodies[other].bound ||
                 !sync_authority_local(&s->authority, &s->authority.bodies[other]) || b3Body_GetType(o->body) != b3_dynamicBody ||
-                !b3Body_IsAwake(o->body) || s->plant_shove_forgotten) {
+                !b3Body_IsAwake(o->body)) {
                 continue;
             }
             /* Only a still body is set going by it: one already moving (a character walking into
@@ -2354,12 +2351,10 @@ static bool within_rest_drift(const entry_t *e, const float p[3], const float q[
    decodes to, its velocities nil, and goes out as that pose while the rest lasts: the peers hold
    those very numbers, and a guest's return sets it there again (rest_return), so a hand-over at
    rest moves nothing on either side. Its own physics goes on meanwhile; once it has moved further
-   than its solver settles a pose so set (REST_HOLD_DRIFT_M) the rest ends. Within that bound of
-   the pose, awake or asleep, the pose stays its anchor: its next rest goes out on it again, not
-   quantized anew into the next cell of the grid, under the same episode (rest_since, the stamp
-   the host's word echoes). Past it a new episode begins with a new stamp, whatever pose it ends
-   on, and a new stamp is a new rest to send (sync_sender), so a word always comes for the episode
-   the body is in. Outside the config box it is no rest: set on a pose clamped into the box it
+   than its solver settles a pose so set (REST_HOLD_DRIFT_M) the rest ends, and the next one is
+   quantized anew under a new episode (rest_since, the stamp the host's word echoes): a new stamp
+   is a new rest to send (sync_sender), so a word always comes for the episode the body is in.
+   Outside the config box it is no rest: set on a pose clamped into the box it
    would jump. Under the host's authority nothing goes back at rest, and
    set on the grid as they fell asleep the host's bodies shifted what its guests' copies show of a
    loaded heap measurably (`load_overflow`: 20 steps against 13). */
@@ -2371,11 +2366,16 @@ static void hold_own_rest(body_sync_t *s, uint32_t slot, sync_body_input_t *in) 
     for (int i = 0; i < 3; i++) {
         inside = inside && r->position[i] >= s->config.bounds_min[i] && r->position[i] <= s->config.bounds_max[i];
     }
-    bool near = e->rest_known && within_rest_drift(e, r->position, r->rotation);
+    const float now[7] = {r->position[0], r->position[1], r->position[2], r->rotation[0], r->rotation[1], r->rotation[2], r->rotation[3]};
+    /* Only a rest under way keeps its pose and episode within the bound; a new rest is quantized
+       anew. Kept as an anchor across a wake, the pose was measured worse: a body set back up to the
+       bound as it fell asleep again broke a resting pile's rest (`layer_nudge` at 300 ms, 24 seeds:
+       15 failures against 7 without). */
+    bool near = e->rest_own && within_rest_drift(e, r->position, r->rotation);
     if (s->authority.mode != SYNC_POLICY_INTERACTION || !in->asleep || a->holder != BODY_SYNC_ID_NONE || b3Body_GetType(e->body) != b3_dynamicBody ||
         (!inside && !s->plant_rest_out_of_box)) {
         e->rest_own = false;
-        e->rest_known = near;
+        e->rest_known = e->rest_known && memcmp(now, e->rest_at, sizeof(now)) == 0;
         return;
     }
     if (e->rest_own && !near) {
@@ -3050,6 +3050,13 @@ bool body_sync_traffic(const body_sync_t *s, uint8_t seat, body_sync_traffic_t *
         out->takes = a->granted[seat];
         out->take_refusals = a->refused_takes[seat];
         out->reclaims = a->reclaimed[seat];
+        out->take_ends = a->take_ends[seat];
+        out->take_releases = a->take_releases[seat];
+        out->take_reclaims = a->take_reclaims[seat];
+        out->takes_held = 0;
+        for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
+            out->takes_held += a->bodies[slot].bound && a->bodies[slot].granted_take && a->bodies[slot].seat == seat ? 1u : 0u;
+        }
     } else if (seat == BODY_SYNC_SEAT_HOST) {
         out->takes = a->takes_sent;
         out->returns = a->returns_sent;

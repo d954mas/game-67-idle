@@ -99,6 +99,8 @@ extern "C" {
        (twice the layer's chain cap; the cap bounds it by (120 + 60) / 2, sync_soft.h)
      aligned_gap.max aligned_gap.p95 local_correction.max [m]   local_turn.max [deg]
      takes.count take_refusals.count reclaims.count returns.count [bodies]
+     takes_unended.count [takes]: granted takes whose ownership neither ended (a release, a reclaim,
+       a forced move) nor is still held at the end; every take ends, so 0
      claims.count claims_overflow.count claims_repeat.count claims_rejected.count claims_idle.count
      claim_effects.count claims_format.count claims_ended.count [claims]
      cues_played.count cues_expected.count cue_echoes.count cue_seen.count cue_refused.count [cues]:
@@ -261,6 +263,9 @@ typedef struct body_sync_guest_metrics {
     /* Authority following interaction: the guest's takes the host granted and refused, its bodies
        the host's agents took back, and those it returned at rest. */
     uint32_t takes, take_refusals, reclaims, returns;
+    /* Its granted takes whose ownership neither ended nor is still held at the end: none, as every
+       take ends (body_sync_traffic_t.take_ends). */
+    uint32_t takes_unended;
     /* Its takes that lost while their claim waited, and the farthest drawn pose handed back to the
        winner's (body_sync_lost_take); the glide off it is left out of the lag-aligned gap. */
     uint32_t lost_takes;

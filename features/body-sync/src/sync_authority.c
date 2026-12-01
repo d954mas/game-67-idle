@@ -149,6 +149,12 @@ static void host_move_to(sync_authority_t *a, sync_authority_body_t *b, uint8_t 
         a->answer[b->seat][slot] == b->granted_seq) {
         a->refused[b->seat][slot / 64] |= 1ull << (slot % 64);
     }
+    /* A move back to the seat that owns it (its own grab) goes on with the ownership the take gave. */
+    if (b->granted_take && seat != b->seat) {
+        a->take_ends[b->seat]++;
+        a->take_releases[b->seat] += end == SYNC_END_VOLUNTARY ? 1u : 0u;
+        b->granted_take = false;
+    }
     if (b->seat != BODY_SYNC_SEAT_HOST) {
         end = end == SYNC_END_REVOKED && a->plant_revoked_as_arbitrated ? SYNC_END_ARBITRATED : end;
         sync_authority_ended_t *e = &a->ended[b->seat][slot];
@@ -798,6 +804,7 @@ static void touch_claim(sync_authority_t *a, uint8_t seat, sync_authority_body_t
         a->granted[seat]++;
         host_move_to(a, b, seat, BODY_SYNC_HOLD_UNTIL_REST, sequence, false, (uint8_t)(1u << seat), SYNC_END_ARBITRATED);
         b->holder = BODY_SYNC_ID_NONE;
+        b->granted_take = true;
     } else {
         a->refused_takes[seat]++;
         /* The number stays (sync_authority_declared_number): the next move to this seat skips the
@@ -1344,6 +1351,7 @@ body_sync_result_t sync_authority_reclaim(sync_authority_t *a, body_sync_id_t id
         return invalid(a, "reclaim: host only, of a guest's body");
     }
     a->reclaimed[b->seat]++;
+    a->take_reclaims[b->seat] += b->granted_take ? 1u : 0u;
     host_move(a, b, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_REST, 0, false, SYNC_END_ARBITRATED);
     return BODY_SYNC_OK;
 }

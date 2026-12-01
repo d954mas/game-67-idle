@@ -167,6 +167,13 @@ typedef struct body_sync_traffic {
     uint32_t take_refusals;
     uint32_t reclaims;
     uint32_t returns;
+    /* On the host, for a guest: how the ownerships its granted takes gave ended (all; by her own
+       release, at rest or by her player; by a reclaim of the host's agents), and how many it still
+       holds. Every take ends: takes == take_ends + takes_held. */
+    uint32_t take_ends;
+    uint32_t take_releases;
+    uint32_t take_reclaims;
+    uint32_t takes_held;
     /* On a guest, for the host: its claims the host left unanswered past
        SYNC_POLICY_CLAIM_ANSWER_MAX_S (3 s), released as refused (body_sync_claim). */
     uint32_t claim_timeouts;

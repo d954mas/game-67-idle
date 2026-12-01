@@ -797,9 +797,10 @@ ignores the mode.
   same numbers, so neither grid's tolerance stacks on the other's.
   Its own physics goes on meanwhile; once it has moved further than a cell of that
   grid's diagonal (its solver settling a pose so set stays within it) or turned past a
-  quiet body's creep in a tick, the rest ends. Within that bound the pose stays its
-  anchor, awake or asleep: the next rest goes out on it again rather than quantized anew
-  into the neighbouring cell. Outside the config box a body is never set on a rest pose
+  quiet body's creep in a tick, the rest ends and the next is quantized anew. Keeping
+  the pose as an anchor across a wake, so the next rest went out on it again, set bodies
+  back up to that bound as they fell asleep and was measured worse (`layer_nudge` at 300
+  ms, 24 seeds: 15 failures against 7 without). Outside the config box a body is never set on a rest pose
   (clamped into the box it would jump). Setting the body on that pose at every
   tick of its rest instead held piles leaning on a character off their balance and was
   measured no better (`layer_nudge`, 24 seeds at 200 and 300 ms: 23 failures against
@@ -807,9 +808,9 @@ ignores the mode.
   set on the grid as they fell asleep, the host's changed what a loaded heap's copies
   show (`load_overflow`: 20 steps against 13).
 
-  The confirmation names one rest episode exactly. An episode begins when a rest begins
-  on a new anchor, when the ownership's number changes, or when the hold enters or leaves
-  `UNTIL_REST`; its stamp is the owner's tick it began, carried by her rest records (32
+  The confirmation names one rest episode exactly. An episode begins with every rest (a
+  body that woke or drifted past the bound starts a new one), when the ownership's number
+  changes, or when the hold enters or leaves `UNTIL_REST`; its stamp is the owner's tick it began, carried by her rest records (32
   bits, flagged by the head's sim bit cleared on a rest record, so a record without one
   costs nothing). A new stamp is a new rest to send even on the same pose, so a body that
   drifts past its bound and resettles on its very pose gets a word for the new episode
@@ -830,8 +831,7 @@ ignores the mode.
   which its copy already holds, unless that pose now lies inside a body it simulates or
   static geometry: a word in flight cannot be taken back, and a knock after it may have
   moved the copy, so the host's copy is then the truth it goes on from and hers follows
-  the host's. Her pose is the host's rest anchor either way, so its own settle within the
-  bound rests on her numbers rather than the next cell. The returned body takes the type
+  the host's. The returned body takes the type
   its hold gives (kinematic in the rest
   hold), which drops its contacts for Box3D to build again: keeping it dynamic until
   nothing of hers touched it was measured and left out, since no sag showed (her box
