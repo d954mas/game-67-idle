@@ -849,12 +849,14 @@ ignores the mode.
   static geometry: a word in flight cannot be taken back, and a knock after it may have
   moved the copy, so the host's copy is then the truth it goes on from and hers follows
   the host's. The returned body takes the type
-  its hold gives (kinematic in the rest
-  hold), which drops its contacts for Box3D to build again: keeping it dynamic until
-  nothing of hers touched it was measured and left out, since no sag showed (her box
-  kept awake on one returned: 0 mm either way) and the sweep was no better
-  (`layer_nudge`, 24 seeds at 200 and 300 ms: 25 failures with it against 20 and 23
-  without). A word that never comes keeps the body hers: it goes back
+  its hold gives (kinematic in the rest hold) once no body she still owns leans on it
+  (a contact that acted); until then it stays dynamic. Turned kinematic at once, it
+  dropped the contacts her body rested on, and Box3D built them anew without their
+  impulses: in `layer_nudge` nearly every rest break left was a body of hers leaning on
+  ones she had just returned, sliding at 0.03-0.07 m/s the tick after (a sag a lone box
+  on a returned one does not show: 0 mm either way). Kept dynamic while leaned on,
+  `layer_nudge` over 48 seeds went from 33 rest breaks to 24 at 200 ms and from 40 to
+  14 at 300 ms. A word that never comes keeps the body hers: it goes back
   by the age bound (600 ticks), and no claim waits on the word (her own grab of a body
   she owns is hers at once, another's claim is answered as any). The cost is about a
   round trip more than an acknowledgement of her rest pose alone.

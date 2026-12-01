@@ -68,6 +68,7 @@ typedef struct entry {
     bool rest_held;       /* driven in the rest hold this tick */
     bool pushed;          /* a body of this side's pushed it in the last step */
     bool leaned;          /* ...or only leaned on it (a contact that acted, closing slower) */
+    bool returned_leaned; /* returned while a body this side owns leaned on it: kept dynamic until none does */
     float step_v[3], step_w[3]; /* its velocities as the last apply left them: the step's start */
     bool layer;           /* a layer copy now: it keeps the character bits */
     uint32_t marked;      /* tick + 1 a moving body of this side's last came within reach */
@@ -168,6 +169,7 @@ struct body_sync {
     bool plant_hold_sweep;        /* body_sync_plant_hold_sweep */
     bool plant_rest_replaced;     /* body_sync_plant_rest_replaced */
     bool plant_agent_pressed;     /* body_sync_plant_agent_pressed */
+    bool plant_return_drops_lean; /* body_sync_plant_return_drops_lean */
     bool plant_correction_takes;  /* body_sync_plant_correction_takes */
     bool plant_rest_out_of_box;   /* body_sync_plant_rest_out_of_box */
     bool plant_release_drifted;   /* body_sync_plant_release_drifted */
@@ -307,6 +309,7 @@ void body_sync_plant_rest_unquantized(body_sync_t *s) { s->plant_rest_unquantize
 void body_sync_plant_hold_sweep(body_sync_t *s) { s->plant_hold_sweep = true; }
 void body_sync_plant_rest_replaced(body_sync_t *s) { s->plant_rest_replaced = true; }
 void body_sync_plant_agent_pressed(body_sync_t *s) { s->plant_agent_pressed = true; }
+void body_sync_plant_return_drops_lean(body_sync_t *s) { s->plant_return_drops_lean = true; }
 void body_sync_plant_correction_takes(body_sync_t *s) { s->plant_correction_takes = true; }
 void body_sync_plant_rest_out_of_box(body_sync_t *s) { s->plant_rest_out_of_box = true; }
 void body_sync_plant_release_drifted(body_sync_t *s) { s->plant_release_drifted = true; }
@@ -1690,6 +1693,31 @@ static bool agent_pressed(const body_sync_t *s, entry_t *e, const sync_authority
     return !closing && pressed_toward(e->body, err, now);
 }
 
+/* Whether a dynamic body this side owns rests on or against `body`: a contact between them acted
+   in the last step. */
+static bool own_leans_on(const body_sync_t *s, b3BodyId body) {
+    b3ContactData contacts[16];
+    int n = b3Body_GetContactData(body, contacts, 16);
+    for (int i = 0; i < n; i++) {
+        if (!b3Shape_IsValid(contacts[i].shapeIdA) || !b3Shape_IsValid(contacts[i].shapeIdB)) {
+            continue;
+        }
+        b3BodyId a = b3Shape_GetBody(contacts[i].shapeIdA), b = b3Shape_GetBody(contacts[i].shapeIdB);
+        b3BodyId other = B3_ID_EQUALS(a, body) ? b : a;
+        if (b3Body_GetType(other) != b3_dynamicBody) {
+            continue;
+        }
+        uint32_t slot = hash_get(s, other);
+        if (slot < BODY_SYNC_BODIES_MAX && !sync_authority_local(&s->authority, &s->authority.bodies[slot])) {
+            continue;
+        }
+        if (acted(&contacts[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* A copy this tick: its hold, then a move to its playback pose within the seam's speeds. */
 /* A copy's current type as its owner last sent it; before the owner's motion is known, the rule
    on what it was bound with (a late joiner's table carries the host's): held or a kinematic base. */
@@ -1760,7 +1788,11 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     /* A driven copy never goes where this side's agent is: placed or swept onto a pose inside one
        it would fling it. It stays soft that step; the contact parts them, and it is driven again
        once its pose is clear. */
-    bool driven = flight_driven || rest_hold;
+    /* A body this side returned stays dynamic while a body it still owns leans on it: turned
+       kinematic, it drops the contacts that body rests on, and Box3D builds them anew without
+       their impulses, a jolt that sets a leaning pile sliding (README "The return"). */
+    e->returned_leaned = e->returned_leaned && own_leans_on(s, e->body);
+    bool driven = flight_driven || (rest_hold && !e->returned_leaned);
     bool lands = e->light && driven && play.known && lands_inside_held(s, e, play.position, play.rotation);
     sync_hold_kind_t kind = sync_authority_hold_kind(&s->authority, a, copy_kinematic(s, slot),
                                                      e->light && (!driven || lands));
@@ -2845,6 +2877,7 @@ static void rest_return(body_sync_t *s, uint32_t tick) {
             released++;
             s->authority.returns_sent++;
             e->returned_at_rest = r.quiet && r.rest_acked;
+            e->returned_leaned = !s->plant_return_drops_lean;
             /* Given up on the very pose the host confirmed: what its own step settled since is
                within REST_HOLD_DRIFT_M, set back so both worlds go on from one pose. */
             if (e->returned_at_rest) {

@@ -3168,6 +3168,61 @@ static void test_a_character_planted_to_press_keeps_the_box_awake(void) {
     TEST_ASSERT_TRUE_MESSAGE(pressed_box_awake(true) > 60, "the planted press let the box sleep: the check cannot see the press");
 }
 
+/* She returns box 2 at rest while box 3, still hers (its word dropped), lies on it. Turned kinematic
+   at once, box 2 dropped the contacts box 3 rested on and Box3D built them anew, a jolt that set a
+   leaning pile of hers sliding (the stand's rest breaks). Kept dynamic while a body of hers leans
+   on it, box 2 holds box 3 as it did. Returns box 2's type the tick after the return and box 3's
+   fastest speed over the next 60 ticks. */
+typedef struct lean_run {
+    bool kinematic_at_return;
+    float leaner_speed;
+} lean_run_t;
+
+static lean_run_t return_under_her_lean(bool planted) {
+    settle_interaction();
+    if (planted) {
+        body_sync_plant_return_drops_lean(guest.sync);
+    }
+    place_everywhere(3, 2.0f, 0.6f, 0.0f); /* on box 2 */
+    for (int k = 0; k < 30; k++) {
+        tick_all();
+    }
+    drop_rest_word[3] = true;
+    hand(&guest, 1, 2.0f, 0.5f);
+    drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
+    for (int k = 0; k < 60 && !(body_sync_is_local(guest.sync, id_of(2)) && body_sync_is_local(guest.sync, id_of(3))); k++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)) && body_sync_is_local(guest.sync, id_of(3)), "she never took both boxes: the case is not met");
+    put_away(&guest, 1);
+    lean_run_t run = {0};
+    bool returned = false;
+    for (int k = 0; k < 300 && !returned; k++) {
+        tick_all();
+        returned = !body_sync_is_local(guest.sync, id_of(2));
+    }
+    TEST_ASSERT_TRUE_MESSAGE(returned && body_sync_is_local(guest.sync, id_of(3)), "box 2 never went back with box 3 still hers: the case is not met");
+    tick_all();
+    run.kinematic_at_return = b3Body_GetType(guest.bodies[2]) == b3_kinematicBody;
+    for (int k = 0; k < 60; k++) {
+        tick_all();
+        run.leaner_speed = fmaxf(run.leaner_speed, speed_of(guest.bodies[3]));
+    }
+    drop_rest_word[3] = false;
+    return run;
+}
+
+static void test_a_body_she_leans_on_keeps_its_contacts_at_the_return(void) {
+    lean_run_t run = return_under_her_lean(false);
+    char what[112];
+    snprintf(what, sizeof(what), "box 2 turned kinematic under her box: %d; box 3 then reached %.4f m/s", run.kinematic_at_return, (double)run.leaner_speed);
+    TEST_ASSERT_TRUE_MESSAGE(!run.kinematic_at_return && run.leaner_speed < 0.05f, what);
+}
+
+static void test_a_return_planted_to_drop_her_lean_turns_kinematic(void) {
+    TEST_ASSERT_TRUE_MESSAGE(return_under_her_lean(true).kinematic_at_return, "the planted return kept box 2 dynamic: the check cannot see it");
+}
+
 /* A body the host's agent sets going is the host's until it rests: a guest's touch never takes it. */
 static void test_what_the_hosts_agent_sets_going_stays_the_hosts(void) {
     settle_interaction();
@@ -4051,6 +4106,8 @@ int main(void) {
     RUN_TEST(test_a_copy_set_back_every_tick_is_seen);
     RUN_TEST(test_a_still_character_held_off_its_pose_is_not_pressed_on);
     RUN_TEST(test_a_character_planted_to_press_keeps_the_box_awake);
+    RUN_TEST(test_a_body_she_leans_on_keeps_its_contacts_at_the_return);
+    RUN_TEST(test_a_return_planted_to_drop_her_lean_turns_kinematic);
     RUN_TEST(test_what_the_hosts_agent_sets_going_stays_the_hosts);
     RUN_TEST(test_an_owned_body_never_takes_a_moving_one);
     RUN_TEST(test_the_host_takes_back_two_guests_touching_bodies);
