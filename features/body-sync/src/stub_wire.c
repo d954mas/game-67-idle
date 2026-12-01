@@ -41,16 +41,31 @@ static bool fail(char *error, size_t size, const char *what) {
 
 static bool finite3(const float v[3]) { return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]); }
 
+bool stub_wire_length_within(const float v[3], float limit) {
+    float sum = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    return isfinite(sum) && sum <= limit * limit;
+}
+
+/* Scaled until the readers' own check passes: a test on the length instead disagrees with it on
+   the last bit, and an honest state or table would be refused. */
 static void scale_to(float v[3], float limit) {
     if (!finite3(v)) {
         v[0] = v[1] = v[2] = 0.0f;
         return;
     }
-    const float length = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    if (length > limit) {
-        const float k = limit / length * 0.9999f; /* below the limit after rounding, never past it */
+    if (stub_wire_length_within(v, limit)) {
+        return;
+    }
+    /* Over the largest component first: a finite vector whose squared length overflows still scales. */
+    float m = fmaxf(fabsf(v[0]), fmaxf(fabsf(v[1]), fabsf(v[2])));
+    float u[3] = {v[0] / m, v[1] / m, v[2] / m};
+    float k = limit / (m * sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
+    for (int i = 0; i < 3; i++) {
+        v[i] *= k;
+    }
+    while (!stub_wire_length_within(v, limit)) {
         for (int i = 0; i < 3; i++) {
-            v[i] *= k;
+            v[i] *= 0.9999f;
         }
     }
 }
@@ -103,11 +118,6 @@ void stub_wire_put_body(uint8_t *p, const stub_body_state_t *b) {
     put_u32(p + 4, b->holder);
     p[8] = b->data_size;
     memcpy(p + 9, b->data, STUB_DATA_MAX);
-}
-
-static bool length_within(const float v[3], float limit) {
-    float sum = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    return isfinite(sum) && sum <= limit * limit;
 }
 
 bool stub_wire_read_state(const uint8_t *data, uint32_t size, uint32_t seats, const stub_limits_t *limits, stub_body_state_t *out,
@@ -164,7 +174,7 @@ bool stub_wire_read_state(const uint8_t *data, uint32_t size, uint32_t seats, co
                 return fail(error, error_size, "position outside the bounds");
             }
         }
-        if (!length_within(b->velocity, limits->max_speed) || !length_within(b->angular, limits->max_spin)) {
+        if (!stub_wire_length_within(b->velocity, limits->max_speed) || !stub_wire_length_within(b->angular, limits->max_spin)) {
             return fail(error, error_size, "velocity out of range");
         }
         float norm = 0.0f;
@@ -187,6 +197,9 @@ bool stub_wire_read_state(const uint8_t *data, uint32_t size, uint32_t seats, co
         b->holder = get_u32(f + 4);
         if (b->seat >= seats || b->hold > STUB_HOLD_MAX || (b->holder != 0 && !id_ok(b->holder))) {
             return fail(error, error_size, "authority out of range");
+        }
+        if (b->holder != 0 && b->holder == b->id) {
+            return fail(error, error_size, "a body named its own holder");
         }
         b->data_size = f[8];
         memcpy(b->data, f + 9, STUB_DATA_MAX);
@@ -307,6 +320,9 @@ bool stub_wire_read_record(const uint8_t *data, uint32_t size, uint32_t seats, b
         }
         if ((out->holder != 0 && !id_ok(out->holder)) || out->forced > 1) {
             return fail(error, error_size, "holder or forced out of range");
+        }
+        if (out->holder != 0 && out->holder == out->id) {
+            return fail(error, error_size, "a body named its own holder");
         }
     } else if (out->type == STUB_REC_REST) {
         out->number = get_u16(data + 5);

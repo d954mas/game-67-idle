@@ -52,7 +52,11 @@ void sync_authority_describe(const sync_authority_t *a, const sync_authority_bod
     out->number = b->number;
     out->hold = (body_sync_hold_t)(mine || !b->has_in ? b->hold : b->in_hold);
     out->holder = named_holder(a, b);
-    out->base_kinematic = b->base_kinematic;
+    out->base_kinematic = sync_authority_base(a, b);
+}
+
+bool sync_authority_base(const sync_authority_t *a, const sync_authority_body_t *b) {
+    return sync_authority_local(a, b) ? b->base_kinematic : b->in_base_kinematic;
 }
 
 bool sync_authority_holder_ok(const sync_authority_t *a, body_sync_id_t id, body_sync_id_t holder) {
@@ -83,6 +87,7 @@ static void take_local(sync_authority_body_t *b, bool keep_holder) {
     b->holder_mine = false;
     b->flags_mine = 0;
     b->locks_mine = false;
+    b->base_kinematic = b->in_base_kinematic;
     b->base_mine = false;
     b->take_motion = false;
     b->resume = true;
@@ -117,7 +122,7 @@ static void record_body(const sync_authority_t *a, const sync_authority_body_t *
     r->motion_known = b->motion_known;
     r->kinematic = b->kinematic;
     r->locks = b->locks;
-    r->base_kinematic = b->base_kinematic;
+    r->base_kinematic = sync_authority_base(a, b);
 }
 
 /* Host: the one place authority changes on the host. `granted` is the claim answered, 0 for a
@@ -127,6 +132,10 @@ static void host_move_to(sync_authority_t *a, sync_authority_body_t *b, uint8_t 
     bool was_local = sync_authority_local(a, b);
     uint32_t slot = slot_of(a, b);
     b->released = false;
+    /* A body leaving the host goes on from the host's base until the new owner's states come. */
+    if (was_local && seat != BODY_SYNC_SEAT_HOST) {
+        b->in_base_kinematic = b->base_kinematic;
+    }
     /* The body leaves a seat whose take grant has not left yet: that answer now names another
        seat, which the seat reads as a refusal and declares two on for its next take (guest
        take_refused), so the host skips the same. */
@@ -197,12 +206,14 @@ static void host_move(sync_authority_t *a, sync_authority_body_t *b, uint8_t sea
 /* Guest: the one place authority changes on a guest, from an announcement or a host state. A
    state never makes this endpoint local: only an announcement or its own claim does, so a
    grant of a claim it has released since cannot hand the body back; a forced move can. */
-static void guest_authority(sync_authority_t *a, sync_authority_body_t *b, const stub_record_t *r, bool from_record) {
+static void guest_authority(sync_authority_t *a, sync_authority_body_t *b, const stub_record_t *r, bool from_record, uint32_t *stale) {
     uint8_t me = a->self;
     if (!from_record && r->seat == me) {
         return;
     }
     bool was_local = sync_authority_local(a, b);
+    bool owned = b->seat == me;
+    bool renumbered = newer16(r->number, b->number);
     bool answers_mine = from_record && r->sequence != 0 && b->claim_pending && r->sequence == b->claim_seq;
     if (answers_mine) {
         b->claim_pending = false;
@@ -227,13 +238,30 @@ static void guest_authority(sync_authority_t *a, sync_authority_body_t *b, const
         b->number_lag = stale_grant ? SYNC_LAG_UNKNOWN : SYNC_LAG_NONE;
     }
     bool now_local = sync_authority_local(a, b);
+    /* What this seat owned leaves it as this seat had it: the host holds no newer word of it. */
+    if (was_local && !now_local && owned) {
+        b->in_base_kinematic = b->base_kinematic;
+    }
     if (!was_local && now_local) {
         take_local(b, false);
         b->hold = r->hold;
     }
+    /* A forced move to the seat that simulates the body already starts over as every forced move
+       does: the host's hold, no holder, the type the base gives at the next apply. */
+    if (from_record && r->forced && r->seat == me && was_local && now_local && renumbered) {
+        b->hold = r->hold;
+        b->holder = BODY_SYNC_ID_NONE;
+        b->holder_mine = false;
+        take_record(b, r, true);
+        return;
+    }
     /* The announcement names the holder; a claimant that set its own since keeps it. */
     if (from_record && now_local && (!was_local || answers_mine) && !b->holder_mine) {
-        b->holder = sync_authority_holder_ok(a, id_of(a, b), r->holder) ? r->holder : BODY_SYNC_ID_NONE;
+        bool read = sync_authority_holder_ok(a, id_of(a, b), r->holder);
+        b->holder = read ? r->holder : BODY_SYNC_ID_NONE;
+        if (!read && stale) {
+            (*stale)++;
+        }
     }
     if (from_record && now_local && (!was_local || answers_mine)) {
         take_record(b, r, was_local);
@@ -457,6 +485,11 @@ body_sync_result_t sync_authority_release(sync_authority_t *a, body_sync_id_t id
     if (!queue_push(a, &record)) {
         return BODY_SYNC_FULL;
     }
+    /* An owner's release counts at the host, which takes its base from it; a claim's release may
+       not, and the host's base it read stays. */
+    if (b->seat == a->self) {
+        b->in_base_kinematic = b->base_kinematic;
+    }
     b->number_lag = b->seat == a->self ? SYNC_LAG_ONE : SYNC_LAG_UNKNOWN;
     b->seat = BODY_SYNC_SEAT_HOST;
     b->claim_pending = false;
@@ -557,12 +590,10 @@ body_sync_result_t sync_authority_assign(sync_authority_t *a, body_sync_id_t id,
     if (seat >= a->seats || (seat != BODY_SYNC_SEAT_HOST && !a->joined[seat]) || hold > BODY_SYNC_HOLD_UNTIL_SETTLED) {
         return invalid(a, "assign: nobody sits there, or an unknown hold");
     }
-    bool moved = seat != b->seat;
     host_move(a, b, seat, (uint8_t)hold, 0, false, SYNC_END_REVOKED);
-    /* A forced move takes the body out of its carrier's hands. */
-    if (moved) {
-        b->holder = BODY_SYNC_ID_NONE;
-    }
+    /* A forced move takes the body out of its carrier's hands, the seat it had included. */
+    b->holder = BODY_SYNC_ID_NONE;
+    b->holder_mine = false;
     return BODY_SYNC_OK;
 }
 
@@ -703,16 +734,18 @@ void sync_authority_received_pose(sync_authority_t *a, sync_authority_body_t *b,
     }
 }
 
-void sync_authority_received(sync_authority_t *a, sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags) {
+bool sync_authority_received(sync_authority_t *a, sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags) {
+    bool read = sync_authority_holder_ok(a, id_of(a, b), holder);
     b->has_in = true;
     b->in_hold = hold;
-    b->in_holder = sync_authority_holder_ok(a, id_of(a, b), holder) ? holder : BODY_SYNC_ID_NONE;
+    b->in_holder = read ? holder : BODY_SYNC_ID_NONE;
     b->in_flags = flags;
+    return read;
 }
 
 void sync_authority_from_state(sync_authority_t *a, sync_authority_body_t *b, uint8_t seat, uint16_t number, uint8_t hold) {
     stub_record_t seen = {.type = STUB_REC_ASSIGN, .seat = seat, .number = number, .hold = hold};
-    guest_authority(a, b, &seen, false);
+    guest_authority(a, b, &seen, false, NULL);
 }
 
 /* Host: a guest's take, answered here by the policy. Only the claimant hears the grant at once:
@@ -833,7 +866,7 @@ body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uin
         break;
     }
     case STUB_REC_ASSIGN:
-        guest_authority(a, b, &r, true);
+        guest_authority(a, b, &r, true, stale);
         break;
     case STUB_REC_REST:
         /* Only for what this guest owns now under that very number; anything else is late. */
@@ -848,14 +881,15 @@ body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uin
     return BODY_SYNC_OK;
 }
 
-void sync_authority_received_motion(sync_authority_body_t *b, bool known, bool kinematic, bool base_kinematic, uint8_t locks) {
+void sync_authority_received_motion(sync_authority_body_t *b, bool known, bool kinematic, uint8_t locks) {
     if (known) {
         b->motion_known = true;
         b->kinematic = kinematic;
-        b->base_kinematic = base_kinematic;
         b->locks = locks;
     }
 }
+
+void sync_authority_received_base(sync_authority_body_t *b, bool base_kinematic) { b->in_base_kinematic = base_kinematic; }
 
 void sync_authority_note_motion(sync_authority_t *a, sync_authority_body_t *b, bool kinematic, uint8_t locks) {
     if (!sync_authority_local(a, b)) {
@@ -884,12 +918,17 @@ body_sync_result_t sync_authority_set_base_motion(sync_authority_t *a, body_sync
     return BODY_SYNC_OK;
 }
 
-void sync_authority_bound_as(sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags, bool base_kinematic) {
+void sync_authority_bound_as(sync_authority_t *a, sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags, bool base_kinematic) {
     b->hold = hold;
     b->holder = holder;
     b->last_holder = holder;
     b->flags = flags;
     b->base_kinematic = base_kinematic;
+    b->in_base_kinematic = base_kinematic;
+    /* owned_by counts a guest's interaction bodies from the bind on; unbind and moves subtract. */
+    if (sync_authority_is_host(a) && b->seat != BODY_SYNC_SEAT_HOST && hold == BODY_SYNC_HOLD_UNTIL_REST) {
+        a->owned_by[b->seat]++;
+    }
 }
 
 uint8_t sync_authority_resume_locks(const sync_authority_body_t *b, bool received_known, uint8_t received_locks, uint8_t bound_locks) {

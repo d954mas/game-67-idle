@@ -1221,6 +1221,101 @@ static void test_the_layer_holds_only_free_light_copies_on_a_guest(void) {
     TEST_ASSERT_FALSE_MESSAGE(body_sync_is_predicted(guest.sync, body_sync_id_make(6, 1)), "a held copy was held soft");
 }
 
+/* Before its owner's first state a copy is what it was bound as: a kinematic base stays kinematic,
+   never dropped dynamic under the layer to fall until a state comes. */
+static void test_a_copy_before_its_first_state_keeps_its_bound_base(void) {
+    layer_on();
+    tick_all();
+    const body_sync_id_t id = body_sync_id_make(5, 2); /* a generation the host never sends */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(guest.sync, body_sync_id_make(5, 1)));
+    b3Body_SetType(guest.bodies[5], b3_kinematicBody);
+    body_sync_bind_t bind = {.body = guest.bodies[5], .body_class = BODY_SYNC_CLASS_LIGHT, .authority = BODY_SYNC_SEAT_HOST};
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(guest.sync, id, &bind));
+    for (int i = 0; i < 6; i++) {
+        tick_all();
+        TEST_ASSERT_EQUAL_MESSAGE(b3_kinematicBody, b3Body_GetType(guest.bodies[5]), "a kinematic copy went dynamic before its first state");
+        TEST_ASSERT_FALSE(body_sync_is_predicted(guest.sync, id));
+    }
+}
+
+/* Light is the body's dynamic mass: a body bound held turns kinematic, which Box3D gives none,
+   and a heavy one read after that would be held soft as a light copy. */
+static void test_a_heavy_body_bound_held_is_not_light(void) {
+    layer_with(20.0f); /* the suite's cubes weigh 64 kg */
+    tick_all();
+    const body_sync_id_t id = body_sync_id_make(5, 2);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(guest.sync, body_sync_id_make(5, 1)));
+    body_sync_bind_t bind = {.body = guest.bodies[5], .body_class = BODY_SYNC_CLASS_LIGHT, .authority = GUEST,
+                             .hold = BODY_SYNC_HOLD_UNTIL_RELEASE, .holder = body_sync_id_make(BODIES - 1, 1)};
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(guest.sync, id, &bind));
+    TEST_ASSERT_EQUAL(b3_kinematicBody, b3Body_GetType(guest.bodies[5]));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, id));
+    for (int i = 0; i < 3; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_FALSE_MESSAGE(body_sync_is_predicted(guest.sync, id), "a 64 kg body bound held was taken for light");
+}
+
+/* A state whose body names itself its holder is refused whole and counted; a holder this side has
+   not bound is an ordering effect, read as none and counted stale. */
+static void test_a_received_holder_is_checked(void) {
+    for (int i = 0; i < 90; i++) {
+        tick_all(); /* quiet: the host sends nothing more of the cubes */
+    }
+    static sync_codec_t codec;
+    TEST_ASSERT_TRUE(sync_codec_init(&codec, &LIMITS));
+    body_sync_traffic_t before, after;
+    for (int round = 0; round < 2; round++) {
+        sync_record_t r;
+        memset(&r, 0, sizeof(r));
+        r.slot = 3;
+        r.generation_low = 1;
+        r.position[0] = 3.0f;
+        r.position[1] = 0.2f;
+        r.rotation[3] = 1.0f;
+        r.rare.groups = SYNC_RARE_HOLDER;
+        r.rare.holder_slot = round == 0 ? 3 : 37; /* itself; then a slot bound under another generation */
+        r.rare.holder_generation_low = round == 0 ? 1 : 3;
+        TEST_ASSERT_TRUE(sync_codec_limit(&codec, &r));
+        sync_packet_writer_t w;
+        sync_packet_begin(&w, packet, sizeof(packet));
+        TEST_ASSERT_TRUE(sync_packet_add(&w, &codec, &r));
+        uint32_t size = sync_packet_finish(&w);
+        TEST_ASSERT_TRUE(body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &before));
+        body_sync_result_t got = body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no, packet, size);
+        TEST_ASSERT_TRUE(body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &after));
+        if (round == 0) {
+            TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_FORMAT, got, "a body holding itself was taken");
+            TEST_ASSERT_EQUAL_UINT32(before.refused + 1u, after.refused);
+        } else {
+            TEST_ASSERT_EQUAL(BODY_SYNC_OK, got);
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.stale + 1u, after.stale, "a holder read as none went uncounted");
+            body_sync_authority_t a;
+            TEST_ASSERT_TRUE(body_sync_authority(guest.sync, body_sync_id_make(3, 1), &a));
+            TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, a.holder);
+        }
+    }
+}
+
+/* What the host relays of a guest's body carries its motion as the guest sent it: an honest relay
+   never hands the other guests a base type that nobody set. */
+static void test_a_relay_carries_the_owners_base(void) {
+    tick_all();
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_base_motion(host.sync, ID0, true));
+    tick_all();
+    tick_all();
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    drives[drive_count++] = (drive_t){&guest, 0, {1.0f, 0.0f, 0.0f}};
+    for (int i = 0; i < 40; i++) {
+        tick_all();
+        body_sync_authority_t a;
+        TEST_ASSERT_TRUE(body_sync_authority(other.sync, ID0, &a));
+        TEST_ASSERT_TRUE_MESSAGE(a.base_kinematic, "the relay lost the owner's base");
+        TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
+        TEST_ASSERT_TRUE(a.base_kinematic);
+    }
+}
+
 /* A soft copy answers this guest's own body in the same step; the host has not moved it yet. */
 static void test_a_soft_copy_answers_the_guests_own_body_at_once(void) {
     layer_on();
@@ -3680,5 +3775,9 @@ int main(void) {
     RUN_TEST(test_a_take_at_the_edge_of_its_reach_is_granted);
     RUN_TEST(test_a_leavers_moving_bodies_are_the_hosts_until_they_rest);
     RUN_TEST(test_a_body_is_not_given_back_while_its_take_waits);
+    RUN_TEST(test_a_copy_before_its_first_state_keeps_its_bound_base);
+    RUN_TEST(test_a_heavy_body_bound_held_is_not_light);
+    RUN_TEST(test_a_received_holder_is_checked);
+    RUN_TEST(test_a_relay_carries_the_owners_base);
     return UNITY_END();
 }

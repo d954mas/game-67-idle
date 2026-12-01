@@ -4452,10 +4452,13 @@ static void check_stuck(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
     /* The seam ends a claim the host never answered (body_sync_claim's limit): the grab did not
        hang, but the answer went missing. Only a grab whose refusal the scenario expects may end
        so; any other timeout is a lost answer. */
+    /* Both counts span every session of the guest: a rejoin neither hides an earlier session's
+       unexpected timeout nor lends its expected ones to the next. */
     for (uint32_t e = 1; e < st->endpoints; e++) {
         body_sync_traffic_t t;
         uint32_t expected = timeouts_expected(st, e);
-        if (st->ep[e].built && !st->left[e] && body_sync_traffic(st->ep[e].sync, BODY_SYNC_SEAT_HOST, &t) && t.claim_timeouts > expected) {
+        guest_seam_traffic(&st->ep[e], &t);
+        if (st->ep[e].built && !st->left[e] && t.claim_timeouts > expected) {
             offenders++;
             snprintf(text, sizeof(text), "endpoint %u: %u claims unanswered past the limit, ended as refused, %u of them expected", e,
                      t.claim_timeouts, expected);
@@ -5500,6 +5503,23 @@ uint32_t stand_testing_table(body_sync_stand_t *st, uint8_t *out, uint32_t capac
 
 bool stand_testing_table_in(body_sync_stand_t *st, uint32_t endpoint, const uint8_t *data, uint32_t size) {
     return endpoint > 0 && endpoint < st->endpoints && table_apply(st, &st->ep[endpoint], data, size);
+}
+
+bool stand_testing_fresh_joiner(body_sync_stand_t *st, uint32_t endpoint) {
+    if (endpoint == 0 || endpoint >= st->endpoints) {
+        return false;
+    }
+    endpoint_t *ep = &st->ep[endpoint];
+    endpoint_kept_t kept = ep->kept;
+    uint32_t join_tick = ep->join_tick;
+    endpoint_free(ep);
+    memset(ep, 0, sizeof(*ep));
+    ep->index = (uint8_t)endpoint;
+    ep->join_tick = join_tick;
+    ep->kept = kept;
+    st->table_why[endpoint][0] = 0;
+    body_sync_error_t error;
+    return endpoint_build(st, ep, false, &error);
 }
 
 const char *stand_testing_table_why(const body_sync_stand_t *st, uint32_t endpoint) {

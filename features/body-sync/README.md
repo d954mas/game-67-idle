@@ -57,11 +57,14 @@ What a caller of the seam relies on:
   so its copies show it.
 - A holder is always another bound body, and no chain of holders closes:
   `set_holder` and `bind` refuse an unbound id, another generation of a bound
-  slot, the body itself and a loop (INVALID), and a holder received that breaks
-  the rule reads as none. Unbinding a body lets go of everything that names it,
-  on every side: what this side simulates takes the motion rule below at once,
-  and a carry that turns dynamic so starts at rest. Letting go
-  (`set_holder` to none) takes the rule at once too.
+  slot, the body itself and a loop (INVALID). A state or record received that
+  names a body its own holder is malformed and refused whole (FORMAT, counted
+  `refused`); a holder received that is not bound here or closes a loop in this
+  side's view is an ordering effect, reads as none and is counted `stale`.
+  Unbinding a body lets go of everything that names it, on every side: what this
+  side simulates takes the motion rule below at once, and a carry that turns
+  dynamic so starts at rest. Letting go (`set_holder` to none, or the host's
+  `release`) takes the rule at once too.
 - The motion type follows the hold, never the last owner, as NGO's
   NetworkRigidbody, Roblox's network ownership and Fusion do it. Whenever an
   endpoint gains or keeps authority (a claim, its grant, a take-back, a

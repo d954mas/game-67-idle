@@ -235,7 +235,7 @@ body_sync_result_t body_sync_bind(body_sync_t *s, body_sync_id_t id, const body_
     }
     /* The type it is bound with is its base; a held body here is its holder's to drive. */
     sync_authority_body_t *bound = &s->authority.bodies[slot];
-    sync_authority_bound_as(bound, (uint8_t)bind->hold, bind->holder, bind->flags, b3Body_GetType(bind->body) == b3_kinematicBody);
+    sync_authority_bound_as(&s->authority, bound, (uint8_t)bind->hold, bind->holder, bind->flags, b3Body_GetType(bind->body) == b3_kinematicBody);
     if (sync_authority_local(&s->authority, bound) && sync_authority_resume_kinematic(bound)) {
         b3Body_SetType(bind->body, b3_kinematicBody);
     }
@@ -346,7 +346,14 @@ body_sync_result_t body_sync_claim(body_sync_t *s, body_sync_id_t id, body_sync_
     }
     return r;
 }
-body_sync_result_t body_sync_release(body_sync_t *s, body_sync_id_t id) { return sync_authority_release(&s->authority, id); }
+body_sync_result_t body_sync_release(body_sync_t *s, body_sync_id_t id) {
+    body_sync_result_t r = sync_authority_release(&s->authority, id);
+    /* The host's release lets go of the body as body_sync_set_holder to none does. */
+    if (r == BODY_SYNC_OK && is_host(s)) {
+        let_go(s, body_sync_id_slot(id), false);
+    }
+    return r;
+}
 bool body_sync_poll_claim(body_sync_t *s, body_sync_claim_event_t *out) { return sync_authority_poll(&s->authority, out); }
 static uint8_t locks_bits(b3MotionLocks l);
 
@@ -491,9 +498,11 @@ static void store_in(body_sync_t *s, uint32_t slot, uint8_t from, uint32_t tick,
     if (is_host(s)) {
         sync_authority_received_pose(&s->authority, auth_of(s, slot), from, tick, 1u, s->limits.max_speed / (float)s->config.tick_hz, b->position);
     }
-    sync_authority_received(&s->authority, auth_of(s, slot), b->hold, b->holder, b->flags);
+    /* A holder not bound here, or one that loops in this view, reads as none: counted stale. */
+    t->stale += sync_authority_received(&s->authority, auth_of(s, slot), b->hold, b->holder, b->flags) ? 0u : 1u;
     sync_authority_received_data(auth_of(s, slot), b->data_size, b->data);
-    sync_authority_received_motion(auth_of(s, slot), true, b->kinematic, b->base_kinematic, b->locks);
+    sync_authority_received_motion(auth_of(s, slot), true, b->kinematic, b->locks);
+    sync_authority_received_base(auth_of(s, slot), b->base_kinematic);
 }
 
 body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_t tick, const uint8_t *data, uint32_t size) {
@@ -533,6 +542,10 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
         } else {
             sync_authority_from_state(&s->authority, a, b->seat, b->number, b->hold);
             if (sync_authority_local(&s->authority, a)) {
+                /* The host's base while a claim waits: what the copy goes on with if it is refused. */
+                if (a->claim_pending) {
+                    sync_authority_received_base(a, b->base_kinematic);
+                }
                 continue;
             }
         }
@@ -597,7 +610,7 @@ static void take_over(body_sync_t *s, uint32_t slot) {
     if (was_copy && !kinematic && has_in && e->in.kinematic) {
         b3Body_SetLinearVelocity(e->body, (b3Vec3){0.0f, 0.0f, 0.0f});
         b3Body_SetAngularVelocity(e->body, (b3Vec3){0.0f, 0.0f, 0.0f});
-    } else if (has_in && !unheard_end) {
+    } else if (was_copy && has_in && !unheard_end) {
         b3Body_SetLinearVelocity(e->body, (b3Vec3){e->in.velocity[0], e->in.velocity[1], e->in.velocity[2]});
         b3Body_SetAngularVelocity(e->body, (b3Vec3){e->in.angular[0], e->in.angular[1], e->in.angular[2]});
     }

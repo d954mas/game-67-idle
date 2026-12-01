@@ -86,11 +86,12 @@ static void test_a_take_continues_the_locks_and_the_hold_decides_the_type(void) 
     b->take_motion = true;
     b->take_locks = 7;
     TEST_ASSERT_EQUAL_UINT8(7, sync_authority_resume_locks(b, true, 1, 2)); /* the record */
-    sync_authority_received_motion(b, true, true, false, 0);
+    sync_authority_received_motion(b, true, true, 0);
     TEST_ASSERT_FALSE_MESSAGE(sync_authority_resume_kinematic(b), "a received type was adopted");
-    sync_authority_received_motion(b, true, false, true, 0);
+    sync_authority_received_base(b, true);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
     TEST_ASSERT_TRUE_MESSAGE(sync_authority_resume_kinematic(b), "a kinematic base did not stay so");
-    sync_authority_received_motion(b, true, false, false, 0);
+    b->base_kinematic = false;
     b->holder = C;
     TEST_ASSERT_TRUE_MESSAGE(sync_authority_resume_kinematic(b), "a held body was not kinematic");
 }
@@ -247,7 +248,7 @@ static void test_an_unanswered_claim_ends_within_the_limit(void) {
     sync_authority_note_motion(&guest, g, true, 0);
     sync_authority_body_t *h = sync_authority_body(&host, A);
     sync_authority_received(&host, h, BODY_SYNC_HOLD_UNTIL_RELEASE, D, 0);
-    sync_authority_received_motion(h, true, true, false, 0);
+    sync_authority_received_motion(h, true, true, 0);
     uint32_t ended = 0;
     for (uint32_t t = 1; t <= limit + 1u && ended == 0; t++) {
         guest.now = from + t;

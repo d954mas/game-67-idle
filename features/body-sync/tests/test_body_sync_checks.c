@@ -370,47 +370,59 @@ static void test_a_record_out_of_place_is_refused(void) {
     body_sync_stand_destroy(stand);
 }
 
-/* The host's table is untrusted on a late joiner: any field out of place refuses it whole, and
-   bytes flipped at random are refused or taken, never a crash. */
+/* The host's table is untrusted on a late joiner: any field out of place refuses it whole, for that
+   field's reason, and bytes flipped at random are refused or taken, never a crash. Each try is
+   made on a joiner with nothing bound, as a real one is, so the table's own check is what speaks. */
+static void refused_for(body_sync_stand_t *stand, const uint8_t *bytes, uint32_t size, const char *reason, const char *what) {
+    TEST_ASSERT_TRUE(stand_testing_fresh_joiner(stand, 1));
+    TEST_ASSERT_FALSE_MESSAGE(stand_testing_table_in(stand, 1, bytes, size), what);
+    const char *why = stand_testing_table_why(stand, 1);
+    char message[256];
+    snprintf(message, sizeof(message), "%s: refused for \"%s\"", what, why);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(why, reason), message);
+}
+
 static void test_a_table_out_of_place_is_refused(void) {
     body_sync_stand_t *stand = run("scenario planted\nscene pile60\nguests 1\np1 walk 1 1\nexpect no_stuck\n");
     static uint8_t table[BODY_SYNC_TABLE_MAX], bad[sizeof(table)];
     uint32_t size = stand_testing_table(stand, table, sizeof(table));
     TEST_ASSERT_TRUE(size > BODY_SYNC_TABLE_HEADER_BYTES + BODY_SYNC_TABLE_ENTRY_BYTES);
+    TEST_ASSERT_TRUE(stand_testing_fresh_joiner(stand, 1));
+    TEST_ASSERT_TRUE_MESSAGE(stand_testing_table_in(stand, 1, table, size), stand_testing_table_why(stand, 1));
+    TEST_ASSERT_FALSE_MESSAGE(stand_testing_table_in(stand, 1, table, size), "a seam with bodies bound took a table");
     /* The second body's (body_sync_table.h): id, seat, number, hold, holder, flags, motion,
        source, then 13 floats. */
     const uint32_t entry = BODY_SYNC_TABLE_HEADER_BYTES + BODY_SYNC_TABLE_ENTRY_BYTES, floats = entry + 15;
     struct {
         uint32_t at;
         uint8_t value;
-        const char *what;
+        const char *reason;
     } cases[] = {
-        {0, 9, "version"},
-        {1, 0xFF, "count past the size"},
-        {entry + 1, 0x7F, "slot past the bodies"},
-        {entry + 2, 0, "generation 0"},
-        {entry + 4, 9, "seat past the endpoints"},
-        {entry + 7, 3, "hold past until rest"},
-        {entry + 8, 0x7F, "holder the table does not name"},
+        {0, 9, "a version other than this one"},
+        {1, 0xFF, "count"},
+        {entry + 1, 0x7F, "a slot past the joiner's world"},
+        {entry + 2, 0, "an id of generation 0"},
+        {entry + 4, 9, "a seat past the session's"},
+        {entry + 7, 3, "a hold past until rest"},
+        {entry + 8, 0x7F, "holder"},
         {entry + 12, 0x10, "flags past the flag bits"},
         {entry + 13, 2, "motion bits past the base"},
-        {entry + 14, 200, "template past the scene's"},
-        {floats + 3, 0x7F, "position past the bounds"},
-        {floats + 3, 0xFF, "position past the bounds or not a number"},
-        {floats + 15, 0x40, "rotation not a unit"},
-        {floats + 31, 0x7F, "speed past the limit"},
+        {entry + 14, 200, "template"},
+        {floats + 3, 0x4F, "a position past the bounds"},
+        {floats + 3, 0xFF, "a position not a number"},
+        {floats + 15, 0x40, "a rotation not a unit"},
+        {floats + 31, 0x7F, "a speed past its limit"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         memcpy(bad, table, size);
         bad[cases[i].at] = cases[i].value;
-        TEST_ASSERT_FALSE_MESSAGE(stand_testing_table_in(stand, 1, bad, size), cases[i].what);
-        TEST_ASSERT_TRUE_MESSAGE(stand_testing_table_why(stand, 1)[0] != '\0', "the stand kept no reason for a table it refused");
+        refused_for(stand, bad, size, cases[i].reason, cases[i].reason);
     }
     memcpy(bad, table, size);
-    memcpy(bad + entry, table + 3, 4); /* a body named twice */
-    TEST_ASSERT_FALSE(stand_testing_table_in(stand, 1, bad, size));
-    TEST_ASSERT_FALSE(stand_testing_table_in(stand, 1, table, size - 1));
-    TEST_ASSERT_FALSE(stand_testing_table_in(stand, 1, table, 2));
+    memcpy(bad + entry, table + 3, 4);
+    refused_for(stand, bad, size, "a body named twice", "a body named twice");
+    refused_for(stand, table, size - 1, "a size other than the count's", "short by a byte");
+    refused_for(stand, table, 2, "a size short of the header", "two bytes");
     TEST_ASSERT_FALSE(stand_testing_table_in(stand, 0, table, size)); /* the host takes none */
     uint32_t seed = 12345u;
     for (int round = 0; round < 200; round++) {
@@ -419,6 +431,7 @@ static void test_a_table_out_of_place_is_refused(void) {
             seed = seed * 1664525u + 1013904223u;
             bad[(seed >> 8) % size] ^= (uint8_t)(1u << ((seed >> 4) & 7u));
         }
+        TEST_ASSERT_TRUE(stand_testing_fresh_joiner(stand, 1));
         (void)stand_testing_table_in(stand, 1, bad, size);
     }
     body_sync_stand_destroy(stand);
@@ -438,6 +451,23 @@ static void test_no_stuck_fails_on_a_move_that_adopts_the_received_type(void) {
     body_sync_plant_adopt_received_type(stand_testing_sync(stand, 0));
     body_sync_stand_run(stand);
     fails(stand, 9, "kinematic with no holder and a dynamic base after a move of authority");
+    body_sync_stand_destroy(stand);
+}
+
+/* A claim timeout the scenario does not expect fails no_stuck even once its guest has left and
+   joined again: the check counts every session's timeouts, as it counts every session's grabs. */
+static void test_no_stuck_counts_a_timeout_from_before_a_rejoin(void) {
+    const char *text = "scenario planted\nscene two_chars_item\nguests 1\nsettle 8s\nnet g1 rtt 100ms\np1 walk box\np1 grab box as grab\n"
+                       "at 3s deaf g1 for 10s\nat 4s p1 throw 2 0.5 -1 speed 4 as throw\nat 7s p1 walk box\np1 grab box as deaf_grab\n"
+                       "at 15s leave g1\nat 17s join g1\nexpect result grab granted\nexpect no_stuck\n";
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_parse(text, strlen(text), &scenario, &error), error.text);
+    scene_named(scenario.scene)->build(&scene);
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
+    body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
+    TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    body_sync_stand_run(stand);
+    fails(stand, 15, "claims unanswered past the limit");
     body_sync_stand_destroy(stand);
 }
 
@@ -1294,6 +1324,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_no_stuck_fails_on_a_holder_that_holds_nothing);
     RUN_TEST(test_no_stuck_fails_on_a_body_under_a_seat_that_left);
     RUN_TEST(test_no_stuck_fails_on_a_move_that_adopts_the_received_type);
+    RUN_TEST(test_no_stuck_counts_a_timeout_from_before_a_rejoin);
     RUN_TEST(test_join_drift_fails_on_a_table_that_drops_the_hold);
     RUN_TEST(test_effects_fail_on_a_knock_shown_twice_on_a_guest);
     RUN_TEST(test_effects_ignore_a_characters_own_flag_bits);

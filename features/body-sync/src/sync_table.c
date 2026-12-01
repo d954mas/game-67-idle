@@ -1,4 +1,5 @@
 #include "features/body_sync/body_sync_table.h"
+#include "stub_wire.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -89,10 +90,6 @@ static bool refuse(char *why, size_t size, uint32_t index, const char *what) {
     return false;
 }
 
-static bool length_within(const float v[3], float limit) {
-    float sum = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    return isfinite(sum) && sum <= limit * limit;
-}
 
 static body_sync_id_t id_at(const uint8_t *data, uint32_t index) { return get_u32(data + BODY_SYNC_TABLE_HEADER_BYTES + index * BODY_SYNC_TABLE_ENTRY_BYTES); }
 
@@ -178,10 +175,10 @@ bool body_sync_table_check(const uint8_t *data, uint32_t size, const body_sync_t
         if (!(fabsf(sqrtf(q) - 1.0f) <= BODY_SYNC_TABLE_UNIT_TOLERANCE)) {
             return refuse(why, why_size, i, "a rotation not a unit");
         }
-        if (!length_within(e.velocity, limits->max_speed)) {
+        if (!stub_wire_length_within(e.velocity, limits->max_speed)) {
             return refuse(why, why_size, i, "a speed past its limit");
         }
-        if (!length_within(e.angular, limits->max_spin)) {
+        if (!stub_wire_length_within(e.angular, limits->max_spin)) {
             return refuse(why, why_size, i, "a spin past its limit");
         }
     }

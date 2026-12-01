@@ -67,6 +67,9 @@ typedef struct stub_body_state {
    False when the pose itself is not a number: that body is not written at all. */
 bool stub_wire_limit(const stub_limits_t *limits, stub_body_state_t *body);
 /* The same for a pose and its velocities alone: a late joiner's table holds what a state does. */
+/* The one speed check of every reader of untrusted motion: the squared length within the limit's
+   square, a finite sum; stub_wire_limit_motion scales until it passes. */
+bool stub_wire_length_within(const float v[3], float limit);
 bool stub_wire_limit_motion(const stub_limits_t *limits, float position[3], const float rotation[4], float velocity[3], float angular[3]);
 
 /* Bodies that fit a packet of `capacity` bytes. */

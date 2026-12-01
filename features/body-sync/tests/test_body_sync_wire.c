@@ -128,6 +128,58 @@ static void test_the_writers_limit_never_hands_the_reader_a_refusal(void) {
     TEST_ASSERT_EQUAL_MEMORY(&bodies[0], &same, sizeof(same));
 }
 
+/* At the float boundary of a limit the writer's scaling and the reader's check agree: a speed whose
+   square is one step past the limit's square, with a length that rounds onto the limit itself. */
+static void test_the_limit_and_the_check_agree_at_the_last_bit(void) {
+    const float limit_set[] = {1.0f, 100.0f, 128.0f, 150.0f, 200.0f};
+    stub_body_state_t out[MAX];
+    uint32_t count = 0;
+    char why[96];
+    valid_packet(1);
+    uint32_t edges = 0;
+    for (size_t l = 0; l < sizeof(limit_set) / sizeof(limit_set[0]); l++) {
+        const float limit = limit_set[l];
+        stub_limits_t at = limits;
+        at.max_speed = limit;
+        at.max_spin = limit;
+        for (uint32_t k = 1; k < 200; k++) {
+            float side = limit * (float)k / 65536.0f;
+            float v[3] = {limit, side, 0.0f};
+            float sum = v[0] * v[0] + v[1] * v[1];
+            edges += sum > limit * limit && sqrtf(sum) <= limit ? 1u : 0u;
+            stub_body_state_t body = bodies[0];
+            memcpy(body.velocity, v, sizeof(v));
+            memcpy(body.angular, v, sizeof(v));
+            TEST_ASSERT_TRUE(stub_wire_limit(&at, &body));
+            stub_wire_put_header(packet, 1);
+            stub_wire_put_body(packet + STUB_HEADER_BYTES, &body);
+            TEST_ASSERT_TRUE_MESSAGE(stub_wire_read_state(packet, STUB_HEADER_BYTES + STUB_BODY_BYTES, SEATS, &at, out, MAX, &count, why, sizeof(why)), why);
+            TEST_ASSERT_TRUE(out[0].velocity[0] <= limit && out[0].velocity[0] > 0.99f * limit);
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(edges > 0, "no case at the boundary: the test proves nothing");
+}
+
+/* A body that names itself its holder is no ordering of honest bytes: the state or record goes. */
+static void test_a_body_holding_itself_is_refused(void) {
+    stub_body_state_t out[MAX];
+    uint32_t count = 0;
+    char why[96];
+    uint32_t size = valid_packet(2);
+    stub_body_state_t self = bodies[1];
+    self.holder = self.id;
+    stub_wire_put_body(packet + STUB_HEADER_BYTES + STUB_BODY_BYTES, &self);
+    TEST_ASSERT_FALSE(stub_wire_read_state(packet, size, SEATS, &limits, out, MAX, &count, why, sizeof(why)));
+    stub_record_t r = {.type = STUB_REC_ASSIGN, .id = 7u | (3u << 16), .seat = 2, .number = 9, .hold = 1, .holder = 7u | (3u << 16)};
+    uint8_t buffer[STUB_RECORD_BYTES_MAX];
+    stub_record_t got;
+    size = stub_wire_put_record(&r, buffer, sizeof(buffer));
+    TEST_ASSERT_FALSE(stub_wire_read_record(buffer, size, SEATS, true, &got, why, sizeof(why)));
+    r.holder = 8u | (3u << 16); /* another body: an honest record */
+    size = stub_wire_put_record(&r, buffer, sizeof(buffer));
+    TEST_ASSERT_TRUE_MESSAGE(stub_wire_read_record(buffer, size, SEATS, true, &got, why, sizeof(why)), why);
+}
+
 /* Each field's own limit, one at a time, against an otherwise valid body. */
 static void test_each_field_is_bounded(void) {
     stub_body_state_t out[MAX];
@@ -311,6 +363,8 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_state_round_trips);
     RUN_TEST(test_the_writers_limit_never_hands_the_reader_a_refusal);
+    RUN_TEST(test_the_limit_and_the_check_agree_at_the_last_bit);
+    RUN_TEST(test_a_body_holding_itself_is_refused);
     RUN_TEST(test_each_field_is_bounded);
     RUN_TEST(test_records_round_trip_and_keep_their_direction);
     RUN_TEST(test_fuzz);

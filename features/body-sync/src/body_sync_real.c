@@ -445,9 +445,11 @@ body_sync_result_t body_sync_bind(body_sync_t *s, body_sync_id_t id, const body_
     if (r != BODY_SYNC_OK) {
         return r;
     }
+    /* Box3D gives a kinematic body no mass: read before the hold below makes it one. */
+    float mass = b3Body_GetMass(bind->body);
     /* The type it is bound with is its base; a held body here is its holder's to drive. */
     sync_authority_body_t *bound = &s->authority.bodies[slot];
-    sync_authority_bound_as(bound, (uint8_t)bind->hold, bind->holder, bind->flags, b3Body_GetType(bind->body) == b3_kinematicBody);
+    sync_authority_bound_as(&s->authority, bound, (uint8_t)bind->hold, bind->holder, bind->flags, b3Body_GetType(bind->body) == b3_kinematicBody);
     if (sync_authority_local(&s->authority, bound) && sync_authority_resume_kinematic(bound)) {
         b3Body_SetType(bind->body, b3_kinematicBody);
     }
@@ -456,7 +458,7 @@ body_sync_result_t body_sync_bind(body_sync_t *s, body_sync_id_t id, const body_
     e->body = bind->body;
     e->body_class = bind->body_class;
     e->bound_locks = b3Body_GetMotionLocks(bind->body);
-    e->light = s->config.light_mass_max > 0.0f && bind->body_class == BODY_SYNC_CLASS_LIGHT && b3Body_GetMass(bind->body) <= s->config.light_mass_max;
+    e->light = s->config.light_mass_max > 0.0f && bind->body_class == BODY_SYNC_CLASS_LIGHT && mass <= s->config.light_mass_max;
     s->authority.bodies[slot].takable = e->light;
     if (is_host(s) && bind->body_class == BODY_SYNC_CLASS_CHARACTER) {
         sync_authority_set_agent(&s->authority, id, true);
@@ -586,7 +588,14 @@ body_sync_result_t body_sync_claim(body_sync_t *s, body_sync_id_t id, body_sync_
     }
     return r;
 }
-body_sync_result_t body_sync_release(body_sync_t *s, body_sync_id_t id) { return sync_authority_release(&s->authority, id); }
+body_sync_result_t body_sync_release(body_sync_t *s, body_sync_id_t id) {
+    body_sync_result_t r = sync_authority_release(&s->authority, id);
+    /* The host's release lets go of the body as body_sync_set_holder to none does. */
+    if (r == BODY_SYNC_OK && is_host(s)) {
+        let_go(s, body_sync_id_slot(id), false);
+    }
+    return r;
+}
 bool body_sync_poll_claim(body_sync_t *s, body_sync_claim_event_t *out) { return sync_authority_poll(&s->authority, out); }
 
 /* Host: a copy moved from guest `from` to another guest. What the host received of it is the old
@@ -756,13 +765,20 @@ static void timeline_of(const sync_record_t *r, uint8_t seat, uint32_t tick, uin
 
 /* The groups the receiver keeps for a body, as authority reads them; `hold` and `flags` stand in
    for a group never received. */
-static void note_received(body_sync_t *s, sync_authority_body_t *a, const sync_received_t *in, uint8_t hold, uint8_t flags, bool motion) {
-    sync_authority_received(&s->authority, a, (in->known & SYNC_RARE_AUTHORITY) ? in->rare.hold : hold,
-                            (in->known & SYNC_RARE_HOLDER) ? sync_authority_holder_id(&s->authority, in->rare.holder_slot, in->rare.holder_generation_low, SYNC_GEN_BITS)
-                                                           : BODY_SYNC_ID_NONE,
-                            (in->known & SYNC_RARE_FLAGS) ? in->rare.flags : flags);
+static void note_received(body_sync_t *s, sync_authority_body_t *a, const sync_received_t *in, uint8_t hold, uint8_t flags, bool motion,
+                          body_sync_traffic_t *t) {
+    bool named = (in->known & SYNC_RARE_HOLDER) && in->rare.holder_slot < BODY_SYNC_BODIES_MAX;
+    body_sync_id_t holder = named ? sync_authority_holder_id(&s->authority, in->rare.holder_slot, in->rare.holder_generation_low, SYNC_GEN_BITS)
+                                  : BODY_SYNC_ID_NONE;
+    /* A holder not bound here, or one that loops in this view, reads as none: counted stale. */
+    bool read = sync_authority_received(&s->authority, a, (in->known & SYNC_RARE_AUTHORITY) ? in->rare.hold : hold, holder,
+                                        (in->known & SYNC_RARE_FLAGS) ? in->rare.flags : flags);
+    t->stale += (named && holder == BODY_SYNC_ID_NONE) || !read ? 1u : 0u;
+    if (in->known & SYNC_RARE_MOTION) {
+        sync_authority_received_base(a, in->rare.base_kinematic);
+    }
     if (motion) {
-        sync_authority_received_motion(a, (in->known & SYNC_RARE_MOTION) != 0, in->rare.kinematic, in->rare.base_kinematic, in->rare.locks);
+        sync_authority_received_motion(a, (in->known & SYNC_RARE_MOTION) != 0, in->rare.kinematic, in->rare.locks);
     }
     if (in->known & SYNC_RARE_DATA) {
         sync_authority_received_data(a, in->rare.data_size, in->rare.data);
@@ -778,11 +794,17 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
     if (!sync_packet_read(&s->codec, (uint8_t)s->config.seats, data, size, s->scratch, BODY_SYNC_BODIES_MAX, &count, why, sizeof(why))) {
         return format(s, seat, why);
     }
-    /* Only the host relays, and only a guest's body to another guest. */
+    /* Only the host relays, and only a guest's body to another guest. No body holds itself: that
+       is no ordering of honest states, and the packet goes whole. */
     for (uint32_t i = 0; i < count; i++) {
-        const sync_origin_t *o = &s->scratch[i].origin;
+        const sync_record_t *r = &s->scratch[i];
+        const sync_origin_t *o = &r->origin;
         if (o->relayed && (is_host(s) || o->seat == BODY_SYNC_SEAT_HOST || o->seat == s->config.seat)) {
             return format(s, seat, "a relayed record from a guest, or naming the host or this seat");
+        }
+        if ((r->rare.groups & SYNC_RARE_HOLDER) && r->rare.holder_slot == r->slot &&
+            ((r->rare.holder_generation_low ^ r->generation_low) & SYNC_GEN_MASK) == 0) {
+            return format(s, seat, "a body named its own holder");
         }
     }
     body_sync_traffic_t *t = &s->traffic[seat];
@@ -838,7 +860,7 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
                    until then (sync_authority_note_motion). */
                 if (sync_receiver_merge_rare(&s->receiver, seat, sample, r)) {
                     note_received(s, a, &s->receiver.bodies[r->slot], a->has_in ? a->in_hold : (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE,
-                                  a->has_in ? a->in_flags : a->flags, false);
+                                  a->has_in ? a->in_flags : a->flags, false, t);
                 }
                 continue;
             }
@@ -852,7 +874,7 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
         sync_playback_file(&s->playback, timeline, sample, r);
         body_sync_authority_t now;
         sync_authority_describe(&s->authority, a, &now);
-        note_received(s, a, &s->receiver.bodies[r->slot], (uint8_t)now.hold, a->flags, true);
+        note_received(s, a, &s->receiver.bodies[r->slot], (uint8_t)now.hold, a->flags, true, t);
         if (is_host(s)) {
             sync_authority_received_pose(&s->authority, a, seat, tick, s->playback.timelines[seat].delay,
                                          s->config.max_speed / (float)s->config.tick_hz, s->receiver.bodies[r->slot].newest.position);
@@ -1547,6 +1569,19 @@ static void hold_step(body_sync_t *s, entry_t *e, const float p[3], const float 
 }
 
 /* A copy this tick: its hold, then a move to its playback pose within the seam's speeds. */
+/* A copy's current type as its owner last sent it; before the owner's motion is known, the rule
+   on what it was bound with (a late joiner's table carries the host's): held or a kinematic base. */
+static bool copy_kinematic(const body_sync_t *s, uint32_t slot) {
+    const sync_received_t *in = &s->receiver.bodies[slot];
+    const sync_authority_body_t *a = &s->authority.bodies[slot];
+    if (in->has && (in->known & SYNC_RARE_MOTION)) {
+        return in->rare.kinematic;
+    }
+    body_sync_authority_t now;
+    sync_authority_describe(&s->authority, a, &now);
+    return now.holder != BODY_SYNC_ID_NONE || now.base_kinematic;
+}
+
 static void drive_copy(body_sync_t *s, uint32_t slot) {
     sync_authority_body_t *a = &s->authority.bodies[slot];
     entry_t *e = &s->entries[slot];
@@ -1605,7 +1640,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
        once its pose is clear. */
     bool driven = flight_driven || rest_hold;
     bool lands = e->light && driven && play.known && lands_inside_held(s, e, play.position, play.rotation);
-    sync_hold_kind_t kind = sync_authority_hold_kind(&s->authority, a, in->has && (in->known & SYNC_RARE_MOTION) && in->rare.kinematic,
+    sync_hold_kind_t kind = sync_authority_hold_kind(&s->authority, a, copy_kinematic(s, slot),
                                                      e->light && (!driven || lands));
     bool dynamic = kind != SYNC_HOLD_DRIVEN, soft = kind == SYNC_HOLD_SOFT;
     e->rest_held = rest_hold && kind == SYNC_HOLD_DRIVEN;
@@ -1620,7 +1655,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
                        ((s->authority.mode == SYNC_POLICY_INTERACTION && hold_in == BODY_SYNC_HOLD_UNTIL_REST) ||
                         (hold_in == BODY_SYNC_HOLD_UNTIL_SETTLED && kind == SYNC_HOLD_CORRECTED));
     bool bits = soft || owned_there ||
-                (e->light && sync_authority_hold_kind(&s->authority, a, in->has && (in->known & SYNC_RARE_MOTION) && in->rare.kinematic, true) ==
+                (e->light && sync_authority_hold_kind(&s->authority, a, copy_kinematic(s, slot), true) ==
                                  SYNC_HOLD_SOFT);
     e->layer = bits;
     if (bits) {
@@ -2105,10 +2140,9 @@ static bool takable_here(const body_sync_t *s, b3BodyId other) {
     if (sync_authority_local(&s->authority, a)) {
         return a->hold == BODY_SYNC_HOLD_UNTIL_REST || (a->seat == BODY_SYNC_SEAT_HOST && a->holder == BODY_SYNC_ID_NONE);
     }
-    const sync_received_t *in = &s->receiver.bodies[slot];
     uint8_t hold = a->has_in ? a->in_hold : a->hold;
     body_sync_id_t holder = a->has_in ? a->in_holder : a->holder;
-    bool kinematic = in->has && (in->known & SYNC_RARE_MOTION) && in->rare.kinematic;
+    bool kinematic = copy_kinematic(s, slot);
     return a->seat == BODY_SYNC_SEAT_HOST && hold == BODY_SYNC_HOLD_UNTIL_RELEASE && holder == BODY_SYNC_ID_NONE && !kinematic;
 }
 
@@ -2414,7 +2448,6 @@ static void interact(body_sync_t *s, uint32_t tick) {
                 continue;
             }
             bool local = sync_authority_local(&s->authority, o);
-            const sync_received_t *in = &s->receiver.bodies[other];
             sync_policy_take_in_t t = {.mode = s->authority.mode,
                                        .host = host,
                                        .light = o->takable,
@@ -2422,7 +2455,7 @@ static void interact(body_sync_t *s, uint32_t tick) {
                                        .owner_seat = o->seat,
                                        .owner_hold = local || !o->has_in ? o->hold : o->in_hold,
                                        .held = (local || !o->has_in ? o->holder : o->in_holder) != BODY_SYNC_ID_NONE,
-                                       .owner_kinematic = !local && in->has && (in->known & SYNC_RARE_MOTION) && in->rare.kinematic,
+                                       .owner_kinematic = !local && copy_kinematic(s, other),
                                        .agent_speed = speed,
                                        .pushed = pushed,
                                        .owned = owned,

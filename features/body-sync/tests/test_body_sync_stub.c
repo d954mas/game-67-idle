@@ -3,7 +3,9 @@
 #include <string.h>
 
 #include "features/body_sync/body_sync.h"
+#include "body_sync_core.h"
 #include "stub_wire.h"
+#include "sync_authority.h"
 #include "sync_policy.h"
 #ifdef SEAM_REAL
 #include "sync_codec.h"
@@ -1347,6 +1349,127 @@ static void test_a_base_motion_travels_and_outlives_every_move(void) {
     TEST_ASSERT_EQUAL(b3_dynamicBody, b3Body_GetType(host.bodies[0]));
 }
 
+/* The host's release lets go as a holder set to none does: a carried body takes its base, never
+   hangs kinematic with nobody holding it. */
+static void test_the_hosts_release_lets_go_of_a_carried_body(void) {
+    tick_all();
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, body_sync_id_make(299, 1)));
+    b3Body_SetType(host.bodies[0], b3_kinematicBody);
+    tick_all();
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(host.sync, ID0));
+    TEST_ASSERT_EQUAL_MESSAGE(b3_dynamicBody, b3Body_GetType(host.bodies[0]), "released, it hangs kinematic with no holder");
+    tick_all();
+    tick_all();
+    TEST_ASSERT_EQUAL(b3_dynamicBody, b3Body_GetType(host.bodies[0]));
+    body_sync_authority_t a;
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
+    TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, a.holder);
+}
+
+/* A claim the host refuses leaves nothing of the claimant's own base behind: the copy reads the
+   owner's, and the next claim starts from it. */
+static void test_a_refused_claim_keeps_the_owners_base(void) {
+    tick_all();
+    tick_all();
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_base_motion(guest.sync, ID0, true)); /* optimistic */
+    records(&guest, &host);
+    body_sync_claim_event_t c;
+    while (body_sync_poll_claim(host.sync, &c)) {
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &c, false));
+    }
+    records(&host, &guest);
+    /* At the refusal, before any state: a host at rest may send none for long. */
+    body_sync_authority_t a;
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
+    TEST_ASSERT_FALSE_MESSAGE(a.base_kinematic, "a refused claim's own base outlived the refusal");
+    for (int i = 0; i < 4; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
+    TEST_ASSERT_FALSE(a.base_kinematic);
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    tick_all();
+    TEST_ASSERT_EQUAL_MESSAGE(b3_dynamicBody, b3Body_GetType(guest.bodies[0]), "the next claim started from the refused one's base");
+}
+
+/* The owner's base heard while a claim waits is the one the copy keeps once the claim is refused:
+   the host has no reason to send it again. */
+static void test_a_base_heard_while_a_claim_waits_survives_its_refusal(void) {
+    tick_all();
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_base_motion(host.sync, ID0, true));
+    tick_all();
+    tick_all();
+    body_sync_authority_t a;
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
+    TEST_ASSERT_TRUE(a.base_kinematic);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_base_motion(host.sync, ID0, false)); /* knocked over */
+    tick_all(); /* the host's state with the new base, then the claim */
+    body_sync_claim_event_t c;
+    while (body_sync_poll_claim(host.sync, &c)) {
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &c, false));
+    }
+    records(&host, &guest);
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
+    TEST_ASSERT_FALSE_MESSAGE(a.base_kinematic, "the copy lost the base the host sent while its claim waited");
+    for (int i = 0; i < 4; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
+    TEST_ASSERT_FALSE(a.base_kinematic);
+}
+
+/* A forced move starts with no holder even to the seat that has the body: on the host itself, and
+   on a guest that owns it, which takes the record's hold. */
+static void test_a_forced_move_to_the_owner_starts_with_no_holder(void) {
+    tick_all();
+    const body_sync_id_t carrier = body_sync_id_make(299, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, carrier));
+    b3Body_SetType(host.bodies[0], b3_kinematicBody);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    body_sync_authority_t a;
+    TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(BODY_SYNC_ID_NONE, a.holder, "a forced move to the host kept the carrier");
+    TEST_ASSERT_EQUAL(b3_dynamicBody, b3Body_GetType(host.bodies[0]));
+    tick_all();
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    tick_all();
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(guest.sync, ID0, carrier));
+    b3Body_SetType(guest.bodies[0], b3_kinematicBody);
+    tick_all();
+    tick_all();
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, GUEST, BODY_SYNC_HOLD_UNTIL_SETTLED));
+    records(&host, &guest);
+    tick_all();
+    TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0));
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_HOLD_UNTIL_SETTLED, a.hold, "the owner kept its hold over the forced one");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(BODY_SYNC_ID_NONE, a.holder, "the owner kept its carrier through a forced move");
+    TEST_ASSERT_EQUAL(b3_dynamicBody, b3Body_GetType(guest.bodies[0]));
+    TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
+    TEST_ASSERT_EQUAL(BODY_SYNC_HOLD_UNTIL_SETTLED, a.hold);
+    TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, a.holder);
+}
+
+/* A guest's interaction body bound on the host counts toward that guest's bound from the bind, so
+   its unbind and moves never take the count below zero. */
+static void test_a_bound_interaction_body_counts_for_its_owner(void) {
+    const sync_authority_t *auth = body_sync_core_authority(host.sync);
+    TEST_ASSERT_EQUAL_UINT32(0, sync_authority_owned(auth, GUEST));
+    const body_sync_id_t id = body_sync_id_make(5, 2);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(host.sync, body_sync_id_make(5, 1)));
+    body_sync_bind_t bind = {.body = host.bodies[5], .body_class = BODY_SYNC_CLASS_LIGHT, .authority = GUEST, .hold = BODY_SYNC_HOLD_UNTIL_REST};
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(host.sync, id, &bind));
+    TEST_ASSERT_EQUAL_UINT32(1, sync_authority_owned(auth, GUEST));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(host.sync, id));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, sync_authority_owned(auth, GUEST), "the count fell below zero");
+    const body_sync_id_t again = body_sync_id_make(5, 3);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(host.sync, again, &bind));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, again, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL_UINT32(0, sync_authority_owned(auth, GUEST));
+}
+
 /* A late joiner's world for body_sync_table_apply: scene bodies in slots 0 and 1, spawns made on
    demand in the air with no floor below; template 1 cannot be made. */
 typedef struct joiner {
@@ -2308,6 +2431,11 @@ int main(void) {
     RUN_TEST(test_a_claimants_carry_stays_kinematic_and_takes_the_hosts_locks);
     RUN_TEST(test_a_take_back_from_a_carry_starts_at_rest);
     RUN_TEST(test_a_base_motion_travels_and_outlives_every_move);
+    RUN_TEST(test_the_hosts_release_lets_go_of_a_carried_body);
+    RUN_TEST(test_a_refused_claim_keeps_the_owners_base);
+    RUN_TEST(test_a_base_heard_while_a_claim_waits_survives_its_refusal);
+    RUN_TEST(test_a_forced_move_to_the_owner_starts_with_no_holder);
+    RUN_TEST(test_a_bound_interaction_body_counts_for_its_owner);
     RUN_TEST(test_a_late_joiner_takes_its_table_whole_or_not_at_all);
     RUN_TEST(test_a_table_the_seam_cannot_bind_changes_nothing);
     RUN_TEST(test_a_rotation_off_a_unit_within_the_tolerance_is_normalised);
