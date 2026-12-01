@@ -3111,6 +3111,63 @@ static void test_a_copy_set_back_every_tick_is_seen(void) {
     TEST_ASSERT_TRUE_MESSAGE(moved > 1e-4f, "the planted copy stayed aside: the check cannot see it");
 }
 
+/* Her character stands still against what she sees; in the host's world a box backed by a wall
+   stands 4 mm into her pose, so the host's copy of her stands off it. Driven onto her pose it
+   pressed the box every tick and the box never stayed asleep, as a pile her character leans on
+   never did. Returns the ticks of the last 120 the box was awake. */
+static int pressed_box_awake(bool planted) {
+    settle_interaction();
+    if (planted) {
+        body_sync_plant_agent_pressed(host.sync);
+    }
+    const uint32_t her = BODIES - 1;
+    grant(&guest, id_of(her), BODY_SYNC_HOLD_UNTIL_RELEASE);
+    tick_all();
+    b3Body_SetTransform(guest.bodies[her], (b3Vec3){-6.0f, 0.2f, -6.0f}, b3Quat_identity);
+    b3Body_EnableSleep(guest.bodies[her], false); /* a character's controller keeps her awake */
+    for (int k = 0; k < 90; k++) {
+        tick_all();
+    }
+    b3Vec3 at = b3Body_GetPosition(guest.bodies[her]);
+    TEST_ASSERT_TRUE_MESSAGE(speed_of(guest.bodies[her]) < 1e-3f && apart(host.bodies[her], guest.bodies[her]) < 1e-3f, "she does not stand still on the host: the case is not met");
+    b3BodyDef d = b3DefaultBodyDef();
+    d.position = (b3Vec3){at.x + 0.5f + 0.3f, 0.5f, at.z};
+    b3BodyId wall = b3CreateBody(host.world, &d);
+    b3ShapeDef shape = b3DefaultShapeDef();
+    b3BoxHull slab = b3MakeBoxHull(0.1f, 0.5f, 0.5f);
+    b3CreateHullShape(wall, &shape, &slab.base);
+    d.type = b3_dynamicBody;
+    d.position = (b3Vec3){at.x + 0.4f - 0.004f, 0.2f, at.z};
+    b3BodyId box = b3CreateBody(host.world, &d);
+    b3BoxHull cube = b3MakeBoxHull(0.2f, 0.2f, 0.2f);
+    b3CreateHullShape(box, &shape, &cube.base);
+    b3Body_SetTransform(host.bodies[her], (b3Vec3){at.x - 0.0045f, at.y, at.z}, b3Body_GetRotation(host.bodies[her]));
+    int awake = 0;
+    for (int k = 0; k < 240; k++) {
+        tick_all();
+        awake += k >= 120 && b3Body_IsAwake(box) ? 1 : 0;
+    }
+    float off = apart(host.bodies[her], guest.bodies[her]);
+    char what[96];
+    snprintf(what, sizeof(what), "the host's copy of her stands %.4f m off her pose", (double)off);
+    TEST_ASSERT_TRUE_MESSAGE(off < 0.01f, what);
+    b3DestroyBody(box);
+    b3DestroyBody(wall);
+    b3Body_EnableSleep(guest.bodies[her], true);
+    return awake;
+}
+
+static void test_a_still_character_held_off_its_pose_is_not_pressed_on(void) {
+    int awake = pressed_box_awake(false);
+    char what[96];
+    snprintf(what, sizeof(what), "the box she stands against was awake %d of 120 ticks", awake);
+    TEST_ASSERT_TRUE_MESSAGE(awake == 0, what);
+}
+
+static void test_a_character_planted_to_press_keeps_the_box_awake(void) {
+    TEST_ASSERT_TRUE_MESSAGE(pressed_box_awake(true) > 60, "the planted press let the box sleep: the check cannot see the press");
+}
+
 /* A body the host's agent sets going is the host's until it rests: a guest's touch never takes it. */
 static void test_what_the_hosts_agent_sets_going_stays_the_hosts(void) {
     settle_interaction();
@@ -3992,6 +4049,8 @@ int main(void) {
     RUN_TEST(test_a_quiet_body_waits_for_its_moving_neighbour);
     RUN_TEST(test_the_hosts_copy_settled_within_the_bound_stays);
     RUN_TEST(test_a_copy_set_back_every_tick_is_seen);
+    RUN_TEST(test_a_still_character_held_off_its_pose_is_not_pressed_on);
+    RUN_TEST(test_a_character_planted_to_press_keeps_the_box_awake);
     RUN_TEST(test_what_the_hosts_agent_sets_going_stays_the_hosts);
     RUN_TEST(test_an_owned_body_never_takes_a_moving_one);
     RUN_TEST(test_the_host_takes_back_two_guests_touching_bodies);

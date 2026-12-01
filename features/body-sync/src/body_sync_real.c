@@ -60,6 +60,7 @@ typedef struct entry {
     /* A flight's velocity as last driven less its owner's as played then: the correction it
        carries while it coasts, which no contact of the host's and no take-back may keep. */
     float carried_fix[3];
+    float press_err; /* the dynamic hold's error at the last apply, m */
     bool waited;        /* playback waited at its newest snapshot last tick... */
     uint32_t waited_at; /* ...this one, by its tick */
     bool owner_rests; /* its owner rests at playback time (sync_soft_owner_rests), as of the last apply */
@@ -166,6 +167,7 @@ struct body_sync {
     bool plant_rest_unquantized;  /* body_sync_plant_rest_unquantized */
     bool plant_hold_sweep;        /* body_sync_plant_hold_sweep */
     bool plant_rest_replaced;     /* body_sync_plant_rest_replaced */
+    bool plant_agent_pressed;     /* body_sync_plant_agent_pressed */
     bool plant_correction_takes;  /* body_sync_plant_correction_takes */
     bool plant_rest_out_of_box;   /* body_sync_plant_rest_out_of_box */
     bool plant_release_drifted;   /* body_sync_plant_release_drifted */
@@ -304,6 +306,7 @@ void body_sync_plant_rest_dead_zone(body_sync_t *s) { s->plant_rest_dead_zone = 
 void body_sync_plant_rest_unquantized(body_sync_t *s) { s->plant_rest_unquantized = true; }
 void body_sync_plant_hold_sweep(body_sync_t *s) { s->plant_hold_sweep = true; }
 void body_sync_plant_rest_replaced(body_sync_t *s) { s->plant_rest_replaced = true; }
+void body_sync_plant_agent_pressed(body_sync_t *s) { s->plant_agent_pressed = true; }
 void body_sync_plant_correction_takes(body_sync_t *s) { s->plant_correction_takes = true; }
 void body_sync_plant_rest_out_of_box(body_sync_t *s) { s->plant_rest_out_of_box = true; }
 void body_sync_plant_release_drifted(body_sync_t *s) { s->plant_release_drifted = true; }
@@ -1640,6 +1643,53 @@ static void hold_step(body_sync_t *s, entry_t *e, const float p[3], const float 
     settle_at(s, e, p, q, position, rotation);
 }
 
+/* Whether a contact point of `body` lies along `err` and within its length: what it touches there
+   holds it off the pose `err` leads to. A press need not have acted this step: left standing, the
+   copy pushes nothing, and the contact carries no impulse until the next drive. */
+static bool pressed_toward(b3BodyId body, const float err[3], float reach) {
+    b3ContactData contacts[16];
+    int n = b3Body_GetContactData(body, contacts, 16);
+    for (int i = 0; i < n; i++) {
+        if (!b3Shape_IsValid(contacts[i].shapeIdA) || !b3Shape_IsValid(contacts[i].shapeIdB)) {
+            continue;
+        }
+        float sign = B3_ID_EQUALS(b3Shape_GetBody(contacts[i].shapeIdB), body) ? -1.0f : 1.0f;
+        for (int m = 0; m < contacts[i].manifoldCount; m++) {
+            b3Vec3 to = b3MulSV(sign, contacts[i].manifolds[m].normal);
+            bool within = false;
+            for (int k = 0; k < contacts[i].manifolds[m].pointCount; k++) {
+                within = within || contacts[i].manifolds[m].points[k].separation <= reach;
+            }
+            if (within && to.x * err[0] + to.y * err[1] + to.z * err[2] > 0.0f) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* An agent's copy (a character, or a body one carries) of an owner standing still, within the rest
+   tolerance of her pose (SYNC_SOFT_DEAD_M) and the hold's turn band of her facing, held off it by what it touches and not closing on it,
+   is left where it stands: her pose was set against her own pictures of what she stands among,
+   which in this world lie a few millimetres off, and a drive onto it presses them every tick, so
+   they creep and never sleep. A copy closing at under half the drive's rate (a free one closes
+   1/SYNC_CORRECT_TICKS of its error a tick) is not closing. A press that yields is closed on. */
+static bool agent_pressed(const body_sync_t *s, entry_t *e, const sync_authority_body_t *a, const float p[3], const float q[4],
+                          const sync_play_t *play) {
+    float err[3] = {play->position[0] - p[0], play->position[1] - p[1], play->position[2] - p[2]};
+    float now = sqrtf(err[0] * err[0] + err[1] * err[1] + err[2] * err[2]), before = e->press_err;
+    e->press_err = now;
+    bool agent = e->body_class == BODY_SYNC_CLASS_CHARACTER || a->holder != BODY_SYNC_ID_NONE;
+    float v = sqrtf(play->velocity[0] * play->velocity[0] + play->velocity[1] * play->velocity[1] + play->velocity[2] * play->velocity[2]);
+    float w = sqrtf(play->angular[0] * play->angular[0] + play->angular[1] * play->angular[1] + play->angular[2] * play->angular[2]);
+    if (s->plant_agent_pressed || !agent || !(v < SYNC_CORRECT_STILL_SPEED) || !(w < SYNC_CORRECT_STILL_SPIN) || !(now <= SYNC_SOFT_DEAD_M) ||
+        !(turn_of(q, play->rotation) <= SYNC_CORRECT_REST_RAD)) {
+        return false;
+    }
+    bool closing = before > 0.0f && before - now >= 0.5f * before / SYNC_CORRECT_TICKS;
+    return !closing && pressed_toward(e->body, err, now);
+}
+
 /* A copy this tick: its hold, then a move to its playback pose within the seam's speeds. */
 /* A copy's current type as its owner last sent it; before the owner's motion is known, the rule
    on what it was bound with (a late joiner's table carries the host's): held or a kinematic base. */
@@ -1909,6 +1959,10 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
             return;
         }
         float v[3], w[3];
+        if (agent_pressed(s, e, a, p, q, &play)) {
+            stop(e->body);
+            return;
+        }
         sync_drive_dynamic(p, q, &play, s->dt, v, w);
         if (settling) {
             cap_flight(s, e->body, sqrtf(play.velocity[0] * play.velocity[0] + play.velocity[1] * play.velocity[1] + play.velocity[2] * play.velocity[2]), v);

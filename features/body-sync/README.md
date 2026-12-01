@@ -630,7 +630,15 @@ character or carried body) of an owner standing still leaves an error under
 1 mm and 0.2 degrees alone instead of correcting it every tick: any velocity
 set wakes the island, so a pile against a standing heroine never slept. With
 the layer the guest's heroine is pressed by her soft copies by a hair, which
-is what kept the host's pile awake. An owner at rest is no owner standing still:
+is what kept the host's pile awake. Past that hair, an agent's copy (a character, or a
+body one carries) of an owner standing still, within 1 cm of her pose, is left where it
+stands (its turn within the 0.2 degrees) while a contact lies along its error within the
+error's length and it closes on
+her pose at under half the drive's rate (a free copy closes a third of its error a
+tick): her pose was set against her own pictures of what she stands among, a few
+millimetres off the host's, and driven onto it the copy pressed them every tick (a box
+backed by a wall 4 mm into her pose stayed awake every tick; `test_body_sync_real`). A
+press that yields is closed on. An owner at rest is no owner standing still:
 its copy is set on the rest pose, velocities nil (the rest hold above).
 
 Layer copies keep the character bits; `body_sync_is_layer_copy` names them,
