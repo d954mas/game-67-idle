@@ -116,6 +116,11 @@ uint32_t body_sync_cues_relay_tick(body_sync_cues_t *cues, uint8_t origin, bool 
     if (!cues || origin >= cues->seats || origin == cues->seat) {
         return tick;
     }
+    /* No honest line lies further back than the far bound, and a forged one taken as the order
+       floor would make every later cue of its origin relay at it, far on every guest. */
+    if (before(tick, now - cues->far_ticks)) {
+        tick = now - cues->far_ticks;
+    }
     body_sync_cue_origin_t *o = &cues->heard[origin];
     if (o->relayed_any && before(tick, o->relayed)) {
         tick = o->relayed;

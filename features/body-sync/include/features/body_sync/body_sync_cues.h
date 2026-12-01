@@ -51,7 +51,9 @@ enum {
     /* The real seam's longest playback delay (body_sync_config_t.delay_max), ticks. */
     BODY_SYNC_CUE_DELAY_MAX_TICKS = 60,
     /* Cues one origin may wait with in a hold: a flood of one origin pushes out its own oldest,
-       never another origin's. Above the cap one tick of the host's may relay (27 at 60 Hz). */
+       never another origin's. Above the cap one tick of the host's may relay (27 at 60 Hz). An
+       origin making more than this within one playback delay sees its oldest play early, counted
+       and in order. */
     BODY_SYNC_CUE_HOLD_PER_ORIGIN = 32,
 };
 
@@ -162,7 +164,9 @@ body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from
    The line gives the earliest arrival of that tick, and the cue has arrived, so a tick past
    `now` (on the circle) is cut to `now`: a line that has not yet followed a jump of the origin's
    clock, or a forged stamp, would otherwise hold that cue and, by the order rule below, every
-   later one of its origin on every guest. Then a tick before the last relayed of that origin is
+   later one of its origin on every guest. A tick more than far_ticks before `now` is raised to
+   that bound, so a forged first stamp cannot become the order floor. Then a tick before the last
+   relayed of that origin is
    raised to it, so a guest's order rule holds while the line moves. A seat outside the seats or
    this endpoint's own: the first two rules alone (the host's own seat is its own line). */
 uint32_t body_sync_cues_relay_tick(body_sync_cues_t *cues, uint8_t origin, bool line_known, uint32_t line_tick, uint32_t now);

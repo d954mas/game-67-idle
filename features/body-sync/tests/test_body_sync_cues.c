@@ -354,6 +354,17 @@ static void test_relay_tick_never_steps_back_for_its_origin(void) {
     TEST_ASSERT_EQUAL_UINT32(4, body_sync_cues_relay_tick(&c, 3, true, 4, 8));
 }
 
+/* A first stamp far behind the host's now is raised to the far bound, so it cannot hold back
+   the origin's later cues as their order floor. */
+static void test_relay_tick_far_behind_cannot_become_the_floor(void) {
+    body_sync_cues_t c = host_of(4);
+    uint32_t now = 100000;
+    uint32_t first = body_sync_cues_relay_tick(&c, 1, true, now - 0x80000000u + 100u, now);
+    TEST_ASSERT_TRUE((uint32_t)(now - first) <= c.far_ticks);
+    uint32_t later = body_sync_cues_relay_tick(&c, 1, true, now + 200u, now + 200u);
+    TEST_ASSERT_EQUAL_UINT32(now + 200u, later);
+}
+
 /* The host's own seat and a seat outside the seats keep no order (cues_make orders the host's);
    the cap still holds. A reset seat's next tick is taken as it is. */
 static void test_relay_tick_own_seat_and_a_reset(void) {
@@ -476,6 +487,7 @@ int main(void) {
     RUN_TEST(test_relay_tick_caps_at_now_and_goes_at_now_without_a_line);
     RUN_TEST(test_relay_tick_never_steps_back_for_its_origin);
     RUN_TEST(test_relay_tick_own_seat_and_a_reset);
+    RUN_TEST(test_relay_tick_far_behind_cannot_become_the_floor);
     RUN_TEST(test_a_line_behind_a_clock_jump_delays_no_later_cue);
     RUN_TEST(test_a_held_cue_plays_when_its_picture_reaches_it);
     RUN_TEST(test_a_held_cue_past_its_wait_plays_early_in_order);

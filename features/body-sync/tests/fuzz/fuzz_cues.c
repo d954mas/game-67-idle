@@ -70,8 +70,8 @@ typedef struct model {
     ring_t held[BODY_SYNC_SEATS_MAX];
 } model_t;
 
-/* No line: `now`. Past `now`: `now`. Then, for another seat inside the seats, never before the
-   last relayed of that origin. */
+/* No line: `now`. Past `now`: `now`. Then, for another seat inside the seats, never more than
+   the far bound before `now` and never before the last relayed of that origin. */
 static uint32_t predict_relay(model_t *m, uint8_t origin, bool known, uint32_t line, uint32_t now) {
     uint32_t t = known ? line : now;
     if (tick_before(now, t)) {
@@ -79,6 +79,10 @@ static uint32_t predict_relay(model_t *m, uint8_t origin, bool known, uint32_t l
     }
     if (origin >= m->seats || origin == m->seat) {
         return t;
+    }
+    uint32_t floor_tick = now - m->far;
+    if (tick_before(t, floor_tick)) {
+        t = floor_tick;
     }
     if (m->relay_any[origin] && tick_before(t, m->relay[origin])) {
         t = m->relay[origin];
