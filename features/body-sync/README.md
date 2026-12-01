@@ -49,10 +49,25 @@ one process or in two.
 What a caller of the seam relies on:
 
 - An endpoint that becomes local for a body continues it from the newest state
-  it received: pose, velocities, motion type, motion locks, flags and hold are
-  the last owner's. A claim, a grant and a forced move start with no holder; only a seat
+  it received: pose, velocities, motion locks, flags and hold are the last
+  owner's. A claim, a grant and a forced move start with no holder; only a seat
   that left hands its bodies back still naming their carrier. The owner changes
-  a body's motion type through Box3D; the seam reads it at collect and sends it.
+  a body's motion type through Box3D; the seam reads it at collect and sends it,
+  so its copies show it.
+- The motion type follows the hold, never the last owner, as NGO's
+  NetworkRigidbody, Roblox's network ownership and Fusion do it. Whenever an
+  endpoint gains or keeps authority (a claim, its grant, a take-back, a
+  release, a claim's timeout, a seat's leave, a forced move), the seam sets a
+  held body kinematic, driven by its holder, and any other the type it was
+  bound with: bind a body as authored, so it is dynamic unless it is a mover
+  that stays kinematic. A received type was the last owner's hold: adopted by
+  a new owner without that holder, a carry would hang kinematic with nothing to
+  move it, for good. A type set at run time on a body nobody holds lasts until
+  its next move. A body that resumes free from a copy its owner drove
+  kinematic (a carry) starts at rest at the newest pose received: the
+  velocity it carried was its driver's, and no throw let it go. One function
+  holds the rule for both implementations (`sync_authority_resume_kinematic`),
+  and the stand's `no_stuck` checks it at every move of authority.
 - A claim is told apart by its sequence. The host polls every claim once,
   answers it with `body_sync_answer` (granted with the claim's hold, or
   refused; UNKNOWN means the claim is gone and the event is dropped), and moves
@@ -1060,11 +1075,12 @@ hangs on a lost answer; an outage longer than 3 s refuses it, and so does a
 host game that defers `body_sync_answer`: a claim it answers more than 3 s
 after the claim was made has already ended as refused on the claimant, and the
 host's grant meets her release. A claim record naming sequence 0 is FORMAT.
-The stand's `no_stuck` fails on any such timeout, unless the scenario froze
-that claim's path for at least the limit (a cut, stall or deafness of that
-guest, or a stall or deafness of the host): then no answer could arrive in
-time, the refusal is the limit working, and the scenario checks it with
-`expect result <grab> refused`.
+The stand's `no_stuck` fails on any such timeout the scenario does not
+expect: a timeout passes only as the refusal of a grab the scenario names
+refused (`expect result <grab> refused`, or `expect one_of refused` with its
+label), matched to that grab by the tick its claim turned back into a copy. A
+cut, stall or deafness that outlasts the limit no longer excuses one on its
+own.
 
 ## Running the stand
 
@@ -1602,7 +1618,7 @@ wraps; an unsent packet, a lost packet and an older version acknowledge
 nothing; a rest on the acknowledged pose is not resent; the receiver.
 `test_body_sync_real` (core) runs three real seams with Box3D: rest poses
 agree and go quiet, a guest's body comes back moving, an old grant's pose is
-rejected, flags, type, holder and locks move with authority, both receive
+rejected, flags, holder and locks move with authority and the type follows the hold, both receive
 calls are fuzzed through apply, a step and collect with Box3D's asserts
 counted, limits too wide refuse create, a take-over keeps the drawn pose while
 physics continues from the newest state, what the caller does to a body it
@@ -1629,8 +1645,8 @@ spawns per break). `test_body_sync_wire` (core) checks every field's limit of
 the stub's codec and fuzzes it. `test_body_sync_stub` (core) runs three stub seams
 over bytes: driven copies, stale ticks, claims and answers, a release that
 crosses a grant, withdrawn claims, every claim polled, forced moves that keep
-the velocity, poses of an old grant rejected, flags, motion type and holder
-moving with authority, settled holds ending at a contact and at rest, queues
+the velocity, poses of an old grant rejected, flags and holder
+moving with authority and the motion type following the hold, settled holds ending at a contact and at rest, queues
 that never drop, opaque data both ways, a LIGHT copy its own character walks
 through with its mask restored exactly at the take, and fuzz of both receive
 calls through apply, a step and collect with Box3D's own asserts counted, a recall's placement
@@ -1659,7 +1675,8 @@ seat, template, a position past the bounds or not a number, a rotation not a
 unit, a speed past the limit, a body named twice, and 200 tables with random
 bit flips (refused or taken, never a crash). `mf_left_reason` and
 `mf_host_left_unsaid` must fail on another reason and on a host's leave the
-scenario does not name.
+scenario does not name; `mf_timeout_unexpected` on a deaf guest's grab whose
+timeout the scenario does not expect.
 `test_body_sync_checks` (core) plants a defect after a clean run (a body only
 a guest has, one a guest lacks, a moved copy, a kinematic body nobody holds, a
 body under a seat that left, a knock applied twice, a broken body back, a
@@ -1813,8 +1830,10 @@ seat lifecycle (`leave` and `join`, a late joiner's table as a coop baseline, `e
 host and with a reason; `BODY_SYNC_NET_LEAVE`, `_JOIN`, `body_sync_left_reason_t` and
 `body_sync_expect_t.reason`, added), opaque records (`send`, `BODY_SYNC_VERB_SEND`,
 `body_sync_action_t.send_bytes`, added; checked by `effects_once`), `no_stuck` letting a claim
-timeout pass when the scenario froze that claim's path for the limit, and nine scenarios of the
-edge-case catalog; 0.9.1 one render offset
+timeout pass only as a grab's refusal the scenario expects and checking the motion type at every
+move of authority, the motion type following the hold instead of the last owner
+(`sync_authority_resume_kinematic`; a claim on the stub takes a copy over within the call), and
+nine scenarios of the edge-case catalog; 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as
 fast, with one 5 m reach (a lost take's and a handover's own reach and

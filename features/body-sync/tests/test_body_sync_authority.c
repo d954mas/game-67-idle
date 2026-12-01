@@ -73,20 +73,21 @@ static void test_a_holder_is_named_by_its_low_generation_bits(void) {
     TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, sync_authority_holder_id(&host, BODY_SYNC_BODIES_MAX, 1, 4));
 }
 
-static void test_a_take_continues_the_record_then_the_state_then_the_bind(void) {
+/* The locks continue the record, else the state, else the bind; the type is the hold's: kinematic
+   while held, else the bind's, whatever the last owner sent. */
+static void test_a_take_continues_the_locks_and_the_hold_decides_the_type(void) {
     start();
     sync_authority_body_t *b = sync_authority_body(&guest, A);
-    bool k;
-    uint8_t l;
-    sync_authority_resume_motion(b, false, true, 1, false, 2, &k, &l);
-    TEST_ASSERT_TRUE(!k && l == 2); /* the bind */
-    sync_authority_resume_motion(b, true, true, 1, false, 2, &k, &l);
-    TEST_ASSERT_TRUE(k && l == 1); /* the state received */
+    TEST_ASSERT_EQUAL_UINT8(2, sync_authority_resume_locks(b, false, 1, 2)); /* the bind */
+    TEST_ASSERT_EQUAL_UINT8(1, sync_authority_resume_locks(b, true, 1, 2)); /* the state received */
     b->take_motion = true;
-    b->take_kinematic = false;
     b->take_locks = 7;
-    sync_authority_resume_motion(b, true, true, 1, false, 2, &k, &l);
-    TEST_ASSERT_TRUE(!k && l == 7); /* the record */
+    TEST_ASSERT_EQUAL_UINT8(7, sync_authority_resume_locks(b, true, 1, 2)); /* the record */
+    sync_authority_received_motion(b, true, true, 0);
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_resume_kinematic(b, false), "a received type was adopted");
+    TEST_ASSERT_TRUE_MESSAGE(sync_authority_resume_kinematic(b, true), "a body bound kinematic did not stay so");
+    b->holder = C;
+    TEST_ASSERT_TRUE_MESSAGE(sync_authority_resume_kinematic(b, false), "a held body was not kinematic");
 }
 
 /* What a forced move announces: the flags and motion the host holds for the body, and the
@@ -104,7 +105,8 @@ static void test_records_carry_the_body_and_owners_keep_their_own(void) {
     sync_authority_body_t *g = sync_authority_body(&guest, A);
     TEST_ASSERT_TRUE(sync_authority_local(&guest, g));
     TEST_ASSERT_EQUAL_UINT8(5, g->flags);
-    TEST_ASSERT_TRUE(g->resume && g->take_motion && g->take_kinematic && g->take_locks == 0x08);
+    TEST_ASSERT_TRUE(g->resume && g->take_motion && g->take_locks == 0x08);
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_resume_kinematic(g, false), "a forced move handed over the host's type");
     /* a claim: the guest applies, then changes the type and flags itself before the grant */
     start();
     sync_authority_body_t *gb = sync_authority_body(&guest, A);
@@ -124,10 +126,12 @@ static void test_records_carry_the_body_and_owners_keep_their_own(void) {
     gb->take_motion = false;
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&guest, BODY_SYNC_SEAT_HOST, 2, record, size, &stale, error, sizeof(error)));
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(15, gb->flags, "flags not kept bit by bit: its own 3, the host's 12");
-    /* its own type stays; the locks it never touched come from the grant */
-    TEST_ASSERT_TRUE(gb->take_motion);
-    TEST_ASSERT_TRUE_MESSAGE(gb->take_kinematic, "the grant overwrote the claimant's own motion type");
+    /* the locks it never touched come from the grant; its type follows its hold at the grant too */
+    TEST_ASSERT_TRUE(gb->take_motion && gb->resume);
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(0x3F, gb->take_locks, "the claimant kept locks it never changed");
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_resume_kinematic(gb, false), "kinematic with no holder at the grant");
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_set_holder(&guest, A, C));
+    TEST_ASSERT_TRUE_MESSAGE(sync_authority_resume_kinematic(gb, false), "the claimant's carry was not kept kinematic");
 }
 
 /* A claim's record handed twice is polled once: a second poll would grant again under a new
@@ -233,6 +237,12 @@ static void test_an_unanswered_claim_ends_within_the_limit(void) {
     TEST_ASSERT_TRUE(sync_authority_poll(&host, &c));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_answer(&host, &c, true, SYNC_AUTHORITY_AS_CLAIMED));
     sync_authority_body_t *g = sync_authority_body(&guest, A);
+    /* She carries it, unheard: what reaches the host is a held, kinematic body. */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_set_holder(&guest, A, C));
+    sync_authority_note_motion(&guest, g, true, 0);
+    sync_authority_body_t *h = sync_authority_body(&host, A);
+    sync_authority_received(h, BODY_SYNC_HOLD_UNTIL_RELEASE, C, 0);
+    sync_authority_received_motion(h, true, true, 0);
     uint32_t ended = 0;
     for (uint32_t t = 1; t <= limit + 1u && ended == 0; t++) {
         guest.now = from + t;
@@ -247,7 +257,10 @@ static void test_an_unanswered_claim_ends_within_the_limit(void) {
     TEST_ASSERT_TRUE(stub_wire_read_record(record, size, SEATS, false, &r, error, sizeof(error)));
     TEST_ASSERT_EQUAL(STUB_REC_RELEASE, r.type);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, from + ended, record, size, &stale, error, sizeof(error)));
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, sync_authority_body(&host, A)->seat, "nobody simulates the body");
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, h->seat, "nobody simulates the body");
+    /* The release crossed the grant: the host takes it back with no holder, so not kinematic. */
+    TEST_ASSERT_TRUE(h->resume && h->holder == BODY_SYNC_ID_NONE);
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_resume_kinematic(h, false), "the take-back kept her carry kinematic with no holder");
 }
 
 /* A seat that left hands its bodies back still naming their carrier. */
@@ -1115,7 +1128,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_routes_and_record_kinds);
     RUN_TEST(test_a_settled_hold_ends_where_it_should);
     RUN_TEST(test_a_holder_is_named_by_its_low_generation_bits);
-    RUN_TEST(test_a_take_continues_the_record_then_the_state_then_the_bind);
+    RUN_TEST(test_a_take_continues_the_locks_and_the_hold_decides_the_type);
     RUN_TEST(test_records_carry_the_body_and_owners_keep_their_own);
     RUN_TEST(test_a_copied_claim_record_is_polled_once);
     RUN_TEST(test_a_claim_after_half_the_circle_of_other_claims_is_answered);

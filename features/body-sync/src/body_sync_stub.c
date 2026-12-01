@@ -300,7 +300,18 @@ bool body_sync_is_local(const body_sync_t *s, body_sync_id_t id) {
     return b && sync_authority_local(&s->authority, b);
 }
 
-body_sync_result_t body_sync_claim(body_sync_t *s, body_sync_id_t id, body_sync_hold_t hold) { return sync_authority_claim(&s->authority, id, hold); }
+static void take_over(body_sync_t *s, uint32_t slot);
+
+/* A copy claimed takes over within the call, as the contract says: left a copy until the next
+   apply, it would stay kinematic with no holder, and that apply would undo what the caller did. */
+body_sync_result_t body_sync_claim(body_sync_t *s, body_sync_id_t id, body_sync_hold_t hold) {
+    body_sync_result_t r = sync_authority_claim(&s->authority, id, hold);
+    uint32_t slot = body_sync_id_slot(id);
+    if (r == BODY_SYNC_OK && s->entries[slot].copy_mode && body_sync_is_local(s, id) && b3Body_IsValid(s->entries[slot].body)) {
+        take_over(s, slot);
+    }
+    return r;
+}
 body_sync_result_t body_sync_release(body_sync_t *s, body_sync_id_t id) { return sync_authority_release(&s->authority, id); }
 bool body_sync_poll_claim(body_sync_t *s, body_sync_claim_event_t *out) { return sync_authority_poll(&s->authority, out); }
 static uint8_t locks_bits(b3MotionLocks l);
@@ -370,7 +381,9 @@ body_sync_result_t body_sync_assign(body_sync_t *s, body_sync_id_t id, uint8_t s
         sync_authority_body_t *a = auth_of(s, slot);
         a->resume = false;
         a->take_motion = false;
-        sync_authority_applied(a, b3Body_GetType(e->body) == b3_kinematicBody, locks_bits(b3Body_GetMotionLocks(e->body)));
+        bool kinematic = sync_authority_resume_kinematic(a, e->bound_type == b3_kinematicBody);
+        b3Body_SetType(e->body, kinematic ? b3_kinematicBody : b3_dynamicBody);
+        sync_authority_applied(a, kinematic, locks_bits(b3Body_GetMotionLocks(e->body)));
     }
     return r;
 }
@@ -517,17 +530,21 @@ static void take_over(body_sync_t *s, uint32_t slot) {
     e->in_fresh = false;
     bool unheard_end = a->released && has_in && !e->in.asleep && (int32_t)(a->released_tick - e->in_tick) > 0;
     a->released = false;
+    bool kinematic = sync_authority_resume_kinematic(a, e->bound_type == b3_kinematicBody);
+    b3Body_SetType(e->body, kinematic ? b3_kinematicBody : b3_dynamicBody);
+    uint8_t locks = locks_bits(b3Body_GetMotionLocks(e->body));
     if (has_in || was_copy || a->take_motion) {
-        bool kinematic;
-        uint8_t locks;
-        sync_authority_resume_motion(a, has_in, e->in.kinematic, e->in.locks, e->bound_type == b3_kinematicBody, locks_bits(e->bound_locks),
-                                     &kinematic, &locks);
-        b3Body_SetType(e->body, kinematic ? b3_kinematicBody : b3_dynamicBody);
+        locks = sync_authority_resume_locks(a, has_in, e->in.locks, locks_bits(e->bound_locks));
         b3Body_SetMotionLocks(e->body, locks_of(locks));
-        sync_authority_applied(a, kinematic, locks);
     }
+    sync_authority_applied(a, kinematic, locks);
     sync_masks_restore(&e->masks, e->body);
-    if (has_in && !unheard_end) {
+    /* The real seam's rule: a copy its owner drove moved at its driver's velocity, and freed of
+       its holder it falls from rest. */
+    if (was_copy && !kinematic && has_in && e->in.kinematic) {
+        b3Body_SetLinearVelocity(e->body, (b3Vec3){0.0f, 0.0f, 0.0f});
+        b3Body_SetAngularVelocity(e->body, (b3Vec3){0.0f, 0.0f, 0.0f});
+    } else if (has_in && !unheard_end) {
         b3Body_SetLinearVelocity(e->body, (b3Vec3){e->in.velocity[0], e->in.velocity[1], e->in.velocity[2]});
         b3Body_SetAngularVelocity(e->body, (b3Vec3){e->in.angular[0], e->in.angular[1], e->in.angular[2]});
     }

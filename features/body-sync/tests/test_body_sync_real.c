@@ -350,8 +350,9 @@ static void test_a_pose_of_an_old_grant_is_rejected(void) {
     TEST_ASSERT_TRUE(t1.rejected > t0.rejected);
 }
 
-/* Becoming local continues the last owner's flags, motion type and holder. */
-static void test_flags_type_and_holder_move_with_authority(void) {
+/* Becoming local continues the last owner's flags and holder; the type is the hold's, never the
+   last owner's. */
+static void test_flags_and_holder_move_with_authority_and_the_hold_sets_the_type(void) {
     tick_all();
     b3Body_SetType(host.bodies[0], b3_kinematicBody);
     body_sync_set_flags(host.sync, ID0, 5);
@@ -361,8 +362,8 @@ static void test_flags_type_and_holder_move_with_authority(void) {
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
     body_sync_apply(guest.sync, tick_no);
     TEST_ASSERT_EQUAL_UINT8(5, body_sync_flags(guest.sync, ID0));
-    TEST_ASSERT_EQUAL(b3_kinematicBody, b3Body_GetType(guest.bodies[0]));
-    b3Body_SetType(guest.bodies[0], b3_dynamicBody);
+    TEST_ASSERT_EQUAL_MESSAGE(b3_dynamicBody, b3Body_GetType(guest.bodies[0]), "the grant handed over a type nobody holds it by");
+    b3Body_SetType(guest.bodies[0], b3_kinematicBody); /* she carries it; the host takes it back with no holder */
     body_sync_set_flags(guest.sync, ID0, 3);
     body_sync_set_holder(guest.sync, ID0, body_sync_id_make(39, 1));
     tick_all();
@@ -710,6 +711,7 @@ static void test_a_claimed_body_keeps_what_the_caller_did_to_it(void) {
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, id, BODY_SYNC_HOLD_UNTIL_RELEASE));
     const b3Vec3 hand = {2.0f, 1.0f, 1.5f};
     b3Body_SetType(guest.bodies[2], b3_kinematicBody);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(guest.sync, id, body_sync_id_make(39, 1)));
     b3Body_SetTransform(guest.bodies[2], hand, b3Quat_identity);
     b3World_Step(guest.world, 1.0f / 60.0f, 4);
     body_sync_collect(guest.sync, tick_no);
@@ -1971,10 +1973,12 @@ static void interaction_on(void) {
 static body_sync_id_t id_of(uint32_t i) { return body_sync_id_make(i, 1); }
 
 /* Body `i` of `s` carried by `s` (a holder named: one of its agents, the game moving it) at x, z. */
+/* The hand is a carried agent driven dynamic, as a physics carry is: it gets its holder after
+   the take-over, which would set a held body kinematic, and no move of authority follows. */
 static void hand(side_t *s, uint32_t i, float x, float z) {
     grant(s, id_of(i), BODY_SYNC_HOLD_UNTIL_RELEASE);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(s->sync, id_of(i), id_of(BODIES - 1)));
     tick_all(); /* its take-over's placement first */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(s->sync, id_of(i), id_of(BODIES - 1)));
     b3Body_SetTransform(s->bodies[i], (b3Vec3){x, 0.2f, z}, b3Quat_identity);
 }
 
@@ -3338,7 +3342,7 @@ int main(void) {
     RUN_TEST(test_a_frozen_flight_goes_on_its_own_motion);
     RUN_TEST(test_a_flight_taken_back_late_keeps_the_speed_it_gained_falling);
     RUN_TEST(test_a_pose_of_an_old_grant_is_rejected);
-    RUN_TEST(test_flags_type_and_holder_move_with_authority);
+    RUN_TEST(test_flags_and_holder_move_with_authority_and_the_hold_sets_the_type);
     RUN_TEST(test_locks_follow_the_last_owner);
     RUN_TEST(test_receive_fuzz);
     RUN_TEST(test_create_refuses_limits_too_wide_for_the_wire);

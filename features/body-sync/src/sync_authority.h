@@ -72,9 +72,8 @@ typedef struct sync_authority_body {
        move of the body forgets it: whether the newest state received is the owner's last. */
     bool released;
     uint32_t released_tick;
-    /* A record's motion to continue from at the next resume. */
+    /* A record's locks to continue from at the next resume. */
     bool take_motion;
-    bool take_kinematic;
     uint8_t take_locks;
     /* What the shell set at the last resume, to tell the owner's own changes since. */
     bool applied_valid;
@@ -88,7 +87,6 @@ typedef struct sync_authority_body {
     uint8_t in_data_size;
     uint8_t in_data[STUB_DATA_MAX];
     bool data_mine;
-    bool kinematic_mine; /* the owner changed the motion type since the last resume */
     bool locks_mine;     /* the owner changed the locks since the last resume */
     bool takable;        /* light for the interaction policy: class LIGHT within light_mass_max */
     bool claim_take;     /* guest: the pending claim is a take (sync_authority_take) */
@@ -319,9 +317,14 @@ void sync_authority_received_motion(sync_authority_body_t *b, bool known, bool k
 
 /* A local body's motion as the shell read it at collect. */
 void sync_authority_note_motion(sync_authority_t *a, sync_authority_body_t *b, bool kinematic, uint8_t locks);
-/* The motion a resume continues from: a record's, else the state received, else the bind's. */
-void sync_authority_resume_motion(const sync_authority_body_t *b, bool received_known, bool received_kinematic, uint8_t received_locks,
-                                  bool bound_kinematic, uint8_t bound_locks, bool *kinematic, uint8_t *locks);
+/* The motion type of a body this endpoint gains or keeps authority over, on every seam and every
+   path (a claim, a grant, a take-back, a release, a timeout, a seat's leave, a forced move): held,
+   kinematic, its holder drives it; else the type it was bound with. A type received is never
+   adopted: a held body goes out kinematic, and a new owner without its holder would keep it
+   kinematic with nothing to move it. */
+bool sync_authority_resume_kinematic(const sync_authority_body_t *b, bool bound_kinematic);
+/* The locks a resume continues from: a record's, else the state received, else the bind's. */
+uint8_t sync_authority_resume_locks(const sync_authority_body_t *b, bool received_known, uint8_t received_locks, uint8_t bound_locks);
 /* The shell set this motion at a resume. */
 void sync_authority_applied(sync_authority_body_t *b, bool kinematic, uint8_t locks);
 

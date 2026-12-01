@@ -770,8 +770,9 @@ static void test_a_pose_of_an_old_grant_is_rejected(void) {
     TEST_ASSERT_EQUAL_UINT32(t0.rejected + 1, t1.rejected);
 }
 
-/* Becoming local continues the last owner's flags, motion type and holder. */
-static void test_flags_type_and_holder_move_with_authority(void) {
+/* Becoming local continues the last owner's flags and holder; the type is the hold's, never the
+   last owner's. */
+static void test_flags_and_holder_move_with_authority_and_the_hold_sets_the_type(void) {
     tick_all();
     b3Body_SetType(host.bodies[0], b3_kinematicBody);
     body_sync_set_flags(host.sync, ID0, 5);
@@ -781,9 +782,9 @@ static void test_flags_type_and_holder_move_with_authority(void) {
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
     body_sync_apply(guest.sync, tick_no);
     TEST_ASSERT_EQUAL_UINT8(5, body_sync_flags(guest.sync, ID0));
-    TEST_ASSERT_EQUAL(b3_kinematicBody, b3Body_GetType(guest.bodies[0]));
-    /* the owner makes it dynamic; the host gets that type back with the release */
-    b3Body_SetType(guest.bodies[0], b3_dynamicBody);
+    TEST_ASSERT_EQUAL_MESSAGE(b3_dynamicBody, b3Body_GetType(guest.bodies[0]), "the grant handed over a type nobody holds it by");
+    /* the owner carries it kinematic; the host takes it back with no holder, dynamic */
+    b3Body_SetType(guest.bodies[0], b3_kinematicBody);
     body_sync_set_flags(guest.sync, ID0, 3);
     body_sync_set_holder(guest.sync, ID0, body_sync_id_make(299, 1));
     tick_all();
@@ -1073,9 +1074,9 @@ static void tick_dark(void) {
     step(&other);
 }
 
-/* A handover does not wait for the state that would carry the body's flags, type and locks:
-   the grant and the release carry them. */
-static void test_a_handover_carries_flags_type_and_locks(void) {
+/* A handover does not wait for the state that would carry the body's flags and locks: the grant
+   and the release carry them. The type is the hold's on both sides. */
+static void test_a_handover_carries_flags_and_locks(void) {
     tick_all();
     tick_all();
     body_sync_set_flags(host.sync, ID0, 6);
@@ -1087,12 +1088,12 @@ static void test_a_handover_carries_flags_type_and_locks(void) {
     tick_dark();
     TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0));
     TEST_ASSERT_EQUAL_UINT8(6, body_sync_flags(guest.sync, ID0));
-    TEST_ASSERT_EQUAL(b3_kinematicBody, b3Body_GetType(guest.bodies[0]));
+    TEST_ASSERT_EQUAL(b3_dynamicBody, b3Body_GetType(guest.bodies[0]));
     b3MotionLocks l = b3Body_GetMotionLocks(guest.bodies[0]);
     TEST_ASSERT_TRUE(l.angularY && !l.angularX && !l.angularZ);
     /* and back: the guest changes them and releases before any state of it reaches the host */
     body_sync_set_flags(guest.sync, ID0, 9);
-    b3Body_SetType(guest.bodies[0], b3_dynamicBody);
+    b3Body_SetType(guest.bodies[0], b3_kinematicBody);
     b3Body_SetMotionLocks(guest.bodies[0], (b3MotionLocks){.angularX = true, .angularZ = true});
     tick_dark();
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
@@ -1295,8 +1296,9 @@ static void test_a_rejoined_guest_with_new_ticks_is_heard(void) {
     TEST_ASSERT_TRUE_MESSAGE(fabsf(g.x - h.x) < 0.1f, "the host froze the rejoined guest's body");
 }
 
-/* A claimant keeps the motion type it set itself, and takes the locks the host changed. */
-static void test_a_claimant_keeps_its_own_type_and_takes_the_hosts_locks(void) {
+/* A claimant's carry stays kinematic through the grant, by its holder, and takes the locks the
+   host changed. */
+static void test_a_claimants_carry_stays_kinematic_and_takes_the_hosts_locks(void) {
     b3Body_SetMotionLocks(host.bodies[0], ANGULAR_LOCKED);
     tick_all();
     tick_all();
@@ -1305,6 +1307,7 @@ static void test_a_claimant_keeps_its_own_type_and_takes_the_hosts_locks(void) {
     tick_no++;
     step(&guest); /* the take resumes */
     b3Body_SetType(guest.bodies[0], b3_kinematicBody); /* it carries the body */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(guest.sync, ID0, body_sync_id_make(299, 1)));
     body_sync_collect(guest.sync, tick_no);
     b3Body_SetMotionLocks(host.bodies[0], (b3MotionLocks){0}); /* the host knocks it */
     step(&host);
@@ -1314,7 +1317,7 @@ static void test_a_claimant_keeps_its_own_type_and_takes_the_hosts_locks(void) {
     records(&host, &guest);
     tick_no++;
     step(&guest);
-    TEST_ASSERT_EQUAL_MESSAGE(b3_kinematicBody, b3Body_GetType(guest.bodies[0]), "the grant took the claimant's own type");
+    TEST_ASSERT_EQUAL_MESSAGE(b3_kinematicBody, b3Body_GetType(guest.bodies[0]), "the grant dropped the claimant's carry");
     b3MotionLocks l = b3Body_GetMotionLocks(guest.bodies[0]);
     TEST_ASSERT_FALSE_MESSAGE(l.angularX || l.angularY || l.angularZ, "the claimant kept locks the host had freed");
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
@@ -1393,7 +1396,7 @@ static void test_a_grant_carries_the_hosts_change_of_that_tick(void) {
     records(&host, &guest);
     tick_no++;
     step(&guest);
-    TEST_ASSERT_EQUAL_MESSAGE(b3_kinematicBody, b3Body_GetType(guest.bodies[0]), "the forced move carried the type of the last collect");
+    TEST_ASSERT_EQUAL_MESSAGE(b3_dynamicBody, b3Body_GetType(guest.bodies[0]), "a forced move handed over a type nobody holds it by");
 }
 
 /* A claimant keeps the flag bits it set itself; the others come from the grant. */
@@ -1918,7 +1921,7 @@ int main(void) {
     RUN_TEST(test_every_claim_is_polled);
     RUN_TEST(test_forced_moves_keep_the_velocity);
     RUN_TEST(test_a_pose_of_an_old_grant_is_rejected);
-    RUN_TEST(test_flags_type_and_holder_move_with_authority);
+    RUN_TEST(test_flags_and_holder_move_with_authority_and_the_hold_sets_the_type);
     RUN_TEST(test_a_revoke_seen_by_state_first_clears_the_holder);
     RUN_TEST(test_a_settled_hold_ends_at_the_first_contact);
     RUN_TEST(test_a_settled_hold_ends_at_rest);
@@ -1929,7 +1932,7 @@ int main(void) {
     RUN_TEST(test_locks_follow_the_last_owner_when_a_settled_hold_returns);
     RUN_TEST(test_locks_follow_the_last_owner_when_its_seat_leaves);
     RUN_TEST(test_locks_follow_the_last_owner_on_a_forced_move);
-    RUN_TEST(test_a_handover_carries_flags_type_and_locks);
+    RUN_TEST(test_a_handover_carries_flags_and_locks);
     RUN_TEST(test_a_grant_of_the_hosts_body_carries_the_hosts_flags);
     RUN_TEST(test_a_grant_as_an_unclaimable_hold_is_refused);
     RUN_TEST(test_characters_past_the_agent_rings_are_counted);
@@ -1937,7 +1940,7 @@ int main(void) {
     RUN_TEST(test_a_copy_stops_without_news_and_after_a_jump);
     RUN_TEST(test_a_settled_hold_ignores_its_last_holder);
     RUN_TEST(test_a_rejoined_guest_with_new_ticks_is_heard);
-    RUN_TEST(test_a_claimant_keeps_its_own_type_and_takes_the_hosts_locks);
+    RUN_TEST(test_a_claimants_carry_stays_kinematic_and_takes_the_hosts_locks);
     RUN_TEST(test_a_copy_reads_hold_and_holder_from_its_owner);
     RUN_TEST(test_a_slot_bound_again_starts_over);
     RUN_TEST(test_a_grant_carries_the_hosts_change_of_that_tick);

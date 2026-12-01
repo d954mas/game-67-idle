@@ -339,6 +339,10 @@ body_sync_must_fail(mf_one_of 1 "FAIL line 8 one_of~0 of 2 ended granted")
 body_sync_must_fail(mf_loss_agree 1 "FAIL line 7 agree_at_rest~off by")
 body_sync_must_fail(mf_out_of_bounds 1 "FAIL line 9 no_stuck~outside the bounds")
 body_sync_must_fail(mf_claim_unanswered 1 "FAIL line 9 no_stuck~claims unanswered past the limit")
+# Deafness past the limit excuses no timeout: only an expected refusal does. The take-back must not
+# fail along with it.
+body_sync_must_fail(mf_timeout_unexpected 1 "FAIL line 10 no_stuck~claims unanswered past the limit, ended as refused, 0 of them expected"
+    "kinematic with no holder")
 body_sync_must_fail(mf_frozen_copy 1 "FAIL line 8 no_stuck~frozen")
 body_sync_must_fail(mf_knock_unseen 1 "FAIL line 9 effects_once~shown 0 times")
 body_sync_must_fail(mf_left_not 1 "FAIL line 6 left~g1 stayed")

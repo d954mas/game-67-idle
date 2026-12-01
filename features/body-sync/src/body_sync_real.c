@@ -581,11 +581,14 @@ body_sync_result_t body_sync_assign(body_sync_t *s, body_sync_id_t id, uint8_t s
         resume(s, slot, true);
     } else {
         /* Never a copy here (a grant this tick, before the apply that would make it one): it goes
-           on as this side simulates it, not in the motion of an older owner's states. */
+           on as this side simulates it, not in the motion of an older owner's states; its type
+           follows the hold as at every move. */
         sync_authority_body_t *a = &s->authority.bodies[slot];
         a->resume = false;
         a->take_motion = false;
-        sync_authority_applied(a, b3Body_GetType(e->body) == b3_kinematicBody, locks_bits(b3Body_GetMotionLocks(e->body)));
+        bool kinematic = sync_authority_resume_kinematic(a, e->bound_type == b3_kinematicBody);
+        b3Body_SetType(e->body, kinematic ? b3_kinematicBody : b3_dynamicBody);
+        sync_authority_applied(a, kinematic, locks_bits(b3Body_GetMotionLocks(e->body)));
     }
     return r;
 }
@@ -1151,9 +1154,10 @@ static void bake_offset(const body_sync_t *s, entry_t *e) {
     sync_offset_clear(&e->offset);
 }
 
-/* A body that turned local continues as authority says: the motion of the record that moved
-   it, or of the state received, or of the bind; the pose and velocities of the newest state
-   received, the drawn pose kept by the render offset. */
+/* A body that turned or stays local takes its motion type from the hold
+   (sync_authority_resume_kinematic), its locks from the record that moved it, or the state
+   received, or the bind; the pose and velocities of the newest state received, the drawn pose
+   kept by the render offset. */
 static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
     sync_authority_body_t *a = &s->authority.bodies[slot];
     entry_t *e = &s->entries[slot];
@@ -1180,14 +1184,14 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
     bool unheard_end = a->released && in->has && !in->newest.at_rest && (int32_t)(a->released_tick - in->tick) > 0 && play.known &&
                        (play.past || play.frozen) && !s->plant_resume_newest;
     a->released = false;
+    bool was_simulated = b3Body_GetType(e->body) == b3_dynamicBody;
+    bool kinematic = sync_authority_resume_kinematic(a, e->bound_type == b3_kinematicBody);
+    b3Body_SetType(e->body, kinematic ? b3_kinematicBody : b3_dynamicBody);
     if (!in->has && !was_copy && !a->take_motion) {
+        sync_authority_applied(a, kinematic, locks_bits(b3Body_GetMotionLocks(e->body)));
         return;
     }
-    bool kinematic, was_simulated = b3Body_GetType(e->body) == b3_dynamicBody;
-    uint8_t locks;
-    sync_authority_resume_motion(a, in->has && (in->known & SYNC_RARE_MOTION) != 0, in->rare.kinematic, in->rare.locks,
-                                 e->bound_type == b3_kinematicBody, locks_bits(e->bound_locks), &kinematic, &locks);
-    b3Body_SetType(e->body, kinematic ? b3_kinematicBody : b3_dynamicBody);
+    uint8_t locks = sync_authority_resume_locks(a, in->has && (in->known & SYNC_RARE_MOTION) != 0, in->rare.locks, locks_bits(e->bound_locks));
     b3Body_SetMotionLocks(e->body, locks_of(locks));
     sync_authority_applied(a, kinematic, locks);
     /* A body already local keeps the velocities it simulated (a throw made since the grant);
@@ -1238,6 +1242,12 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
         }
         b3Body_SetLinearVelocity(e->body, (b3Vec3){in->velocity[0], in->velocity[1], in->velocity[2]});
         b3Body_SetAngularVelocity(e->body, (b3Vec3){in->angular[0], in->angular[1], in->angular[2]});
+    }
+    /* A copy its owner drove (a carry) moved at its driver's velocity, and no throw let it go:
+       freed of its holder, it falls from rest, whichever picture it goes on from. */
+    if (was_copy && !kinematic && in->has && (in->known & SYNC_RARE_MOTION) != 0 && in->rare.kinematic) {
+        b3Body_SetLinearVelocity(e->body, (b3Vec3){0.0f, 0.0f, 0.0f});
+        b3Body_SetAngularVelocity(e->body, (b3Vec3){0.0f, 0.0f, 0.0f});
     }
 }
 

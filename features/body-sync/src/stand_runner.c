@@ -240,6 +240,10 @@ typedef struct endpoint {
     bool replay_held;
     uint8_t replay_seat;
     stand_record_t replay;
+    /* Each body's authority as last checked: a move that leaves a body here is checked once. */
+    uint16_t seen_number[STAND_BODIES_MAX];
+    bool seen_local[STAND_BODIES_MAX];
+    uint32_t timeouts_matched; /* claim timeouts matched to a grab that ended refused in their tick */
 } endpoint_t;
 
 /* A cue as the stand sees every endpoint at once: who must play it exactly once. */
@@ -271,6 +275,7 @@ typedef struct action_track {
     bool answered_on_host;
     bool shows;    /* moved its character, sent a claim or took effect */
     bool answered; /* a guest claim the host answers */
+    bool timed_out; /* a guest's grab the seam's claim limit ended as refused */
     uint8_t seen_mask;
     body_sync_outcome_t outcome;
     int32_t host_ticks, echo_ticks, seen_ticks;
@@ -299,6 +304,8 @@ typedef struct action_track {
 struct body_sync_stand {
     body_sync_scene_t scene;
     body_sync_scenario_t scenario;
+    uint32_t move_offenders; /* check_moves: no_stuck fails on each */
+    char move_detail[BODY_SYNC_ERROR_TEXT_MAX];
     bool series;
     float light_mass;
     uint32_t plant_shift; /* stand_testing_plant_shift */
@@ -966,6 +973,35 @@ static uint32_t late_drops_of(const body_sync_stand_t *st, uint8_t seat) {
 /* p0's recall and removal: the host's own rule over a body whoever owns it. A recall is the
    forced move to the host, then a placement at rest; the seam's number moves, so the old owner's
    late states and claims are dropped. A removal is a break with nothing left behind. */
+static const char *body_label(const body_sync_stand_t *st, uint32_t slot, char *buffer, size_t size);
+
+/* Every move of authority, checked where the seam makes it (an apply, a claim, an answer, a forced
+   move) and before the stand's game acts on it: a body that stays or becomes local here is
+   kinematic only while it has a holder or was authored kinematic. Anything else nobody moves. */
+static void check_moves(body_sync_stand_t *st, endpoint_t *ep) {
+    for (uint32_t slot = 0; ep->built && slot < STAND_BODIES_MAX; slot++) {
+        stand_slot_t *s = &ep->world->slots[slot];
+        body_sync_authority_t a;
+        body_sync_id_t id = s->live ? stand_world_id(ep->world, slot) : BODY_SYNC_ID_NONE;
+        if (!id || !body_sync_authority(ep->sync, id, &a)) {
+            continue;
+        }
+        bool local = body_sync_is_local(ep->sync, id);
+        bool moved = local != ep->seen_local[slot] || a.number != ep->seen_number[slot];
+        ep->seen_local[slot] = local;
+        ep->seen_number[slot] = a.number;
+        if (!moved || !local || a.holder != BODY_SYNC_ID_NONE || s->desc.motion != BODY_SYNC_MOTION_DYNAMIC ||
+            b3Body_GetType(s->body) != b3_kinematicBody) {
+            continue;
+        }
+        char name[32];
+        if (st->move_offenders++ == 0) {
+            snprintf(st->move_detail, sizeof(st->move_detail), "endpoint %u %s: kinematic with no holder after a move of authority at tick %u",
+                     ep->index, body_label(st, slot, name, sizeof(name)), st->now);
+        }
+    }
+}
+
 static void host_rule(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
     const body_sync_action_t *a = &st->scenario.actions[index];
     action_track_t *track = &st->actions[index];
@@ -993,6 +1029,7 @@ static void host_rule(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
             finish_action(st, ep, index, BODY_SYNC_OUTCOME_FAILED);
             return;
         }
+        check_moves(st, ep);
         /* A carrier on the host lets go too: the recall takes it out of every hand. */
         drop_if_held(ep, id);
         body_sync_set_holder(ep->sync, id, BODY_SYNC_ID_NONE);
@@ -1162,6 +1199,7 @@ static void start_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
             finish_action(st, ep, index, BODY_SYNC_OUTCOME_FAILED);
             return;
         }
+        check_moves(st, ep);
         stand_character_attach(c, ep->world, id);
         if (!forged) {
             body_sync_set_holder(ep->sync, id, me);
@@ -1227,6 +1265,7 @@ static void start_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
         }
         body_sync_set_holder(ep->sync, held, BODY_SYNC_ID_NONE);
         body_sync_claim(ep->sync, held, BODY_SYNC_HOLD_UNTIL_SETTLED);
+        check_moves(st, ep);
         begin_measure(st, index, held);
         track->shows = true;
         finish_action(st, ep, index, BODY_SYNC_OUTCOME_DONE);
@@ -1416,6 +1455,7 @@ static void answer_claims(body_sync_stand_t *st) {
         } else {
             body_sync_answer(host->sync, &claim, granted);
         }
+        check_moves(st, host);
         body_sync_authority(host->sync, claim.id, &now);
         uint32_t body = body_sync_id_slot(claim.id);
         if (granted && body < STAND_BODIES_MAX) {
@@ -2047,6 +2087,7 @@ static void host_greet(body_sync_stand_t *st, uint8_t seat) {
     body_sync_authority_t a;
     if (character && body_sync_authority(host->sync, character, &a) && a.seat != seat) {
         body_sync_assign(host->sync, character, seat, BODY_SYNC_HOLD_UNTIL_RELEASE);
+        check_moves(st, host);
     }
     uint32_t size = table_write(st);
     if (coop_session_send_baseline(host->session, seat, st->table, size) != COOP_SEND_OK) {
@@ -2605,6 +2646,7 @@ static void endpoint_tick(body_sync_stand_t *st, endpoint_t *ep) {
        playback tick and a copy's owner tick share one unit with the owner rings. */
     uint32_t seam_tick = coop_session_tick(ep->session);
     body_sync_apply(ep->sync, seam_tick);
+    check_moves(st, ep);
     cue_release_due(st, ep);
     after_apply(st, ep);
     plant_wall(st, ep);
@@ -2779,6 +2821,13 @@ static void track_actions(body_sync_stand_t *st) {
                 a->awaiting = false;
                 a->outcome = BODY_SYNC_OUTCOME_REFUSED;
                 a->echo_ticks = (int32_t)(st->now - a->start_tick);
+                /* The seam's claim limit ends a claim in the apply that turns it back into a copy,
+                   so a timeout counted by now is this refusal's. */
+                body_sync_traffic_t t;
+                if (body_sync_traffic(actor_ep->sync, BODY_SYNC_SEAT_HOST, &t) && t.claim_timeouts > actor_ep->timeouts_matched) {
+                    actor_ep->timeouts_matched++;
+                    a->timed_out = true;
+                }
             }
         }
         if (!a->measuring) {
@@ -4242,20 +4291,31 @@ static void check_agree(body_sync_stand_t *st, const body_sync_expect_t *x, body
     c->passed = rest && offenders == 0;
 }
 
-/* A cut, stall or deafness of the guest, or a stall or deafness of the host, as long as the claim
-   answer limit leaves no answer able to arrive in time: the claim ending refused is that limit
-   working, and the scenario checks its outcome (`expect result <grab> refused`). */
-static bool answer_frozen(const body_sync_stand_t *st, uint32_t g) {
-    const uint32_t limit = (uint32_t)ceilf(SYNC_POLICY_CLAIM_ANSWER_MAX_S * (float)BODY_SYNC_TICK_HZ);
-    for (uint32_t i = 0; i < st->scenario.net_count; i++) {
-        const body_sync_net_event_t *e = &st->scenario.net[i];
-        bool freeze = e->kind == BODY_SYNC_NET_CUT || e->kind == BODY_SYNC_NET_STALL || e->kind == BODY_SYNC_NET_DEAF;
-        bool path = e->endpoint == g || (e->endpoint == BODY_SYNC_ENDPOINT_HOST && e->kind != BODY_SYNC_NET_CUT);
-        if (freeze && path && e->duration_ticks >= limit) {
-            return true;
+/* Whether the scenario expects the action labelled `label` to end refused (`expect result` or
+   `expect one_of` with that outcome). */
+static bool refusal_expected(const body_sync_stand_t *st, const char *label) {
+    for (uint32_t i = 0; label[0] && i < st->scenario.expect_count; i++) {
+        const body_sync_expect_t *x = &st->scenario.expects[i];
+        if ((x->kind != BODY_SYNC_EXPECT_RESULT && x->kind != BODY_SYNC_EXPECT_ONE_OF) || x->outcome != BODY_SYNC_OUTCOME_REFUSED) {
+            continue;
+        }
+        for (uint32_t k = 0; k < x->label_count; k++) {
+            if (strcmp(x->labels[k], label) == 0) {
+                return true;
+            }
         }
     }
     return false;
+}
+
+/* The claim timeouts of guest `g` the scenario expects: each matched to a grab whose refusal the
+   scenario names. */
+static uint32_t timeouts_expected(const body_sync_stand_t *st, uint32_t g) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < st->scenario.action_count; i++) {
+        n += st->actions[i].timed_out && st->scenario.actions[i].player == g && refusal_expected(st, st->scenario.actions[i].label) ? 1u : 0u;
+    }
+    return n;
 }
 
 static void check_stuck(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
@@ -4306,14 +4366,20 @@ static void check_stuck(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
             }
         }
     }
+    if (st->move_offenders > 0) {
+        offenders += st->move_offenders;
+        check_detail(c, st->move_detail);
+    }
     /* The seam ends a claim the host never answered (body_sync_claim's limit): the grab did not
-       hang, but the answer went missing, unless the scenario froze its path for the limit. */
+       hang, but the answer went missing. Only a grab whose refusal the scenario expects may end
+       so; any other timeout is a lost answer. */
     for (uint32_t e = 1; e < st->endpoints; e++) {
         body_sync_traffic_t t;
-        if (st->ep[e].built && !st->left[e] && !answer_frozen(st, e) && body_sync_traffic(st->ep[e].sync, BODY_SYNC_SEAT_HOST, &t) &&
-            t.claim_timeouts > 0) {
+        uint32_t expected = timeouts_expected(st, e);
+        if (st->ep[e].built && !st->left[e] && body_sync_traffic(st->ep[e].sync, BODY_SYNC_SEAT_HOST, &t) && t.claim_timeouts > expected) {
             offenders++;
-            snprintf(text, sizeof(text), "endpoint %u: %u claims unanswered past the limit, ended as refused", e, t.claim_timeouts);
+            snprintf(text, sizeof(text), "endpoint %u: %u claims unanswered past the limit, ended as refused, %u of them expected", e,
+                     t.claim_timeouts, expected);
             check_detail(c, text);
         }
     }
@@ -5044,6 +5110,7 @@ static bool endpoint_build(body_sync_stand_t *st, endpoint_t *ep, bool bind, bod
     memcpy(sc.bounds_min, st->limits.bounds_min, sizeof(sc.bounds_min));
     memcpy(sc.bounds_max, st->limits.bounds_max, sizeof(sc.bounds_max));
     ep->sync = body_sync_create(&sc);
+    ep->timeouts_matched = 0; /* a new seam counts its timeouts anew */
     if (!ep->sync || !body_sync_cues_init(&ep->cues, (uint8_t)i, st->endpoints, BODY_SYNC_TICK_HZ)) {
         error_text(error, 0, "the seam refused its config");
         return false;

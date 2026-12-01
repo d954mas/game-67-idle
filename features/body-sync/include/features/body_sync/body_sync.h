@@ -125,8 +125,9 @@ const char *body_sync_last_error(const body_sync_t *sync);
    of a seat arrives after its leave, and its join comes before the new session's packets. */
 void body_sync_seat_joined(body_sync_t *sync, uint8_t seat);
 /* On the host every body under that seat's authority returns to the host at once (its number
-   grows), starting from the newest state that seat sent: pose, velocity, motion type, flags,
-   hold and holder (a carried body still names its carrier: dropping it is the caller's), and
+   grows), starting from the newest state that seat sent: pose, velocity, flags, hold and holder
+   (a carried body still names its carrier, so it stays kinematic: dropping it is the caller's),
+   its motion type by its hold as body_sync_is_local says, and
    that seat's pending claims are dropped. On a guest the host's leave ends nothing here: the
    caller ends the run. */
 void body_sync_seat_left(body_sync_t *sync, uint8_t seat);
@@ -134,7 +135,9 @@ void body_sync_seat_left(body_sync_t *sync, uint8_t seat);
 /* ---- bodies ---- */
 
 typedef struct body_sync_bind {
-    b3BodyId body; /* dynamic or kinematic; static bodies are never bound */
+    /* dynamic or kinematic as authored, never as a carry has it now: that type is what the body
+       goes back to when nobody holds it; static bodies are never bound */
+    b3BodyId body;
     body_sync_class_t body_class;
     /* The seat that simulates it from the start: the host for scene bodies, a player's seat
        for its character. Every endpoint binds the same value. */
@@ -178,15 +181,23 @@ bool body_sync_authority(const body_sync_t *sync, body_sync_id_t id, body_sync_a
    type, transform, velocity and motion locks (a copy is unlocked, so it turns to its owner's
    rotation), and the caller must not write them.
 
+   The motion type follows the hold, never the last owner: whenever an endpoint gains or keeps
+   authority (a claim, its grant, a take-back, a release, a claim's timeout, a seat's leave, a
+   forced move), the seam sets a held body kinematic (its holder drives it) and any other the
+   type it was bound with, so bind a body as authored (dynamic, or kinematic for one that stays
+   so). A type set at run time on a body nobody holds lasts until its next move. A body that
+   resumes free from a copy its owner drove kinematic (a carry) starts at rest: the driver's
+   velocity was never its own.
    An endpoint that becomes local for a body continues it from what the last owner left: its
-   flags, motion type and motion locks from the record that moved authority (a grant, a forced
-   move, a release), else from the newest state received, else from the bind; pose, velocities
-   and hold from the newest state received; the host's records carry the body as it is when
-   it answers or moves it. A claimant keeps on top what it changed itself since its claim: the
-   flags bit by bit, the motion type and the locks, each apart. The holder is not inherited: a claim, a grant and a forced move start with no
+   flags and motion locks from the record that moved authority (a grant, a forced move, a
+   release), else from the newest state received, else from the bind; pose, velocities and hold
+   from the newest state received; the host's records carry the body as it is when it answers
+   or moves it. A claimant keeps on top what it changed itself since its claim: the flags bit by
+   bit, and the locks. The holder is not inherited: a claim, a grant and a forced move start with no
    holder (the new owner sets its own; a claimant that set one before the grant keeps it), and
    only a seat that left hands its bodies back still naming their carrier. The owner changes a
-   local body's motion type through Box3D; the seam reads it at collect and sends it.
+   local body's motion type through Box3D; the seam reads it at collect and sends it, so a copy
+   shows it.
 
    Claims and answers are matched by sequence equality, and authority by numbers that only
    grow; both rely on seam records arriving reliably and in order (the session's record lane
@@ -195,7 +206,8 @@ bool body_sync_is_local(const body_sync_t *sync, body_sync_id_t id);
 
 /* Optimistic take: the body becomes local here at once and a claim, with this endpoint's next
    claim sequence (never 0, also across the wrap), goes to the host. A copy takes over within
-   the call (its pose, velocities and motion as body_sync_is_local says), so what the caller
+   the call on both implementations (its pose, velocities and motion as body_sync_is_local says),
+   so what the caller
    does to the body from then on (a grab carries it to the hand) is never undone. The claimant simulates the
    body until the host answers that claim; the host ignores its poses until it is granted. An
    answer to an older claim of this endpoint (one it released since) changes nothing here. On
