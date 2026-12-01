@@ -173,6 +173,9 @@ bool sync_codec_limit(const sync_codec_t *c, sync_record_t *r) {
     for (int i = 0; i < 3; i++) {
         r->position[i] = clampf(r->position[i], c->limits.bounds_min[i], c->limits.bounds_max[i]);
     }
+    r->sim = r->sim || r->at_rest;
+    r->rest_stamped = r->rest_stamped && r->at_rest && !r->origin.relayed;
+    r->rest_stamp = r->rest_stamped ? r->rest_stamp : 0u;
     if (!finite3(r->velocity) || !finite3(r->angular) || r->at_rest) {
         memset(r->velocity, 0, sizeof(r->velocity));
         memset(r->angular, 0, sizeof(r->angular));
@@ -208,6 +211,11 @@ bool sync_codec_limit(const sync_codec_t *c, sync_record_t *r) {
 
 static bool has_motion(const sync_record_t *r) { return r->sim && !r->at_rest; }
 
+/* An owner's rest record that names its episode. A rest record is always sim (sync_codec_limit),
+   so its head's sim bit cleared says "stamped": the 32-bit tick costs nothing to a record without
+   one, which a loaded host's rest records never carry. */
+static bool stamped(const sync_record_t *r) { return r->sim && r->at_rest && r->rest_stamped && !r->origin.relayed; }
+
 uint32_t sync_codec_rare_bits(const sync_codec_t *c, const sync_rare_t *rare) {
     uint8_t g = rare->groups & SYNC_RARE_ALL;
     if (!g) {
@@ -224,12 +232,12 @@ uint32_t sync_codec_rare_bits(const sync_codec_t *c, const sync_rare_t *rare) {
 
 uint32_t sync_codec_record_bits(const sync_codec_t *c, const sync_record_t *r) {
     return 1 + c->head.bits + (r->origin.relayed ? c->origin.bits : 0) + (r->sim ? c->sim_pose.bits : c->copy_pose.bits) +
-           (has_motion(r) ? c->motion.bits : 0) + sync_codec_rare_bits(c, &r->rare);
+           (has_motion(r) ? c->motion.bits : 0) + (stamped(r) ? 32u : 0u) + sync_codec_rare_bits(c, &r->rare);
 }
 
 static void write_body(net_bits_writer_t *wr, const sync_codec_t *c, const sync_record_t *r) {
     uint8_t g = r->rare.groups & SYNC_RARE_ALL;
-    w_head_t head = {.slot = r->slot, .gen = r->generation_low, .sim = r->sim, .rest = r->at_rest, .rare = g != 0, .relayed = r->origin.relayed};
+    w_head_t head = {.slot = r->slot, .gen = r->generation_low, .sim = r->sim && !stamped(r), .rest = r->at_rest, .rare = g != 0, .relayed = r->origin.relayed};
     net_bits_write_record(wr, &c->head, &head);
     if (r->origin.relayed) {
         w_origin_t o = {r->origin.seat, r->origin.age};
@@ -240,6 +248,9 @@ static void write_body(net_bits_writer_t *wr, const sync_codec_t *c, const sync_
     if (has_motion(r)) {
         w_motion_t m = {r->velocity[0], r->velocity[1], r->velocity[2], r->angular[0], r->angular[1], r->angular[2]};
         net_bits_write_record(wr, &c->motion, &m);
+    }
+    if (stamped(r)) {
+        net_bits_write(wr, r->rest_stamp, 32);
     }
     if (!g) {
         return;
@@ -351,8 +362,9 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
         }
         r->slot = (uint16_t)head.slot;
         r->generation_low = (uint8_t)head.gen;
-        r->sim = head.sim;
+        r->sim = head.sim || head.rest;
         r->at_rest = head.rest;
+        r->rest_stamped = head.rest && !head.sim;
         if (head.relayed) {
             w_origin_t o;
             if (!net_bits_read_record(&rd, &c->origin, &o)) {
@@ -363,7 +375,7 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
             }
             r->origin = (sync_origin_t){.relayed = true, .seat = (uint8_t)o.seat, .age = (uint8_t)o.age};
         }
-        if (!net_bits_read_record(&rd, head.sim ? &c->sim_pose : &c->copy_pose, &pose)) {
+        if (!net_bits_read_record(&rd, r->sim ? &c->sim_pose : &c->copy_pose, &pose)) {
             return fail(error, error_size, "pose cut short or off its grid");
         }
         r->position[0] = pose.x;
@@ -383,6 +395,15 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
             r->angular[2] = m.wz;
             if (!within(r->velocity, c->limits.max_speed) || !within(r->angular, c->limits.max_spin)) {
                 return fail(error, error_size, "velocity out of range");
+            }
+        }
+        if (r->rest_stamped) {
+            if (head.relayed) {
+                return fail(error, error_size, "a relayed record names a rest episode");
+            }
+            r->rest_stamp = net_bits_read(&rd, 32);
+            if (!rd.ok) {
+                return fail(error, error_size, "rest stamp cut short");
             }
         }
         if (head.rare) {

@@ -106,19 +106,29 @@ typedef struct entry {
     bool sleep_anchored;
     float sleep_at[3], sleep_turn[4];
     /* A local body that goes out at rest is set on the pose its rest record decodes to
-       (hold_own_rest): in that rest now, whether it still stands on that pose, the pose (position,
-       rotation) and the collect it first stood there. */
+       (hold_own_rest): in that rest now, whether it is still within REST_HOLD_DRIFT_M of that
+       pose (its anchor), the pose (position, rotation) and the collect its episode began: the
+       stamp its rest records carry. */
     bool rest_own;
     bool rest_known;
     float rest_at[7];
     uint32_t rest_since;
-    /* Host: the rest pose of a guest's body it last confirmed to her under this number. */
+    /* Host: the ownership number the newest state received of a guest's body was taken under, and
+       the rest episode it last confirmed to her: number, her stamp, the pose as she sent it. */
+    uint16_t in_number;
     bool confirmed;
     uint16_t confirmed_number;
+    uint32_t confirmed_stamp;
     float confirmed_at[7];
-    /* The rest hold's last placement: its apply and the speed its move would have had as a step. */
-    uint32_t hold_step_apply;
-    float hold_step_speed;
+    /* The last correction that set it on a pose (a copy's settle or hold step, a local body set on
+       its rest pose): the step it acts in and the speed the move would have had as a sweep. */
+    uint32_t corrected_step;
+    float corrected_speed;
+    /* A body this side simulates set going by a correction (note_shoves): moving no faster than
+       shove_speed, its motion is that correction's, never an action of this side's. */
+    bool shoved;
+    float shove_speed;
+    float collect_speed; /* its motion_speed at the last collect: still, or moving on its own */
     /* It rested since an agent last set it going (agent_tick): its motion since is nobody's action. */
     bool rested;
 } entry_t;
@@ -154,6 +164,10 @@ struct body_sync {
     bool plant_rest_unquantized;  /* body_sync_plant_rest_unquantized */
     bool plant_hold_sweep;        /* body_sync_plant_hold_sweep */
     bool plant_correction_takes;  /* body_sync_plant_correction_takes */
+    bool plant_rest_out_of_box;   /* body_sync_plant_rest_out_of_box */
+    bool plant_release_drifted;   /* body_sync_plant_release_drifted */
+    bool plant_return_placed;     /* body_sync_plant_return_placed */
+    bool plant_shove_forgotten;   /* body_sync_plant_shove_forgotten */
     marking_t marking;
     float dt;
     uint32_t now; /* the last apply's or collect's tick */
@@ -287,6 +301,10 @@ void body_sync_plant_rest_dead_zone(body_sync_t *s) { s->plant_rest_dead_zone = 
 void body_sync_plant_rest_unquantized(body_sync_t *s) { s->plant_rest_unquantized = true; }
 void body_sync_plant_hold_sweep(body_sync_t *s) { s->plant_hold_sweep = true; }
 void body_sync_plant_correction_takes(body_sync_t *s) { s->plant_correction_takes = true; }
+void body_sync_plant_rest_out_of_box(body_sync_t *s) { s->plant_rest_out_of_box = true; }
+void body_sync_plant_release_drifted(body_sync_t *s) { s->plant_release_drifted = true; }
+void body_sync_plant_return_placed(body_sync_t *s) { s->plant_return_placed = true; }
+void body_sync_plant_shove_forgotten(body_sync_t *s) { s->plant_shove_forgotten = true; }
 void body_sync_plant_place_in_agent(body_sync_t *s) { s->plant_place_in_agent = true; }
 void body_sync_plant_take_unbaked(body_sync_t *s) { s->plant_take_unbaked = true; }
 void body_sync_plant_recall_keeps_number(body_sync_t *s) { s->authority.plant_recall_keeps_number = true; }
@@ -574,6 +592,7 @@ static void note_live(body_sync_t *s, body_sync_id_t id) {
 }
 
 static void resume(body_sync_t *s, uint32_t slot, bool was_copy);
+static bool within_rest_drift(const entry_t *e, const float p[3], const float q[4]);
 
 body_sync_result_t body_sync_claim(body_sync_t *s, body_sync_id_t id, body_sync_hold_t hold) {
     body_sync_result_t r = sync_authority_claim(&s->authority, id, hold);
@@ -869,6 +888,7 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
             t->stale++;
             continue;
         }
+        s->entries[r->slot].in_number = a->number;
         /* The clock hears only what the seam took: a record dropped above moves no timeline. */
         sync_playback_arrival(&s->playback, timeline, sample, s->now);
         sync_playback_file(&s->playback, timeline, sample, r);
@@ -1372,6 +1392,24 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
         float dx = in->newest.position[0] - p[0], dy = in->newest.position[1] - p[1], dz = in->newest.position[2] - p[2];
         keep_pose = sqrtf(dx * dx + dy * dy + dz * dz) <= SYNC_SOFT_DEAD_M && sqrtf(turn[0] * turn[0] + turn[1] * turn[1] + turn[2] * turn[2]) <= SYNC_SOFT_DEAD_RAD;
     }
+    /* Returned at rest, the host goes on from her pose, as she sets her body back on it, unless
+       that pose now lies inside a body this side simulates or static geometry: its word may have
+       crossed a knock that moved the copy (a word in flight is not taken back), and set back there
+       the body would be flung. Then the copy is the truth it goes on from and her copy follows the
+       host's. Her pose stays its rest anchor either way, so a settle within REST_HOLD_DRIFT_M
+       rests on her very numbers (hold_own_rest). */
+    if (returned_resting && was_copy && !keep_own) {
+        memcpy(e->rest_at, in->newest.position, 3 * sizeof(float));
+        memcpy(e->rest_at + 3, in->newest.rotation, 4 * sizeof(float));
+        e->rest_known = true;
+        float p[3], q[4];
+        pose_now(e->body, p, q);
+        if (s->plant_return_placed || within_rest_drift(e, p, q) || !lands_inside(s, e->body, in->newest.position, in->newest.rotation, true)) {
+            place(e, in->newest.position, in->newest.rotation);
+        }
+        stop(e->body); /* her rest's velocities, nil */
+        return;
+    }
     if (in->has && was_copy && !was_soft && !keep_own) {
         if (!keep_pose) {
             place(e, in->newest.position, in->newest.rotation);
@@ -1419,6 +1457,22 @@ static bool touches_local(const body_sync_t *s, b3BodyId body) {
    acknowledgement's wait), bounded by the layer's floor and cap. */
 static uint16_t soft_pause(const body_sync_t *s) {
     return sync_soft_pause(sync_sender_round_trip(&s->sender, BODY_SYNC_SEAT_HOST), s->playback.timelines[BODY_SYNC_SEAT_HOST].delay);
+}
+
+/* A correction sets a body on a pose for the step `step`: the speed the move would have had as a
+   sweep (its centre's plus its turn's at its half-diagonal), the fastest it shoves what lies on
+   or against it (note_shoves). */
+static void note_correction(const body_sync_t *s, entry_t *e, const float p[3], const float q[4], const float position[3], const float rotation[4],
+                            uint32_t step) {
+    float d[3] = {position[0] - p[0], position[1] - p[1], position[2] - p[2]};
+    b3AABB box = b3Body_ComputeAABB(e->body);
+    b3Vec3 half = {0.5f * (box.upperBound.x - box.lowerBound.x), 0.5f * (box.upperBound.y - box.lowerBound.y), 0.5f * (box.upperBound.z - box.lowerBound.z)};
+    float speed = (sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + turn_of(q, rotation) * b3Length(half)) / s->dt;
+    if (!(speed > 0.0f)) {
+        return;
+    }
+    e->corrected_speed = e->corrected_step == step && e->corrected_speed > speed ? e->corrected_speed : speed;
+    e->corrected_step = step;
 }
 
 /* A soft copy this tick: the part decides (sync_soft.h), the shell performs. */
@@ -1514,30 +1568,33 @@ static void cap_flight(const body_sync_t *s, b3BodyId copy, float owner, float v
     }
 }
 
-/* Host: its copy of a guest's body owned by interaction stands on her newest state, a rest:
-   confirmed to her once per pose and ownership, so she gives the body up only onto a copy that
-   already holds it (README "The return"). */
+/* Host: its copy of a guest's body owned by interaction stands on her newest state, a rest of the
+   ownership it holds for her: confirmed to her once per episode, the stamp she sent echoed, so she
+   gives the body up only onto a copy that held that very rest (README "The return"). A state kept
+   from an earlier owner or number (a hand-over within one tick) confirms nothing. */
 static void confirm_rest(body_sync_t *s, uint32_t slot, const sync_play_t *play) {
     const sync_authority_body_t *a = &s->authority.bodies[slot];
     entry_t *e = &s->entries[slot];
     const sync_received_t *in = &s->receiver.bodies[slot];
     if (!is_host(s) || a->seat == BODY_SYNC_SEAT_HOST || (a->has_in ? a->in_hold : a->hold) != BODY_SYNC_HOLD_UNTIL_REST || !play->at_rest || !in->has ||
-        !in->newest.at_rest) {
+        !in->newest.at_rest || !in->newest.rest_stamped || in->from != a->seat || e->in_number != a->number || !played_is_owners(s, slot, a)) {
         return;
     }
     float p[3], q[4];
     pose_now(e->body, p, q);
-    const float at[7] = {p[0], p[1], p[2], q[0], q[1], q[2], q[3]};
     if (!same_pose(p, q, in->newest.position, in->newest.rotation)) {
         return;
     }
-    if (e->confirmed && e->confirmed_number == a->number && memcmp(e->confirmed_at, at, sizeof(at)) == 0) {
+    if (e->confirmed && e->confirmed_number == a->number && e->confirmed_stamp == in->newest.rest_stamp &&
+        same_pose(e->confirmed_at, e->confirmed_at + 3, in->newest.position, in->newest.rotation)) {
         return;
     }
-    sync_authority_rest_held(&s->authority, body_sync_id_make(slot, a->generation), in->tick);
+    sync_authority_rest_held(&s->authority, body_sync_id_make(slot, a->generation), in->newest.rest_stamp);
     e->confirmed = true;
     e->confirmed_number = a->number;
-    memcpy(e->confirmed_at, at, sizeof(at));
+    e->confirmed_stamp = in->newest.rest_stamp;
+    memcpy(e->confirmed_at, in->newest.position, 3 * sizeof(float));
+    memcpy(e->confirmed_at + 3, in->newest.rotation, 4 * sizeof(float));
 }
 
 /* A correction of a copy at rest: physics set on the pose, never driven there, so no velocity
@@ -1546,8 +1603,16 @@ static void confirm_rest(body_sync_t *s, uint32_t slot, const sync_play_t *play)
    step, README "Playback"), is drawn where physics is at once, the same move a tick sooner; a
    larger one is placed, the offset gliding it. */
 static void settle_at(body_sync_t *s, entry_t *e, const float p[3], const float q[4], const float position[3], const float rotation[4]) {
+    /* Only a copy held at rest moves on its owner's word alone; one this side pushed or leaned on
+       moves back from that touch, which is this side's own motion (note_shoves). */
+    if (e->rest_held && !e->pushed && !e->leaned) {
+        note_correction(s, e, p, q, position, rotation, s->now);
+    }
     float d[3] = {position[0] - p[0], position[1] - p[1], position[2] - p[2]};
-    if (sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) <= SYNC_SOFT_DEAD_M && turn_of(q, rotation) <= SYNC_SOFT_DEAD_RAD) {
+    /* Drawn at once only with no glide under way: on one, the remainder joins the glide and its
+       per-tick cap, so the drawn pose never moves more in a tick than the law allows. */
+    if (sync_offset_is_none(&e->offset) && sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) <= SYNC_SOFT_DEAD_M &&
+        turn_of(q, rotation) <= SYNC_SOFT_DEAD_RAD) {
         b3Body_SetTransform(e->body, (b3Vec3){position[0], position[1], position[2]}, quat_of(rotation));
         e->placed = true;
         e->shown = true;
@@ -1557,14 +1622,8 @@ static void settle_at(body_sync_t *s, entry_t *e, const float p[3], const float 
     place(e, position, rotation);
 }
 
-/* A copy in the rest hold placed by its owner's step: the speed the move would have had as a
-   sweep, which carried_by_hold_step reads (its centre's plus its turn's at its half-diagonal). */
+/* A copy in the rest hold placed by its owner's step. */
 static void hold_step(body_sync_t *s, entry_t *e, const float p[3], const float q[4], const float position[3], const float rotation[4]) {
-    float d[3] = {position[0] - p[0], position[1] - p[1], position[2] - p[2]};
-    b3AABB box = b3Body_ComputeAABB(e->body);
-    b3Vec3 half = {0.5f * (box.upperBound.x - box.lowerBound.x), 0.5f * (box.upperBound.y - box.lowerBound.y), 0.5f * (box.upperBound.z - box.lowerBound.z)};
-    e->hold_step_speed = (sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + turn_of(q, rotation) * b3Length(half)) / s->dt;
-    e->hold_step_apply = s->applies;
     settle_at(s, e, p, q, position, rotation);
 }
 
@@ -1786,6 +1845,9 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     float rest_err[3] = {play.position[0] - p[0], play.position[1] - p[1], play.position[2] - p[2]};
     if (!play.at_rest || sqrtf(rest_err[0] * rest_err[0] + rest_err[1] * rest_err[1] + rest_err[2] * rest_err[2]) > REST_HOLD_DRIFT_M ||
         !(turn_of(q, play.rotation) <= REST_HOLD_DRIFT_RAD)) {
+        if (e->confirmed) {
+            sync_authority_rest_unsaid(&s->authority, body_sync_id_make(slot, a->generation));
+        }
         e->confirmed = false;
     }
     /* No placement lands inside a body this side simulates (as No overlap keeps a driven copy
@@ -1880,36 +1942,75 @@ static bool mark_near(b3ShapeId shape, void *context) {
     return true;
 }
 
-/* Whether a body of this side's moves only as a copy in the rest hold beside it moved it: that
-   copy follows its owner's creep a step of the copy grid at once (hold_step: a placement, 3.4 mm
-   and 0.02 rad a step), which shoves what lies on or against it out of the overlap, and taken for
-   this side's motion that shove would turn the held copy soft, or take a body (interact). A body
-   shoved by a contact moves no faster than the surface that moves it, so one no faster than that
-   step's fastest point as a sweep over the tick (`apply`: the step's apply) is carried: the
-   copy's centre move plus its turn at its own half-diagonal, whatever the size of the body it
-   moves. This side's own motion past it still counts. A side contact is counted too: a step that
-   shoves a neighbour also spins it, and read along the normal alone that shove would turn a held
-   heap soft around a body that only leans on it. */
-static bool carried_by_hold_step(const body_sync_t *s, b3BodyId body, b3Vec3 v, b3Vec3 w, float extent, uint32_t apply) {
-    b3ContactData contacts[16];
-    int n = b3Body_GetContactData(body, contacts, 16);
-    for (int i = 0; i < n; i++) {
-        if (!b3Shape_IsValid(contacts[i].shapeIdA) || !b3Shape_IsValid(contacts[i].shapeIdB)) {
+/* Which bodies this side simulates move only as a correction moved them. A correction sets a body
+   on a pose (a copy's settle or hold step, a body of this side's set on its rest pose), which
+   shoves what lies on or against it out of the overlap; taken for this side's motion that shove
+   would turn a held copy soft, mark a pile, or take a body (interact). A body shoved by a contact
+   moves no faster than the surface that moves it, so one touching a body corrected for the last
+   step and no faster than that correction's fastest point as a sweep is shoved, and so on through
+   what it shoves in turn. The mark lasts while its motion stays within the shove's speed, which is
+   the residual motion the shove left decaying over the next steps; faster, this side moves it
+   again, and it counts. A side contact is counted too: a step that shoves a neighbour also spins
+   it. Run after the step, before anything reads this side's motion. */
+static float motion_speed(b3BodyId body, float *extent_out) {
+    b3Vec3 v = b3Body_GetLinearVelocity(body), w = b3Body_GetAngularVelocity(body);
+    b3AABB box = b3Body_ComputeAABB(body);
+    b3Vec3 half = {0.5f * (box.upperBound.x - box.lowerBound.x), 0.5f * (box.upperBound.y - box.lowerBound.y), 0.5f * (box.upperBound.z - box.lowerBound.z)};
+    float extent = b3Length(half);
+    if (extent_out) {
+        *extent_out = extent;
+    }
+    return b3Length(v) + b3Length(w) * extent;
+}
+
+static void note_shoves(body_sync_t *s, uint32_t step) {
+    marking_t *m = &s->marking;
+    m->count = 0;
+    for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
+        entry_t *e = &s->entries[slot];
+        if (!s->authority.bodies[slot].bound || !b3Body_IsValid(e->body)) {
             continue;
         }
-        b3BodyId a = b3Shape_GetBody(contacts[i].shapeIdA), b = b3Shape_GetBody(contacts[i].shapeIdB);
-        b3BodyId under = B3_ID_EQUALS(a, body) ? b : a;
-        uint32_t slot = hash_get(s, under);
-        const entry_t *u = slot < BODY_SYNC_BODIES_MAX ? &s->entries[slot] : NULL;
-        if (!u || !u->rest_held || !u->copy_mode || u->hold_step_apply != apply) {
-            continue;
+        if (e->shoved && (s->plant_shove_forgotten || !b3Body_IsAwake(e->body) || !sync_authority_local(&s->authority, &s->authority.bodies[slot]) ||
+                          motion_speed(e->body, NULL) > e->shove_speed)) {
+            e->shoved = false;
         }
-        float drag = u->hold_step_speed;
-        if (drag > 0.0f && b3Length(v) + b3Length(w) * extent <= drag) {
-            return true;
+        if (e->corrected_step == step || e->shoved) {
+            m->queue[m->count++] = (uint16_t)slot;
         }
     }
-    return false;
+    for (uint32_t k = 0; k < m->count; k++) {
+        const entry_t *u = &s->entries[m->queue[k]];
+        float drag = u->corrected_step == step ? u->corrected_speed : 0.0f;
+        drag = u->shoved && u->shove_speed > drag ? u->shove_speed : drag;
+        b3ContactData contacts[16];
+        int n = b3Body_GetContactData(u->body, contacts, 16);
+        for (int i = 0; i < n; i++) {
+            if (!b3Shape_IsValid(contacts[i].shapeIdA) || !b3Shape_IsValid(contacts[i].shapeIdB)) {
+                continue;
+            }
+            b3BodyId a = b3Shape_GetBody(contacts[i].shapeIdA), b = b3Shape_GetBody(contacts[i].shapeIdB);
+            uint32_t other = hash_get(s, B3_ID_EQUALS(a, u->body) ? b : a);
+            entry_t *o = other < BODY_SYNC_BODIES_MAX ? &s->entries[other] : NULL;
+            if (!o || o->shoved || o->corrected_step == step || !s->authority.bodies[other].bound ||
+                !sync_authority_local(&s->authority, &s->authority.bodies[other]) || b3Body_GetType(o->body) != b3_dynamicBody ||
+                !b3Body_IsAwake(o->body) || s->plant_shove_forgotten) {
+                continue;
+            }
+            /* Only a still body is set going by it: one already moving (a character walking into
+               a copy the correction then sets back) moves on its own account. */
+            float speed = motion_speed(o->body, NULL);
+            if (drag > 0.0f && speed <= drag && o->collect_speed <= SYNC_SOFT_TOUCH_SPEED) {
+                o->shoved = true;
+                o->shove_speed = drag;
+                m->queue[m->count++] = (uint16_t)other;
+            }
+        }
+    }
+    for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
+        entry_t *e = &s->entries[slot];
+        e->collect_speed = s->authority.bodies[slot].bound && b3Body_IsValid(e->body) ? motion_speed(e->body, NULL) : 0.0f;
+    }
 }
 
 /* Every moving body (this side's own, soft copies set going, a copy in flight) marks the light
@@ -1989,7 +2090,7 @@ static void mark_reached(body_sync_t *s) {
             continue;
         }
         bool own = sync_authority_local(&s->authority, &s->authority.bodies[slot]);
-        if (own && carried_by_hold_step(s, e->body, v, w, extent, s->applies - 1u)) {
+        if (own && e->shoved) {
             continue;
         }
         m->whole = m->whole || !(e->soft && e->copy_mode);
@@ -2232,13 +2333,20 @@ static bool rest_pose_of(const body_sync_t *s, const sync_record_t *state, float
     return true;
 }
 
-static void set_on_rest(entry_t *e) {
+/* Set in a collect, after the step: the move acts in the next one. */
+static void set_on_rest(const body_sync_t *s, entry_t *e) {
     float p[3], q[4];
     pose_now(e->body, p, q);
     if (memcmp(p, e->rest_at, sizeof(p)) != 0 || memcmp(q, e->rest_at + 3, sizeof(q)) != 0) {
+        note_correction(s, e, p, q, e->rest_at, e->rest_at + 3, s->now + 1u);
         b3Body_SetTransform(e->body, (b3Vec3){e->rest_at[0], e->rest_at[1], e->rest_at[2]}, quat_of(e->rest_at + 3));
     }
     stop(e->body);
+}
+
+static bool within_rest_drift(const entry_t *e, const float p[3], const float q[4]) {
+    float d[3] = {p[0] - e->rest_at[0], p[1] - e->rest_at[1], p[2] - e->rest_at[2]};
+    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) <= REST_HOLD_DRIFT_M && turn_of(q, e->rest_at + 3) <= REST_HOLD_DRIFT_RAD;
 }
 
 /* Under authority following interaction, where bodies change hands at rest, a free dynamic body
@@ -2246,49 +2354,65 @@ static void set_on_rest(entry_t *e) {
    decodes to, its velocities nil, and goes out as that pose while the rest lasts: the peers hold
    those very numbers, and a guest's return sets it there again (rest_return), so a hand-over at
    rest moves nothing on either side. Its own physics goes on meanwhile; once it has moved further
-   than its solver settles a pose so set (REST_HOLD_DRIFT_M) the rest ends, and the next one is
-   quantized anew. A rest anew on the very pose it stands on keeps its first tick (rest_since): the
-   host's word for that pose still holds. Under the host's authority nothing goes back at rest, and
+   than its solver settles a pose so set (REST_HOLD_DRIFT_M) the rest ends. Within that bound of
+   the pose, awake or asleep, the pose stays its anchor: its next rest goes out on it again, not
+   quantized anew into the next cell of the grid, under the same episode (rest_since, the stamp
+   the host's word echoes). Past it a new episode begins with a new stamp, whatever pose it ends
+   on, and a new stamp is a new rest to send (sync_sender), so a word always comes for the episode
+   the body is in. Outside the config box it is no rest: set on a pose clamped into the box it
+   would jump. Under the host's authority nothing goes back at rest, and
    set on the grid as they fell asleep the host's bodies shifted what its guests' copies show of a
    loaded heap measurably (`load_overflow`: 20 steps against 13). */
 static void hold_own_rest(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
-    const sync_authority_body_t *a = &s->authority.bodies[slot];
+    sync_authority_body_t *a = &s->authority.bodies[slot];
     entry_t *e = &s->entries[slot];
     sync_record_t *r = &in->state;
-    const float now[7] = {r->position[0], r->position[1], r->position[2], r->rotation[0], r->rotation[1], r->rotation[2], r->rotation[3]};
-    if (s->authority.mode != SYNC_POLICY_INTERACTION || !in->asleep || a->holder != BODY_SYNC_ID_NONE || b3Body_GetType(e->body) != b3_dynamicBody) {
+    bool inside = true;
+    for (int i = 0; i < 3; i++) {
+        inside = inside && r->position[i] >= s->config.bounds_min[i] && r->position[i] <= s->config.bounds_max[i];
+    }
+    bool near = e->rest_known && within_rest_drift(e, r->position, r->rotation);
+    if (s->authority.mode != SYNC_POLICY_INTERACTION || !in->asleep || a->holder != BODY_SYNC_ID_NONE || b3Body_GetType(e->body) != b3_dynamicBody ||
+        (!inside && !s->plant_rest_out_of_box)) {
         e->rest_own = false;
-        e->rest_known = e->rest_known && memcmp(now, e->rest_at, sizeof(now)) == 0;
+        e->rest_known = near;
         return;
     }
-    if (e->rest_own) {
-        float d[3] = {now[0] - e->rest_at[0], now[1] - e->rest_at[1], now[2] - e->rest_at[2]};
-        if (sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) > REST_HOLD_DRIFT_M ||
-            !(turn_of(now + 3, e->rest_at + 3) <= REST_HOLD_DRIFT_RAD)) {
-            e->rest_own = false;
-            e->rest_known = false;
-            in->asleep = false;
-            return;
-        }
-    } else {
+    if (e->rest_own && !near) {
+        e->rest_own = false;
+        e->rest_known = false;
+        in->asleep = false;
+        return;
+    }
+    /* A guest's episode also ends with the ownership or hold it was heard under. */
+    bool episode = !near || (!is_host(s) && sync_authority_local(&s->authority, a) && a->hold == BODY_SYNC_HOLD_UNTIL_REST && !a->rest_episode_known);
+    if (episode) {
         float at[7];
-        if (s->plant_rest_unquantized) {
-            memcpy(at, now, sizeof(at));
+        if (near) {
+            memcpy(at, e->rest_at, sizeof(at));
+        } else if (s->plant_rest_unquantized) {
+            memcpy(at, r->position, 3 * sizeof(float));
+            memcpy(at + 3, r->rotation, 4 * sizeof(float));
         } else if (!rest_pose_of(s, r, at)) {
             return;
         }
-        if (!e->rest_known || memcmp(at, e->rest_at, sizeof(at)) != 0) {
-            e->rest_since = s->now;
-        }
         memcpy(e->rest_at, at, sizeof(at));
-        e->rest_own = true;
         e->rest_known = true;
-        set_on_rest(e);
+        e->rest_since = s->now;
+        if (!is_host(s) && sync_authority_local(&s->authority, a) && a->hold == BODY_SYNC_HOLD_UNTIL_REST) {
+            sync_authority_rest_episode(a, s->now);
+        }
+    }
+    if (!e->rest_own) {
+        e->rest_own = true;
+        set_on_rest(s, e);
     }
     memcpy(r->position, e->rest_at, 3 * sizeof(float));
     memcpy(r->rotation, e->rest_at + 3, 4 * sizeof(float));
     memset(r->velocity, 0, sizeof(r->velocity));
     memset(r->angular, 0, sizeof(r->angular));
+    r->rest_stamped = true;
+    r->rest_stamp = e->rest_since;
 }
 
 static void read_local(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
@@ -2416,7 +2540,7 @@ static void interact(body_sync_t *s, uint32_t tick) {
            copy's step) is nobody's action, until an agent's touch sets it going again. A body a
            held copy's step carries moves no faster than that step, as marking reads it. */
         bool owned_only = e->body_class != BODY_SYNC_CLASS_CHARACTER && ab->holder == BODY_SYNC_ID_NONE && ab->hold == BODY_SYNC_HOLD_UNTIL_REST;
-        if (!s->plant_correction_takes && ((owned_only && e->rested) || carried_by_hold_step(s, e->body, v, w, extent, s->applies))) {
+        if (!s->plant_correction_takes && ((owned_only && e->rested) || e->shoved)) {
             continue;
         }
         /* A push from standstill counts for a character and what it carries, which the game moves
@@ -2620,10 +2744,13 @@ static void rest_return(body_sync_t *s, uint32_t tick) {
         for (int i = 0; i < 3; i++) {
             out = out || p[i] < s->config.bounds_min[i] || p[i] > s->config.bounds_max[i];
         }
+        /* The rest the word names must still hold now: the step since the last collect may have
+           moved the body past its drift bound, which ends that rest (hold_own_rest). */
+        bool rest_holds = e->rest_own && (s->plant_release_drifted || within_rest_drift(e, p, q));
         sync_policy_rest_in_t r = {.host = host,
                                    .quiet = e->quiet,
                                    .neighbours_quiet = neighbours,
-                                   .rest_acked = !host && e->rest_own && sync_sender_rest_acked(&s->sender, BODY_SYNC_SEAT_HOST, (uint16_t)slot) &&
+                                   .rest_acked = !host && rest_holds && sync_sender_rest_acked(&s->sender, BODY_SYNC_SEAT_HOST, (uint16_t)slot) &&
                                                  (s->plant_rest_unconfirmed || sync_authority_rest_confirmed(a, e->rest_since)),
                                    .age = tick - e->agent_tick,
                                    .out_of_box = out,
@@ -2643,7 +2770,7 @@ static void rest_return(body_sync_t *s, uint32_t tick) {
             /* Given up on the very pose the host confirmed: what its own step settled since is
                within REST_HOLD_DRIFT_M, set back so both worlds go on from one pose. */
             if (e->returned_at_rest) {
-                set_on_rest(e);
+                set_on_rest(s, e);
             }
         }
     }
@@ -2670,6 +2797,9 @@ static pressed_t pressed_by_this_side(const body_sync_t *s, b3BodyId body) {
         uint32_t slot = hash_get(s, pusher);
         if (slot < BODY_SYNC_BODIES_MAX && !sync_authority_local(&s->authority, &s->authority.bodies[slot])) {
             continue; /* a copy pushes nothing on its own account */
+        }
+        if (slot < BODY_SYNC_BODIES_MAX && s->entries[slot].shoved) {
+            continue; /* nor does a correction's shove (note_shoves) */
         }
         /* A body this side owns by interaction leans on what it lies on with its weight; only its
            motion pushes, as only its motion takes (interact). */
@@ -2727,6 +2857,7 @@ static void press_through(body_sync_t *s, uint32_t tick) {
 void body_sync_collect(body_sync_t *s, uint32_t tick) {
     s->now = tick;
     s->authority.now = tick;
+    note_shoves(s, tick);
     rest_return(s, tick);
     b3ContactEvents events = b3World_GetContactEvents(s->config.world);
     for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {

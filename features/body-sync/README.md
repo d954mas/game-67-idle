@@ -797,22 +797,42 @@ ignores the mode.
   same numbers, so neither grid's tolerance stacks on the other's.
   Its own physics goes on meanwhile; once it has moved further than a cell of that
   grid's diagonal (its solver settling a pose so set stays within it) or turned past a
-  quiet body's creep in a tick, the rest ends and the next is quantized anew, and one
-  anew on the very pose keeps its first tick. Setting the body on that pose at every
+  quiet body's creep in a tick, the rest ends. Within that bound the pose stays its
+  anchor, awake or asleep: the next rest goes out on it again rather than quantized anew
+  into the neighbouring cell. Outside the config box a body is never set on a rest pose
+  (clamped into the box it would jump). Setting the body on that pose at every
   tick of its rest instead held piles leaning on a character off their balance and was
   measured no better (`layer_nudge`, 24 seeds at 200 and 300 ms: 23 failures against
   20). Under the host's authority nothing goes back at rest and bodies keep their poses:
   set on the grid as they fell asleep, the host's changed what a loaded heap's copies
-  show (`load_overflow`: 20 steps against 13). The host sets its copy of a guest's body exactly on her
-  rest pose, with no dead zone, and once its copy stands there sends her its word: a
-  `STUB_REC_REST` record naming the body, the ownership's number and her stamp of the
-  rest state it holds, once per pose and ownership, and again when its copy, knocked off
-  the pose, stands on it again. She gives the body up once it is quiet, every body she
-  owns by interaction that touches it is quiet, the host has acknowledged every rare
-  group and its word names a stamp of this rest (at or after the rest's first tick):
-  she sets her body back on that pose (its settling since, within a grid cell), the
-  host goes on from her very pose, which its copy already holds, and her body, now a
-  copy, stays where it lies. It takes the type its hold gives (kinematic in the rest
+  show (`load_overflow`: 20 steps against 13).
+
+  The confirmation names one rest episode exactly. An episode begins when a rest begins
+  on a new anchor, when the ownership's number changes, or when the hold enters or leaves
+  `UNTIL_REST`; its stamp is the owner's tick it began, carried by her rest records (32
+  bits, flagged by the head's sim bit cleared on a rest record, so a record without one
+  costs nothing). A new stamp is a new rest to send even on the same pose, so a body that
+  drifts past its bound and resettles on its very pose gets a word for the new episode
+  instead of waiting for the age bound. The host sets its copy of a guest's body exactly
+  on her rest pose, with no dead zone, and once its copy stands there sends her its word:
+  a `STUB_REC_REST` record naming the body, the ownership's number and her stamp, echoed
+  only from a state it took from her under that very number (a hand-over within one
+  tick confirms nothing of the previous owner's), once per number, stamp and pose (the
+  pose compared within the tolerance it confirms with). A copy knocked off the pose drops
+  a word not yet sent and says it again once it stands there again. She takes the word
+  only for the episode her body is in now: an earlier episode's is late, a stamp she
+  never sent is no word at all, and either is counted stale and never kept for a later
+  rest. She gives the body up once it is quiet, every body she owns by interaction that
+  touches it is quiet, the host has acknowledged every rare group, the word for this
+  episode came, and the rest still holds at the release (her body within the drift bound
+  of its pose now, after the step since the last collect): she sets her body back on that
+  pose and her body, now a copy, stays where it lies. The host goes on from her pose,
+  which its copy already holds, unless that pose now lies inside a body it simulates or
+  static geometry: a word in flight cannot be taken back, and a knock after it may have
+  moved the copy, so the host's copy is then the truth it goes on from and hers follows
+  the host's. Her pose is the host's rest anchor either way, so its own settle within the
+  bound rests on her numbers rather than the next cell. The returned body takes the type
+  its hold gives (kinematic in the rest
   hold), which drops its contacts for Box3D to build again: keeping it dynamic until
   nothing of hers touched it was measured and left out, since no sag showed (her box
   kept awake on one returned: 0 mm either way) and the sweep was no better
@@ -820,7 +840,15 @@ ignores the mode.
   without). A word that never comes keeps the body hers: it goes back
   by the age bound (600 ticks), and no claim waits on the word (her own grab of a body
   she owns is hers at once, another's claim is answered as any). The cost is about a
-  round trip more than an acknowledgement of her rest pose alone. The host ends its own hold the same way, without the
+  round trip more than an acknowledgement of her rest pose alone.
+
+  A correction is nobody's action. Each rest placement (a held copy's settle or step that
+  this side did not itself push or lean on, a body of this side's set on its rest pose)
+  records the speed its move would have had as a sweep; a still body of this side's that
+  it touches and that moves no faster is marked shoved, and so is what that body moves in
+  turn. The mark lasts while the body moves no faster than the shove, through the
+  residual motion it leaves over the next steps; interaction, the marking walk and the
+  layer's press all ignore a shoved body. The host ends its own hold the same way, without the
   acknowledgement, and only once its agents have been off the body for 15 ticks plus the farthest
   guest's measured round trip (`sync_policy_host_hold_ticks`): an agent leaving at the slowest
   speed that marks (0.25 m/s) is inside the marking walk's reach (three steps of travel plus 5 cm)
@@ -1935,7 +1963,7 @@ move of authority, the motion type following the hold instead of the last owner
 nine scenarios of the edge-case catalog; 0.13.0 a body's base type
 (`body_sync_set_base_motion`, `body_sync_authority_t.base_kinematic`, a field added; its bit on the
 wire beside the current type, in the real seam's motion group and the stub's state flags (format
-0xB8) and authority records; the real seam's protocol 3, and every seam record led by the format
+0xB8) and authority records; the real seam's protocol 4 (a rest record's episode stamp, README "The return"), and every seam record led by the format
 byte 0xC2), the motion rule kinematic while held or with a kinematic base, applied at once when a
 holder lets go or is unbound (a carry so freed from rest), a holder always another bound body with
 no loop (`set_holder` and `bind` refuse the rest), and the stand's `no_stuck` comparing every local

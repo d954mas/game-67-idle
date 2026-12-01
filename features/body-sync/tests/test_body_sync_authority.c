@@ -1120,38 +1120,69 @@ static void test_evidence_is_capped_and_broken_boxes_never_touch(void) {
 }
 
 
-/* The host's word that its copy stands on a guest's rest pose speaks for one ownership: she takes
-   it only for a body she owns by interaction under the number it names, and only for a rest that
-   began no later than the stamp it names; it never goes from a guest, goes out after any
-   announcement owed, and a move of the body drops it unsent. */
-static void test_the_rest_word_speaks_for_one_ownership(void) {
+/* The host's word that its copy stands on a guest's rest pose speaks for one rest episode of one
+   ownership: she takes it only for a body she owns by interaction under the number it names, and
+   only with the stamp of the episode her body is in now; an earlier episode's word is late, a stamp
+   she never sent is refused, and neither is kept for a later rest. A new episode or a hold change
+   forgets the word heard. It never goes from a guest, goes out after any announcement owed, and a
+   move of the body drops it unsent, as the host's own word unsaid does. */
+static void deliver_word(uint16_t number, uint32_t tick, uint32_t *stale) {
+    uint8_t record[STUB_RECORD_BYTES_MAX];
+    char why[64];
+    stub_record_t word = {.type = STUB_REC_REST, .id = A, .number = number, .tick = tick};
+    uint32_t size = stub_wire_put_record(&word, record, sizeof(record));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&guest, BODY_SYNC_SEAT_HOST, 1, record, size, stale, why, sizeof(why)));
+}
+
+static void test_the_rest_word_speaks_for_one_episode(void) {
     contact_start();
     uint16_t n = own_by_take(&guest, 1);
-    const sync_authority_body_t *mine = sync_authority_body(&guest, A);
+    sync_authority_body_t *mine = sync_authority_body(&guest, A);
     TEST_ASSERT_FALSE(sync_authority_rest_confirmed(mine, 0));
+    uint32_t stale = 0;
+    /* a stamp from her future, before any rest: refused, counted, and not kept for the rest it names */
+    deliver_word(n, 500, &stale);
+    TEST_ASSERT_EQUAL_UINT32(1, stale);
+    sync_authority_rest_episode(mine, 500);
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_rest_confirmed(mine, 500), "a word heard before its episode began was kept for it");
     sync_authority_rest_held(&host, A, 500);
     uint8_t record[STUB_RECORD_BYTES_MAX];
-    uint32_t size = 0, stale = 0;
+    uint32_t size = 0;
     char why[64];
     TEST_ASSERT_TRUE(sync_authority_peek(&host, 1, record, sizeof(record), &size));
     TEST_ASSERT_EQUAL_UINT8(STUB_REC_REST, record[1]);
     TEST_ASSERT_EQUAL_UINT32(STUB_REST_RECORD_BYTES, size);
     TEST_ASSERT_FALSE_MESSAGE(sync_authority_peek(&host, 2, record, sizeof(record), &size), "the word went to a seat that does not own the body");
     deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
-    TEST_ASSERT_TRUE_MESSAGE(sync_authority_rest_confirmed(mine, 500), "the word for a rest stamped 500 does not hold for a rest from 500");
-    TEST_ASSERT_TRUE(sync_authority_rest_confirmed(mine, 480));
-    TEST_ASSERT_FALSE_MESSAGE(sync_authority_rest_confirmed(mine, 501), "an older word held for a rest that began after it");
+    TEST_ASSERT_TRUE_MESSAGE(sync_authority_rest_confirmed(mine, 500), "the word for the episode from 500 does not hold for it");
+    TEST_ASSERT_FALSE(sync_authority_rest_confirmed(mine, 480));
+    TEST_ASSERT_FALSE(sync_authority_rest_confirmed(mine, 501));
+    /* a new episode forgets it; the old episode's word, late, is refused; only the new stamp holds */
+    sync_authority_rest_episode(mine, 520);
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_rest_confirmed(mine, 520), "an older episode's word held for a new one");
+    deliver_word(n, 500, &stale);
+    deliver_word(n, 521, &stale);
+    TEST_ASSERT_EQUAL_UINT32(3, stale);
+    TEST_ASSERT_FALSE(sync_authority_rest_confirmed(mine, 520));
+    deliver_word(n, 520, &stale);
+    TEST_ASSERT_TRUE(sync_authority_rest_confirmed(mine, 520));
+    /* a hold that leaves UNTIL_REST and comes back forgets word and episode alike */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_SETTLED));
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_rest_confirmed(mine, 520), "a word outlived the hold it was heard under");
+    TEST_ASSERT_FALSE(mine->rest_episode_known);
     /* the same bytes from a guest are refused whole */
     stub_record_t word = {.type = STUB_REC_REST, .id = A, .number = n, .tick = 600};
     size = stub_wire_put_record(&word, record, sizeof(record));
     TEST_ASSERT_EQUAL(BODY_SYNC_FORMAT, sync_authority_receive(&host, 1, 1, record, size, &stale, why, sizeof(why)));
     /* another number is late: nothing changes, it is counted */
-    word.number = (uint16_t)(n + 1);
-    word.tick = 900;
-    size = stub_wire_put_record(&word, record, sizeof(record));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&guest, BODY_SYNC_SEAT_HOST, 1, record, size, &stale, why, sizeof(why)));
-    TEST_ASSERT_EQUAL_UINT32(1, stale);
-    TEST_ASSERT_FALSE(sync_authority_rest_confirmed(mine, 900));
+    uint32_t before = stale;
+    deliver_word((uint16_t)(n + 1), 520, &stale);
+    TEST_ASSERT_EQUAL_UINT32(before + 1u, stale);
+    /* a word owed that the host's copy left unsaid is not sent */
+    sync_authority_rest_held(&host, A, 700);
+    sync_authority_rest_unsaid(&host, A);
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_peek(&host, 1, record, sizeof(record), &size), "a word went out after its copy left the pose");
     /* a word owed when the host moves the body is dropped; the move's announcement goes alone */
     sync_authority_rest_held(&host, A, 700);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_reclaim(&host, A));
@@ -1185,7 +1216,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_claim_after_half_the_circle_of_other_claims_is_answered);
     RUN_TEST(test_an_unanswered_claim_ends_within_the_limit);
     RUN_TEST(test_a_seat_that_left_keeps_the_carrier);
-    RUN_TEST(test_the_rest_word_speaks_for_one_ownership);
+    RUN_TEST(test_the_rest_word_speaks_for_one_episode);
     RUN_TEST(test_contact_of_a_body_owned_now);
     RUN_TEST(test_contact_after_a_voluntary_release);
     RUN_TEST(test_pose_travel_is_what_the_host_took);

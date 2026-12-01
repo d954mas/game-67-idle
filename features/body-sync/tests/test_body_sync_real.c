@@ -46,6 +46,11 @@ static uint32_t drive_count;
 static bool lose_guest_fates; /* the guest's packets arrive, but it hears each lost */
 /* The host's word that its copy stands on a guest's rest pose, lost on its way for these bodies. */
 static bool drop_rest_word[BODIES];
+/* ...or kept back on its way until held_word_deliver (one word at most). */
+static bool hold_rest_word[BODIES];
+static uint8_t held_word[64];
+static uint32_t held_word_size;
+static uint8_t held_word_from;
 static uint32_t playback_delay = 1; /* ticks; the harness delivers every packet in its tick */
 static const body_sync_id_t ID0 = 1u << 16;
 
@@ -105,6 +110,8 @@ void setUp(void) {
     drive_count = 0;
     lose_guest_fates = false;
     memset(drop_rest_word, 0, sizeof(drop_rest_word));
+    memset(hold_rest_word, 0, sizeof(hold_rest_word));
+    held_word_size = 0;
     build(&host, BODY_SYNC_SEAT_HOST);
     build(&guest, GUEST);
     build(&other, OTHER);
@@ -167,6 +174,12 @@ static void records(side_t *from, side_t *to) {
     while (body_sync_peek_record(from->sync, to->seat, packet, sizeof(packet), &size)) {
         uint32_t slot = size >= 6 ? (uint32_t)(packet[2] | packet[3] << 8) : BODIES;
         bool dropped = size >= 6 && packet[1] == STUB_REC_REST && slot < BODIES && drop_rest_word[slot];
+        if (size >= 6 && packet[1] == STUB_REC_REST && slot < BODIES && hold_rest_word[slot] && size <= sizeof(held_word)) {
+            memcpy(held_word, packet, size);
+            held_word_size = size;
+            held_word_from = from->seat;
+            dropped = true;
+        }
         if (!dropped) {
             TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(to->sync, from->seat, tick_no, packet, size));
         }
@@ -2737,6 +2750,121 @@ static void test_a_correction_planted_as_an_action_takes(void) {
     TEST_ASSERT_TRUE_MESSAGE(correction_takes(true) > 0, "the planted rule took nothing: the check cannot see the defect");
 }
 
+/* A body of this side's asleep outside the config box is no rest: set on its rest pose clamped
+   into the box it would jump there. The host's own box asleep on a ledge 5 m past the box stays
+   where it lies. Planted, the rest hold clamps it back to the box's edge. */
+static float out_of_box_jump(bool planted) {
+    settle_interaction();
+    if (planted) {
+        body_sync_plant_rest_out_of_box(host.sync);
+    }
+    b3BodyDef d = b3DefaultBodyDef();
+    d.position = (b3Vec3){45.0f, -0.5f, 0.0f};
+    b3BodyId ledge = b3CreateBody(host.world, &d);
+    b3ShapeDef shape = b3DefaultShapeDef();
+    b3BoxHull slab = b3MakeBoxHull(3.0f, 0.5f, 3.0f);
+    b3CreateHullShape(ledge, &shape, &slab.base);
+    b3Body_SetTransform(host.bodies[5], (b3Vec3){45.0f, 0.2f, 0.0f}, b3Quat_identity);
+    b3Body_SetAwake(host.bodies[5], true);
+    bool slept = false;
+    float jump = 0.0f;
+    for (int k = 0; k < 240; k++) {
+        tick_all();
+        slept = slept || !b3Body_IsAwake(host.bodies[5]);
+        jump = fmaxf(jump, fabsf(b3Body_GetPosition(host.bodies[5]).x - 45.0f));
+    }
+    TEST_ASSERT_TRUE_MESSAGE(slept, "the box never fell asleep on the ledge: the case is not met");
+    return jump;
+}
+
+static void test_a_body_asleep_outside_the_box_stays_where_it_lies(void) {
+    float jump = out_of_box_jump(false);
+    char what[80];
+    snprintf(what, sizeof(what), "the box asleep past the box moved %.4f m", (double)jump);
+    TEST_ASSERT_TRUE_MESSAGE(jump < 1e-3f, what);
+}
+
+static void test_a_rest_hold_planted_outside_the_box_moves_it(void) {
+    TEST_ASSERT_TRUE_MESSAGE(out_of_box_jump(true) > 1.0f, "the planted hold moved nothing: the check cannot see the defect");
+}
+
+/* The host's word names a rest; she gives the body up only while that rest still holds at the
+   release. Her box, asleep on its rest pose with the word on its way, is moved 1 mm (past
+   REST_HOLD_DRIFT_M, within the 2 mm a quiet body may wander) and, with `back`, set back on its
+   pose the next tick: the old rest ended, a new one begins on the same pose. She never releases
+   with her body set back further than the drift bound, and the new rest gets its own word: the box
+   goes back well before the age bound (600 ticks). Planted, the release checks only the rest of
+   the last collect and sets her body back the whole millimetre. Returns the largest set-back at a
+   release, and whether she released. The host's word for the first rest is held on its way and
+   arrives just before the move. */
+typedef struct drift_run {
+    float set_back;
+    bool returned;
+    int returned_after;
+} drift_run_t;
+
+static drift_run_t drift_at_the_release(bool back, bool planted) {
+    settle_interaction();
+    if (planted) {
+        body_sync_plant_release_drifted(guest.sync);
+    }
+    hold_rest_word[2] = true;
+    hand(&guest, 1, 2.0f, 0.6f);
+    drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
+    TEST_ASSERT_TRUE(tick_until_local(&guest, 2, 60));
+    put_away(&guest, 1);
+    for (int k = 0; k < 120; k++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)) && speed_of(guest.bodies[2]) < 1e-3f && held_word_size > 0,
+                             "her box is not hers at rest with the host's word on its way: the case is not met");
+    hold_rest_word[2] = false;
+    /* The word arrives (the back case: it is lost), and in the step before her next collect her
+       body moves 1 mm. */
+    if (!back) {
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(guest.sync, held_word_from, tick_no, held_word, held_word_size));
+    }
+    const b3Vec3 rest = b3Body_GetPosition(guest.bodies[2]);
+    b3Body_SetTransform(guest.bodies[2], (b3Vec3){rest.x + 0.001f, rest.y, rest.z}, b3Body_GetRotation(guest.bodies[2]));
+    drift_run_t run = {0};
+    for (int k = 0; k < 400 && !run.returned; k++) {
+        if (back && k == 1) {
+            b3Body_SetTransform(guest.bodies[2], rest, b3Body_GetRotation(guest.bodies[2]));
+        }
+        b3Vec3 before = b3Body_GetPosition(guest.bodies[2]);
+        tick_all();
+        if (!body_sync_is_local(guest.sync, id_of(2))) {
+            run.returned = true;
+            run.returned_after = k;
+            run.set_back = fabsf(b3Body_GetPosition(guest.bodies[2]).x - before.x);
+        }
+    }
+    return run;
+}
+
+static void test_a_release_checks_the_rest_still_holds(void) {
+    drift_run_t run = drift_at_the_release(false, false);
+    char what[96];
+    snprintf(what, sizeof(what), "she released with her body set back %.6f m", (double)run.set_back);
+    TEST_ASSERT_TRUE_MESSAGE(run.returned, "the box never went back after its rest ended: no word came for the new one");
+    TEST_ASSERT_TRUE_MESSAGE(run.set_back <= 1.7320508f * SYNC_SIM_POSITION_STEP, what);
+    TEST_ASSERT_TRUE_MESSAGE(run.returned_after < 300, "the new rest waited for the age bound");
+}
+
+static void test_a_release_planted_on_the_last_collects_rest_sets_her_body_back(void) {
+    drift_run_t run = drift_at_the_release(false, true);
+    TEST_ASSERT_TRUE_MESSAGE(run.returned && run.set_back > 0.5e-3f, "the planted release set nothing back: the check cannot see the defect");
+}
+
+/* A rest moved past its bound and set back on the very pose is a new episode all the same, with a
+   new stamp sent and its own word: the box goes back within a few round trips, not by the age
+   bound. The word for the first episode is lost here, so only a word for the new one lets her go. */
+static void test_a_rest_resettled_on_its_pose_gets_a_word_of_its_own(void) {
+    drift_run_t run = drift_at_the_release(true, false);
+    TEST_ASSERT_TRUE_MESSAGE(run.returned, "the box resettled on its pose never went back: no word came for the new episode");
+    TEST_ASSERT_TRUE_MESSAGE(run.returned_after < 300, "the resettled rest waited for the age bound");
+}
+
 /* A guest that never hears the host hold its rest pose keeps the body; it returns once it does. */
 static void test_a_return_waits_for_the_hosts_acknowledgement(void) {
     settle_interaction();
@@ -3753,6 +3881,11 @@ int main(void) {
     RUN_TEST(test_a_body_moved_by_a_correction_takes_nothing);
     RUN_TEST(test_a_correction_planted_as_an_action_takes);
     RUN_TEST(test_a_return_waits_for_the_hosts_acknowledgement);
+    RUN_TEST(test_a_body_asleep_outside_the_box_stays_where_it_lies);
+    RUN_TEST(test_a_rest_hold_planted_outside_the_box_moves_it);
+    RUN_TEST(test_a_release_checks_the_rest_still_holds);
+    RUN_TEST(test_a_release_planted_on_the_last_collects_rest_sets_her_body_back);
+    RUN_TEST(test_a_rest_resettled_on_its_pose_gets_a_word_of_its_own);
     RUN_TEST(test_the_hosts_character_is_stopped_by_a_guests_body);
     RUN_TEST(test_a_state_from_before_the_grant_is_dropped);
     RUN_TEST(test_a_quiet_body_waits_for_its_moving_neighbour);

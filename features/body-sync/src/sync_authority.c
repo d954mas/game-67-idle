@@ -4,6 +4,12 @@
 
 #include "sync_authority.h"
 
+/* A word speaks for one episode of one ownership under one hold. */
+static void rest_forget(sync_authority_body_t *b) {
+    b->rest_heard = false;
+    b->rest_episode_known = false;
+}
+
 static bool newer16(uint16_t a, uint16_t b) { return (int16_t)(uint16_t)(a - b) > 0; }
 
 static body_sync_result_t invalid(sync_authority_t *a, const char *what) {
@@ -91,7 +97,7 @@ static void take_local(sync_authority_body_t *b, bool keep_holder) {
     b->base_mine = false;
     b->take_motion = false;
     b->resume = true;
-    b->rest_heard = false;
+    rest_forget(b);
 }
 
 /* A record's flags, locks and base type, for a body that becomes or stays local through it. Its
@@ -224,7 +230,7 @@ static void guest_authority(sync_authority_t *a, sync_authority_body_t *b, const
     b->take_refused = b->take_refused || (answers_take && r->seat != me);
     bool stale_grant = r->seat == me && !answers_mine && r->sequence != 0 && !r->forced;
     if (newer16(r->number, b->number)) {
-        b->rest_heard = false;
+        rest_forget(b);
         b->number = r->number;
         b->number_lag = b->number_lag == SYNC_LAG_ONE ? SYNC_LAG_NONE : b->number_lag;
         b->seat = stale_grant ? BODY_SYNC_SEAT_HOST : r->seat;
@@ -284,7 +290,7 @@ static void forget_seat(sync_authority_t *a, uint8_t seat) {
         }
         if (seat == BODY_SYNC_SEAT_HOST) {
             a->bodies[slot].take_refused = false; /* the host forgot this seat's refusals too */
-            a->bodies[slot].rest_heard = false;
+            rest_forget(&a->bodies[slot]);
         }
     }
     if (seat == BODY_SYNC_SEAT_HOST) {
@@ -459,6 +465,9 @@ body_sync_result_t sync_authority_claim(sync_authority_t *a, body_sync_id_t id, 
         b->claim_tick = a->now;
         take_local(b, false);
     }
+    if (b->hold != (uint8_t)hold) {
+        rest_forget(b);
+    }
     b->hold = (uint8_t)hold;
     return BODY_SYNC_OK;
 }
@@ -493,7 +502,7 @@ body_sync_result_t sync_authority_release(sync_authority_t *a, body_sync_id_t id
     b->number_lag = b->seat == a->self ? SYNC_LAG_ONE : SYNC_LAG_UNKNOWN;
     b->seat = BODY_SYNC_SEAT_HOST;
     b->claim_pending = false;
-    b->rest_heard = false;
+    rest_forget(b);
     b->hold = BODY_SYNC_HOLD_UNTIL_RELEASE;
     b->holder = BODY_SYNC_ID_NONE;
     return BODY_SYNC_OK;
@@ -869,9 +878,10 @@ body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uin
         guest_authority(a, b, &r, true, stale);
         break;
     case STUB_REC_REST:
-        /* Only for what this guest owns now under that very number; anything else is late. */
-        if (sync_authority_local(a, b) && b->seat == a->self && !b->claim_pending && b->hold == BODY_SYNC_HOLD_UNTIL_REST && r.number == b->number) {
-            b->rest_tick = b->rest_heard && (int32_t)(b->rest_tick - r.tick) > 0 ? b->rest_tick : r.tick;
+        /* Only for the rest episode this guest's body is in now, under that very number: a word for
+           an earlier one is late, and a stamp she never sent is no word at all; neither is kept. */
+        if (sync_authority_local(a, b) && b->seat == a->self && !b->claim_pending && b->hold == BODY_SYNC_HOLD_UNTIL_REST && r.number == b->number &&
+            b->rest_episode_known && r.tick == b->rest_episode) {
             b->rest_heard = true;
         } else {
             (*stale)++;
@@ -999,6 +1009,7 @@ bool sync_authority_settle(sync_authority_t *a, body_sync_id_t id, bool asleep, 
     case SYNC_FLIGHT_ON:
         return false;
     case SYNC_FLIGHT_INTERACTS:
+        rest_forget(b);
         b->hold = BODY_SYNC_HOLD_UNTIL_REST;
         return false;
     case SYNC_FLIGHT_RETURNS:
@@ -1044,6 +1055,7 @@ body_sync_result_t sync_authority_take(sync_authority_t *a, body_sync_id_t id) {
     b->claim_seq = sequence;
     b->claim_tick = a->now;
     take_local(b, false);
+    rest_forget(b);
     b->hold = BODY_SYNC_HOLD_UNTIL_REST;
     return BODY_SYNC_OK;
 }
@@ -1469,4 +1481,21 @@ void sync_authority_rest_held(sync_authority_t *a, body_sync_id_t id, uint32_t o
     a->rest_owed_tick[slot] = owner_tick;
 }
 
-bool sync_authority_rest_confirmed(const sync_authority_body_t *b, uint32_t since) { return b->rest_heard && (int32_t)(b->rest_tick - since) >= 0; }
+void sync_authority_rest_unsaid(sync_authority_t *a, body_sync_id_t id) {
+    const sync_authority_body_t *b = sync_authority_body_const(a, id);
+    if (!b || !sync_authority_is_host(a) || b->seat >= BODY_SYNC_SEATS_MAX) {
+        return;
+    }
+    uint32_t slot = body_sync_id_slot(id);
+    a->rest_owed[b->seat][slot / 64] &= ~(1ull << (slot % 64));
+}
+
+void sync_authority_rest_episode(sync_authority_body_t *b, uint32_t tick) {
+    b->rest_heard = false;
+    b->rest_episode_known = true;
+    b->rest_episode = tick;
+}
+
+bool sync_authority_rest_confirmed(const sync_authority_body_t *b, uint32_t since) {
+    return b->rest_heard && b->rest_episode_known && b->rest_episode == since && b->hold == BODY_SYNC_HOLD_UNTIL_REST;
+}

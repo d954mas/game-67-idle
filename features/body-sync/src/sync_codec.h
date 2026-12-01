@@ -52,7 +52,7 @@ enum {
     SYNC_GEN_BITS = 4,
     SYNC_GEN_MASK = (1 << SYNC_GEN_BITS) - 1,
     SYNC_RARE_GROUPS = 5,
-    SYNC_PROTOCOL = 3,
+    SYNC_PROTOCOL = 4,
     SYNC_RELAY_AGE_BITS = 6, /* up to 63 ticks */
     SYNC_RELAY_AGE_MAX = (1 << SYNC_RELAY_AGE_BITS) - 1,
     SYNC_DATA_MAX = BODY_SYNC_DATA_MAX,
@@ -110,6 +110,10 @@ typedef struct sync_record {
     uint8_t generation_low; /* the id's generation & SYNC_GEN_MASK */
     bool sim;               /* velocities follow unless at_rest */
     bool at_rest;           /* the owner's body is asleep: this pose holds until it wakes */
+    /* An owner's own rest record (sim, not relayed) may name its rest episode: the owner's tick
+       its rest on this pose began, which the host's confirmation echoes (README "The return"). */
+    bool rest_stamped;
+    uint32_t rest_stamp;
     float position[3];
     float rotation[4]; /* x, y, z, w */
     float velocity[3]; /* sim only; zero at rest */

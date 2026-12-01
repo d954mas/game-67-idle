@@ -86,5 +86,13 @@ void body_sync_plant_rest_unquantized(body_sync_t *sync);
 void body_sync_plant_hold_sweep(body_sync_t *sync);
 /* This side lets a body it owns by interaction take with motion gained after it rested. */
 void body_sync_plant_correction_takes(body_sync_t *sync);
+/* This side sets a sleeping body of its own outside the config box on its clamped rest pose. */
+void body_sync_plant_rest_out_of_box(body_sync_t *sync);
+/* This guest releases on the host's word without checking the rest still holds now. */
+void body_sync_plant_release_drifted(body_sync_t *sync);
+/* This host sets a body returned at rest on her rest pose, wherever its copy stands. */
+void body_sync_plant_return_placed(body_sync_t *sync);
+/* This side forgets a correction's shove once the step that made it is over. */
+void body_sync_plant_shove_forgotten(body_sync_t *sync);
 
 #endif

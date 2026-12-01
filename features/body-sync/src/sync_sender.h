@@ -91,6 +91,9 @@ typedef struct sync_seat_body {
     bool rest_pose_known;
     float sleep_pose[7];     /* the quantized pose of the current sleep */
     float acked_pose[7];     /* the quantized rest pose this seat acknowledged */
+    /* The rest episode each names (sync_record_t.rest_stamp): a new one is a new rest to send. */
+    bool sleep_stamped, acked_stamped;
+    uint32_t sleep_stamp, acked_stamp;
     bool groups_known;
     sync_rare_t last_value;
     uint8_t version[SYNC_RARE_GROUPS];

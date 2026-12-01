@@ -107,10 +107,12 @@ typedef struct sync_authority_body {
     uint8_t pose_count, pose_next;
     sync_authority_pose_t poses[SYNC_AUTHORITY_POSES];
     uint8_t agent_ring; /* host: its agent ring's index plus one (sync_authority_set_agent), 0 none */
-    /* Guest: the host's word that its copy stands exactly on this ownership's rest state stamped
-       rest_tick, the newest heard; forgotten whenever authority moves. */
+    /* Guest: the rest episode this ownership's body is in (its owner's tick the rest began on its
+       pose, sync_authority_rest_episode), and whether the host's word for exactly that episode
+       came. Both are forgotten whenever authority moves or the hold enters or leaves UNTIL_REST. */
+    bool rest_episode_known;
     bool rest_heard;
-    uint32_t rest_tick;
+    uint32_t rest_episode;
 } sync_authority_body_t;
 
 /* Host: an agent's older taken states, every `agent_stride`-th of one ownership's, starting over
@@ -517,11 +519,16 @@ uint8_t sync_authority_settled(sync_authority_t *a, body_sync_id_t id);
 bool sync_authority_peek(const sync_authority_t *a, uint8_t seat, uint8_t *buffer, uint32_t capacity, uint32_t *size);
 uint32_t sync_authority_pop(sync_authority_t *a, uint8_t seat);
 /* Host: its copy of a guest's body owned by interaction stands exactly on that guest's rest state
-   stamped `owner_tick`: the confirmation the guest's return waits for goes to her once, after any
-   announcement owed to her, and is dropped when the body moves first. */
+   of the episode `owner_tick` (sync_record_t.rest_stamp): the confirmation the guest's return
+   waits for goes to her after any announcement owed to her, and is dropped when the body moves
+   first (sync_authority_rest_unsaid). */
 void sync_authority_rest_held(sync_authority_t *a, body_sync_id_t id, uint32_t owner_tick);
-/* Guest: the host confirmed this ownership's rest state stamped at or after `since` (its owner's
-   own tick). */
+/* Host: its copy left the pose it confirmed: a word not yet sent is not sent. */
+void sync_authority_rest_unsaid(sync_authority_t *a, body_sync_id_t id);
+/* Guest: the body this side owns by interaction began a rest episode at its own `tick`; a word
+   heard for any earlier one no longer stands. */
+void sync_authority_rest_episode(sync_authority_body_t *b, uint32_t tick);
+/* Guest: the host confirmed exactly the rest episode `since` of this ownership. */
 bool sync_authority_rest_confirmed(const sync_authority_body_t *b, uint32_t since);
 
 #endif
