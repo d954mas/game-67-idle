@@ -22,6 +22,14 @@ void stand_testing_mark_left(body_sync_stand_t *stand, uint8_t seat);
    would hand it, stamped with that guest's tick: parsed, then judged at the host's next tick.
    False when it was not taken. */
 bool stand_testing_record(body_sync_stand_t *stand, uint8_t seat, const uint8_t *data, uint32_t size);
+/* A `send` action's record as `sender` writes it, its size or 0 when it does not fit; and bytes
+   handed to `endpoint`'s blob reader as from `seat`: false when refused. */
+uint32_t stand_testing_blob(body_sync_stand_t *stand, uint32_t action, uint8_t sender, uint8_t *out, uint32_t capacity);
+bool stand_testing_blob_in(body_sync_stand_t *stand, uint32_t endpoint, uint8_t seat, const uint8_t *data, uint32_t size);
+/* The host's late-joiner table now, its size or 0 when it does not fit; and bytes handed to
+   `endpoint`'s table reader: false when refused (a table it takes binds into its world). */
+uint32_t stand_testing_table(body_sync_stand_t *stand, uint8_t *out, uint32_t capacity);
+bool stand_testing_table_in(body_sync_stand_t *stand, uint32_t endpoint, const uint8_t *data, uint32_t size);
 /* The same with the coop stamp the guest put on it, which a hostile guest forges. */
 bool stand_testing_record_stamped(body_sync_stand_t *stand, uint8_t seat, uint32_t stamp, const uint8_t *data, uint32_t size);
 /* Cues `endpoint` refused as FAR: stamped far from its picture of their origin. */

@@ -1,0 +1,23 @@
+# The guest stops reading for 10 s while the host keeps sending: she throws and walks back to the
+# box, all unheard, while the host walks.
+scenario edge_deaf_long_guest
+scene two_chars_item
+seed 47
+guests 1
+settle 8s
+
+net g1 rtt 100ms jitter 20ms loss 2%
+
+p1 walk box
+p1 grab box as grab
+at 3s deaf g1 for 10s
+at 4s p1 throw 2 0.5 -1 speed 4 as throw
+at 8s p1 walk box as back
+at 5s p0 walk 1 -1
+
+expect result grab granted
+expect result throw done
+expect result back done
+expect agree_at_rest 1cm 2deg
+expect no_stuck
+expect effects_once

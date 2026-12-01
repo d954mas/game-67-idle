@@ -12,6 +12,7 @@
 #include "stand_testing.h"
 #include "stand_world.h"
 #include "sync_playback.h"
+#include "sync_policy.h"
 #include "sync_soft.h"
 
 _Static_assert(STAND_BODIES_MAX == BODY_SYNC_BODIES_MAX, "stand_logic.h repeats the slot count");
@@ -34,7 +35,18 @@ enum {
     REST_TICKS = 30,          /* 0.5 s of stillness counts as rest */
     LAG_TICKS = 60,           /* the layer's longest pause: a copy touched within it may still move */
     STUCK_TICKS = 120,        /* 2 s */
-    CONNECT_TICKS_MAX = 600,  /* 10 s for each guest to be seated */
+    CONNECT_TICKS_MAX = 600,  /* 10 s for each guest to be seated, and for a late one to hold the table */
+    /* A late joiner's table: a version byte, a count, then per body its id, seat, number, template
+       (TABLE_SCENE for a scene body) and 13 floats: position, rotation, velocity, spin. */
+    TABLE_SCENE = 0xFF,
+    TABLE_VERSION = 1,
+    TABLE_ENTRY_BYTES = 8 + 13 * 4,
+    TABLE_MAX = 3 + STAND_BODIES_MAX * TABLE_ENTRY_BYTES,
+    /* What a late joiner keeps of the host's records until its table comes: lanes do not wait for
+       each other, so records sent after the table may arrive before it. */
+    HELD_RECORDS_MAX = 64,
+    HELD_BYTES_MAX = 1u << 17,
+    BLOB_MAX = 65536, /* a `send`'s largest record, the parser's limit */
     KNOCK_FLAG = 1u << 0,     /* seam flag bit the stand gives a knocked mannequin */
     /* An owner's poses kept per body for the playback measures: the deepest a copy plays
        behind (a second before it jumps, the delay, one way) plus the path window. */
@@ -128,6 +140,18 @@ typedef struct handover_track {
 typedef struct endpoint {
     bool built;
     bool active; /* seated and its session alive */
+    bool joining;        /* a join is due: it connects once the network has a place for it */
+    bool late;           /* connected after tick 0: its world waits for the host's table */
+    bool awaiting_table;
+    bool before_known;   /* the table came, and with it the host's records_before */
+    uint32_t join_tick;
+    uint32_t records_before, records_seen; /* RECORD events of the host since its welcome */
+    uint32_t held_count, held_used;
+    struct {
+        uint8_t seat;
+        uint32_t tick, at, size, seq;
+    } held[HELD_RECORDS_MAX];
+    uint8_t *held_bytes; /* HELD_BYTES_MAX, while late */
     uint8_t index; /* endpoint 0 is the host, g its seat */
     stand_world_t *world;
     body_sync_t *sync;
@@ -306,8 +330,19 @@ struct body_sync_stand {
     stand_rng_t rng;
     net_link_conditions_t conditions[BODY_SYNC_ENDPOINTS_MAX][2];
     uint32_t cut_until[BODY_SYNC_ENDPOINTS_MAX];
-    bool left[BODY_SYNC_ENDPOINTS_MAX];
+    bool left[BODY_SYNC_ENDPOINTS_MAX]; /* away now: its session ended, or it has not joined yet */
     uint32_t left_tick[BODY_SYNC_ENDPOINTS_MAX];
+    uint8_t left_reason[BODY_SYNC_ENDPOINTS_MAX]; /* body_sync_left_reason_t of its last end */
+    bool seated[BODY_SYNC_ENDPOINTS_MAX];         /* the host's view: the seat is taken */
+    uint32_t sessions[BODY_SYNC_ENDPOINTS_MAX];   /* sessions each endpoint has opened */
+    /* host: a spawned slot's id and template, for a late joiner's table */
+    uint32_t spawn_source_id[STAND_BODIES_MAX];
+    uint8_t spawn_source[STAND_BODIES_MAX];
+    /* `send`: per action, the endpoints whose sessions took it and in which of their sessions,
+       and how often each endpoint took it in */
+    uint8_t blob_due[BODY_SYNC_SCENARIO_ACTIONS_MAX];
+    uint32_t blob_session[BODY_SYNC_SCENARIO_ACTIONS_MAX][BODY_SYNC_ENDPOINTS_MAX];
+    uint8_t blob_got[BODY_SYNC_SCENARIO_ACTIONS_MAX][BODY_SYNC_ENDPOINTS_MAX];
     stand_limits_t limits;
     pending_claim_t claims[BODY_SYNC_ENDPOINTS_MAX][SEAT_CLAIMS_MAX];
     uint32_t claim_count[BODY_SYNC_ENDPOINTS_MAX];
@@ -384,6 +419,8 @@ struct body_sync_stand {
     stand_metrics_t metrics;
     body_sync_report_t report;
     uint8_t packet[PACKET_MAX];
+    uint8_t table[TABLE_MAX];
+    uint8_t blob[BLOB_MAX];
 };
 
 static void error_text(body_sync_error_t *error, uint32_t line, const char *text) {
@@ -477,7 +514,7 @@ static bool queue_record(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat, co
 static void broadcast(body_sync_stand_t *st, const stand_record_t *record) {
     endpoint_t *host = &st->ep[0];
     for (uint32_t g = 1; g < st->endpoints; g++) {
-        if (st->ep[g].active && !st->left[g]) {
+        if (st->seated[g] && st->ep[g].active) {
             queue_record(st, host, (uint8_t)g, record);
         }
     }
@@ -614,7 +651,7 @@ static void cue_relay(body_sync_stand_t *st, body_sync_cue_id_t id, uint32_t tic
                                                 : body_sync_cues_relay_tick(&host->cues, id.origin, line_known, line, coop_session_tick(host->session));
     stand_record_t r = {.type = STAND_REC_CUE, .target = target, .cue_origin = id.origin, .cue = id.sequence, .tick = relayed, .cue_kind = (uint8_t)kind};
     for (uint32_t g = 1; g < st->endpoints; g++) {
-        if (st->ep[g].active && !st->left[g]) {
+        if (st->seated[g] && st->ep[g].active) {
             if (e) {
                 e->due |= (uint8_t)(1u << g);
             }
@@ -713,6 +750,8 @@ static void spawn_on_host(body_sync_stand_t *st, effect_t *effect, uint8_t sourc
     }
     body_sync_bind_t bind = {.body = host->world->slots[slot].body, .body_class = BODY_SYNC_CLASS_LIGHT, .authority = BODY_SYNC_SEAT_HOST};
     body_sync_bind(host->sync, id, &bind);
+    st->spawn_source_id[slot] = id;
+    st->spawn_source[slot] = source;
     if (effect && effect->spawn_count < EFFECT_SPAWNS_MAX) {
         effect->spawns[effect->spawn_count++] = id;
     } else if (effect) {
@@ -1046,6 +1085,8 @@ static void own_motion(body_sync_stand_t *st, endpoint_t *ep, action_track_t *tr
     }
 }
 
+static body_sync_outcome_t blob_send(body_sync_stand_t *st, endpoint_t *ep, int32_t index);
+
 static void start_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
     const body_sync_action_t *a = &st->scenario.actions[index];
     action_track_t *track = &st->actions[index];
@@ -1063,6 +1104,9 @@ static void start_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
     float point[3];
     body_sync_id_t id;
     switch (a->verb) {
+    case BODY_SYNC_VERB_SEND:
+        finish_action(st, ep, index, blob_send(st, ep, index));
+        return;
     case BODY_SYNC_VERB_WALK:
         target_point(st, ep, &a->target, point, &id);
         if (a->target.is_body && !id) {
@@ -1528,11 +1572,83 @@ static void impacts(body_sync_stand_t *st, endpoint_t *ep) {
 
 /* ---- network ---- */
 
-static void mark_left(body_sync_stand_t *st, uint8_t seat) {
-    if (seat > 0 && seat < BODY_SYNC_ENDPOINTS_MAX && !st->left[seat]) {
+static uint8_t left_reason_of(uint32_t code) {
+    switch (code) {
+    case COOP_CLOSE_LEFT:
+        return BODY_SYNC_LEFT_LEFT;
+    case COOP_CLOSE_HOST_LEFT:
+        return BODY_SYNC_LEFT_HOST_LEFT;
+    case NET_LINK_REASON_TIMEOUT:
+        return BODY_SYNC_LEFT_TIMEOUT;
+    case COOP_CLOSE_STALLED:
+        return BODY_SYNC_LEFT_STALLED;
+    case COOP_CLOSE_KICKED:
+    case COOP_CLOSE_FORMAT:
+        return BODY_SYNC_LEFT_KICKED;
+    default:
+        return code >= COOP_CLOSE_GAME_FIRST && code <= COOP_CLOSE_GAME_LAST ? BODY_SYNC_LEFT_KICKED : BODY_SYNC_LEFT_OTHER;
+    }
+}
+
+static void mark_left(body_sync_stand_t *st, uint8_t seat, uint32_t code) {
+    if (seat < BODY_SYNC_ENDPOINTS_MAX && !st->left[seat]) {
         st->left[seat] = true;
         st->left_tick[seat] = st->now;
+        st->left_reason[seat] = left_reason_of(code);
     }
+}
+
+/* A session that ended answers nothing more: what its player waits for ends (a grab refused, a
+   hit rejected) and what she is doing stops, so the run never waits on a world that is gone. */
+static void end_pending(body_sync_stand_t *st, uint8_t player) {
+    for (uint32_t i = 0; i < st->scenario.action_count; i++) {
+        action_track_t *a = &st->actions[i];
+        if (a->started && a->awaiting && st->scenario.actions[i].player == player) {
+            a->awaiting = false;
+            a->measuring = false;
+            a->outcome = st->scenario.actions[i].verb == BODY_SYNC_VERB_GRAB ? BODY_SYNC_OUTCOME_REFUSED : BODY_SYNC_OUTCOME_REJECTED;
+        }
+    }
+    int32_t active = stand_schedule_active(&st->schedule, player);
+    if (active >= 0) {
+        action_track_t *a = &st->actions[active];
+        if (!a->ended) {
+            a->ended = true;
+            a->outcome = a->outcome == BODY_SYNC_OUTCOME_PENDING ? BODY_SYNC_OUTCOME_FAILED : a->outcome;
+        }
+        stand_schedule_end(&st->schedule, player);
+    }
+}
+
+/* Its own leave: the session closes (the host hears LEFT), the link goes, and its world and seam
+   stay as they were for the checks until a join replaces them. */
+static void guest_leave(body_sync_stand_t *st, uint8_t g) {
+    endpoint_t *ep = &st->ep[g];
+    bool was = ep->active;
+    coop_session_destroy(ep->session);
+    ep->session = NULL;
+    if (ep->link) {
+        net_link_destroy(ep->link);
+        ep->link = NULL;
+    }
+    ep->active = false;
+    ep->joining = false;
+    ep->awaiting_table = false;
+    mark_left(st, g, COOP_CLOSE_LEFT);
+    end_pending(st, g);
+    if (was) {
+        stand_metrics_closed(&st->metrics, g, st->now, COOP_CLOSE_LEFT, coop_close_name(COOP_CLOSE_LEFT));
+    }
+}
+
+/* The host's leave ends the session for every guest (HOST_LEFT); its link stays open to linger. */
+static void host_leave(body_sync_stand_t *st) {
+    endpoint_t *host = &st->ep[0];
+    coop_session_destroy(host->session);
+    host->session = NULL;
+    host->active = false;
+    mark_left(st, BODY_SYNC_ENDPOINT_HOST, COOP_CLOSE_HOST_LEFT);
+    end_pending(st, BODY_SYNC_ENDPOINT_HOST);
 }
 
 /* The stand's rule for a player who left: what its character carried falls where it is. */
@@ -1556,7 +1672,8 @@ static void close_peer(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat) {
         coop_session_kick(ep->session, seat, COOP_CLOSE_GAME_FIRST);
     } else {
         ep->active = false;
-        mark_left(st, ep->index);
+        mark_left(st, ep->index, COOP_CLOSE_FORMAT);
+        end_pending(st, ep->index);
         stand_metrics_closed(&st->metrics, ep->index, st->now, COOP_CLOSE_FORMAT, coop_close_name(COOP_CLOSE_FORMAT));
     }
 }
@@ -1693,11 +1810,293 @@ static bool stand_bytes_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat, 
     return true;
 }
 
+/* ---- `send`: opaque records ---- */
+
+static uint8_t blob_byte(uint32_t i, uint32_t index, uint32_t sender) { return (uint8_t)(i * 167u + index * 31u + sender * 7u + 11u); }
+
+/* The family byte, the action's index and the sender, then bytes the receiver can check one by one. */
+static void blob_write(uint8_t *out, uint32_t size, uint32_t index, uint8_t sender) {
+    out[0] = STAND_FAMILY_BLOB;
+    out[1] = (uint8_t)index;
+    out[2] = (uint8_t)(index >> 8);
+    out[3] = sender;
+    for (uint32_t i = 4; i < size; i++) {
+        out[i] = blob_byte(i, index, sender);
+    }
+}
+
+/* Handed to every session it goes to now, or refused as the session refuses it. */
+static body_sync_outcome_t blob_send(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
+    const body_sync_action_t *a = &st->scenario.actions[index];
+    blob_write(st->blob, a->send_bytes, (uint32_t)index, ep->index);
+    bool any = false, failed = false;
+    for (uint8_t seat = 0; seat < st->endpoints; seat++) {
+        if (seat == ep->index || (!is_host_ep(ep) && seat != BODY_SYNC_SEAT_HOST) || !coop_session_seated(ep->session, seat)) {
+            continue;
+        }
+        coop_send_result_t r = coop_session_send_record(ep->session, seat, st->blob, a->send_bytes);
+        if (r == COOP_SEND_TOO_LARGE) {
+            return BODY_SYNC_OUTCOME_REFUSED; /* one size for every seat: the first refuses for all */
+        }
+        if (r != COOP_SEND_OK) {
+            failed = true;
+            continue;
+        }
+        any = true;
+        st->blob_due[index] |= (uint8_t)(1u << seat);
+        st->blob_session[index][seat] = st->sessions[seat];
+    }
+    return any && !failed ? BODY_SYNC_OUTCOME_DONE : BODY_SYNC_OUTCOME_FAILED;
+}
+
+/* Untrusted bytes: anything but a `send` of this sender, whole and byte for byte, is refused. */
+static bool blob_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat, const uint8_t *data, uint32_t size) {
+    if (size < 4) {
+        return false;
+    }
+    uint32_t index = (uint32_t)data[1] | ((uint32_t)data[2] << 8);
+    uint8_t sender = data[3];
+    if (index >= st->scenario.action_count) {
+        return false;
+    }
+    const body_sync_action_t *a = &st->scenario.actions[index];
+    if (a->verb != BODY_SYNC_VERB_SEND || a->player != sender || size != a->send_bytes || sender != (is_host_ep(ep) ? seat : BODY_SYNC_SEAT_HOST)) {
+        return false;
+    }
+    for (uint32_t i = 4; i < size; i++) {
+        if (data[i] != blob_byte(i, index, sender)) {
+            return false;
+        }
+    }
+    uint8_t *got = &st->blob_got[index][ep->index];
+    *got = *got < 255 ? (uint8_t)(*got + 1u) : *got;
+    return true;
+}
+
+static bool record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat, uint32_t tick, const uint8_t *data, uint32_t size) {
+    if (size < 1) {
+        return false;
+    }
+    switch (data[0]) {
+    case STAND_FAMILY_SEAM:
+        return body_sync_receive_record(ep->sync, seat, tick, data + 1, size - 1) != BODY_SYNC_FORMAT;
+    case STAND_FAMILY_STAND:
+        return stand_bytes_in(st, ep, seat, tick, data + 1, size - 1);
+    case STAND_FAMILY_BLOB:
+        return blob_in(st, ep, seat, data, size);
+    default:
+        return false;
+    }
+}
+
+/* ---- a late joiner's table ---- */
+
+static void put_u32(uint8_t *out, uint32_t v) {
+    for (int i = 0; i < 4; i++) {
+        out[i] = (uint8_t)(v >> (8 * i));
+    }
+}
+
+static uint32_t get_u32(const uint8_t *in) { return (uint32_t)in[0] | ((uint32_t)in[1] << 8) | ((uint32_t)in[2] << 16) | ((uint32_t)in[3] << 24); }
+
+static void put_f32(uint8_t *out, float f) {
+    uint32_t v;
+    memcpy(&v, &f, sizeof(v));
+    put_u32(out, v);
+}
+
+static float get_f32(const uint8_t *in) {
+    uint32_t v = get_u32(in);
+    float f;
+    memcpy(&f, &v, sizeof(f));
+    return f;
+}
+
+/* Every body the host's seam has bound: its id, owner, authority number, template and motion, so
+   a late joiner binds what the host holds under the numbers it holds them by (body_sync_bind). */
+static uint32_t table_write(body_sync_stand_t *st) {
+    endpoint_t *host = &st->ep[0];
+    uint8_t *out = st->table;
+    uint32_t count = 0, at = 3;
+    for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
+        stand_slot_t *s = &host->world->slots[slot];
+        body_sync_id_t id = stand_world_id(host->world, slot);
+        body_sync_authority_t a;
+        if (!s->live || s->desc.motion == BODY_SYNC_MOTION_STATIC || !body_sync_authority(host->sync, id, &a)) {
+            continue;
+        }
+        float f[13];
+        pose_of(host, slot, f, f + 3);
+        b3Vec3 v = b3Body_GetLinearVelocity(s->body), w = b3Body_GetAngularVelocity(s->body);
+        f[7] = v.x, f[8] = v.y, f[9] = v.z, f[10] = w.x, f[11] = w.y, f[12] = w.z;
+        put_u32(out + at, id);
+        out[at + 4] = a.seat;
+        out[at + 5] = (uint8_t)a.number;
+        out[at + 6] = (uint8_t)(a.number >> 8);
+        out[at + 7] = st->spawn_source_id[slot] == id ? st->spawn_source[slot] : (uint8_t)TABLE_SCENE;
+        for (int i = 0; i < 13; i++) {
+            put_f32(out + at + 8 + 4 * i, f[i]);
+        }
+        at += TABLE_ENTRY_BYTES;
+        count++;
+    }
+    out[0] = TABLE_VERSION;
+    out[1] = (uint8_t)count;
+    out[2] = (uint8_t)(count >> 8);
+    return at;
+}
+
+static bool finite_all(const float *f, int n) {
+    for (int i = 0; i < n; i++) {
+        if (!isfinite(f[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static float norm3(const float *v) { return sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+
+/* The table's bytes are the host's and untrusted: the whole of it is checked before any of it is
+   applied, and anything out of place (a size, an id, a seat, a template, a pose outside the
+   scene's bounds or limits, a scene body this world lacks) refuses it whole. */
+static bool table_apply(body_sync_stand_t *st, endpoint_t *ep, const uint8_t *data, uint32_t size) {
+    if (size < 3 || data[0] != TABLE_VERSION) {
+        return false;
+    }
+    uint32_t count = (uint32_t)data[1] | ((uint32_t)data[2] << 8);
+    if (count > STAND_BODIES_MAX || size != 3u + count * TABLE_ENTRY_BYTES) {
+        return false;
+    }
+    bool named[STAND_BODIES_MAX] = {false};
+    stand_world_t *w = ep->world;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *e = data + 3 + i * TABLE_ENTRY_BYTES;
+        body_sync_id_t id = get_u32(e);
+        uint32_t slot = body_sync_id_slot(id);
+        uint8_t source = e[7];
+        float f[13];
+        for (int k = 0; k < 13; k++) {
+            f[k] = get_f32(e + 8 + 4 * k);
+        }
+        if (slot >= STAND_BODIES_MAX || body_sync_id_generation(id) == 0 || named[slot] || e[4] >= st->endpoints || !finite_all(f, 13)) {
+            return false;
+        }
+        named[slot] = true;
+        for (int k = 0; k < 3; k++) {
+            if (!(f[k] >= st->scene.bounds_min[k] && f[k] <= st->scene.bounds_max[k])) {
+                return false;
+            }
+        }
+        float q = sqrtf(f[3] * f[3] + f[4] * f[4] + f[5] * f[5] + f[6] * f[6]);
+        if (fabsf(q - 1.0f) > 1e-3f || norm3(f + 7) > st->limits.max_speed || norm3(f + 10) > st->limits.max_spin) {
+            return false;
+        }
+        const stand_slot_t *s = &w->slots[slot];
+        bool scene_body = source == TABLE_SCENE;
+        if (scene_body ? !(s->live && stand_world_id(w, slot) == id && s->desc.motion != BODY_SYNC_MOTION_STATIC)
+                       : (source >= st->scene.template_count || s->live)) {
+            return false;
+        }
+    }
+    for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
+        if (!named[slot] && w->slots[slot].live && w->slots[slot].desc.motion != BODY_SYNC_MOTION_STATIC) {
+            stand_world_remove(w, stand_world_id(w, slot)); /* gone on the host before the join */
+        }
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        const uint8_t *e = data + 3 + i * TABLE_ENTRY_BYTES;
+        body_sync_id_t id = get_u32(e);
+        uint32_t slot = body_sync_id_slot(id);
+        float f[13];
+        for (int k = 0; k < 13; k++) {
+            f[k] = get_f32(e + 8 + 4 * k);
+        }
+        if (e[7] != TABLE_SCENE) {
+            if (!stand_world_spawn(w, id, &st->scene.templates[e[7]], f, f + 3, f + 7, f + 10)) {
+                return false;
+            }
+            ep->spawn_id[slot] = id;
+            ep->spawn_count[slot] = 1;
+        } else {
+            b3BodyId body = w->slots[slot].body;
+            b3Body_SetTransform(body, (b3Vec3){f[0], f[1], f[2]}, (b3Quat){{f[3], f[4], f[5]}, f[6]});
+            b3Body_SetLinearVelocity(body, (b3Vec3){f[7], f[8], f[9]});
+            b3Body_SetAngularVelocity(body, (b3Vec3){f[10], f[11], f[12]});
+        }
+        stand_slot_t *s = &w->slots[slot];
+        body_sync_bind_t bind = {
+            .body = s->body,
+            .body_class = s->character ? BODY_SYNC_CLASS_CHARACTER : (s->desc.flags & BODY_SYNC_BODY_HEAVY) ? BODY_SYNC_CLASS_HEAVY : BODY_SYNC_CLASS_LIGHT,
+            .authority = e[4],
+            .number = (uint16_t)(e[5] | (e[6] << 8)),
+        };
+        if (body_sync_bind(ep->sync, id, &bind) != BODY_SYNC_OK) {
+            return false;
+        }
+    }
+    stand_character_init(&ep->character, w, ep->index);
+    return true;
+}
+
+/* The host's answer to a seat that joins after the start: her character back under her seat
+   (the leave gave it to the host), then the table as a coop baseline. */
+static void host_greet(body_sync_stand_t *st, uint8_t seat) {
+    endpoint_t *host = &st->ep[0];
+    body_sync_id_t character = stand_world_id(host->world, character_slot(st, seat));
+    body_sync_authority_t a;
+    if (character && body_sync_authority(host->sync, character, &a) && a.seat != seat) {
+        body_sync_assign(host->sync, character, seat, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    }
+    uint32_t size = table_write(st);
+    if (coop_session_send_baseline(host->session, seat, st->table, size) != COOP_SEND_OK) {
+        coop_session_kick(host->session, seat, COOP_CLOSE_GAME_FIRST);
+    }
+}
+
+static bool hold_record(endpoint_t *ep, const coop_event_t *ev) {
+    if (!ep->held_bytes || ep->held_count >= HELD_RECORDS_MAX || ev->size > HELD_BYTES_MAX - ep->held_used) {
+        return false;
+    }
+    memcpy(ep->held_bytes + ep->held_used, ev->data, ev->size);
+    uint32_t i = ep->held_count++;
+    ep->held[i].seat = ev->seat;
+    ep->held[i].tick = ev->tick;
+    ep->held[i].at = ep->held_used;
+    ep->held[i].size = ev->size;
+    ep->held[i].seq = ep->records_seen;
+    ep->held_used += ev->size;
+    return true;
+}
+
+/* The table is in: the records sent after it, held until now, follow it in their order; the first
+   records_before of the session were cut into the table and are dropped. */
+static void table_taken(body_sync_stand_t *st, endpoint_t *ep, uint32_t records_before) {
+    ep->records_before = records_before;
+    ep->before_known = true;
+    ep->awaiting_table = false;
+    ep->built = true;
+    st->left[ep->index] = false;
+    for (uint32_t i = 0; i < ep->held_count && ep->active; i++) {
+        if (ep->held[i].seq > records_before &&
+            !record_in(st, ep, ep->held[i].seat, ep->held[i].tick, ep->held_bytes + ep->held[i].at, ep->held[i].size)) {
+            close_peer(st, ep, ep->held[i].seat);
+        }
+    }
+    ep->held_count = ep->held_used = 0;
+    free(ep->held_bytes);
+    ep->held_bytes = NULL;
+}
+
 static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
     coop_event_t ev;
     while (ep->active && coop_session_poll(ep->session, &ev)) {
         switch (ev.type) {
         case COOP_EVENT_WELCOME:
+            if (ep->late && coop_session_seat(ep->session) != ep->index) {
+                guest_leave(st, ep->index); /* the stand's players keep their seats */
+                break;
+            }
             body_sync_seat_joined(ep->sync, BODY_SYNC_SEAT_HOST);
             for (uint8_t seat = 0; seat < BODY_SYNC_ENDPOINTS_MAX; seat++) {
                 cue_seat_reset(st, ep, seat);
@@ -1707,43 +2106,65 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
             cue_seat_reset(st, ep, ev.seat);
             if (is_host_ep(ep)) {
                 body_sync_seat_joined(ep->sync, ev.seat);
+                if (ev.seat < BODY_SYNC_ENDPOINTS_MAX) {
+                    st->seated[ev.seat] = true;
+                    if (st->started) {
+                        host_greet(st, ev.seat);
+                    }
+                }
             }
             break;
         case COOP_EVENT_SEAT_LEFT:
             cue_seat_reset(st, ep, ev.seat);
             if (is_host_ep(ep) && ev.seat < BODY_SYNC_ENDPOINTS_MAX) {
                 st->claim_count[ev.seat] = 0; /* its unjudged claims' ids count anew if it comes back */
+                st->seated[ev.seat] = false;
+                ep->queues[ev.seat].head = ep->queues[ev.seat].count = 0; /* the old session's, never the next one's */
                 body_sync_seat_left(ep->sync, ev.seat);
                 drop_carried_of(st, ev.seat);
-                mark_left(st, ev.seat);
+                mark_left(st, ev.seat, ev.reason);
                 stand_metrics_closed(&st->metrics, ev.seat, st->now, ev.reason, coop_close_name(ev.reason));
             }
             break;
         case COOP_EVENT_CLOSED:
             ep->active = false;
-            mark_left(st, ep->index);
+            ep->awaiting_table = false;
+            mark_left(st, ep->index, ev.reason);
+            end_pending(st, ep->index);
             stand_metrics_closed(&st->metrics, ep->index, st->now, ev.reason, coop_close_name(ev.reason));
             break;
         case COOP_EVENT_STATE:
+            if (ep->awaiting_table) {
+                break; /* states of a world this side does not hold yet */
+            }
             if (body_sync_receive_state(ep->sync, ev.seat, ev.tick + st->plant_shift, ev.data, ev.size) == BODY_SYNC_FORMAT) {
                 close_peer(st, ep, ev.seat);
             }
             break;
-        case COOP_EVENT_RECORD: {
-            bool ok = ev.size >= 1;
-            if (ok && ev.data[0] == STAND_FAMILY_SEAM) {
-                ok = body_sync_receive_record(ep->sync, ev.seat, ev.tick, ev.data + 1, ev.size - 1) != BODY_SYNC_FORMAT;
-            } else if (ok && ev.data[0] == STAND_FAMILY_STAND) {
-                ok = stand_bytes_in(st, ep, ev.seat, ev.tick, ev.data + 1, ev.size - 1);
-            } else {
-                ok = false;
+        case COOP_EVENT_RECORD:
+            if (ep->late) {
+                ep->records_seen++;
+                if (ep->before_known && ep->records_seen <= ep->records_before) {
+                    break;
+                }
+                if (ep->awaiting_table) {
+                    if (!hold_record(ep, &ev)) {
+                        guest_leave(st, ep->index); /* its order cannot be kept */
+                    }
+                    break;
+                }
             }
-            if (!ok) {
+            if (!record_in(st, ep, ev.seat, ev.tick, ev.data, ev.size)) {
                 close_peer(st, ep, ev.seat);
             }
             break;
-        }
         case COOP_EVENT_BASELINE:
+            /* Only a late joiner waits for one, and a table it cannot take leaves it nothing to play. */
+            if (!ep->awaiting_table || !table_apply(st, ep, ev.data, ev.size)) {
+                guest_leave(st, ep->index);
+                break;
+            }
+            table_taken(st, ep, ev.records_before);
             break;
         }
     }
@@ -2230,6 +2651,8 @@ static void endpoint_tick(body_sync_stand_t *st, endpoint_t *ep) {
 
 /* ---- network items ---- */
 
+static uint32_t due(const endpoint_t *ep, uint32_t stand_ticks);
+
 static void apply_conditions(body_sync_stand_t *st, uint8_t guest) {
     endpoint_t *ep = &st->ep[guest];
     if (!ep->link) {
@@ -2237,6 +2660,44 @@ static void apply_conditions(body_sync_stand_t *st, uint8_t guest) {
     }
     net_link_sim_set_conditions(st->sim, ep->link, NET_LINK_SIM_TO_HOST, &st->conditions[guest][0]);
     net_link_sim_set_conditions(st->sim, ep->link, NET_LINK_SIM_TO_GUEST, &st->conditions[guest][1]);
+}
+
+static void endpoint_free(endpoint_t *ep);
+static bool endpoint_build(body_sync_stand_t *st, endpoint_t *ep, bool bind, body_sync_error_t *error);
+static coop_session_t *guest_session(body_sync_stand_t *st, endpoint_t *ep, uint32_t tick);
+
+/* Its old link's place frees once the host has polled its leave: until then the join waits. */
+static void try_join(body_sync_stand_t *st, uint8_t g) {
+    endpoint_t *ep = &st->ep[g];
+    net_link_t *link = net_link_sim_guest(st->sim, 100u + g);
+    if (!link) {
+        return;
+    }
+    uint32_t join_tick = ep->join_tick;
+    endpoint_free(ep);
+    memset(ep, 0, sizeof(*ep));
+    ep->index = g;
+    ep->join_tick = join_tick;
+    body_sync_error_t error;
+    ep->held_bytes = malloc(HELD_BYTES_MAX);
+    if (!ep->held_bytes || !endpoint_build(st, ep, false, &error)) {
+        net_link_destroy(link);
+        return; /* out of memory: it stays away */
+    }
+    ep->link = link;
+    apply_conditions(st, g);
+    if (st->cut_until[g] != 0) {
+        net_link_sim_set_cut(st->sim, link, true);
+    }
+    ep->ticks_run = due(ep, st->now);
+    ep->session = guest_session(st, ep, st->start_tick[g] + ep->ticks_run);
+    if (!ep->session) {
+        return;
+    }
+    ep->active = true;
+    ep->late = true;
+    ep->awaiting_table = true;
+    st->sessions[g]++;
 }
 
 static void fire_net(body_sync_stand_t *st, const body_sync_net_event_t *e) {
@@ -2276,6 +2737,17 @@ static void fire_net(body_sync_stand_t *st, const body_sync_net_event_t *e) {
         break;
     case BODY_SYNC_NET_DEAF:
         st->ep[e->endpoint].deaf_until = e->tick + e->duration_ticks;
+        break;
+    case BODY_SYNC_NET_LEAVE:
+        if (e->endpoint == BODY_SYNC_ENDPOINT_HOST) {
+            host_leave(st);
+        } else {
+            guest_leave(st, e->endpoint);
+        }
+        break;
+    case BODY_SYNC_NET_JOIN:
+        st->ep[e->endpoint].joining = true;
+        st->ep[e->endpoint].join_tick = e->tick;
         break;
     }
 }
@@ -2377,6 +2849,7 @@ static void track_actions(body_sync_stand_t *st) {
                 }
                 break;
             case BODY_SYNC_VERB_WAIT:
+            case BODY_SYNC_VERB_SEND:
                 break;
             }
             if (shown) {
@@ -3500,7 +3973,8 @@ static bool items_over(const body_sync_stand_t *st) {
     }
     for (uint32_t e = 0; e < st->endpoints; e++) {
         const endpoint_t *ep = &st->ep[e];
-        if (st->now < ep->stall_until || st->now < ep->deaf_until || st->cut_until[e] != 0 || (ep->active && ep->ticks_run < due(ep, st->now))) {
+        if (st->now < ep->stall_until || st->now < ep->deaf_until || st->cut_until[e] != 0 || ep->joining || ep->awaiting_table ||
+            (ep->active && ep->ticks_run < due(ep, st->now))) {
             return false;
         }
     }
@@ -3600,11 +4074,23 @@ bool body_sync_stand_tick(body_sync_stand_t *st) {
     }
     for (uint32_t g = 1; g < st->endpoints; g++) {
         if (st->cut_until[g] != 0 && t >= st->cut_until[g]) {
-            net_link_sim_set_cut(st->sim, st->ep[g].link, false);
+            if (st->ep[g].link) {
+                net_link_sim_set_cut(st->sim, st->ep[g].link, false);
+            }
             st->cut_until[g] = 0;
         }
     }
     net_link_sim_advance(st->sim, 1.0 / (double)BODY_SYNC_TICK_HZ);
+    for (uint32_t g = 1; g < st->endpoints; g++) {
+        endpoint_t *ep = &st->ep[g];
+        if (ep->joining) {
+            try_join(st, (uint8_t)g);
+        }
+        /* A join that holds no table in time ends; the guest stays away and the checks say so. */
+        if ((ep->joining || ep->awaiting_table) && t - ep->join_tick > CONNECT_TICKS_MAX) {
+            guest_leave(st, (uint8_t)g);
+        }
+    }
     for (uint32_t i = 0; i < st->endpoints; i++) {
         endpoint_t *ep = &st->ep[i];
         if (!ep->active || t < ep->stall_until) {
@@ -3684,15 +4170,19 @@ static bool expects_left(const body_sync_stand_t *st, uint32_t g) {
     return false;
 }
 
-/* A guest that left is out of the checks that compare it: by the scenario's word (expect left),
-   or as an offender, since a check that skips it silently passes on nothing. */
+/* An endpoint away at the end is out of the checks that compare it: by the scenario's word (expect
+   left), or as an offender, since a check that skips it silently passes on nothing. */
 static bool guest_out(const body_sync_stand_t *st, uint32_t g, body_sync_check_metrics_t *c, uint32_t *offenders) {
-    if (g == 0 || !st->left[g]) {
+    if (!st->left[g]) {
         return false;
     }
     if (!expects_left(st, g)) {
         char text[BODY_SYNC_ERROR_TEXT_MAX];
-        snprintf(text, sizeof(text), "g%u left at tick %u", g, st->left_tick[g]);
+        if (g == 0) {
+            snprintf(text, sizeof(text), "host left at tick %u", st->left_tick[g]);
+        } else {
+            snprintf(text, sizeof(text), "g%u left at tick %u", g, st->left_tick[g]);
+        }
         check_detail(c, text);
         (*offenders)++;
     }
@@ -3713,9 +4203,10 @@ static void check_agree(body_sync_stand_t *st, const body_sync_expect_t *x, body
         check_detail(c, "the run ended before every world came to rest");
     }
     endpoint_t *host = &st->ep[0];
+    bool no_reference = guest_out(st, 0, c, &offenders); /* the host's world is the reference */
     for (uint32_t g = 1; g < st->endpoints; g++) {
         endpoint_t *ep = &st->ep[g];
-        if (!ep->built || guest_out(st, g, c, &offenders)) {
+        if (guest_out(st, g, c, &offenders) || !ep->built || no_reference) {
             continue;
         }
         for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
@@ -3751,12 +4242,28 @@ static void check_agree(body_sync_stand_t *st, const body_sync_expect_t *x, body
     c->passed = rest && offenders == 0;
 }
 
+/* A cut, stall or deafness of the guest, or a stall or deafness of the host, as long as the claim
+   answer limit leaves no answer able to arrive in time: the claim ending refused is that limit
+   working, and the scenario checks its outcome (`expect result <grab> refused`). */
+static bool answer_frozen(const body_sync_stand_t *st, uint32_t g) {
+    const uint32_t limit = (uint32_t)ceilf(SYNC_POLICY_CLAIM_ANSWER_MAX_S * (float)BODY_SYNC_TICK_HZ);
+    for (uint32_t i = 0; i < st->scenario.net_count; i++) {
+        const body_sync_net_event_t *e = &st->scenario.net[i];
+        bool freeze = e->kind == BODY_SYNC_NET_CUT || e->kind == BODY_SYNC_NET_STALL || e->kind == BODY_SYNC_NET_DEAF;
+        bool path = e->endpoint == g || (e->endpoint == BODY_SYNC_ENDPOINT_HOST && e->kind != BODY_SYNC_NET_CUT);
+        if (freeze && path && e->duration_ticks >= limit) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void check_stuck(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
     uint32_t offenders = 0;
     char text[BODY_SYNC_ERROR_TEXT_MAX], name[32];
     for (uint32_t e = 0; e < st->endpoints; e++) {
         endpoint_t *ep = &st->ep[e];
-        if (!ep->built || guest_out(st, e, c, &offenders)) {
+        if (guest_out(st, e, c, &offenders) || !ep->built) {
             continue;
         }
         for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
@@ -3800,10 +4307,11 @@ static void check_stuck(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
         }
     }
     /* The seam ends a claim the host never answered (body_sync_claim's limit): the grab did not
-       hang, but the answer went missing. */
+       hang, but the answer went missing, unless the scenario froze its path for the limit. */
     for (uint32_t e = 1; e < st->endpoints; e++) {
         body_sync_traffic_t t;
-        if (st->ep[e].built && !st->left[e] && body_sync_traffic(st->ep[e].sync, BODY_SYNC_SEAT_HOST, &t) && t.claim_timeouts > 0) {
+        if (st->ep[e].built && !st->left[e] && !answer_frozen(st, e) && body_sync_traffic(st->ep[e].sync, BODY_SYNC_SEAT_HOST, &t) &&
+            t.claim_timeouts > 0) {
             offenders++;
             snprintf(text, sizeof(text), "endpoint %u: %u claims unanswered past the limit, ended as refused", e, t.claim_timeouts);
             check_detail(c, text);
@@ -3857,7 +4365,7 @@ static void check_effects(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
         }
         for (uint32_t e = 1; e < st->endpoints; e++) {
             endpoint_t *ep = &st->ep[e];
-            if (!ep->built || out[e]) {
+            if (out[e] || !ep->built) {
                 continue;
             }
             if (f->kind == STAND_EFFECT_KNOCK && stand_world_slot(ep->world, f->target) &&
@@ -3891,6 +4399,25 @@ static void check_effects(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
             if (ep->knock_count[slot] > 1) {
                 offenders++;
                 snprintf(text, sizeof(text), "g%u: slot %u knocked down %u times", e, slot, (unsigned)ep->knock_count[slot]);
+                check_detail(c, text);
+            }
+        }
+    }
+    /* A `send` a session took arrives once at that endpoint, unless that session ended first (its
+       next one owes nothing of the old), and nowhere it was not sent. */
+    out[0] = guest_out(st, 0, c, &offenders);
+    for (uint32_t i = 0; i < st->scenario.action_count; i++) {
+        if (st->scenario.actions[i].verb != BODY_SYNC_VERB_SEND) {
+            continue;
+        }
+        for (uint32_t e = 0; e < st->endpoints; e++) {
+            bool sent = (st->blob_due[i] >> e) & 1u;
+            bool owed = sent && st->blob_session[i][e] == st->sessions[e] && !out[e];
+            uint32_t got = st->blob_got[i][e];
+            if ((owed && got != 1) || got > 1 || (!sent && got > 0)) {
+                offenders++;
+                snprintf(text, sizeof(text), "%s took the record of action %u %u times", e == 0 ? "host" : e == 1 ? "g1" : e == 2 ? "g2" : "g3", i,
+                         got);
                 check_detail(c, text);
             }
         }
@@ -4371,14 +4898,18 @@ static void evaluate(body_sync_stand_t *st) {
             check_effect(st, x, c);
             break;
         case BODY_SYNC_EXPECT_LEFT: {
+            char who[8];
+            endpoint_name(x->endpoint, who, sizeof(who));
             bool gone = st->left[x->endpoint];
-            c->passed = gone;
+            bool why = x->reason == BODY_SYNC_LEFT_ANY || st->left_reason[x->endpoint] == x->reason;
+            c->passed = gone && why;
             c->value = gone ? (double)st->left_tick[x->endpoint] : -1.0;
             c->limit = 0.0;
             if (gone) {
-                snprintf(c->detail, sizeof(c->detail), "g%u left at tick %u", x->endpoint, st->left_tick[x->endpoint]);
+                snprintf(c->detail, sizeof(c->detail), "%s left at tick %u (%s)%s", who, st->left_tick[x->endpoint],
+                         body_sync_left_reason_name((body_sync_left_reason_t)st->left_reason[x->endpoint]), why ? "" : ", expected another reason");
             } else {
-                snprintf(c->detail, sizeof(c->detail), "g%u stayed", x->endpoint);
+                snprintf(c->detail, sizeof(c->detail), "%s stayed", who);
             }
             break;
         }
@@ -4458,26 +4989,102 @@ void body_sync_stand_destroy(body_sync_stand_t *st) {
         return;
     }
     for (uint32_t i = st->endpoints; i-- > 0;) {
-        endpoint_t *ep = &st->ep[i];
-        coop_session_destroy(ep->session);
-        if (ep->link) {
-            net_link_destroy(ep->link);
-        }
-        body_sync_destroy(ep->sync);
-        free(ep->rings);
-        free(ep->drawn_rings);
-        free(ep->drawn_paused);
-        free(ep->drawn_turns);
-        if (ep->world) {
-            stand_world_destroy(ep->world);
-            free(ep->world);
-        }
+        endpoint_free(&st->ep[i]);
     }
     net_link_sim_destroy(st->sim);
     for (uint32_t i = 0; i < BODY_SYNC_SCENARIO_EXPECTS_MAX; i++) {
         free(st->pace[i]);
     }
     free(st);
+}
+
+static void endpoint_free(endpoint_t *ep) {
+    coop_session_destroy(ep->session);
+    if (ep->link) {
+        net_link_destroy(ep->link);
+    }
+    body_sync_destroy(ep->sync);
+    free(ep->rings);
+    free(ep->drawn_rings);
+    free(ep->drawn_paused);
+    free(ep->drawn_turns);
+    free(ep->held_bytes);
+    if (ep->world) {
+        stand_world_destroy(ep->world);
+        free(ep->world);
+    }
+}
+
+/* The endpoint's world from the scene and its seam. `bind`: every body under its spawn owner and
+   number 0, as at the start; a late joiner binds from the host's table instead. */
+static bool endpoint_build(body_sync_stand_t *st, endpoint_t *ep, bool bind, body_sync_error_t *error) {
+    uint32_t i = ep->index;
+    bool local = st->local;
+    ep->rate_mhz = st->scenario.rate_mhz[i];
+    ep->world = calloc(1, sizeof(*ep->world));
+    ep->rings = calloc(STAND_BODIES_MAX, sizeof(*ep->rings));
+    ep->drawn_rings = calloc(STAND_BODIES_MAX, sizeof(*ep->drawn_rings));
+    ep->drawn_paused = calloc((size_t)STAND_BODIES_MAX * RING_TICKS, 1);
+    ep->drawn_turns = calloc((size_t)STAND_BODIES_MAX * RING_TICKS, sizeof(*ep->drawn_turns));
+    if (!ep->world || !ep->rings || !stand_world_build(ep->world, &st->scene, 1u + st->scenario.guests, error)) {
+        if (error && !error->text[0]) {
+            error_text(error, 0, "out of memory");
+        }
+        return false;
+    }
+    body_sync_config_t sc = {.world = ep->world->world,
+                             .seat = (uint8_t)i,
+                             .seats = st->endpoints,
+                             .tick_hz = BODY_SYNC_TICK_HZ,
+                             .max_speed = st->limits.max_speed,
+                             .max_spin = st->limits.max_spin,
+                             .character_category = STAND_CAT_CHARACTER,
+                             .light_mass_max = st->light_mass,
+                             .authority = (body_sync_authority_mode_t)st->authority};
+    memcpy(sc.bounds_min, st->limits.bounds_min, sizeof(sc.bounds_min));
+    memcpy(sc.bounds_max, st->limits.bounds_max, sizeof(sc.bounds_max));
+    ep->sync = body_sync_create(&sc);
+    if (!ep->sync || !body_sync_cues_init(&ep->cues, (uint8_t)i, st->endpoints, BODY_SYNC_TICK_HZ)) {
+        error_text(error, 0, "the seam refused its config");
+        return false;
+    }
+    for (uint32_t slot = 0; bind && slot < STAND_BODIES_MAX; slot++) {
+        stand_slot_t *s = &ep->world->slots[slot];
+        if (!s->live || s->desc.motion == BODY_SYNC_MOTION_STATIC) {
+            continue;
+        }
+        body_sync_bind_t b = {
+            .body = s->body,
+            .body_class = s->character ? BODY_SYNC_CLASS_CHARACTER : (s->desc.flags & BODY_SYNC_BODY_HEAVY) ? BODY_SYNC_CLASS_HEAVY : BODY_SYNC_CLASS_LIGHT,
+            .authority = s->character && !local ? s->player : BODY_SYNC_SEAT_HOST,
+        };
+        body_sync_bind(ep->sync, stand_world_id(ep->world, slot), &b);
+    }
+    stand_character_init(&ep->character, ep->world, (uint8_t)i);
+    for (uint32_t p = 1; local && p <= st->scenario.guests; p++) {
+        stand_character_init(&ep->others[p - 1u], ep->world, (uint8_t)p);
+    }
+    ep->built = bind;
+    return true;
+}
+
+static const uint64_t STAND_BUILD_KEY = 0xB0D75A11C0DEull ^ BODY_SYNC_TICK_HZ;
+
+static coop_session_t *guest_session(body_sync_stand_t *st, endpoint_t *ep, uint32_t tick) {
+    coop_session_config_t gc = {.link = ep->link, .build_key = STAND_BUILD_KEY, .player_key = ep->index, .world_key = st->scene.name,
+                                .world_key_size = (uint32_t)strlen(st->scene.name), .tick = tick, .baseline_max = TABLE_MAX};
+    return ep->link ? coop_session_join(&gc) : NULL;
+}
+
+/* A guest whose first leave or join in the scenario is a join is away from the start. */
+static bool away_at_start(const body_sync_stand_t *st, uint32_t g) {
+    for (uint32_t i = 0; i < st->scenario.net_count; i++) {
+        const body_sync_net_event_t *e = &st->scenario.net[i];
+        if (e->endpoint == g && (e->kind == BODY_SYNC_NET_JOIN || e->kind == BODY_SYNC_NET_LEAVE)) {
+            return e->kind == BODY_SYNC_NET_JOIN;
+        }
+    }
+    return false;
 }
 
 static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, bool local, body_sync_error_t *error) {
@@ -4542,60 +5149,16 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
     for (uint32_t i = 0; i < st->endpoints; i++) {
         endpoint_t *ep = &st->ep[i];
         ep->index = (uint8_t)i;
-        ep->rate_mhz = st->scenario.rate_mhz[i];
-        ep->world = calloc(1, sizeof(*ep->world));
-        ep->rings = calloc(STAND_BODIES_MAX, sizeof(*ep->rings));
-        ep->drawn_rings = calloc(STAND_BODIES_MAX, sizeof(*ep->drawn_rings));
-        ep->drawn_paused = calloc((size_t)STAND_BODIES_MAX * RING_TICKS, 1);
-        ep->drawn_turns = calloc((size_t)STAND_BODIES_MAX * RING_TICKS, sizeof(*ep->drawn_turns));
-        if (!ep->world || !ep->rings || !stand_world_build(ep->world, &st->scene, 1u + st->scenario.guests, error)) {
-            if (error && !error->text[0]) {
-                error_text(error, 0, "out of memory");
-            }
+        if (!endpoint_build(st, ep, true, error)) {
             body_sync_stand_destroy(st);
             return NULL;
         }
-        body_sync_config_t sc = {.world = ep->world->world,
-                                 .seat = (uint8_t)i,
-                                 .seats = st->endpoints,
-                                 .tick_hz = BODY_SYNC_TICK_HZ,
-                                 .max_speed = st->limits.max_speed,
-                                 .max_spin = st->limits.max_spin,
-                                 .character_category = STAND_CAT_CHARACTER,
-                                 .light_mass_max = st->light_mass,
-                                 .authority = (body_sync_authority_mode_t)st->authority};
-        memcpy(sc.bounds_min, st->limits.bounds_min, sizeof(sc.bounds_min));
-        memcpy(sc.bounds_max, st->limits.bounds_max, sizeof(sc.bounds_max));
-        ep->sync = body_sync_create(&sc);
-        if (!ep->sync || !body_sync_cues_init(&ep->cues, (uint8_t)i, st->endpoints, BODY_SYNC_TICK_HZ)) {
-            error_text(error, 0, "the seam refused its config");
-            body_sync_stand_destroy(st);
-            return NULL;
-        }
-        for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
-            stand_slot_t *s = &ep->world->slots[slot];
-            if (!s->live || s->desc.motion == BODY_SYNC_MOTION_STATIC) {
-                continue;
-            }
-            body_sync_bind_t bind = {
-                .body = s->body,
-                .body_class = s->character ? BODY_SYNC_CLASS_CHARACTER : (s->desc.flags & BODY_SYNC_BODY_HEAVY) ? BODY_SYNC_CLASS_HEAVY : BODY_SYNC_CLASS_LIGHT,
-                .authority = s->character && !local ? s->player : BODY_SYNC_SEAT_HOST,
-            };
-            body_sync_bind(ep->sync, stand_world_id(ep->world, slot), &bind);
-        }
-        stand_character_init(&ep->character, ep->world, (uint8_t)i);
-        for (uint32_t p = 1; local && p <= st->scenario.guests; p++) {
-            stand_character_init(&ep->others[p - 1u], ep->world, (uint8_t)p);
-        }
-        ep->built = true;
     }
     endpoint_t *host = &st->ep[0];
-    const uint64_t build_key = 0xB0D75A11C0DEull ^ BODY_SYNC_TICK_HZ;
     host->link = net_link_sim_host(st->sim, 1, places);
-    coop_session_config_t hc = {.link = host->link, .seats = st->endpoints, .build_key = build_key, .world_key = st->scene.name,
+    coop_session_config_t hc = {.link = host->link, .seats = st->endpoints, .build_key = STAND_BUILD_KEY, .world_key = st->scene.name,
                                 .world_key_size = (uint32_t)strlen(st->scene.name), .tick_hz = BODY_SYNC_TICK_HZ,
-                                .tick = st->start_tick[0]};
+                                .tick = st->start_tick[0], .baseline_max = TABLE_MAX};
     host->session = host->link ? coop_session_host(&hc) : NULL;
     if (!host->session) {
         error_text(error, 0, "the host's session did not start");
@@ -4603,12 +5166,17 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
         return NULL;
     }
     host->active = true;
+    st->sessions[0] = 1;
     for (uint32_t g = 1; g < st->endpoints; g++) {
         endpoint_t *ep = &st->ep[g];
+        if (away_at_start(st, g)) {
+            st->left[g] = true;
+            st->left_reason[g] = BODY_SYNC_LEFT_OTHER;
+            continue;
+        }
         ep->link = net_link_sim_guest(st->sim, 100u + g);
-        coop_session_config_t gc = {.link = ep->link, .build_key = build_key, .player_key = g, .world_key = st->scene.name,
-                                    .world_key_size = (uint32_t)strlen(st->scene.name), .tick = st->start_tick[g]};
-        ep->session = ep->link ? coop_session_join(&gc) : NULL;
+        ep->session = guest_session(st, ep, st->start_tick[g]);
+        st->sessions[g] = 1;
         if (!ep->session) {
             error_text(error, 0, "a guest's session did not start");
             body_sync_stand_destroy(st);
@@ -4762,7 +5330,33 @@ bool stand_testing_effect(body_sync_stand_t *st, stand_effect_t effect, body_syn
     return apply_effect(st, effect, target, origin) != APPLIED_REFUSED;
 }
 
-void stand_testing_mark_left(body_sync_stand_t *st, uint8_t seat) { mark_left(st, seat); }
+void stand_testing_mark_left(body_sync_stand_t *st, uint8_t seat) { mark_left(st, seat, COOP_CLOSE_LEFT); }
+
+uint32_t stand_testing_blob(body_sync_stand_t *st, uint32_t action, uint8_t sender, uint8_t *out, uint32_t capacity) {
+    if (action >= st->scenario.action_count || st->scenario.actions[action].verb != BODY_SYNC_VERB_SEND ||
+        st->scenario.actions[action].send_bytes > capacity) {
+        return 0;
+    }
+    blob_write(out, st->scenario.actions[action].send_bytes, action, sender);
+    return st->scenario.actions[action].send_bytes;
+}
+
+bool stand_testing_blob_in(body_sync_stand_t *st, uint32_t endpoint, uint8_t seat, const uint8_t *data, uint32_t size) {
+    return endpoint < st->endpoints && blob_in(st, &st->ep[endpoint], seat, data, size);
+}
+
+uint32_t stand_testing_table(body_sync_stand_t *st, uint8_t *out, uint32_t capacity) {
+    uint32_t size = table_write(st);
+    if (size > capacity) {
+        return 0;
+    }
+    memcpy(out, st->table, size);
+    return size;
+}
+
+bool stand_testing_table_in(body_sync_stand_t *st, uint32_t endpoint, const uint8_t *data, uint32_t size) {
+    return endpoint > 0 && endpoint < st->endpoints && table_apply(st, &st->ep[endpoint], data, size);
+}
 
 uint32_t stand_testing_tick(body_sync_stand_t *st, uint32_t endpoint) {
     return st && endpoint < st->endpoints ? coop_session_tick(st->ep[endpoint].session) : 0u;

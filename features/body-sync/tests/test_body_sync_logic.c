@@ -16,7 +16,9 @@ static const char *const shipped[] = {"two_walk",       "stack_punch", "pile_thr
                                       "throw_dummy",      "throw_glass_door", "throw_walker",
                                       "recall_flight",    "recall_carry",     "remove_owned",
                                       "catch_guest_throw_100", "catch_guest_throw_250", "catch_race", "catch_miss",
-                                      "mug_table_100", "mug_table_250", "mug_table_jitter", "return_rest"};
+                                      "mug_table_100", "mug_table_250", "mug_table_jitter", "return_rest",
+                                      "sleep_hit_take", "record_large", "seat_join_late", "seat_rejoin", "seat_host_leave",
+                                      "edge_minimize_guest", "edge_minimize_host", "edge_deaf_long_guest", "edge_deaf_long_host"};
 
 static body_sync_scenario_t scenario;
 static body_sync_scene_t scene;
@@ -213,7 +215,7 @@ static void test_refusals_name_their_line(void) {
         {"scenario a\nscene b\nguests 0\nexpect agree_at_rest 5cm\n", 4},
         {"scenario a\nscene b\nexpect divergence.max <= 1m\nguests 0\n", 3},
         {"scenario a\nscene b\nguests 0\nexpect left g1\n", 4},
-        {"scenario a\nscene b\nexpect left host\n", 3},
+        {"scenario a\nscene b\nexpect left player\n", 3},
         {"scenario a\nscene b\nexpect effect\n", 3},
         {"scenario a\nscene b\nexpect effect dummy glass\n", 3},
         {"scenario a\nscene b\nexpect held box\n", 3},
@@ -264,6 +266,19 @@ static void test_refusals_name_their_line(void) {
         {"scenario a\nscene b\nguests 1\np0 recall crate on p1\n", 4},
         {"scenario a\nscene b\nguests 1\nat 1s p0 recall crate on p1 rock contact glass\n", 4},
         {"scenario a\nscene b\nguests 1\np1 drop as d\np0 recall crate on d +1s +1s\n", 5},
+        {"scenario a\nscene b\nguests 1\np1 send 3B\n", 4},
+        {"scenario a\nscene b\nguests 1\np1 send 65537B\n", 4},
+        {"scenario a\nscene b\nguests 1\np1 send 1.5B\n", 4},
+        {"scenario a\nscene b\nguests 1\np1 send 64KB/s\n", 4},
+        {"scenario a\nscene b\nguests 1\nleave g1\n", 4},
+        {"scenario a\nscene b\nguests 1\nat 1s join host\n", 4},
+        {"scenario a\nscene b\nguests 1\nat 1s leave g1 g1\n", 4},
+        {"scenario a\nscene b\nguests 1\nat 1s join g2\n", 4},
+        {"scenario a\nscene b\nguests 1\nat 1s leave g1\nat 2s leave g1\n", 5},
+        {"scenario a\nscene b\nguests 1\nat 1s join g1\nat 2s join g1\n", 5},
+        {"scenario a\nscene b\nguests 1\nat 1s leave g1\nat 2s leave host\nat 3s join g1\n", 6},
+        {"scenario a\nscene b\nguests 1\nexpect left g1 gone\n", 4},
+        {"scenario a\nscene b\nguests 1\nexpect left g1 other\n", 4},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         body_sync_error_t error;

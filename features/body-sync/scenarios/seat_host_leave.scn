@@ -1,0 +1,24 @@
+# The host leaves in the tick a guest grabs: every guest's session closes as the host's, and the
+# grab no answer can reach ends refused.
+scenario seat_host_leave
+scene four_chars_item
+seed 71
+guests 2
+settle 5s
+
+net g1 rtt 100ms jitter 20ms loss 2%
+net g2 rtt 150ms jitter 20ms loss 2%
+
+p1 walk box
+at 3s p1 grab box as grab
+p2 walk 0 0
+at 3s leave host
+
+expect result grab refused
+expect left host
+expect left g1 host_left
+expect left g2 host_left
+# Once the host has left no world is the reference: these hold each endpoint to its word that it
+# left, and the run ending at all is the proof that nothing waits.
+expect no_stuck
+expect effects_once

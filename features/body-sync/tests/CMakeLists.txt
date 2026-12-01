@@ -190,7 +190,9 @@ set(BODY_SYNC_SLOW_SCENARIOS stack_punch pile_throw cabinet_carry mannequin_hits
     edge_throw_cut edge_stall edge_deaf load_overflow pile_settle_loss10 throw_catch
     bounce_wall cut_short cut_long hitch_guest hitch_host rate_mismatch rate_rough two_ping latency_drop
     throw_dummy throw_glass_door throw_walker recall_flight recall_carry remove_owned
-    catch_guest_throw_100 catch_guest_throw_250 catch_race catch_miss return_rest cues_relay cues_refused)
+    catch_guest_throw_100 catch_guest_throw_250 catch_race catch_miss return_rest cues_relay cues_refused
+    sleep_hit_take record_large seat_join_late seat_rejoin seat_host_leave edge_minimize_guest edge_minimize_host
+    edge_deaf_long_guest edge_deaf_long_host)
 # The same scenarios with the second layer on (the real seam; the stub has no layer): their
 # checks hold in both modes. The layer scenes name it themselves.
 set(BODY_SYNC_LAYER_KG 20)
@@ -340,6 +342,8 @@ body_sync_must_fail(mf_claim_unanswered 1 "FAIL line 9 no_stuck~claims unanswere
 body_sync_must_fail(mf_frozen_copy 1 "FAIL line 8 no_stuck~frozen")
 body_sync_must_fail(mf_knock_unseen 1 "FAIL line 9 effects_once~shown 0 times")
 body_sync_must_fail(mf_left_not 1 "FAIL line 6 left~g1 stayed")
+body_sync_must_fail(mf_left_reason 1 "FAIL line 7 left~expected another reason")
+body_sync_must_fail(mf_host_left_unsaid 1 "FAIL line 8 no_stuck~host left at tick")
 body_sync_must_fail(mf_guests0 2 "mf_guests0.scn:6: this check needs a guest")
 body_sync_must_fail(mf_angle_zero 1 "FAIL line 9 agree_at_rest~turned")
 body_sync_must_fail(mf_no_copy 1 "FAIL line 8 metric~no copy was measured")

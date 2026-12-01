@@ -59,6 +59,10 @@ extern "C" {
                                   once, failed when the body is gone
      remove <body>                p0 only: the host unbinds and destroys the body whoever owns
                                   it, and tells every guest; done at once, failed when gone
+     send <n>B                    one reliable record of n bytes (4..65536, its family byte and
+                                  header included) of opaque game data: a guest's to the host,
+                                  the host's to every guest seated then; done when every session
+                                  took it, refused when one answered TOO_LARGE, failed otherwise
    An action with `at` starts at that time and cuts off what the player was doing; one without
    it starts when the player's previous action in the file ends, at 0 for the first. An action
    may instead start on an event, `<player> <verb> <args> on <event> [+<time>] [as <label>]`,
@@ -83,6 +87,14 @@ extern "C" {
      at <time> stall <endpoint> for <time> the endpoint's frame stops, then it runs the missed
                                            ticks back to back, at most 8 a frame
      at <time> deaf <endpoint> for <time>  it keeps stepping and sending but reads nothing
+     at <time> leave <endpoint>            its session ends (coop_session_destroy); the host's ends
+                                           the run for every guest
+     at <time> join <guest>                it connects again with a new world and seam and takes
+                                           the host's table (README "Scenario format"); a guest
+                                           whose first leave or join is a join is away from tick 0.
+                                           Joins and leaves of one guest alternate; none follows
+                                           the host's leave. An action due while its player is
+                                           away starts once her world holds the table again.
 
    Checks at the end:
      expect agree_at_rest <length> [<angle>]   every guest's world matches the host's; an angle
@@ -92,9 +104,12 @@ extern "C" {
                                                 on every endpoint
      expect cues_once                           every endpoint played every cue it should
                                                 exactly once, in its origin's order
-     expect left <guest>                        that guest's session ended during the run; it
-                                                is then left out of the three checks above,
-                                                which a guest that left fails otherwise
+     expect left <endpoint> [<reason>]          that endpoint's session ended during the run
+                                                and it is away at the end; it is then left out
+                                                of the three checks above, which an endpoint
+                                                away at the end fails otherwise. <reason>, when
+                                                written, is how it ended: left host_left timeout
+                                                stalled kicked
      expect result <label> <result>             done granted refused hit missed rejected failed
      expect one_of <result> <label> <label> ... exactly one of 2..4 distinct labels ends so
      expect moved <body> <=|>= <length> [layer <length>]
@@ -157,6 +172,7 @@ typedef enum body_sync_verb {
     BODY_SYNC_VERB_WAIT,
     BODY_SYNC_VERB_RECALL,
     BODY_SYNC_VERB_REMOVE,
+    BODY_SYNC_VERB_SEND,
 } body_sync_verb_t;
 
 typedef enum body_sync_outcome {
@@ -195,6 +211,7 @@ typedef struct body_sync_action {
     body_sync_target_t target;
     float speed;        /* m/s; zero takes the tuning's; a heavy throw's must lie in its range */
     uint32_t wait_ticks; /* WAIT */
+    uint32_t send_bytes; /* SEND: the record's whole size */
     bool has_home;       /* RECALL `to`: where the host puts the body, else its spawn pose */
     float home[3];
     /* `on`: the action starts trigger_ticks after an event instead of at a time */
@@ -211,6 +228,8 @@ typedef enum body_sync_net_kind {
     BODY_SYNC_NET_CUT,
     BODY_SYNC_NET_STALL,
     BODY_SYNC_NET_DEAF,
+    BODY_SYNC_NET_LEAVE,
+    BODY_SYNC_NET_JOIN,
 } body_sync_net_kind_t;
 
 /* Bits of body_sync_net_event.fields: which fields of `conditions` the line sets. */
@@ -230,7 +249,7 @@ typedef struct body_sync_net_event {
     uint32_t line;
     uint32_t tick;
     body_sync_net_kind_t kind;
-    uint8_t endpoint;   /* 1..3 for net and cut; 0..3 for stall and deaf */
+    uint8_t endpoint;   /* 1..3 for net, cut and join; 0..3 for stall, deaf and leave */
     uint8_t directions; /* CONDITIONS */
     uint32_t fields;    /* CONDITIONS */
     net_link_conditions_t conditions; /* CONDITIONS: shares 0..1, times in ms */
@@ -252,12 +271,26 @@ typedef enum body_sync_expect_kind {
     BODY_SYNC_EXPECT_CUES_ONCE, /* every cue played once where it should be, never where it should not */
 } body_sync_expect_kind_t;
 
+/* How a session ended, for `expect left`: the stand maps the session's close reason onto these. */
+typedef enum body_sync_left_reason {
+    BODY_SYNC_LEFT_ANY = 0,
+    BODY_SYNC_LEFT_LEFT,      /* its own leave */
+    BODY_SYNC_LEFT_HOST_LEFT, /* the host ended the session */
+    BODY_SYNC_LEFT_TIMEOUT,   /* the link timed out */
+    BODY_SYNC_LEFT_STALLED,   /* it stopped taking reliable messages */
+    BODY_SYNC_LEFT_KICKED,    /* the host closed it: a kick or a protocol break */
+    BODY_SYNC_LEFT_OTHER,
+} body_sync_left_reason_t;
+/* The scenario word: "left", "host_left", ...; "any" for ANY. */
+const char *body_sync_left_reason_name(body_sync_left_reason_t reason);
+
 typedef struct body_sync_expect {
     uint32_t line;
     body_sync_expect_kind_t kind;
     float tolerance_m;   /* AGREE_AT_REST */
     float tolerance_deg; /* AGREE_AT_REST; negative when no angle was written: rotation not checked */
-    uint8_t endpoint;    /* LEFT: the guest 1..3 */
+    uint8_t endpoint;    /* LEFT: the endpoint 0..3 */
+    uint8_t reason;      /* LEFT: body_sync_left_reason_t, ANY when none was written */
     body_sync_outcome_t outcome; /* RESULT, ONE_OF */
     uint32_t label_count;        /* RESULT: 1; ONE_OF: 2..BODY_SYNC_EXPECT_LABELS_MAX */
     char labels[BODY_SYNC_EXPECT_LABELS_MAX][BODY_SYNC_LABEL_MAX];

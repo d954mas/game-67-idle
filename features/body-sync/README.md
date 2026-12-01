@@ -1060,7 +1060,11 @@ hangs on a lost answer; an outage longer than 3 s refuses it, and so does a
 host game that defers `body_sync_answer`: a claim it answers more than 3 s
 after the claim was made has already ended as refused on the claimant, and the
 host's grant meets her release. A claim record naming sequence 0 is FORMAT.
-The stand's `no_stuck` fails on any such timeout.
+The stand's `no_stuck` fails on any such timeout, unless the scenario froze
+that claim's path for at least the limit (a cut, stall or deafness of that
+guest, or a stall or deafness of the host): then no answer could arrive in
+time, the refusal is the limit working, and the scenario checks it with
+`expect result <grab> refused`.
 
 ## Running the stand
 
@@ -1108,14 +1112,17 @@ rate <host|gN> <x>hz                 # that endpoint steps x times a second of v
 [at <time>] <p0..p3> walk <x> <z> [speed <v>] | walk <body> [as <label>]
 [at <time>] <player> grab <body> | throw <x> <y> <z> [speed <v>] | throw <body> | drop | punch [<body>] | wait <time>
 [at <time>] p0 recall <body> [to <x> <y> <z>] | remove <body>   # the host's rule over a body whoever owns it
+[at <time>] <player> send <n>B       # one opaque reliable record of n bytes, 4..65536
 <player> <verb> <args> on <pN> <agent> contact <body> [+<time>] [as <label>]   # starts that long after pN's world sees the hit
 <player> <verb> <args> on <label> [+<time>] [as <label>]               # starts that long after the earlier action starts
 [at <time>] net <g1..g3> [to_host|to_guest] rtt|delay|jitter|reorder_delay <time> loss|dup|reorder <share> rate <B/s>|off
 at <time> cut <guest> for <time>     # nothing passes; 10 s or more disconnects
 at <time> stall <host|gN> for <time> # a long frame, then the missed ticks, 8 a frame
 at <time> deaf <host|gN> for <time>  # steps and sends, reads nothing
+at <time> leave <host|gN>            # its session ends; the host's ends every guest's
+at <time> join <gN>                  # a new session, world and seam, from the host's table
 
-expect agree_at_rest <length> [<angle>] | no_stuck | effects_once | left <guest>
+expect agree_at_rest <length> [<angle>] | no_stuck | effects_once | left <host|gN> [<reason>]
 expect result <label> <done|granted|refused|hit|missed|rejected|failed>
 expect one_of <outcome> <label> <label> ...
 expect moved <body> <=|>= <length>  # the body's travel on the host, first tick to last
@@ -1148,6 +1155,39 @@ becomes `granted` or `refused` when the host's answer arrives. A grab out of
 reach fails; scenarios walk first. An angle written in `agree_at_rest` is
 always a bound, `0deg` included. With `guests 0` the checks that compare a
 guest are refused.
+
+`send` puts one record of opaque game data on the reliable lane beside the
+sync's: a guest's to the host, the host's to every guest seated then. Its bytes
+are the family byte, the action and the sender, then a pattern the receiver
+checks byte by byte; anything else is refused and closes the peer, never
+asserted. The action is done when every session took the record, refused when
+the session answers `TOO_LARGE` (past `coop_session_record_max`), failed
+otherwise; `effects_once` then holds every taken record to arriving exactly
+once where it went, unless that endpoint's session ended first, and nowhere
+else.
+
+`leave` ends an endpoint's session (`coop_session_destroy`): a guest's world
+and seam stay as they were for the checks, its link goes, and what its player
+waited for ends (a grab refused, a hit rejected) and what she was doing stops;
+the host's leave closes every guest's session with `HOST_LEFT`, and nobody joins
+after it. `join` connects a guest again, or for the first time when its first
+leave or join is a join (it is away from tick 0): a new link once the network
+has a place for it (the old one frees when the host has polled its leave), a
+new world from the scene and a new seam with nothing bound. On its seat the host
+gives her character back to her seat (`body_sync_assign`; a leave gave it to
+the host) and sends its table as a coop baseline: every body its seam has bound,
+with its id, owner, authority number, template (a spawned body) and motion. The
+guest checks all of it before it applies any (a size, an id, a seat, a template,
+a pose past the scene's bounds or limits, a scene body it lacks: the whole table
+is refused and it leaves), removes the scene bodies the host no longer has,
+spawns the ones it made, places every body where the host has it and binds each
+under the host's owner and number (`body_sync_bind`'s late joiner). States
+before the table are dropped; records are held in their order (64 at most, else
+it leaves) and follow the table, the first `records_before` of them dropped as
+inside it. A join that holds no table in 10 s ends and the guest stays away. An
+action due while its player is away starts once her world holds the table.
+`expect left` takes the host too, and a reason: `left` (its own), `host_left`,
+`timeout`, `stalled`, `kicked` (a kick or a protocol break).
 
 `expect pace <label>` holds a walk to a point to what physics alone does with
 it: once the run ends, the stand runs the same scenario, seed and modes again on
@@ -1450,9 +1490,12 @@ take); a guest with none fails a check of it.
 `test_body_sync_checks`, a return that draws the host's or the thrower's picture
 10 cm off fails it by the plant.
 
-A guest whose session ended fails `agree_at_rest`, `no_stuck` and
-`effects_once` with "gN left at tick T" unless the scenario says `expect left
-gN`; a check never passes on a guest it did not compare.
+An endpoint away at the end (its session ended, or it never joined) fails
+`agree_at_rest`, `no_stuck` and `effects_once` with "gN left at tick T" (or
+"host left") unless the scenario says `expect left gN`; a check never passes on
+an endpoint it did not compare. A guest that joined again is compared as it is
+at the end. With the host away no world is the reference: `agree_at_rest`
+compares nothing, and each guest's own `expect left` is what holds.
 
 Network situations covered by the shipped scenarios: a same-tick grab dispute
 (`grab_dispute`), a throw with the thrower's path cut in flight
@@ -1470,17 +1513,27 @@ claim dropped (`recall_flight`, `recall_carry`), a removal of a guest's body in
 flight (`remove_owned`), a guest catching another guest's throw in flight at 100
 and 250 ms and two guests reaching for it at once (`catch_guest_throw_100`,
 `catch_guest_throw_250`, `catch_race`; a reach that misses: `catch_miss`), a
-throw at a mannequin the host walks across its line (`throw_walker`), and
-hostile bytes on every parser (seeded fuzz in the
+throw at a mannequin the host walks across its line (`throw_walker`), bodies
+asleep on the host taken, hit and walked through (`sleep_hit_take`), records of
+the largest size the session takes each way and one byte more, refused at the
+send (`record_large`), a guest joining 4 s into play onto bodies moved and
+renumbered (`seat_join_late`), a guest leaving with the box in hand and again
+with its throw in flight, then coming back (`seat_rejoin`), the host leaving in
+the tick a guest grabs (`seat_host_leave`), a guest's and a host's window
+minimised for 30 s (`edge_minimize_guest`, `edge_minimize_host`), a guest and a
+host that stop reading for 10 s (`edge_deaf_long_guest`, `edge_deaf_long_host`),
+and hostile bytes on every parser (seeded fuzz in the
 tests). The stand never reuses a scene body's slot, so an old packet meeting a
 reused slot is covered at the seam only (`test_body_sync_stub`, both
 implementations: a guest's state and release of another generation after the
 host binds the slot again under her seat and number are stale, and a
-generation equal modulo 16 is refused for the quarantine). Not yet
-covered: a sleeping body moved by the host, more moving bodies than a budget allows, a record over the unfragmented limit, a reader that stalls for 10 s,
-reconnects, joins and the host leaving (the seam has no baseline yet), the
-16-bit packet number wrapping, a guest pushing a stack
-or standing on a host's body, and a host whose window is minimised.
+generation equal modulo 16 is refused for the quarantine). More moving bodies
+than a budget allows is `load_overflow`, the 16-bit packet number's wrap is
+`test_body_sync_sender`'s, and a guest pushing a stack or standing on a host's
+body is the second layer's (`layer_push`, `layer_stand`). Not yet covered: a
+table larger than one baseline a seat may hold (a scene past about a thousand
+bodies), and a late joiner's body that is in a hand or in flight at the join
+(its hold travels in the owner's states, never in the table).
 
 ## Validation
 
@@ -1599,6 +1652,14 @@ The scenes `authority_host_push`, `authority_two_guests`,
 `authority_two_guests_far` and `authority_leave` and the
 second layer's, the throws' and the heap's scenes under `--authority
 interaction` (`test_body_sync_interaction_scn_*`, slow) run it on the stand.
+`test_body_sync_checks` also takes a `send`'s record a second time
+(`effects_once` fails), and refuses records and tables out of place: a byte,
+a size, the sender, the action; a table's version, count, slot, generation,
+seat, template, a position past the bounds or not a number, a rotation not a
+unit, a speed past the limit, a body named twice, and 200 tables with random
+bit flips (refused or taken, never a crash). `mf_left_reason` and
+`mf_host_left_unsaid` must fail on another reason and on a host's leave the
+scenario does not name.
 `test_body_sync_checks` (core) plants a defect after a clean run (a body only
 a guest has, one a guest lacks, a moved copy, a kinematic body nobody holds, a
 body under a seat that left, a knock applied twice, a broken body back, a
@@ -1747,7 +1808,13 @@ takes `line_known` and `now`), the hold in the cue layer (`body_sync_cues_hold`,
 per origin, `body_sync_cues_t.held` and `.held_count`, fields added; a reset drops
 the seat's held cues), a cue whose origin has no picture played at once, the host's
 own seat its own line, `body_sync_seat_line_tick` unknown without a clock sample or
-half the circle off, and the stub's line over its last 64 state packets; 0.9.1 one render offset
+half the circle off, and the stub's line over its last 64 state packets; 0.12.1 the stand's
+seat lifecycle (`leave` and `join`, a late joiner's table as a coop baseline, `expect left` of the
+host and with a reason; `BODY_SYNC_NET_LEAVE`, `_JOIN`, `body_sync_left_reason_t` and
+`body_sync_expect_t.reason`, added), opaque records (`send`, `BODY_SYNC_VERB_SEND`,
+`body_sync_action_t.send_bytes`, added; checked by `effects_once`), `no_stuck` letting a claim
+timeout pass when the scenario froze that claim's path for the limit, and nine scenarios of the
+edge-case catalog; 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as
 fast, with one 5 m reach (a lost take's and a handover's own reach and

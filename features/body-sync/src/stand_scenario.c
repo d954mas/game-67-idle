@@ -239,6 +239,23 @@ static bool endpoint_word(const char *word, uint8_t *endpoint) {
     return guest_word(word, endpoint);
 }
 
+static const char *const LEFT_REASON_WORDS[] = {"any", "left", "host_left", "timeout", "stalled", "kicked", "other"};
+
+const char *body_sync_left_reason_name(body_sync_left_reason_t reason) {
+    return (uint32_t)reason < sizeof(LEFT_REASON_WORDS) / sizeof(LEFT_REASON_WORDS[0]) ? LEFT_REASON_WORDS[reason] : "other";
+}
+
+/* "other" names what the stand reports, never what a scenario may expect. */
+static bool left_reason_word(const char *word, uint8_t *reason) {
+    for (uint8_t r = BODY_SYNC_LEFT_LEFT; r < BODY_SYNC_LEFT_OTHER; r++) {
+        if (strcmp(word, LEFT_REASON_WORDS[r]) == 0) {
+            *reason = r;
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool body_word(parser_t *p, const char *word, body_sync_target_t *target) {
     if (!name_word(word, BODY_SYNC_NAME_MAX - 1)) {
         return refuse(p, "'%s' is not a body name", word);
@@ -422,6 +439,18 @@ static bool action(parser_t *p, const line_words_t *w, uint32_t first, bool time
         if (!time_word(p, w->word[arg], &a.wait_ticks)) {
             return false;
         }
+    } else if (strcmp(verb, "send") == 0) {
+        a.verb = BODY_SYNC_VERB_SEND;
+        double size;
+        const char *unit;
+        if (arg + 1 != end) {
+            return refuse(p, "send needs one size%s", "");
+        }
+        /* 4: the family byte and the header the receiver checks the bytes against. */
+        if (!quantity(w->word[arg], &size, &unit) || strcmp(unit, "B") != 0 || size != floor(size) || !(size >= 4.0 && size <= 65536.0)) {
+            return refuse(p, "'%s' is not a record size of 4B..65536B", w->word[arg]);
+        }
+        a.send_bytes = (uint32_t)size;
     } else if (strcmp(verb, "recall") == 0 || strcmp(verb, "remove") == 0) {
         bool recall = strcmp(verb, "recall") == 0;
         a.verb = recall ? BODY_SYNC_VERB_RECALL : BODY_SYNC_VERB_REMOVE;
@@ -586,6 +615,23 @@ static bool timed_condition(parser_t *p, const line_words_t *w, uint32_t first, 
     return add_net(p, &e);
 }
 
+static bool lifecycle(parser_t *p, const line_words_t *w, uint32_t first, uint32_t tick) {
+    body_sync_net_event_t e;
+    memset(&e, 0, sizeof(e));
+    e.line = p->line;
+    e.tick = tick;
+    bool join = strcmp(w->word[first], "join") == 0;
+    e.kind = join ? BODY_SYNC_NET_JOIN : BODY_SYNC_NET_LEAVE;
+    if (w->count != first + 2) {
+        return refuse(p, "%s needs one %s", w->word[first], join ? "guest" : "endpoint");
+    }
+    bool who = join ? guest_word(w->word[first + 1], &e.endpoint) : endpoint_word(w->word[first + 1], &e.endpoint);
+    if (!who) {
+        return refuse(p, join ? "join needs a guest g1..g3, not '%s'" : "'%s' is not host or g1..g3", w->word[first + 1]);
+    }
+    return add_net(p, &e);
+}
+
 static bool metric_limit(parser_t *p, stand_metric_unit_t unit, const char *value, double *out) {
     float f;
     uint32_t ticks;
@@ -688,8 +734,11 @@ static bool expect(parser_t *p, const line_words_t *w) {
         copy_text(e.body, sizeof(e.body), w->word[2]);
     } else if (strcmp(what, "left") == 0) {
         e.kind = BODY_SYNC_EXPECT_LEFT;
-        if (w->count != 3 || !guest_word(w->word[2], &e.endpoint)) {
-            return refuse(p, "left needs one guest g1..g3%s", "");
+        if (w->count < 3 || w->count > 4 || !endpoint_word(w->word[2], &e.endpoint)) {
+            return refuse(p, "left needs one endpoint, host or g1..g3, and at most a reason%s", "");
+        }
+        if (w->count == 4 && !left_reason_word(w->word[3], &e.reason)) {
+            return refuse(p, "'%s' is not a reason: left host_left timeout stalled kicked", w->word[3]);
         }
     } else if (strcmp(what, "result") == 0) {
         e.kind = BODY_SYNC_EXPECT_RESULT;
@@ -791,6 +840,12 @@ static bool statement(parser_t *p, const line_words_t *w) {
             return refuse(p, "%s needs 'at <time>' before it", head);
         }
         return timed_condition(p, w, first, tick);
+    }
+    if (strcmp(head, "leave") == 0 || strcmp(head, "join") == 0) {
+        if (!timed) {
+            return refuse(p, "%s needs 'at <time>' before it", head);
+        }
+        return lifecycle(p, w, first, tick);
     }
     if (timed) {
         return refuse(p, "'%s' cannot follow at", head);
@@ -969,6 +1024,30 @@ static bool finish(parser_t *p) {
             p->line = s->net[i].line;
             return refuse(p, "this guest is not in the run: raise 'guests'%s", "");
         }
+    }
+    /* Each guest's leaves and joins alternate in time order, a first join meaning away from the
+       start; the host leaves once and ends the run, so nobody joins after it. */
+    bool away[1u + BODY_SYNC_GUESTS_MAX] = {false}, seen[1u + BODY_SYNC_GUESTS_MAX] = {false};
+    bool host_gone = false;
+    for (uint32_t i = 0; i < s->net_count; i++) {
+        const body_sync_net_event_t *e = &s->net[i];
+        if (e->kind != BODY_SYNC_NET_LEAVE && e->kind != BODY_SYNC_NET_JOIN) {
+            continue;
+        }
+        p->line = e->line;
+        bool join = e->kind == BODY_SYNC_NET_JOIN;
+        if (host_gone) {
+            return refuse(p, "the host has left: the run is over for everyone%s", "");
+        }
+        if (!seen[e->endpoint] && join) {
+            away[e->endpoint] = true;
+        }
+        seen[e->endpoint] = true;
+        if (join != away[e->endpoint]) {
+            return refuse(p, join ? "this guest is in the run already: a join follows its leave%s" : "this endpoint is away: a leave follows its join%s", "");
+        }
+        away[e->endpoint] = !join;
+        host_gone = e->endpoint == BODY_SYNC_ENDPOINT_HOST;
     }
     for (uint32_t i = 0; i < s->expect_count; i++) {
         const body_sync_expect_t *e = &s->expects[i];

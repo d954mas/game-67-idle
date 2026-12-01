@@ -1,0 +1,7 @@
+# The guest leaves on its own: the check names another reason.
+scenario mf_left_reason
+scene two_chars_item
+guests 1
+p1 walk -2 -1
+at 1s leave g1
+expect left g1 host_left

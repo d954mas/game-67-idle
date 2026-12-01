@@ -1,0 +1,27 @@
+# A guest joins 4 s into play, after another guest's throw moved the pile and took its ball under
+# new authority numbers: she takes the host's table, then picks up that ball and throws it.
+scenario seat_join_late
+scene pile60_four
+seed 67
+guests 2
+settle 10s
+
+net g1 rtt 100ms jitter 20ms loss 2%
+net g2 rtt 150ms jitter 20ms loss 2%
+
+p1 grab ball_s as grab1
+p1 wait 300ms
+p1 throw pile30 speed 8 as throw1
+at 4s join g2
+at 7s p2 walk ball_s
+p2 grab ball_s as grab2
+p2 wait 300ms
+p2 throw pile10 speed 8 as throw2
+
+expect result grab1 granted
+expect result throw1 done
+expect result grab2 granted
+expect result throw2 done
+expect agree_at_rest 1cm 2deg
+expect no_stuck
+expect effects_once

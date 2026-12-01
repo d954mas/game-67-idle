@@ -1,0 +1,28 @@
+# Bodies asleep on the host: the guest takes the sleeping ball, throws it into the sleeping pile,
+# and once the pile sleeps again the host's character walks through it.
+scenario sleep_hit_take
+scene pile60
+seed 5
+guests 1
+settle 10s
+
+net g1 rtt 100ms jitter 20ms loss 2%
+
+# Derived: Box3D puts a body still for 0.5 s (b3_timeToSleep) to sleep, and the seam stops sending
+# a rest pose once it is acknowledged (README "The real seam"), so 3 s in every body is asleep on
+# the host and quiet on the wire.
+p1 wait 3s
+p1 grab ball as grab
+p1 wait 500ms
+p1 throw pile30 speed 7 as throw
+at 12s p0 walk 3 0 as push
+
+expect result grab granted
+expect result throw done
+expect result push done
+# Derived: a sleeping body never moves; past the 1 cm agree bound a travel is the hit's, not a
+# copy grid step (3.4 mm).
+expect moved pile30 >= 1cm
+expect agree_at_rest 1cm 2deg
+expect no_stuck
+expect effects_once

@@ -335,6 +335,88 @@ static void test_effects_ignore_a_characters_own_flag_bits(void) {
     body_sync_stand_destroy(stand);
 }
 
+/* A record a session took arrives once: one taken twice fails, and nothing out of place is taken. */
+static void test_effects_fail_on_a_record_taken_twice(void) {
+    body_sync_stand_t *stand = run("scenario planted\nscene two_chars_item\nguests 1\np1 send 600B as s\np0 send 4B as t\n"
+                                   "expect result s done\nexpect result t done\nexpect effects_once\n");
+    uint8_t bytes[600];
+    uint32_t size = stand_testing_blob(stand, 0, 1, bytes, sizeof(bytes));
+    TEST_ASSERT_EQUAL_UINT32(600, size);
+    TEST_ASSERT_TRUE(stand_testing_blob_in(stand, 0, 1, bytes, size));
+    fails(stand, 8, "took the record of action 0 2 times");
+    body_sync_stand_destroy(stand);
+}
+
+static void test_a_record_out_of_place_is_refused(void) {
+    body_sync_stand_t *stand = run("scenario planted\nscene two_chars_item\nguests 1\np1 send 600B as s\np0 send 4B as t\np1 walk 1 1\n"
+                                   "expect effects_once\n");
+    uint8_t bytes[600], bad[600];
+    uint32_t size = stand_testing_blob(stand, 0, 1, bytes, sizeof(bytes));
+    memcpy(bad, bytes, size);
+    bad[300] ^= 1u;
+    TEST_ASSERT_FALSE(stand_testing_blob_in(stand, 0, 1, bad, size));       /* a byte changed */
+    TEST_ASSERT_FALSE(stand_testing_blob_in(stand, 0, 1, bytes, size - 1)); /* short */
+    TEST_ASSERT_FALSE(stand_testing_blob_in(stand, 0, 2, bytes, size));     /* another seat's */
+    TEST_ASSERT_FALSE(stand_testing_blob_in(stand, 1, 0, bytes, size));     /* the guest's own, from the host */
+    TEST_ASSERT_FALSE(stand_testing_blob_in(stand, 0, 1, bytes, 3));
+    memcpy(bad, bytes, size);
+    bad[1] = 2; /* action 2 is a walk */
+    TEST_ASSERT_FALSE(stand_testing_blob_in(stand, 0, 1, bad, size));
+    bad[1] = 200; /* no such action */
+    TEST_ASSERT_FALSE(stand_testing_blob_in(stand, 0, 1, bad, size));
+    uint32_t t = stand_testing_blob(stand, 1, 0, bytes, sizeof(bytes));
+    TEST_ASSERT_FALSE(stand_testing_blob_in(stand, 0, 1, bytes, t)); /* the host's own, from a guest */
+    TEST_ASSERT_TRUE(body_sync_stand_report(stand)->passed);
+    body_sync_stand_destroy(stand);
+}
+
+/* The host's table is untrusted on a late joiner: any field out of place refuses it whole, and
+   bytes flipped at random are refused or taken, never a crash. */
+static void test_a_table_out_of_place_is_refused(void) {
+    body_sync_stand_t *stand = run("scenario planted\nscene pile60\nguests 1\np1 walk 1 1\nexpect no_stuck\n");
+    static uint8_t table[3 + 1024 * 60], bad[sizeof(table)];
+    uint32_t size = stand_testing_table(stand, table, sizeof(table));
+    TEST_ASSERT_TRUE(size > 3 + 60);
+    const uint32_t entry = 3 + 60; /* the second body's: id, seat, number, template, then 13 floats */
+    struct {
+        uint32_t at;
+        uint8_t value;
+        const char *what;
+    } cases[] = {
+        {0, 9, "version"},
+        {1, 0xFF, "count past the size"},
+        {entry + 1, 0x7F, "slot past the bodies"},
+        {entry + 2, 0, "generation 0"},
+        {entry + 4, 9, "seat past the endpoints"},
+        {entry + 7, 200, "template past the scene's"},
+        {entry + 8 + 3, 0x7F, "position past the bounds"},
+        {entry + 8 + 3, 0xFF, "position past the bounds or not a number"},
+        {entry + 8 + 15, 0x40, "rotation not a unit"},
+        {entry + 8 + 31, 0x7F, "speed past the limit"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        memcpy(bad, table, size);
+        bad[cases[i].at] = cases[i].value;
+        TEST_ASSERT_FALSE_MESSAGE(stand_testing_table_in(stand, 1, bad, size), cases[i].what);
+    }
+    memcpy(bad, table, size);
+    memcpy(bad + entry, table + 3, 4); /* a body named twice */
+    TEST_ASSERT_FALSE(stand_testing_table_in(stand, 1, bad, size));
+    TEST_ASSERT_FALSE(stand_testing_table_in(stand, 1, table, size - 1));
+    TEST_ASSERT_FALSE(stand_testing_table_in(stand, 1, table, 2));
+    TEST_ASSERT_FALSE(stand_testing_table_in(stand, 0, table, size)); /* the host takes none */
+    uint32_t seed = 12345u;
+    for (int round = 0; round < 200; round++) {
+        memcpy(bad, table, size);
+        for (int k = 0; k < 4; k++) {
+            seed = seed * 1664525u + 1013904223u;
+            bad[(seed >> 8) % size] ^= (uint8_t)(1u << ((seed >> 4) & 7u));
+        }
+        (void)stand_testing_table_in(stand, 1, bad, size);
+    }
+    body_sync_stand_destroy(stand);
+}
+
 static void test_effects_fail_on_a_knock_applied_twice(void) {
     body_sync_stand_t *stand = run("scenario planted\nscene mannequin\nguests 1\np0 walk 1 0\np0 punch dummy as hit\n"
                                    "expect result hit hit\nexpect effects_once\n");
@@ -1118,6 +1200,9 @@ int main(int argc, char **argv) {
     RUN_TEST(test_aligned_gap_fails_on_states_shown_a_tick_early);
     RUN_TEST(test_aligned_gap_fails_on_a_guest_drawing_its_bodies_off_what_it_sends);
     RUN_TEST(test_a_paused_predictions_lead_stays_out_of_aligned_gap);
+    RUN_TEST(test_effects_fail_on_a_record_taken_twice);
+    RUN_TEST(test_a_record_out_of_place_is_refused);
+    RUN_TEST(test_a_table_out_of_place_is_refused);
     RUN_TEST(test_agree_fails_on_a_body_only_a_guest_has);
     RUN_TEST(test_agree_fails_on_a_body_a_guest_lacks);
     RUN_TEST(test_agree_fails_on_a_moved_copy);
