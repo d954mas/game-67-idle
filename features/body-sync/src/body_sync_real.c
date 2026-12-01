@@ -1948,7 +1948,11 @@ static bool mark_near(b3ShapeId shape, void *context) {
    what it shoves in turn. The mark lasts while its motion stays within the shove's speed, which is
    the residual motion the shove left decaying over the next steps; faster, this side moves it
    again, and it counts. A side contact is counted too: a step that shoves a neighbour also spins
-   it. Run after the step, before anything reads this side's motion. */
+   it. A character, or a body one carries, has no residual motion to excuse: its agent drives it
+   every step, so its mark lasts only the step of the shove: kept, a walk slowed by the copy it
+   presses (a resting copy is a wall for a step) stays under the shove's speed, and the press it
+   makes is ignored for as long as the wall holds it. Run after the step, before anything reads
+   this side's motion. */
 static float motion_speed(b3BodyId body, float *extent_out) {
     b3Vec3 v = b3Body_GetLinearVelocity(body), w = b3Body_GetAngularVelocity(body);
     b3AABB box = b3Body_ComputeAABB(body);
@@ -1968,7 +1972,9 @@ static void note_shoves(body_sync_t *s, uint32_t step) {
         if (!s->authority.bodies[slot].bound || !b3Body_IsValid(e->body)) {
             continue;
         }
-        if (e->shoved && (s->plant_shove_forgotten || !b3Body_IsAwake(e->body) || !sync_authority_local(&s->authority, &s->authority.bodies[slot]) ||
+        const sync_authority_body_t *a = &s->authority.bodies[slot];
+        bool agent_driven = e->body_class == BODY_SYNC_CLASS_CHARACTER || a->holder != BODY_SYNC_ID_NONE;
+        if (e->shoved && (s->plant_shove_forgotten || agent_driven || !b3Body_IsAwake(e->body) || !sync_authority_local(&s->authority, a) ||
                           motion_speed(e->body, NULL) > e->shove_speed)) {
             e->shoved = false;
         }
