@@ -3069,6 +3069,48 @@ static void test_a_quiet_body_waits_for_its_moving_neighbour(void) {
     TEST_ASSERT_EQUAL_UINT8(BODY_SYNC_SEAT_HOST, seat_on_host(2));
 }
 
+/* The host sets its copy of her resting box on her rest pose once and then leaves it where its
+   own solver settles it within the drift bound: set back every tick, a copy its world balances a
+   hair off her pose was pushed back out of the overlap each step, and the island around it never
+   slept. A settle is stood in for by a move of the host's copy 0.2 mm aside (under the 0.42 mm
+   bound); one past the bound is set back (the knock in the confirmation's test). */
+static float rest_copy_set_back(bool planted) {
+    settle_interaction();
+    if (planted) {
+        body_sync_plant_rest_replaced(host.sync);
+    }
+    drop_rest_word[2] = true;
+    hand(&guest, 1, 2.0f, 0.6f);
+    drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
+    TEST_ASSERT_TRUE_MESSAGE(tick_until_local(&guest, 2, 60), "she never took the box: the case is not met");
+    put_away(&guest, 1);
+    for (int k = 0; k < 120; k++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)) && speed_of(guest.bodies[2]) < 1e-3f, "her box is not hers at rest: the case is not met");
+    TEST_ASSERT_TRUE_MESSAGE(apart(host.bodies[2], guest.bodies[2]) < 1e-4f, "the host's copy never stood on her rest pose: the case is not met");
+    b3Vec3 p = b3Body_GetPosition(host.bodies[2]);
+    b3Vec3 aside = {p.x + 0.0002f, p.y, p.z};
+    b3Body_SetTransform(host.bodies[2], aside, b3Body_GetRotation(host.bodies[2]));
+    for (int k = 0; k < 10; k++) {
+        tick_all();
+    }
+    drop_rest_word[2] = false;
+    return apart_from(host.bodies[2], aside);
+}
+
+static void test_the_hosts_copy_settled_within_the_bound_stays(void) {
+    float moved = rest_copy_set_back(false);
+    char what[96];
+    snprintf(what, sizeof(what), "the host's copy settled 0.2 mm off her pose was moved %.6f m", (double)moved);
+    TEST_ASSERT_TRUE_MESSAGE(moved < 1e-5f, what);
+}
+
+static void test_a_copy_set_back_every_tick_is_seen(void) {
+    float moved = rest_copy_set_back(true);
+    TEST_ASSERT_TRUE_MESSAGE(moved > 1e-4f, "the planted copy stayed aside: the check cannot see it");
+}
+
 /* A body the host's agent sets going is the host's until it rests: a guest's touch never takes it. */
 static void test_what_the_hosts_agent_sets_going_stays_the_hosts(void) {
     settle_interaction();
@@ -3948,6 +3990,8 @@ int main(void) {
     RUN_TEST(test_the_hosts_character_is_stopped_by_a_guests_body);
     RUN_TEST(test_a_state_from_before_the_grant_is_dropped);
     RUN_TEST(test_a_quiet_body_waits_for_its_moving_neighbour);
+    RUN_TEST(test_the_hosts_copy_settled_within_the_bound_stays);
+    RUN_TEST(test_a_copy_set_back_every_tick_is_seen);
     RUN_TEST(test_what_the_hosts_agent_sets_going_stays_the_hosts);
     RUN_TEST(test_an_owned_body_never_takes_a_moving_one);
     RUN_TEST(test_the_host_takes_back_two_guests_touching_bodies);

@@ -84,6 +84,8 @@ void body_sync_plant_rest_dead_zone(body_sync_t *sync);
 void body_sync_plant_rest_unquantized(body_sync_t *sync);
 /* This guest drives a copy in the rest hold to its owner's step as a kinematic sweep. */
 void body_sync_plant_hold_sweep(body_sync_t *sync);
+/* A copy of a resting owner is set on the rest pose again every tick its solver moved it. */
+void body_sync_plant_rest_replaced(body_sync_t *sync);
 /* This side lets a body it owns by interaction take with motion gained after it rested. */
 void body_sync_plant_correction_takes(body_sync_t *sync);
 /* This side sets a sleeping body of its own outside the config box on its clamped rest pose. */

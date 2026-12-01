@@ -530,7 +530,8 @@ holds on a guest (`src/sync_soft.h`):
   interaction, the return), so it stays where it lies: the host's first states of it,
   rounded to the copy grid while the host's body is awake, are that pose within a step
   of the grid. An owner's rest is held exactly: a copy off its owner's rest pose,
-  driven here or dynamic on the host, is set on it, with no dead zone; a still, awake
+  driven here or dynamic on the host, is set on it, with no dead zone, once a rest, and is
+  then left where its solver settles it within the return's drift bound; a still, awake
   owner's rounded pose is followed only past a step of the grid. Every correction of a
   copy at rest sets physics on the pose without velocity, never a kinematic sweep: a
   step of 3.4 mm in a tick is 0.2 m/s, which drags what lies on the copy and wakes it.
@@ -795,9 +796,13 @@ ignores the mode.
   very pose its rest record decodes to (the sim grid, taken to the pose that encodes to
   itself), velocities nil, and sends that pose while the rest lasts: both worlds hold the
   same numbers, so neither grid's tolerance stacks on the other's.
-  Its own physics goes on meanwhile; once it has moved further than a cell of that
-  grid's diagonal (its solver settling a pose so set stays within it) or turned past a
-  quiet body's creep in a tick, the rest ends and the next is quantized anew. Keeping
+  Its own physics goes on meanwhile; once a point of it has moved further than a cell of
+  that grid's diagonal (its solver settling a pose so set stays within it; a turn counts
+  by its corners' move, the angle times the body's half-diagonal), the rest ends and the
+  next is quantized anew. A bound on the angle alone, a quiet body's creep in a tick
+  (0.00027 rad), lay under the solver's own settling of a pose so set (up to 0.001 rad a
+  tick in the stand's piles): rests ended, and the host's take-back of a return left its
+  own pose, on that noise. Keeping
   the pose as an anchor across a wake, so the next rest went out on it again, set bodies
   back up to that bound as they fell asleep and was measured worse (`layer_nudge` at 300
   ms, 24 seeds: 15 failures against 7 without). Outside the config box a body is never set on a rest pose
@@ -815,7 +820,11 @@ ignores the mode.
   costs nothing). A new stamp is a new rest to send even on the same pose, so a body that
   drifts past its bound and resettles on its very pose gets a word for the new episode
   instead of waiting for the age bound. The host sets its copy of a guest's body exactly
-  on her rest pose, with no dead zone, and once its copy stands there sends her its word:
+  on her rest pose, with no dead zone, once a rest, and then leaves it where its own solver
+  settles it within that same drift bound: set back every tick, a copy its world balances a
+  hair off her pose was pushed out of the overlap again each step, so the island never
+  slept and her pictures of the pile crept (in `layer_nudge` about 20 copies a tick, 0.01
+  to 0.15 mm each). Once its copy stands within the bound it sends her its word:
   a `STUB_REC_REST` record naming the body, the ownership's number and her stamp, echoed
   only from a state it took from her under that very number (a hand-over within one
   tick confirms nothing of the previous owner's), once per number, stamp and pose (the

@@ -25,11 +25,13 @@
 
 enum { BODY_SLOTS_HASH = 4 * BODY_SYNC_BODIES_MAX };
 
-/* How far a body set on its rest pose may settle off it and still rest there: its solver
-   moves a pose set on the sim grid toward where its contacts balance, by up to a cell's
-   diagonal; further, or a turn past a quiet body's creep in one tick, is motion. */
+/* How far a point of a body set on its rest pose may settle off it and still rest there: its
+   solver moves a pose set on the sim grid toward where its contacts balance, by up to a cell's
+   diagonal; further is motion. A turn counts by how far it moves the body's corners
+   (settled_near): a bound on the angle alone, a quiet body's creep in a tick (0.00027 rad), lay
+   under the solver's own settling of a pose so set (up to 0.001 rad a tick), so a resting body's
+   rest ended, and a host's copy was set back, on the solver's noise. */
 #define REST_HOLD_DRIFT_M (1.7320508f * SYNC_SIM_POSITION_STEP)
-#define REST_HOLD_DRIFT_RAD (SYNC_POLICY_QUIET_RAD / (float)SYNC_POLICY_QUIET_TICKS)
 
 typedef struct entry {
     b3BodyId body;
@@ -116,6 +118,7 @@ typedef struct entry {
        the rest episode it last confirmed to her: number, her stamp, the pose as she sent it. */
     uint16_t in_number;
     bool confirmed;
+    bool rest_set; /* set on its owner's rest pose since that rest began */
     uint16_t confirmed_number;
     uint32_t confirmed_stamp;
     float confirmed_at[7];
@@ -162,6 +165,7 @@ struct body_sync {
     bool plant_rest_dead_zone;    /* body_sync_plant_rest_dead_zone */
     bool plant_rest_unquantized;  /* body_sync_plant_rest_unquantized */
     bool plant_hold_sweep;        /* body_sync_plant_hold_sweep */
+    bool plant_rest_replaced;     /* body_sync_plant_rest_replaced */
     bool plant_correction_takes;  /* body_sync_plant_correction_takes */
     bool plant_rest_out_of_box;   /* body_sync_plant_rest_out_of_box */
     bool plant_release_drifted;   /* body_sync_plant_release_drifted */
@@ -299,6 +303,7 @@ void body_sync_plant_rest_unconfirmed(body_sync_t *s) { s->plant_rest_unconfirme
 void body_sync_plant_rest_dead_zone(body_sync_t *s) { s->plant_rest_dead_zone = true; }
 void body_sync_plant_rest_unquantized(body_sync_t *s) { s->plant_rest_unquantized = true; }
 void body_sync_plant_hold_sweep(body_sync_t *s) { s->plant_hold_sweep = true; }
+void body_sync_plant_rest_replaced(body_sync_t *s) { s->plant_rest_replaced = true; }
 void body_sync_plant_correction_takes(body_sync_t *s) { s->plant_correction_takes = true; }
 void body_sync_plant_rest_out_of_box(body_sync_t *s) { s->plant_rest_out_of_box = true; }
 void body_sync_plant_release_drifted(body_sync_t *s) { s->plant_release_drifted = true; }
@@ -1198,6 +1203,8 @@ static bool place_waits(body_sync_t *s, entry_t *e, const float p[3], const floa
     return true;
 }
 
+static bool settled_near(b3BodyId body, const float p[3], const float q[4], const float position[3], const float rotation[4]);
+
 /* The angle between two unit rotations; NaN in, NaN out. */
 static float turn_of(const float a[4], const float b[4]) {
     float turn[3];
@@ -1274,6 +1281,15 @@ static bool acted(const b3ContactData *contact) {
         }
     }
     return false;
+}
+
+/* Within what a solver settles a pose set at rest: no point of the body further than
+   REST_HOLD_DRIFT_M, its centre by the move and its corners by the turn times its half-diagonal. */
+static bool settled_near(b3BodyId body, const float p[3], const float q[4], const float position[3], const float rotation[4]) {
+    float d[3] = {position[0] - p[0], position[1] - p[1], position[2] - p[2]};
+    b3AABB box = b3Body_ComputeAABB(body);
+    b3Vec3 half = {0.5f * (box.upperBound.x - box.lowerBound.x), 0.5f * (box.upperBound.y - box.lowerBound.y), 0.5f * (box.upperBound.z - box.lowerBound.z)};
+    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) <= REST_HOLD_DRIFT_M && turn_of(q, rotation) * b3Length(half) <= REST_HOLD_DRIFT_M;
 }
 
 /* Moves the physics pose and lets the render offset keep the drawn pose where it was. */
@@ -1579,7 +1595,7 @@ static void confirm_rest(body_sync_t *s, uint32_t slot, const sync_play_t *play)
     }
     float p[3], q[4];
     pose_now(e->body, p, q);
-    if (!same_pose(p, q, in->newest.position, in->newest.rotation)) {
+    if (!settled_near(e->body, p, q, in->newest.position, in->newest.rotation)) {
         return;
     }
     if (e->confirmed && e->confirmed_number == a->number && e->confirmed_stamp == in->newest.rest_stamp &&
@@ -1835,13 +1851,15 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     /* The owner's state is the truth, and at rest it is exact: a copy off its owner's rest pose,
        dynamic or driven, is set on it, physics without velocity, its remainder drawn as settle_at
        says. No dead zone keeps a copy off it, so both worlds hold one pose. */
-    bool rest_off = play.at_rest && !same_pose(p, q, play.position, play.rotation) && !(s->plant_rest_dead_zone && dynamic && grid_step);
+    /* Set on it once a rest: the solver then settles it within the drift bound. Set back there every
+       tick, it pushed what it lies among out of the overlap again, and the island never slept. */
+    e->rest_set = e->rest_set && play.at_rest;
+    bool settled = e->rest_set && !s->plant_rest_replaced && settled_near(e->body, p, q, play.position, play.rotation);
+    bool rest_off = play.at_rest && !settled && !same_pose(p, q, play.position, play.rotation) && !(s->plant_rest_dead_zone && dynamic && grid_step);
     /* A word stands for the copy as it stood: once its owner moves, or its copy is found knocked off
        the pose (further than its own step's settling, REST_HOLD_DRIFT_M), it is said again when the
        copy stands there again. */
-    float rest_err[3] = {play.position[0] - p[0], play.position[1] - p[1], play.position[2] - p[2]};
-    if (!play.at_rest || sqrtf(rest_err[0] * rest_err[0] + rest_err[1] * rest_err[1] + rest_err[2] * rest_err[2]) > REST_HOLD_DRIFT_M ||
-        !(turn_of(q, play.rotation) <= REST_HOLD_DRIFT_RAD)) {
+    if (!play.at_rest || !settled_near(e->body, p, q, play.position, play.rotation)) {
         if (e->confirmed) {
             sync_authority_rest_unsaid(&s->authority, body_sync_id_make(slot, a->generation));
         }
@@ -1865,6 +1883,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
         } else {
             place(e, play.position, play.rotation);
         }
+        e->rest_set = play.at_rest;
         e->handover = e->handover && !handed;
         memset(e->carried_fix, 0, sizeof(e->carried_fix));
         if (dynamic && !play.at_rest) {
@@ -2348,8 +2367,7 @@ static void set_on_rest(const body_sync_t *s, entry_t *e) {
 }
 
 static bool within_rest_drift(const entry_t *e, const float p[3], const float q[4]) {
-    float d[3] = {p[0] - e->rest_at[0], p[1] - e->rest_at[1], p[2] - e->rest_at[2]};
-    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) <= REST_HOLD_DRIFT_M && turn_of(q, e->rest_at + 3) <= REST_HOLD_DRIFT_RAD;
+    return settled_near(e->body, p, q, e->rest_at, e->rest_at + 3);
 }
 
 /* Under authority following interaction, where bodies change hands at rest, a free dynamic body
