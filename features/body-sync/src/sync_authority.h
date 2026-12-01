@@ -249,6 +249,9 @@ typedef struct sync_authority {
     /* A planted defect: the shell's handover between guests keeps the old owner's received state
        and playback (the authority still forgets the old owner). Never set outside tests. */
     bool plant_handover_keeps_flight;
+    /* A planted defect: the host's late-joiner table names every body free, with no hold and no
+       holder. Never set outside tests. */
+    bool plant_table_drops_hold;
     /* Host: the shell's measure of a take's evidence (sync_policy_grant_in_t agent_gap, *reach).
        None: every take counts as touching, for the parts tested without a world. */
     float (*take_gap)(void *context, uint8_t seat, uint32_t slot, uint32_t tick, float *reach);
@@ -270,7 +273,9 @@ void sync_authority_seat_left(sync_authority_t *a, uint8_t seat);
 /* The shell has checked the id and the body; TAKEN when the slot holds a body, and on the host
    while it quarantines a generation equal modulo 16 that it unbound there. */
 body_sync_result_t sync_authority_bind(sync_authority_t *a, body_sync_id_t id, uint8_t seat, uint16_t number);
-body_sync_result_t sync_authority_unbind(sync_authority_t *a, body_sync_id_t id);
+/* Every other body that names it as its holder lets go: `freed` (when not NULL) gets a bit for
+   each such body that is local here, whose motion the shell then sets by the rule. */
+body_sync_result_t sync_authority_unbind(sync_authority_t *a, body_sync_id_t id, uint64_t freed[SYNC_AUTHORITY_OWED_WORDS]);
 
 /* Host: `agent` gives the body an older ring of its taken states (a character, whose contacts
    are claimed), or takes it away. False when every agent ring is in use. */
@@ -282,6 +287,9 @@ const sync_authority_body_t *sync_authority_body_const(const sync_authority_t *a
 bool sync_authority_local(const sync_authority_t *a, const sync_authority_body_t *b);
 /* Hold and holder are the owner's: the received ones for a copy. */
 void sync_authority_describe(const sync_authority_t *a, const sync_authority_body_t *b, body_sync_authority_t *out);
+/* Whether `holder` may hold `id`: BODY_SYNC_ID_NONE, or a bound body other than `id` whose own
+   chain of holders never comes back to `id`. A received holder that may not reads as none. */
+bool sync_authority_holder_ok(const sync_authority_t *a, body_sync_id_t id, body_sync_id_t holder);
 
 /* The body_sync.h calls of the same names, with the same results. */
 body_sync_result_t sync_authority_claim(sync_authority_t *a, body_sync_id_t id, body_sync_hold_t hold);
@@ -313,7 +321,7 @@ uint32_t sync_authority_data(const sync_authority_t *a, body_sync_id_t id, void 
 void sync_authority_received_pose(sync_authority_t *a, sync_authority_body_t *b, uint8_t seat, uint32_t tick, uint32_t jitter_ticks,
                                   float max_step, const float position[3]);
 /* The shell stored a newer state of the body: what a take inherits from it. */
-void sync_authority_received(sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags);
+void sync_authority_received(sync_authority_t *a, sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags);
 /* The newest data bytes received for a copy. */
 void sync_authority_received_data(sync_authority_body_t *b, uint8_t size, const uint8_t *data);
 /* A copy's motion as received (known false: never received). */

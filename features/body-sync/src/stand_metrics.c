@@ -219,6 +219,14 @@ void stand_metrics_carry(stand_metrics_t *metrics, uint32_t guest, double gap_m)
     metrics->carry_ticks[guest]++;
 }
 
+void stand_metrics_join_drift(stand_metrics_t *metrics, uint32_t guest, double drift_m) {
+    if (guest >= metrics->guests) {
+        return;
+    }
+    metrics->join_drift[guest] = drift_m > metrics->join_drift[guest] ? drift_m : metrics->join_drift[guest];
+    metrics->join_ticks[guest]++;
+}
+
 void stand_metrics_rest_break(stand_metrics_t *metrics, uint32_t guest, bool host) {
     if (guest < metrics->guests) {
         (host ? metrics->host_wakes : metrics->rest_breaks)[guest]++;
@@ -367,6 +375,8 @@ void stand_metrics_summarize(const stand_metrics_t *metrics, body_sync_report_t 
         out->creep_max = metrics->creep[g];
         out->carry_gap_max_m = metrics->carry_gap[g];
         out->carry_ticks = metrics->carry_ticks[g];
+        out->join_drift_max_m = metrics->join_drift[g];
+        out->join_ticks = metrics->join_ticks[g];
         out->rest_ticks = metrics->rest_ticks[g];
         out->rest_lag_max_ticks = metrics->rest_lag[g];
         out->soft_places_max = metrics->soft_places[g];
@@ -429,7 +439,7 @@ static const struct {
     {"returns.count", STAND_UNIT_COUNT},         {"lost_takes.count", STAND_UNIT_COUNT},      {"lost_takes.max", STAND_UNIT_LENGTH},
     {"claims.count", STAND_UNIT_COUNT},          {"claims_rejected.count", STAND_UNIT_COUNT}, {"claims_format.count", STAND_UNIT_COUNT},
     {"claims_repeat.count", STAND_UNIT_COUNT},   {"claim_effects.count", STAND_UNIT_COUNT},   {"claims_overflow.count", STAND_UNIT_COUNT},
-    {"claims_idle.count", STAND_UNIT_COUNT},     {"carry_gap.max", STAND_UNIT_LENGTH},       {"claims_ended.count", STAND_UNIT_COUNT},
+    {"claims_idle.count", STAND_UNIT_COUNT},     {"carry_gap.max", STAND_UNIT_LENGTH},       {"join_drift.max", STAND_UNIT_LENGTH},       {"claims_ended.count", STAND_UNIT_COUNT},
     {"own_ticks.max", STAND_UNIT_TICKS},         {"late_drops.count", STAND_UNIT_COUNT},
     {"cues_played.count", STAND_UNIT_COUNT},     {"cues_expected.count", STAND_UNIT_COUNT},   {"cue_echoes.count", STAND_UNIT_COUNT},
     {"cue_seen.count", STAND_UNIT_COUNT},        {"cue_refused.count", STAND_UNIT_COUNT},
@@ -540,6 +550,20 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
         *value = fewest;
         return true;
     }
+    if (strcmp(name, "join_drift.max") == 0) {
+        /* Only a guest that joined late with a body held measures one; none at all fails. */
+        uint32_t ticks = 0;
+        double drift = 0.0;
+        for (uint32_t g = 0; g < report->guest_count; g++) {
+            ticks += report->guests[g].join_ticks;
+            drift = report->guests[g].join_ticks > 0 && report->guests[g].join_drift_max_m > drift ? report->guests[g].join_drift_max_m : drift;
+        }
+        if (ticks == 0 && detail && detail_size) {
+            snprintf(detail, detail_size, "no late join with a held body was measured");
+        }
+        *value = ticks == 0 ? (double)INFINITY : drift;
+        return true;
+    }
     for (uint32_t g = 0; g < report->guest_count; g++) {
         const body_sync_guest_metrics_t *m = &report->guests[g];
         double v = 0.0;
@@ -584,6 +608,7 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             return true;
         } else if (strcmp(name, "carry_gap.max") == 0) {
             v = m->carry_gap_max_m;
+
         } else if (m->response_events == 0 && strncmp(name, "response_ticks", 14) == 0) {
             if (detail && detail_size) {
                 snprintf(detail, detail_size, "g%u: no hit was measured", (unsigned)m->seat);
@@ -1166,6 +1191,12 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "carry_gap_max");
         number(&j, gm->carry_gap_max_m);
+        put(&j, ",");
+        key(&j, "join_drift_max");
+        number(&j, gm->join_drift_max_m);
+        put(&j, ",");
+        key(&j, "join_ticks");
+        putf(&j, "%u", gm->join_ticks);
         put(&j, ",");
         key(&j, "rest_ticks");
         putf(&j, "%u", gm->rest_ticks);

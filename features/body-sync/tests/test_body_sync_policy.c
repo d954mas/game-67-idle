@@ -582,7 +582,7 @@ static void test_the_owned_count_matches_the_slots_after_any_sequence(void) {
             sync_authority_settle(&h, id, (pick & 1u) != 0, (pick & 2u) != 0, (pick & 4u) != 0, 0);
             break;
         case 11:
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_unbind(&h, id));
+            TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_unbind(&h, id, NULL));
             break;
         case 12:
             sync_authority_seat_left(&h, seat);
@@ -785,7 +785,7 @@ static void test_an_unbound_owned_body_frees_its_place(void) {
         send_claim(&h, GUEST, body_sync_id_make(i, 1), BODY_SYNC_HOLD_UNTIL_REST, sequence++);
     }
     TEST_ASSERT_EQUAL_UINT32(SYNC_POLICY_OWNED_MAX, sync_authority_owned(&h, GUEST));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_unbind(&h, body_sync_id_make(0, 1)));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_unbind(&h, body_sync_id_make(0, 1), NULL));
     TEST_ASSERT_EQUAL_UINT32(SYNC_POLICY_OWNED_MAX - 1u, sync_authority_owned(&h, GUEST));
     send_claim(&h, GUEST, body_sync_id_make(B - 1, 1), BODY_SYNC_HOLD_UNTIL_REST, sequence++);
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(GUEST, sync_authority_body(&h, body_sync_id_make(B - 1, 1))->seat, "the take after an unbind was refused");

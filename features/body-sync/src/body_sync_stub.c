@@ -200,14 +200,34 @@ void body_sync_seat_left(body_sync_t *s, uint8_t seat) {
     sync_authority_seat_left(&s->authority, seat);
 }
 
+/* A local body its holder let go takes the motion rule (body_sync_is_local): its base type now.
+   `from_rest`: a carry its holder drove ends with no throw, so a body that turns dynamic falls
+   from rest; the driver's velocity was never its own. */
+static void let_go(body_sync_t *s, uint32_t slot, bool from_rest) {
+    entry_t *e = &s->entries[slot];
+    if (e->copy_mode || !b3Body_IsValid(e->body)) {
+        return; /* one still to take over from its copy takes the rule at that resume */
+    }
+    bool kinematic = sync_authority_resume_kinematic(&s->authority.bodies[slot]);
+    bool was_kinematic = b3Body_GetType(e->body) == b3_kinematicBody;
+    b3Body_SetType(e->body, kinematic ? b3_kinematicBody : b3_dynamicBody);
+    if (from_rest && was_kinematic && !kinematic) {
+        b3Body_SetLinearVelocity(e->body, (b3Vec3){0.0f, 0.0f, 0.0f});
+        b3Body_SetAngularVelocity(e->body, (b3Vec3){0.0f, 0.0f, 0.0f});
+    }
+}
+
+bool body_sync_core_bindable(const body_sync_t *s, body_sync_id_t id, const body_sync_bind_t *bind) {
+    return bind && body_sync_id_slot(id) < BODY_SYNC_BODIES_MAX && body_sync_id_generation(id) != 0 && b3Body_IsValid(bind->body) &&
+           b3Body_GetType(bind->body) != b3_staticBody && bind->body_class <= BODY_SYNC_CLASS_CHARACTER && bind->authority < s->config.seats &&
+           !(s->config.character_category && sync_masks_shapes(bind->body) > BODY_SYNC_SHAPES_MAX) && bind->hold <= BODY_SYNC_HOLD_UNTIL_REST &&
+           sync_authority_holder_ok(&s->authority, id, bind->holder) && (bind->flags >> BODY_SYNC_FLAG_BITS) == 0;
+}
+
 body_sync_result_t body_sync_bind(body_sync_t *s, body_sync_id_t id, const body_sync_bind_t *bind) {
     uint32_t slot = body_sync_id_slot(id);
-    if (!bind || slot >= BODY_SYNC_BODIES_MAX || body_sync_id_generation(id) == 0 || !b3Body_IsValid(bind->body) ||
-        b3Body_GetType(bind->body) == b3_staticBody || bind->body_class > BODY_SYNC_CLASS_CHARACTER || bind->authority >= s->config.seats ||
-        (s->config.character_category && sync_masks_shapes(bind->body) > BODY_SYNC_SHAPES_MAX) || bind->hold > BODY_SYNC_HOLD_UNTIL_REST ||
-        (bind->holder != BODY_SYNC_ID_NONE && (body_sync_id_slot(bind->holder) >= BODY_SYNC_BODIES_MAX || body_sync_id_generation(bind->holder) == 0)) ||
-        (bind->flags >> BODY_SYNC_FLAG_BITS) != 0) {
-        return invalid(s, "bind: id, body, class, authority, shape count, hold, holder or flags out of range");
+    if (!body_sync_core_bindable(s, id, bind)) {
+        return invalid(s, "bind: id, body, class, authority, shape count, hold, holder or flags out of range, or a holder unbound or itself");
     }
     body_sync_result_t r = sync_authority_bind(&s->authority, id, bind->authority, bind->number);
     if (r != BODY_SYNC_OK) {
@@ -235,7 +255,14 @@ body_sync_result_t body_sync_unbind(body_sync_t *s, body_sync_id_t id) {
     if (e && b3Body_IsValid(e->body)) {
         sync_masks_restore(&e->masks, e->body); /* the caller gets its body back as it bound it */
     }
-    return sync_authority_unbind(&s->authority, id);
+    uint64_t freed[SYNC_AUTHORITY_OWED_WORDS];
+    body_sync_result_t r = sync_authority_unbind(&s->authority, id, freed);
+    for (uint32_t slot = 0; r == BODY_SYNC_OK && slot < BODY_SYNC_BODIES_MAX; slot++) {
+        if (freed[slot / 64] & (1ull << (slot % 64))) {
+            let_go(s, slot, true);
+        }
+    }
+    return r;
 }
 
 b3BodyId body_sync_body(const body_sync_t *s, body_sync_id_t id) {
@@ -403,7 +430,11 @@ body_sync_result_t body_sync_teleported(body_sync_t *s, body_sync_id_t id) {
     return sync_authority_local(&s->authority, a) ? BODY_SYNC_OK : invalid(s, "teleported: a copy's pose is its owner's");
 }
 body_sync_result_t body_sync_set_holder(body_sync_t *s, body_sync_id_t id, body_sync_id_t holder) {
-    return sync_authority_set_holder(&s->authority, id, holder);
+    body_sync_result_t r = sync_authority_set_holder(&s->authority, id, holder);
+    if (r == BODY_SYNC_OK && holder == BODY_SYNC_ID_NONE) {
+        let_go(s, body_sync_id_slot(id), false);
+    }
+    return r;
 }
 body_sync_result_t body_sync_set_flags(body_sync_t *s, body_sync_id_t id, uint8_t flags) { return sync_authority_set_flags(&s->authority, id, flags); }
 body_sync_result_t body_sync_set_base_motion(body_sync_t *s, body_sync_id_t id, bool kinematic) {
@@ -411,8 +442,9 @@ body_sync_result_t body_sync_set_base_motion(body_sync_t *s, body_sync_id_t id, 
     if (r != BODY_SYNC_OK) {
         return r;
     }
-    /* Free now, it takes the type at once; a held one takes it when its holder lets go, and one
-       still to take over from its copy takes it at that resume. */
+    /* Free now, it takes the type at once; a held one takes it when its holder lets go
+       (body_sync_set_holder to none, or the holder's unbind), and one still to take over from its
+       copy takes it at that resume. */
     const sync_authority_body_t *a = sync_authority_body_const(&s->authority, id);
     entry_t *e = &s->entries[body_sync_id_slot(id)];
     if (a->holder == BODY_SYNC_ID_NONE && !e->copy_mode && b3Body_IsValid(e->body)) {
@@ -459,7 +491,7 @@ static void store_in(body_sync_t *s, uint32_t slot, uint8_t from, uint32_t tick,
     if (is_host(s)) {
         sync_authority_received_pose(&s->authority, auth_of(s, slot), from, tick, 1u, s->limits.max_speed / (float)s->config.tick_hz, b->position);
     }
-    sync_authority_received(auth_of(s, slot), b->hold, b->holder, b->flags);
+    sync_authority_received(&s->authority, auth_of(s, slot), b->hold, b->holder, b->flags);
     sync_authority_received_data(auth_of(s, slot), b->data_size, b->data);
     sync_authority_received_motion(auth_of(s, slot), true, b->kinematic, b->base_kinematic, b->locks);
 }
@@ -957,3 +989,4 @@ bool body_sync_traffic(const body_sync_t *s, uint8_t seat, body_sync_traffic_t *
 }
 
 const sync_authority_t *body_sync_core_authority(const body_sync_t *s) { return &s->authority; }
+const body_sync_config_t *body_sync_core_config(const body_sync_t *s) { return &s->config; }

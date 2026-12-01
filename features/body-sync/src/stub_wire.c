@@ -55,17 +55,21 @@ static void scale_to(float v[3], float limit) {
     }
 }
 
-bool stub_wire_limit(const stub_limits_t *limits, stub_body_state_t *body) {
-    if (!finite3(body->position) || !finite3(body->rotation) || !isfinite(body->rotation[3])) {
+bool stub_wire_limit_motion(const stub_limits_t *limits, float position[3], const float rotation[4], float velocity[3], float angular[3]) {
+    if (!finite3(position) || !finite3(rotation) || !isfinite(rotation[3])) {
         return false;
     }
     for (int i = 0; i < 3; i++) {
         const float lo = limits->bounds_min[i], hi = limits->bounds_max[i];
-        body->position[i] = body->position[i] < lo ? lo : body->position[i] > hi ? hi : body->position[i];
+        position[i] = position[i] < lo ? lo : position[i] > hi ? hi : position[i];
     }
-    scale_to(body->velocity, limits->max_speed);
-    scale_to(body->angular, limits->max_spin);
+    scale_to(velocity, limits->max_speed);
+    scale_to(angular, limits->max_spin);
     return true;
+}
+
+bool stub_wire_limit(const stub_limits_t *limits, stub_body_state_t *body) {
+    return stub_wire_limit_motion(limits, body->position, body->rotation, body->velocity, body->angular);
 }
 
 uint32_t stub_wire_bodies_fit(uint32_t capacity) { return capacity < STUB_HEADER_BYTES ? 0 : (capacity - STUB_HEADER_BYTES) / STUB_BODY_BYTES; }
@@ -194,8 +198,9 @@ bool stub_wire_read_state(const uint8_t *data, uint32_t size, uint32_t seats, co
     return true;
 }
 
+/* STUB_RECORD_FORMAT, the type, then the type's fields. */
 static uint32_t record_size(stub_record_type_t type) {
-    return type == STUB_REC_CLAIM ? 8u : type == STUB_REC_RELEASE ? 20u : type == STUB_REC_ASSIGN ? 27u : 0u;
+    return type == STUB_REC_CLAIM ? 9u : type == STUB_REC_RELEASE ? 21u : type == STUB_REC_ASSIGN ? 28u : 0u;
 }
 
 /* Eleven bytes: flags in bits 0..3, kinematic in 4, motion known in 5, base kinematic in 6; the
@@ -226,6 +231,8 @@ uint32_t stub_wire_put_record(const stub_record_t *r, uint8_t *buffer, uint32_t 
     if (size == 0 || capacity < size) {
         return 0;
     }
+    buffer[0] = STUB_RECORD_FORMAT;
+    buffer++;
     buffer[0] = (uint8_t)r->type;
     put_u32(buffer + 1, r->id);
     if (r->type == STUB_REC_CLAIM) {
@@ -249,16 +256,20 @@ uint32_t stub_wire_put_record(const stub_record_t *r, uint8_t *buffer, uint32_t 
 
 bool stub_wire_read_record(const uint8_t *data, uint32_t size, uint32_t seats, bool from_host, stub_record_t *out, char *error, size_t error_size) {
     memset(out, 0, sizeof(*out));
-    if (!data || size < 1) {
+    if (!data || size < 2) {
         return fail(error, error_size, "empty seam record");
     }
-    if (data[0] < STUB_REC_CLAIM || data[0] > STUB_REC_ASSIGN) {
+    if (data[0] != STUB_RECORD_FORMAT) {
+        return fail(error, error_size, "seam record of another format");
+    }
+    if (data[1] < STUB_REC_CLAIM || data[1] > STUB_REC_ASSIGN) {
         return fail(error, error_size, "unknown seam record");
     }
-    out->type = (stub_record_type_t)data[0];
+    out->type = (stub_record_type_t)data[1];
     if (size != record_size(out->type)) {
         return fail(error, error_size, "seam record of the wrong size");
     }
+    data++;
     if ((out->type == STUB_REC_ASSIGN) != from_host) {
         return fail(error, error_size, "a seam record this side may not send");
     }

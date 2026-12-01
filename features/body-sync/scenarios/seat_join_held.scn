@@ -1,17 +1,22 @@
 # A guest joins while another holds the box, and again while the box flies from her throw: the
 # host's table carries each body's hold and holder, so the joiner binds the box held in that hand,
 # or in flight under its thrower, and it neither falls nor stops before the thrower's first state.
+# The holder is cut off around the first join, so the joiner holds the table a second with no
+# state of the box to play: what it draws then is the table's alone.
 scenario seat_join_held
 scene four_chars_item
 seed 73
 guests 2
 settle 8s
+# The second layer: a light copy with no holder is simulated on its joiner, and falls.
+light_mass 20kg
 
 net g1 rtt 100ms jitter 20ms loss 2%
 net g2 rtt 150ms jitter 20ms loss 2%
 
 p1 walk box
 p1 grab box as grab
+at 2800ms cut g1 for 1200ms
 at 3s join g2
 at 5s leave g2
 at 7s p1 throw 3 1 0 speed 5 as throw
@@ -22,6 +27,9 @@ p2 grab box as grab2
 expect result grab granted
 expect result throw done
 expect result grab2 granted
+# Measured 0: bound held and kinematic, the copy stays at its table pose until its holder's states
+# play; a box bound free falls the 0.9 m from her hand to the floor in that second.
+expect join_drift.max <= 0.05m
 expect agree_at_rest 1cm 2deg
 expect no_stuck
 expect effects_once

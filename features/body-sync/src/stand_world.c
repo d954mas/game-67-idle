@@ -648,9 +648,11 @@ body_sync_id_t stand_character_release(stand_character_t *c, stand_world_t *w, c
     if (!s) {
         return BODY_SYNC_ID_NONE;
     }
-    b3Body_SetType(s->body, b3_dynamicBody);
     stand_world_set_held(w, body_sync_id_slot(id), false, 0);
-    if (velocity) {
+    if (b3Body_GetType(s->body) == b3_kinematicBody) {
+        b3Body_SetLinearVelocity(s->body, (b3Vec3){0.0f, 0.0f, 0.0f}); /* given a speed, it would sail on */
+        b3Body_SetAngularVelocity(s->body, (b3Vec3){0.0f, 0.0f, 0.0f});
+    } else if (velocity) {
         b3Body_SetLinearVelocity(s->body, (b3Vec3){velocity[0], velocity[1], velocity[2]});
         b3Body_SetAngularVelocity(s->body, (b3Vec3){2.5f, 3.0f, 1.5f});
     } else {

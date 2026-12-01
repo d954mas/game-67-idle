@@ -71,5 +71,8 @@ void body_sync_plant_place_in_agent(body_sync_t *sync);
 void body_sync_plant_take_unbaked(body_sync_t *sync);
 /* This side bakes a taken copy's drawn pose even where it lies inside a body it simulates. */
 void body_sync_plant_bake_unchecked(body_sync_t *sync);
+/* This host's late-joiner table names every body free, with no hold and no holder: a joiner binds
+   a body in a hand as a free one, and it falls before its owner's first state. */
+void body_sync_plant_table_drops_hold(body_sync_t *sync);
 
 #endif

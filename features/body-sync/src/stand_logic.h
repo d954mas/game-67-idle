@@ -353,6 +353,8 @@ typedef struct stand_metrics {
     double creep[BODY_SYNC_GUESTS_MAX];
     double carry_gap[BODY_SYNC_GUESTS_MAX];
     uint32_t carry_ticks[BODY_SYNC_GUESTS_MAX];
+    double join_drift[BODY_SYNC_GUESTS_MAX];
+    uint32_t join_ticks[BODY_SYNC_GUESTS_MAX];
     uint32_t bytes_second[BODY_SYNC_GUESTS_MAX][2][BODY_SYNC_KINDS_ALL][BODY_SYNC_TIME_MAX_S];
     uint64_t bytes_total[BODY_SYNC_GUESTS_MAX][2][BODY_SYNC_KINDS_ALL];
     double link_rate_sum[BODY_SYNC_GUESTS_MAX][2];
@@ -406,6 +408,9 @@ void stand_metrics_response_miss(stand_metrics_t *metrics, uint32_t guest);
 void stand_metrics_rest(stand_metrics_t *metrics, uint32_t guest, double jitter_m, bool wake);
 /* A tick the host shows a body this guest's character carries, `gap_m` from its hold point. */
 void stand_metrics_carry(stand_metrics_t *metrics, uint32_t guest, double gap_m);
+/* A late joiner's copy of a body the host held at the join, `drift_m` from its table pose, in a
+   tick before it played its owner's first state. */
+void stand_metrics_join_drift(stand_metrics_t *metrics, uint32_t guest, double drift_m);
 /* A guest's world at rest stopped resting: a break of its own, or a host wake (`host`: only host
    bodies moved). */
 void stand_metrics_rest_break(stand_metrics_t *metrics, uint32_t guest, bool host);

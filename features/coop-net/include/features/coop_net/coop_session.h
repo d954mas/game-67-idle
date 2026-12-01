@@ -215,8 +215,11 @@ typedef enum coop_event_type {
        inside it; the later ones follow it and must be applied after it. The session hands the
        baseline out only once all `records_before` have come, so the count never names a record
        still to come: one past what the host sent (a peer's word) holds the baseline back for
-       good, and the game's wait for it ends the join. Between WELCOME and BASELINE, state
-       packets describe a world this side does not hold yet. */
+       good. The session never times a join out: a host may hold its baseline forever, so the
+       game must end a join that has no baseline within its own limit. Between WELCOME and
+       BASELINE, state packets describe a world this side does not hold yet, and the records the
+       game keeps to apply after the baseline are the host's to grow: the game must cap them, in
+       count and in bytes, and end the join once they pass it. */
     COOP_EVENT_BASELINE,
 } coop_event_type_t;
 

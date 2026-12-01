@@ -27,7 +27,8 @@ enum {
     STUB_FLAG_RESERVED = 0x40,
     /* The locks byte: linear x y z, angular x y z from bit 0; bits 6 and 7 are refused. */
     STUB_LOCKS_ALL = 0x3F,
-    STUB_RECORD_BYTES_MAX = 27,
+    STUB_RECORD_FORMAT = 0xC2, /* a seam record's first byte: one of another format is refused whole */
+    STUB_RECORD_BYTES_MAX = 28,
     STUB_HOLD_MAX = 2, /* body_sync_hold_t's largest, BODY_SYNC_HOLD_UNTIL_REST */
     STUB_SLOTS = 1024, /* BODY_SYNC_BODIES_MAX; asserted in the stub */
 };
@@ -64,6 +65,8 @@ typedef struct stub_body_state {
    a velocity or spin scaled down to its limit, a velocity that is not a number sent as rest.
    False when the pose itself is not a number: that body is not written at all. */
 bool stub_wire_limit(const stub_limits_t *limits, stub_body_state_t *body);
+/* The same for a pose and its velocities alone: a late joiner's table holds what a state does. */
+bool stub_wire_limit_motion(const stub_limits_t *limits, float position[3], const float rotation[4], float velocity[3], float angular[3]);
 
 /* Bodies that fit a packet of `capacity` bytes. */
 uint32_t stub_wire_bodies_fit(uint32_t capacity);

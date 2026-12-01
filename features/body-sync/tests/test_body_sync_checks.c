@@ -404,6 +404,7 @@ static void test_a_table_out_of_place_is_refused(void) {
         memcpy(bad, table, size);
         bad[cases[i].at] = cases[i].value;
         TEST_ASSERT_FALSE_MESSAGE(stand_testing_table_in(stand, 1, bad, size), cases[i].what);
+        TEST_ASSERT_TRUE_MESSAGE(stand_testing_table_why(stand, 1)[0] != '\0', "the stand kept no reason for a table it refused");
     }
     memcpy(bad, table, size);
     memcpy(bad + entry, table + 3, 4); /* a body named twice */
@@ -438,6 +439,43 @@ static void test_no_stuck_fails_on_a_move_that_adopts_the_received_type(void) {
     body_sync_stand_run(stand);
     fails(stand, 9, "kinematic with no holder and a dynamic base after a move of authority");
     body_sync_stand_destroy(stand);
+}
+
+/* seat_join_held.scn run as it is, or with the host's table naming every body free. */
+static body_sync_stand_t *run_join_held(bool drops_hold) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/seat_join_held.scn", BODY_SYNC_SCENARIOS_DIR);
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_load(path, &scenario, &error), error.text);
+    scene_named(scenario.scene)->build(&scene);
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
+    body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
+    TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    if (drops_hold) {
+        body_sync_plant_table_drops_hold(stand_testing_sync(stand, 0));
+    }
+    body_sync_stand_run(stand);
+    return stand;
+}
+
+/* A joiner given the box in a hand as a free body lets it fall in the second it waits for its
+   holder's states: join_drift.max sees the fall, which the honest run never shows. */
+static void test_join_drift_fails_on_a_table_that_drops_the_hold(void) {
+    body_sync_stand_t *clean = run_join_held(false);
+    const body_sync_report_t *r = body_sync_stand_report(clean);
+    for (uint32_t i = 0; i < r->check_count; i++) {
+        TEST_ASSERT_TRUE_MESSAGE(r->checks[i].passed, r->checks[i].detail);
+    }
+    uint32_t line = metric_line(clean, "join_drift.max");
+    TEST_ASSERT_TRUE(r->guests[1].join_ticks >= 30); /* the cut holds every state of the box back */
+    body_sync_stand_destroy(clean);
+    body_sync_stand_t *planted = run_join_held(true);
+    const body_sync_report_t *p = body_sync_stand_report(planted);
+    fails(planted, line, "join_drift.max");
+    char text[96];
+    snprintf(text, sizeof(text), "the box bound free did not fall: %.3f m over %u ticks", p->guests[1].join_drift_max_m, p->guests[1].join_ticks);
+    TEST_ASSERT_TRUE_MESSAGE(p->guests[1].join_drift_max_m > 0.2, text);
+    body_sync_stand_destroy(planted);
 }
 
 /* Records a full queue lost are the run's evidence, not one session's: a guest that loses some,
@@ -1256,6 +1294,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_no_stuck_fails_on_a_holder_that_holds_nothing);
     RUN_TEST(test_no_stuck_fails_on_a_body_under_a_seat_that_left);
     RUN_TEST(test_no_stuck_fails_on_a_move_that_adopts_the_received_type);
+    RUN_TEST(test_join_drift_fails_on_a_table_that_drops_the_hold);
     RUN_TEST(test_effects_fail_on_a_knock_shown_twice_on_a_guest);
     RUN_TEST(test_effects_ignore_a_characters_own_flag_bits);
     RUN_TEST(test_effects_fail_on_a_knock_applied_twice);

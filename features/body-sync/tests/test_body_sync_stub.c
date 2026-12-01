@@ -1337,7 +1337,7 @@ static void test_a_base_motion_travels_and_outlives_every_move(void) {
     TEST_ASSERT_EQUAL_MESSAGE(b3_dynamicBody, b3Body_GetType(host.bodies[0]), "the move put back the bind's type over the owner's base");
     TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
     TEST_ASSERT_FALSE(a.base_kinematic);
-    /* A held body is its holder's to drive; let go, it takes its base at the next move. */
+    /* A held body is its holder's to drive; let go, it takes its base. */
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, body_sync_id_make(299, 1)));
     b3Body_SetType(host.bodies[0], b3_kinematicBody);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_base_motion(host.sync, ID0, false));
@@ -1353,13 +1353,15 @@ typedef struct joiner {
     b3WorldId world;
     b3BodyId bodies[BODY_SYNC_BODIES_MAX];
     uint32_t live;
+    uint32_t unbindable; /* slot + 1 whose bind the world answers with a static body, 0 none */
 } joiner_t;
 static joiner_t joiner;
 
-static b3BodyId joiner_make(uint32_t slot, const float at[3]) {
+static b3BodyId joiner_make(uint32_t slot, const float at[3], const float turn[4]) {
     b3BodyDef d = b3DefaultBodyDef();
     d.type = b3_dynamicBody;
     d.position = (b3Vec3){at[0], at[1], at[2]};
+    d.rotation = (b3Quat){{turn[0], turn[1], turn[2]}, turn[3]};
     b3BodyId body = b3CreateBody(joiner.world, &d);
     b3ShapeDef shape = b3DefaultShapeDef();
     b3BoxHull cube = b3MakeBoxHull(0.2f, 0.2f, 0.2f);
@@ -1376,7 +1378,7 @@ static body_sync_id_t joiner_scene(void *context, uint32_t slot) {
 
 static b3BodyId joiner_spawn(void *context, const body_sync_table_entry_t *e) {
     (void)context;
-    return e->source == 1 ? b3_nullBodyId : joiner_make(body_sync_id_slot(e->id), e->position);
+    return e->source == 1 ? b3_nullBodyId : joiner_make(body_sync_id_slot(e->id), e->position, e->rotation);
 }
 
 static void joiner_remove(void *context, body_sync_id_t id) {
@@ -1390,8 +1392,39 @@ static bool joiner_bind(void *context, body_sync_id_t id, b3BodyId *body, body_s
     (void)context;
     *body = joiner.bodies[body_sync_id_slot(id)];
     *body_class = BODY_SYNC_CLASS_LIGHT;
+    if (joiner.unbindable == body_sync_id_slot(id) + 1u) {
+        b3BodyDef d = b3DefaultBodyDef();
+        *body = b3CreateBody(joiner.world, &d); /* static: no seam binds it */
+    }
     return b3Body_IsValid(*body);
 }
+
+static const float UNIT[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+
+static body_sync_t *joiner_start(void) {
+    memset(&joiner, 0, sizeof(joiner));
+    b3WorldDef def = b3DefaultWorldDef();
+    def.gravity = (b3Vec3){0.0f, -12.0f, 0.0f};
+    joiner.world = b3CreateWorld(&def);
+    joiner_make(0, (const float[3]){0.0f, 1.0f, 0.0f}, UNIT);
+    joiner_make(1, (const float[3]){1.0f, 1.0f, 0.0f}, UNIT);
+    body_sync_config_t config = config_for(joiner.world, OTHER);
+    config.light_mass_max = 20.0f;
+    body_sync_t *seam = body_sync_create(&config);
+    TEST_ASSERT_NOT_NULL(seam);
+    body_sync_seat_joined(seam, BODY_SYNC_SEAT_HOST);
+    return seam;
+}
+
+static const body_sync_table_world_t JOINER_WORLD = {
+    .slots = BODY_SYNC_BODIES_MAX,
+    .spawn_base = 2,
+    .template_count = 2,
+    .scene_id = joiner_scene,
+    .spawn = joiner_spawn,
+    .remove = joiner_remove,
+    .bind = joiner_bind,
+};
 
 /* A table is taken whole or not at all: a spawn that fails undoes the spawns before it and leaves
    the scene bodies the table lacks; a table taken binds a body in a hand held, and it hangs in
@@ -1401,8 +1434,8 @@ static void test_a_late_joiner_takes_its_table_whole_or_not_at_all(void) {
     b3WorldDef def = b3DefaultWorldDef();
     def.gravity = (b3Vec3){0.0f, -12.0f, 0.0f};
     joiner.world = b3CreateWorld(&def);
-    joiner_make(0, (const float[3]){0.0f, 1.0f, 0.0f});
-    joiner_make(1, (const float[3]){1.0f, 1.0f, 0.0f});
+    joiner_make(0, (const float[3]){0.0f, 1.0f, 0.0f}, UNIT);
+    joiner_make(1, (const float[3]){1.0f, 1.0f, 0.0f}, UNIT);
     body_sync_config_t config = config_for(joiner.world, OTHER);
     config.light_mass_max = 20.0f; /* a light copy with no holder would be simulated here, and fall */
     body_sync_t *seam = body_sync_create(&config);
@@ -1417,20 +1450,7 @@ static void test_a_late_joiner_takes_its_table_whole_or_not_at_all(void) {
          .rotation = {0.0f, 0.0f, 0.0f, 1.0f}, .velocity = {3.0f, 0.0f, 0.0f}},
     };
     static uint8_t bytes[BODY_SYNC_TABLE_HEADER_BYTES + 3 * BODY_SYNC_TABLE_ENTRY_BYTES];
-    body_sync_table_world_t world = {
-        .limits = {.seats = SEATS,
-                   .bounds_min = {config.bounds_min[0], config.bounds_min[1], config.bounds_min[2]},
-                   .bounds_max = {config.bounds_max[0], config.bounds_max[1], config.bounds_max[2]},
-                   .max_speed = config.max_speed,
-                   .max_spin = config.max_spin,
-                   .slots = BODY_SYNC_BODIES_MAX,
-                   .spawn_base = 2,
-                   .template_count = 2,
-                   .scene_id = joiner_scene},
-        .spawn = joiner_spawn,
-        .remove = joiner_remove,
-        .bind = joiner_bind,
-    };
+    body_sync_table_world_t world = JOINER_WORLD;
     char why[128];
     uint32_t size = body_sync_table_encode(e, 3, bytes, sizeof(bytes));
     TEST_ASSERT_FALSE(body_sync_table_apply(seam, bytes, size, &world, why, sizeof(why)));
@@ -1454,6 +1474,187 @@ static void test_a_late_joiner_takes_its_table_whole_or_not_at_all(void) {
     TEST_ASSERT_EQUAL_UINT8(2, body_sync_flags(seam, e[0].id));
     body_sync_destroy(seam);
     b3DestroyWorld(joiner.world);
+}
+
+/* A body the world would hand the seam unbindable fails the table before anything changes: the
+   spawns are undone, no body is bound, and the scene body the table lacks, its pose and type
+   stay; a seam that already holds a body takes no table. */
+static void test_a_table_the_seam_cannot_bind_changes_nothing(void) {
+    body_sync_t *seam = joiner_start();
+    body_sync_table_entry_t e[3] = {
+        {.id = body_sync_id_make(0, 1), .seat = BODY_SYNC_SEAT_HOST, .source = BODY_SYNC_TABLE_SCENE, .position = {3.0f, 2.0f, 0.0f},
+         .rotation = {0.0f, 0.0f, 0.0f, 1.0f}, .base_kinematic = true},
+        {.id = body_sync_id_make(500, 1), .seat = BODY_SYNC_SEAT_HOST, .source = 0, .position = {0.0f, 1.0f, 2.0f}, .rotation = {0.0f, 0.0f, 0.0f, 1.0f}},
+        {.id = body_sync_id_make(501, 1), .seat = BODY_SYNC_SEAT_HOST, .source = 0, .position = {2.0f, 1.0f, 2.0f}, .rotation = {0.0f, 0.0f, 0.0f, 1.0f}},
+    };
+    static uint8_t bytes[BODY_SYNC_TABLE_HEADER_BYTES + 3 * BODY_SYNC_TABLE_ENTRY_BYTES];
+    body_sync_table_world_t world = JOINER_WORLD;
+    char why[160] = "";
+    uint32_t size = body_sync_table_encode(e, 3, bytes, sizeof(bytes));
+    joiner.unbindable = 501 + 1;
+    TEST_ASSERT_FALSE(body_sync_table_apply(seam, bytes, size, &world, why, sizeof(why)));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(why, "cannot bind"), why);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, joiner.live, "the spawns stayed");
+    TEST_ASSERT_TRUE_MESSAGE(b3Body_IsValid(joiner.bodies[1]), "a scene body was removed by a table refused");
+    body_sync_authority_t a;
+    TEST_ASSERT_FALSE_MESSAGE(body_sync_authority(seam, e[0].id, &a), "a body stayed bound");
+    TEST_ASSERT_EQUAL_MESSAGE(b3_dynamicBody, b3Body_GetType(joiner.bodies[0]), "a scene body took the refused table's type");
+    TEST_ASSERT_TRUE_MESSAGE(fabsf(b3Body_GetPosition(joiner.bodies[0]).x) < 1e-6f, "a scene body took the refused table's pose");
+    joiner.unbindable = 0;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_table_apply(seam, bytes, size, &world, why, sizeof(why)), why);
+    TEST_ASSERT_FALSE(body_sync_table_apply(seam, bytes, size, &world, why, sizeof(why)));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(why, "a seam with a body bound"), why);
+    body_sync_destroy(seam);
+    b3DestroyWorld(joiner.world);
+}
+
+/* The check lets a rotation be off a unit by its tolerance; Box3D takes only one within 20 float
+   epsilons. Such a table reaches the world normalised: no assert (tearDown counts them), and the
+   bodies turn as the host's do. */
+static void test_a_rotation_off_a_unit_within_the_tolerance_is_normalised(void) {
+    body_sync_t *seam = joiner_start();
+    const float off = 1.0f + 0.9f * BODY_SYNC_TABLE_UNIT_TOLERANCE, h = 0.70710678f * off;
+    body_sync_table_entry_t e[2] = {
+        {.id = body_sync_id_make(0, 1), .seat = BODY_SYNC_SEAT_HOST, .source = BODY_SYNC_TABLE_SCENE, .position = {0.0f, 1.0f, 0.0f},
+         .rotation = {0.0f, h, 0.0f, h}},
+        {.id = body_sync_id_make(500, 1), .seat = BODY_SYNC_SEAT_HOST, .source = 0, .position = {0.0f, 1.0f, 2.0f}, .rotation = {0.0f, 0.0f, 0.0f, off}},
+    };
+    static uint8_t bytes[BODY_SYNC_TABLE_HEADER_BYTES + 2 * BODY_SYNC_TABLE_ENTRY_BYTES];
+    body_sync_table_world_t world = JOINER_WORLD;
+    char why[160] = "";
+    uint32_t size = body_sync_table_encode(e, 2, bytes, sizeof(bytes));
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_table_apply(seam, bytes, size, &world, why, sizeof(why)), why);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, box3d_asserts, "a rotation off a unit reached Box3D");
+    b3Quat q = b3Body_GetRotation(joiner.bodies[0]);
+    TEST_ASSERT_TRUE(fabsf(q.v.y - 0.70710678f) < 1e-4f && fabsf(q.s - 0.70710678f) < 1e-4f);
+    body_sync_destroy(seam);
+    b3DestroyWorld(joiner.world);
+}
+
+static uint8_t from_scene(void *context, body_sync_id_t id) {
+    (void)context;
+    (void)id;
+    return BODY_SYNC_TABLE_SCENE;
+}
+
+static body_sync_id_t host_scene(void *context, uint32_t slot) {
+    (void)context;
+    return slot < BODIES ? body_sync_id_make(slot, 1) : BODY_SYNC_ID_NONE;
+}
+
+/* The host writes only what a joiner of its config takes: a body past the bounds is written at
+   them, one past the speed or the spin within its limit, and the holder of a body whose carrier
+   was unbound is none. */
+static void test_a_table_written_is_a_table_checked(void) {
+    tick_all();
+    b3Body_SetTransform(host.bodies[3], (b3Vec3){150.0f, 1.0f, 0.0f}, (b3Quat){{0.0f, 0.0f, 0.0f}, 1.0f});
+    b3Body_SetLinearVelocity(host.bodies[4], (b3Vec3){500.0f, 0.0f, 0.0f});
+    b3Body_SetAngularVelocity(host.bodies[5], (b3Vec3){0.0f, 900.0f, 0.0f});
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, body_sync_id_make(6, 1), body_sync_id_make(7, 1)));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(host.sync, body_sync_id_make(7, 1)));
+    static uint8_t table[BODY_SYNC_TABLE_MAX];
+    char why[160] = "";
+    uint32_t size = body_sync_table_write(host.sync, from_scene, NULL, table, sizeof(table), why, sizeof(why));
+    TEST_ASSERT_TRUE_MESSAGE(size > 0, why);
+    body_sync_config_t c = config_for(host.world, BODY_SYNC_SEAT_HOST);
+    body_sync_table_limits_t limits = {.seats = SEATS,
+                                       .max_speed = c.max_speed,
+                                       .max_spin = c.max_spin,
+                                       .slots = BODY_SYNC_BODIES_MAX,
+                                       .spawn_base = BODIES,
+                                       .scene_id = host_scene};
+    memcpy(limits.bounds_min, c.bounds_min, sizeof(limits.bounds_min));
+    memcpy(limits.bounds_max, c.bounds_max, sizeof(limits.bounds_max));
+    uint32_t count = 0;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_table_check(table, size, &limits, &count, why, sizeof(why)), why);
+    TEST_ASSERT_EQUAL_UINT32(BODIES - 1u, count);
+    for (uint32_t i = 0; i < count; i++) {
+        body_sync_table_entry_t e;
+        body_sync_table_entry(table, i, &e);
+        if (e.id == body_sync_id_make(3, 1)) {
+            TEST_ASSERT_TRUE_MESSAGE(e.position[0] == c.bounds_max[0], "a body past the bounds was not written at them");
+        }
+        if (e.id == body_sync_id_make(6, 1)) {
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(BODY_SYNC_ID_NONE, e.holder, "an unbound carrier was written");
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(0, body_sync_table_write(host.sync, from_scene, NULL, table, size - 1u, why, sizeof(why)));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(why, "capacity"), why);
+}
+
+/* A holder is a bound body other than the one it holds, and no chain of holders closes: an
+   unbound id, another generation of a bound slot, the body itself and a loop are refused, by
+   set_holder and by a bind alike. */
+static void test_a_holder_is_another_bound_body_and_never_a_loop(void) {
+    tick_all();
+    const body_sync_id_t a = ID0, b = body_sync_id_make(1, 1), c = body_sync_id_make(2, 1);
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_INVALID, body_sync_set_holder(host.sync, a, body_sync_id_make(400, 1)), "an unbound holder");
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_INVALID, body_sync_set_holder(host.sync, a, body_sync_id_make(299, 2)), "another generation");
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_INVALID, body_sync_set_holder(host.sync, a, a), "the body itself");
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, b, a));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, c, b));
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_INVALID, body_sync_set_holder(host.sync, a, b), "a loop of two");
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_INVALID, body_sync_set_holder(host.sync, a, c), "a loop of three");
+    body_sync_authority_t got;
+    TEST_ASSERT_TRUE(body_sync_authority(host.sync, a, &got));
+    TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, got.holder);
+    b3BodyDef d = b3DefaultBodyDef();
+    d.type = b3_dynamicBody;
+    b3BodyId extra = b3CreateBody(host.world, &d);
+    b3ShapeDef shape = b3DefaultShapeDef();
+    b3BoxHull cube = b3MakeBoxHull(0.2f, 0.2f, 0.2f);
+    b3CreateHullShape(extra, &shape, &cube.base);
+    const body_sync_id_t fresh = body_sync_id_make(400, 1);
+    body_sync_bind_t bind = {.body = extra, .body_class = BODY_SYNC_CLASS_LIGHT, .authority = BODY_SYNC_SEAT_HOST, .holder = body_sync_id_make(401, 1)};
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_INVALID, body_sync_bind(host.sync, fresh, &bind), "a bind under an unbound holder");
+    bind.holder = fresh;
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_INVALID, body_sync_bind(host.sync, fresh, &bind), "a bind under itself");
+    bind.holder = body_sync_id_make(299, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(host.sync, fresh, &bind));
+}
+
+/* Unbinding a carrier lets go of what it holds by the motion rule on every side: a held body that
+   turns dynamic starts at rest (its carrier drove it), one with a kinematic base stays kinematic,
+   and a copy names no holder any more. */
+static void test_unbinding_a_carrier_lets_go_by_the_rule(void) {
+    tick_all();
+    const body_sync_id_t carrier = body_sync_id_make(299, 1), box = ID0, statue = body_sync_id_make(1, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_base_motion(host.sync, statue, true));
+    b3Body_SetType(host.bodies[0], b3_kinematicBody);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, box, carrier));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, statue, carrier));
+    for (int i = 0; i < 4; i++) {
+        b3Body_SetLinearVelocity(host.bodies[0], (b3Vec3){1.5f, 0.0f, 0.0f});
+        tick_all();
+    }
+    body_sync_authority_t a;
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, box, &a));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(carrier, a.holder, "the copy never heard the carrier");
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(host.sync, carrier));
+    TEST_ASSERT_TRUE(body_sync_authority(host.sync, box, &a));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(BODY_SYNC_ID_NONE, a.holder, "a body still names a carrier that is gone");
+    TEST_ASSERT_EQUAL_MESSAGE(b3_dynamicBody, b3Body_GetType(host.bodies[0]), "the carry hangs kinematic with nothing to move it");
+    TEST_ASSERT_TRUE_MESSAGE(speed_of(host.bodies[0]) < 1e-4f, "the carry's velocity was kept");
+    TEST_ASSERT_EQUAL_MESSAGE(b3_kinematicBody, b3Body_GetType(host.bodies[1]), "a kinematic base was lost");
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(guest.sync, carrier));
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, box, &a));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(BODY_SYNC_ID_NONE, a.holder, "a copy still names a carrier that is gone");
+}
+
+/* Letting go applies the rule at once: a held body takes its base type when its holder is set to
+   none, whatever type the carry gave it. */
+static void test_letting_go_takes_the_base_at_once(void) {
+    tick_all();
+    const body_sync_id_t carrier = body_sync_id_make(299, 1);
+    b3Body_SetType(host.bodies[0], b3_kinematicBody);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, carrier));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, BODY_SYNC_ID_NONE));
+    TEST_ASSERT_EQUAL_MESSAGE(b3_dynamicBody, b3Body_GetType(host.bodies[0]), "let go, a dynamic base stayed kinematic");
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_base_motion(host.sync, ID0, true));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, carrier));
+    b3Body_SetType(host.bodies[0], b3_dynamicBody);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, BODY_SYNC_ID_NONE));
+    TEST_ASSERT_EQUAL_MESSAGE(b3_kinematicBody, b3Body_GetType(host.bodies[0]), "let go, a kinematic base stayed dynamic");
 }
 
 /* A claimant's carry stays kinematic through the grant, by its holder, and takes the locks the
@@ -1489,23 +1690,27 @@ static void test_a_claimants_carry_stays_kinematic_and_takes_the_hosts_locks(voi
 }
 
 /* A copy's hold is the owner's, from its state; a holder is named only by a body of that
-   generation. */
+   generation on the copy's side. */
 static void test_a_copy_reads_hold_and_holder_from_its_owner(void) {
     tick_all();
+    /* The guest's slot 5 holds generation 2, the host's generation 1. */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(guest.sync, body_sync_id_make(5, 1)));
+    body_sync_bind_t bind = {.body = guest.bodies[5], .body_class = BODY_SYNC_CLASS_LIGHT, .authority = BODY_SYNC_SEAT_HOST};
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(guest.sync, body_sync_id_make(5, 2), &bind));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(host.sync, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, body_sync_id_make(5, 2))); /* slot 5 holds generation 1 */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, body_sync_id_make(5, 1)));
     b3Body_SetLinearVelocity(host.bodies[0], (b3Vec3){0.0f, 3.0f, 0.0f});
     tick_all();
     tick_all();
     body_sync_authority_t a;
     TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
     TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_HOLD_UNTIL_SETTLED, a.hold, "a copy's hold did not come from its owner");
-    TEST_ASSERT_TRUE_MESSAGE(a.holder == BODY_SYNC_ID_NONE || a.holder == body_sync_id_make(5, 2), "a holder of another generation was taken");
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, body_sync_id_make(5, 1)));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(BODY_SYNC_ID_NONE, a.holder, "a holder of another generation was taken");
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, body_sync_id_make(6, 1)));
     tick_all();
     tick_all();
     TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
-    TEST_ASSERT_EQUAL_UINT32(body_sync_id_make(5, 1), a.holder);
+    TEST_ASSERT_EQUAL_UINT32(body_sync_id_make(6, 1), a.holder);
 }
 
 /* A slot bound again starts over: the new body's rest pose goes out though the old body's was
@@ -2104,6 +2309,12 @@ int main(void) {
     RUN_TEST(test_a_take_back_from_a_carry_starts_at_rest);
     RUN_TEST(test_a_base_motion_travels_and_outlives_every_move);
     RUN_TEST(test_a_late_joiner_takes_its_table_whole_or_not_at_all);
+    RUN_TEST(test_a_table_the_seam_cannot_bind_changes_nothing);
+    RUN_TEST(test_a_rotation_off_a_unit_within_the_tolerance_is_normalised);
+    RUN_TEST(test_a_table_written_is_a_table_checked);
+    RUN_TEST(test_a_holder_is_another_bound_body_and_never_a_loop);
+    RUN_TEST(test_unbinding_a_carrier_lets_go_by_the_rule);
+    RUN_TEST(test_letting_go_takes_the_base_at_once);
     RUN_TEST(test_a_copy_reads_hold_and_holder_from_its_owner);
     RUN_TEST(test_a_slot_bound_again_starts_over);
     RUN_TEST(test_a_grant_carries_the_hosts_change_of_that_tick);

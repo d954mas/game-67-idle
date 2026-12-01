@@ -15,7 +15,7 @@ void tearDown(void) {}
 enum { SEATS = 4 };
 static sync_authority_t host, guest;
 static char error[128];
-static const body_sync_id_t A = 1u << 16, B = 2u | (1u << 16), C = 3u | (5u << 16);
+static const body_sync_id_t A = 1u << 16, B = 2u | (1u << 16), C = 3u | (5u << 16), D = 4u | (2u << 16);
 
 static void start(void) {
     sync_authority_init(&host, BODY_SYNC_SEAT_HOST, SEATS, error, sizeof(error));
@@ -28,6 +28,8 @@ static void start(void) {
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(&host, B, 2, 0));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(&guest, A, BODY_SYNC_SEAT_HOST, 0));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(&guest, B, 1, 0));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(&host, D, BODY_SYNC_SEAT_HOST, 0)); /* a carrier */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(&guest, D, BODY_SYNC_SEAT_HOST, 0));
 }
 
 static void test_routes_and_record_kinds(void) {
@@ -59,7 +61,8 @@ static void test_a_settled_hold_ends_where_it_should(void) {
     uint8_t record[STUB_RECORD_BYTES_MAX];
     uint32_t size = 0;
     TEST_ASSERT_TRUE(sync_authority_peek(&guest, BODY_SYNC_SEAT_HOST, record, sizeof(record), &size));
-    TEST_ASSERT_EQUAL_UINT8(STUB_REC_RELEASE, record[0]);
+    TEST_ASSERT_EQUAL_UINT8(STUB_RECORD_FORMAT, record[0]);
+    TEST_ASSERT_EQUAL_UINT8(STUB_REC_RELEASE, record[1]);
     TEST_ASSERT_FALSE(sync_authority_local(&guest, sync_authority_body(&guest, B)));
 }
 
@@ -132,7 +135,7 @@ static void test_records_carry_the_body_and_owners_keep_their_own(void) {
     TEST_ASSERT_TRUE(gb->take_motion && gb->resume);
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(0x3F, gb->take_locks, "the claimant kept locks it never changed");
     TEST_ASSERT_FALSE_MESSAGE(sync_authority_resume_kinematic(gb), "kinematic with no holder at the grant");
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_set_holder(&guest, A, C));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_set_holder(&guest, A, D));
     TEST_ASSERT_TRUE_MESSAGE(sync_authority_resume_kinematic(gb), "the claimant's carry was not kept kinematic");
 }
 
@@ -240,10 +243,10 @@ static void test_an_unanswered_claim_ends_within_the_limit(void) {
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_answer(&host, &c, true, SYNC_AUTHORITY_AS_CLAIMED));
     sync_authority_body_t *g = sync_authority_body(&guest, A);
     /* She carries it, unheard: what reaches the host is a held, kinematic body. */
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_set_holder(&guest, A, C));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_set_holder(&guest, A, D));
     sync_authority_note_motion(&guest, g, true, 0);
     sync_authority_body_t *h = sync_authority_body(&host, A);
-    sync_authority_received(h, BODY_SYNC_HOLD_UNTIL_RELEASE, C, 0);
+    sync_authority_received(&host, h, BODY_SYNC_HOLD_UNTIL_RELEASE, D, 0);
     sync_authority_received_motion(h, true, true, false, 0);
     uint32_t ended = 0;
     for (uint32_t t = 1; t <= limit + 1u && ended == 0; t++) {
@@ -269,10 +272,10 @@ static void test_an_unanswered_claim_ends_within_the_limit(void) {
 static void test_a_seat_that_left_keeps_the_carrier(void) {
     start();
     sync_authority_body_t *b = sync_authority_body(&host, B);
-    sync_authority_received(b, BODY_SYNC_HOLD_UNTIL_RELEASE, C, 4);
+    sync_authority_received(&host, b, BODY_SYNC_HOLD_UNTIL_RELEASE, D, 4);
     sync_authority_seat_left(&host, 2);
     TEST_ASSERT_TRUE(sync_authority_local(&host, b));
-    TEST_ASSERT_EQUAL_UINT32(C, b->holder);
+    TEST_ASSERT_EQUAL_UINT32(D, b->holder);
     TEST_ASSERT_EQUAL_UINT8(4, b->flags);
 }
 
@@ -1095,12 +1098,12 @@ static void test_contact_fuzzed_ids_are_stale(void) {
         TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, sync_authority_check_contact(&guest, seat, id, number, x, &ended));
     }
     /* a rebound slot's new body is not the old one */
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_unbind(&host, A));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_unbind(&host, A, NULL));
     body_sync_id_t again = body_sync_id_make(body_sync_id_slot(A), 2);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(&host, again, 1, n));
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, check(1, n));
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, check_id(1, again, n)); /* bound to seat 1 under n */
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_unbind(&host, again));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_unbind(&host, again, NULL));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(&host, again, BODY_SYNC_SEAT_HOST, n));
     TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_CONTACT_STALE, check_id(1, again, n), "a binding inherited an ended ownership");
 }

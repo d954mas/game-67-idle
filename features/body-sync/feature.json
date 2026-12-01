@@ -13,7 +13,7 @@
   "provides": [
     "body_sync_create / bind / unbind / body / seat_joined / seat_left: the seam on one endpoint's world",
     "body_sync_claim / release / poll_claim / answer / assign / authority / is_local / set_holder / set_flags / set_base_motion: authority with claim sequences, the motion type kinematic while held or with a kinematic base",
-    "body_sync_table_write / table_apply and body_sync_table_encode / check / entry: a late joiner's table, checked whole before any of it applies (body_sync_table.h)",
+    "body_sync_table_write / table_apply and body_sync_table_encode / check / entry: a late joiner's table, written as the check takes it, checked whole and applied all or nothing (body_sync_table.h)",
     "body_sync_check_contact / contact_number: the host's gate on a guest's contact claim, by the claimant's ownership and how it ended",
     "body_sync_receive_state / receive_record / apply / collect / write_state / state_sent / unresolved / resolve / peek_record / pop_record: the tick",
     "body_sync_render_offset / playback / traffic / implementation: what is drawn and measured",

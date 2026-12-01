@@ -127,8 +127,9 @@ const char *body_sync_last_error(const body_sync_t *sync);
 void body_sync_seat_joined(body_sync_t *sync, uint8_t seat);
 /* On the host every body under that seat's authority returns to the host at once (its number
    grows), starting from the newest state that seat sent: pose, velocity, flags, hold and holder
-   (a carried body still names its carrier, so it stays kinematic: dropping it is the caller's),
-   its motion type by its hold as body_sync_is_local says, and
+   (a carried body still names its carrier, so it stays kinematic until the caller lets go,
+   body_sync_set_holder to none, or unbinds the carrier, which lets go of it by the motion rule,
+   from rest), its motion type by its hold as body_sync_is_local says, and
    that seat's pending claims are dropped. On a guest the host's leave ends nothing here: the
    caller ends the run. */
 void body_sync_seat_left(body_sync_t *sync, uint8_t seat);
@@ -149,14 +150,16 @@ typedef struct body_sync_bind {
     uint16_t number;
     /* What it starts with, the defaults for a body of the scene; a late joiner's table carries
        the host's, so a body in a hand at the join is bound held and kinematic, and does not fall
-       before its owner's first state. A local body with a holder is made kinematic here. */
+       before its owner's first state. A local body with a holder is made kinematic here. The
+       holder is a body bound before this one (body_sync_table_apply binds holders first). */
     body_sync_hold_t hold;
     body_sync_id_t holder;
     uint8_t flags;
 } body_sync_bind_t;
 
 /* Binds `id` to a body of this endpoint's world. INVALID for a slot out of range, generation
-   zero, a static body, or a hold, holder or flags out of range; TAKEN when the slot holds a body. On the host TAKEN too for a generation
+   zero, a static body, a hold or flags out of range, or a holder that is not another bound body
+   (body_sync_set_holder's rule); TAKEN when the slot holds a body. On the host TAKEN too for a generation
    equal modulo 16 to one it unbound from that slot less than the evidence cap and the longest
    playback delay ago (75 ticks at 60 Hz): the real seam's wire names a generation modulo 16, and
    the old one's late packets would read as the new body's. Another generation binds at once, so
@@ -165,7 +168,9 @@ typedef struct body_sync_bind {
 body_sync_result_t body_sync_bind(body_sync_t *sync, body_sync_id_t id, const body_sync_bind_t *bind);
 
 /* Forgets the body; the caller destroys it afterwards. Later bytes naming this id are stale:
-   dropped and counted, never FORMAT. */
+   dropped and counted, never FORMAT. Every body that names it as its holder lets go: its holder
+   is none from here, and one this endpoint simulates takes the motion rule (body_sync_is_local)
+   at once, at rest if that turns it dynamic: its velocity was the carrier's. */
 body_sync_result_t body_sync_unbind(body_sync_t *sync, body_sync_id_t id);
 
 /* b3_nullBodyId when nothing is bound under `id`. */
@@ -176,30 +181,47 @@ b3BodyId body_sync_body(const body_sync_t *sync, body_sync_id_t id);
 /* Host: every body its seam has bound, with its id, owner, number, hold, holder, flags, base
    type, pose and velocities as the host has them now, and the source `source` names
    (BODY_SYNC_TABLE_SCENE for a body of the scene, else the template the game spawned it from).
-   The table's size, or 0 when it does not fit `capacity` (BODY_SYNC_TABLE_MAX always does). */
+   It writes only what body_sync_table_check takes from a joiner of the same config: a position
+   clamped to the box and a velocity or spin scaled within its limit, as a state is sent; a
+   rotation normalised; a holder the table would not name, or one that closes a chain of
+   holders, written as none. The table's size; 0, the reason in `why`, when it does not fit
+   `capacity` (BODY_SYNC_TABLE_MAX always does) or a body's pose is not a number. */
 uint32_t body_sync_table_write(const body_sync_t *host, uint8_t (*source)(void *context, body_sync_id_t id), void *context, uint8_t *out,
-                               uint32_t capacity);
+                               uint32_t capacity, char *why, size_t why_size);
 
-/* The joiner's world, as body_sync_table_apply changes it. */
+/* The joiner's world, as body_sync_table_apply changes it. Seats, bounds and speeds are the
+   seam's config; these are the world's part of body_sync_table_limits_t. */
 typedef struct body_sync_table_world {
-    body_sync_table_limits_t limits; /* its context is every callback's */
-    /* Makes template entry->source's body under entry->id at the entry's pose and velocities;
-       b3_nullBodyId when it cannot. */
+    void *context; /* every callback's */
+    uint32_t slots;          /* the world has slots 0..slots-1, at most BODY_SYNC_BODIES_MAX */
+    uint32_t spawn_base;     /* scene bodies lie below it, spawned ones at or above */
+    uint32_t template_count; /* spawn sources 0..template_count-1 */
+    /* The world's own body of the scene in `slot` (below spawn_base): its id, or
+       BODY_SYNC_ID_NONE when it has none there that a seam binds (a static body). */
+    body_sync_id_t (*scene_id)(void *context, uint32_t slot);
+    /* Makes template entry->source's body under entry->id at the entry's pose (its rotation a
+       unit) and velocities; b3_nullBodyId when it cannot. */
     b3BodyId (*spawn)(void *context, const body_sync_table_entry_t *entry);
     /* Destroys the body under `id`: a scene body the host no longer has, or a spawn undone. */
     void (*remove)(void *context, body_sync_id_t id);
-    /* The body to bind under `id` and its class, once the world holds every body of the table. */
+    /* The body to bind under `id` and its class, once the world holds every body of the table.
+       Asked once per body, before any is bound or placed: the same answer must stand. */
     bool (*bind)(void *context, body_sync_id_t id, b3BodyId *body, body_sync_class_t *body_class);
 } body_sync_table_world_t;
 
-/* A late joiner takes the host's table into its world and a seam with nothing bound. The whole
-   table is checked first (body_sync_table_check) and refused with nothing changed; then every
-   spawned body is made, and one that cannot be undoes the others, the world as it was; only then
-   are the scene bodies the table lacks removed. Each body is then placed where the host has it,
-   given its base type and bound under the host's owner, number, hold, holder and flags: a body
-   in a hand at the join is held and kinematic here, one in flight flies under its owner, and
-   neither falls before its owner's first state. False, the reason in `why`, on a refused table,
-   a failed spawn, or a bind the seam refuses (a seam that was not empty). */
+/* A late joiner takes the host's table into its world and a guest seam with nothing bound; all
+   of it or none. Refused with nothing changed: a host seam or one with a body bound, a table
+   body_sync_table_check refuses against the seam's config and `world`. Then every spawned body
+   is made; then every body of the table is asked of `bind` and tested as body_sync_bind would
+   take it (a static body, a class past CHARACTER, more shapes than BODY_SYNC_SHAPES_MAX under a
+   character_category). A spawn that fails or a body the seam would not take undoes the spawns:
+   the world is as it was. Only then does anything else change: each body takes its base type
+   and is bound under the host's owner, number, hold, holder and flags (a holder before the
+   bodies it holds), then placed where the host has it, rotation normalised, with its
+   velocities; last, the scene bodies the table lacks are removed. A body in a hand at the join
+   is held and kinematic here, one in flight flies under its owner, and neither falls before its
+   owner's first state. A bind the seam still refuses there undoes every bind, base type and
+   spawn before it returns false. False names the reason in `why`. */
 bool body_sync_table_apply(body_sync_t *joiner, const uint8_t *data, uint32_t size, const body_sync_table_world_t *world, char *why,
                            size_t why_size);
 
@@ -294,8 +316,11 @@ body_sync_result_t body_sync_answer_as(body_sync_t *sync, const body_sync_claim_
    granted away in the same tick, never a copy yet, goes on as the host simulates it. */
 body_sync_result_t body_sync_assign(body_sync_t *sync, body_sync_id_t id, uint8_t seat, body_sync_hold_t hold);
 
-/* The character carrying a local body; it travels with the body's state. BODY_SYNC_ID_NONE
-   lets go. INVALID when not local. */
+/* The character carrying a local body; it travels with the body's state. A holder is another
+   bound body, and no chain of holders comes back to a body: INVALID for an unbound id (another
+   generation of a bound slot included), the body itself, a body it holds directly or through
+   others, and when not local. BODY_SYNC_ID_NONE lets go: the body takes the motion rule
+   (body_sync_is_local) at once, its base type, keeping its velocities (a throw sets them after). */
 body_sync_result_t body_sync_set_holder(body_sync_t *sync, body_sync_id_t id, body_sync_id_t holder);
 
 /* State bits of a local body carried with its pose (low BODY_SYNC_FLAG_BITS, the caller's

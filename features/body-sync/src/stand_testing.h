@@ -30,6 +30,9 @@ bool stand_testing_blob_in(body_sync_stand_t *stand, uint32_t endpoint, uint8_t 
    `endpoint`'s table reader: false when refused (a table it takes binds into its world). */
 uint32_t stand_testing_table(body_sync_stand_t *stand, uint8_t *out, uint32_t capacity);
 bool stand_testing_table_in(body_sync_stand_t *stand, uint32_t endpoint, const uint8_t *data, uint32_t size);
+/* Why `endpoint`'s last table was refused ("" before any): by its apply, or for the host's
+   endpoint 0 by stand_testing_table's write. */
+const char *stand_testing_table_why(const body_sync_stand_t *stand, uint32_t endpoint);
 /* The same with the coop stamp the guest put on it, which a hostile guest forges. */
 bool stand_testing_record_stamped(body_sync_stand_t *stand, uint8_t seat, uint32_t stamp, const uint8_t *data, uint32_t size);
 /* Cues `endpoint` refused as FAR: stamped far from its picture of their origin. */

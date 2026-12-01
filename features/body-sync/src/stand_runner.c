@@ -132,11 +132,27 @@ typedef struct handover_track {
 } handover_track_t;
 
 /* What an endpoint keeps across a rejoin: the run's evidence and the network items scheduled on
-   it, never its session's state. */
+   it, never its session's state. Every counter the run's checks read lives here. */
 typedef struct endpoint_kept {
     uint32_t stall_until, deaf_until;
     uint32_t cues_shed[BODY_SYNC_ENDPOINTS_MAX]; /* host: cue records to each guest shed by a full queue */
     uint32_t records_lost; /* other records a full queue could not take: effects_once fails on them */
+    uint32_t claim_stale;
+    uint32_t cue_echoes, cue_seen, cue_refused; /* body_sync_cues_take's OWN, SEEN and REFUSED */
+    uint32_t cue_implausible;                   /* its FAR: a tick far from the picture of its origin */
+    uint32_t cue_early; /* played before the picture reached them: pushed out of a full hold or its wait over */
+    /* Of the relayed cues played: the most a cue's tick led the picture of its origin (an early
+       play), and the most it trailed it (a cue that came after its picture), ticks. */
+    double cue_lead_max, cue_late_max;
+    bool cue_lead_any;
+    uint32_t records_in[STAND_REC_CUE + 1]; /* stand records taken, by type */
+    uint32_t cue_reset_drops; /* held cues of a seat that left or joined again, never played */
+    double cue_late_from[BODY_SYNC_ENDPOINTS_MAX]; /* host: cue_late_max of each guest's cues it held */
+    uint32_t cue_early_from[BODY_SYNC_ENDPOINTS_MAX]; /* cue_early by origin */
+    uint32_t pause_window_max;
+    /* A guest: its seams' traffic toward the host in the sessions before this one, summed (the
+       most for a maximum); a new seam counts from zero. */
+    body_sync_traffic_t seam_before;
 } endpoint_kept_t;
 
 typedef struct endpoint {
@@ -203,7 +219,6 @@ typedef struct endpoint {
     uint16_t pause_window[STAND_BODIES_MAX]; /* a copy's paused ticks of the last PAUSE_WINDOW drawn */
     uint32_t pause_since[STAND_BODIES_MAX];  /* session tick its prediction was last taken back */
     bool pause_reset[STAND_BODIES_MAX];      /* placed since: the window starts again */
-    uint32_t pause_window_max;
     uint32_t local_tick[STAND_BODIES_MAX]; /* stand tick + 1 this guest last simulated the body */
     bool was_resting[STAND_BODIES_MAX];
     uint32_t rest_lag[STAND_BODIES_MAX];   /* ticks moving while its owner rests, untouched */
@@ -213,6 +228,10 @@ typedef struct endpoint {
     body_sync_id_t catchup_id[STAND_BODIES_MAX];
     uint8_t catchup_seat[STAND_BODIES_MAX];  /* on the host: the guest that last owned it, 0 none */
     bool host_awake[STAND_BODIES_MAX];
+    /* A late joiner: the bodies the host held at its join, watched from their table pose until
+       their copies play their owners' first state. */
+    bool join_watch[STAND_BODIES_MAX];
+    float join_from[STAND_BODIES_MAX][3];
     bool standing; /* every character of this guest slower than a mover: what it touches trembles, if it moves */
     bool passed[STAND_BODIES_MAX]; /* this guest's character is inside it now, counted once */
     uint32_t lost_seen[STAND_BODIES_MAX]; /* body_sync_lost_take's count already measured */
@@ -223,19 +242,7 @@ typedef struct endpoint {
     stand_drive_t drives[STAND_BODIES_MAX]; /* every body's last speeds: a driven body's rest */
     uint32_t drive_id[STAND_BODIES_MAX];
     uint8_t spawn_count[STAND_BODIES_MAX];
-    uint32_t claim_stale;
     body_sync_cues_t cues;
-    uint32_t cue_echoes, cue_seen, cue_refused; /* body_sync_cues_take's OWN, SEEN and REFUSED */
-    uint32_t cue_implausible;                   /* its FAR: a tick far from the picture of its origin */
-    uint32_t cue_early; /* played before the picture reached them: pushed out of a full hold or its wait over */
-    /* Of the relayed cues played: the most a cue's tick led the picture of its origin (an early
-       play), and the most it trailed it (a cue that came after its picture), ticks. */
-    double cue_lead_max, cue_late_max;
-    bool cue_lead_any;
-    uint32_t records_in[STAND_REC_CUE + 1]; /* stand records taken, by type */
-    uint32_t cue_reset_drops; /* held cues of a seat that left or joined again, never played */
-    double cue_late_from[BODY_SYNC_ENDPOINTS_MAX]; /* host: cue_late_max of each guest's cues it held */
-    uint32_t cue_early_from[BODY_SYNC_ENDPOINTS_MAX]; /* cue_early by origin */
     /* stand_testing_plant_cue_replay: the last cue-bearing stand record taken, handed again after the next */
     bool replay_held;
     uint8_t replay_seat;
@@ -427,6 +434,9 @@ struct body_sync_stand {
     body_sync_report_t report;
     uint8_t packet[PACKET_MAX];
     uint8_t table[BODY_SYNC_TABLE_MAX];
+    /* Why each endpoint's last table was refused, by the host's write or the joiner's apply: the
+       reason a late join ends, in its close. */
+    char table_why[BODY_SYNC_ENDPOINTS_MAX][BODY_SYNC_ERROR_TEXT_MAX];
     uint8_t blob[BLOB_MAX];
 };
 
@@ -588,16 +598,16 @@ static void cue_release(body_sync_stand_t *st, endpoint_t *ep, const body_sync_c
         /* Both lie on one 32-bit circle: the lead is the shorter way round. */
         double lead = (double)h->tick - picture;
         lead += lead > 2147483648.0 ? -4294967296.0 : lead < -2147483648.0 ? 4294967296.0 : 0.0;
-        ep->cue_lead_max = !ep->cue_lead_any || lead > ep->cue_lead_max ? lead : ep->cue_lead_max;
-        ep->cue_late_max = -lead > ep->cue_late_max ? -lead : ep->cue_late_max;
-        ep->cue_lead_any = true;
-        if (is_host_ep(ep) && h->id.origin < BODY_SYNC_ENDPOINTS_MAX && -lead > ep->cue_late_from[h->id.origin]) {
-            ep->cue_late_from[h->id.origin] = -lead;
+        ep->kept.cue_lead_max = !ep->kept.cue_lead_any || lead > ep->kept.cue_lead_max ? lead : ep->kept.cue_lead_max;
+        ep->kept.cue_late_max = -lead > ep->kept.cue_late_max ? -lead : ep->kept.cue_late_max;
+        ep->kept.cue_lead_any = true;
+        if (is_host_ep(ep) && h->id.origin < BODY_SYNC_ENDPOINTS_MAX && -lead > ep->kept.cue_late_from[h->id.origin]) {
+            ep->kept.cue_late_from[h->id.origin] = -lead;
         }
     }
-    ep->cue_early += early ? 1u : 0u;
+    ep->kept.cue_early += early ? 1u : 0u;
     if (early && h->id.origin < BODY_SYNC_ENDPOINTS_MAX) {
-        ep->cue_early_from[h->id.origin]++;
+        ep->kept.cue_early_from[h->id.origin]++;
     }
     cue_play(st, ep, h->id);
 }
@@ -622,7 +632,7 @@ static void cue_seat_reset(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat) 
         if (e) {
             e->due &= (uint8_t)~(1u << ep->index);
         }
-        ep->cue_reset_drops++;
+        ep->kept.cue_reset_drops++;
     }
     body_sync_cues_reset(&ep->cues, seat);
 }
@@ -1265,12 +1275,13 @@ static void start_action(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
                 }
             }
             own_motion(st, ep, track, index, held, velocity);
+            body_sync_set_holder(ep->sync, held, BODY_SYNC_ID_NONE);
             stand_character_release(c, ep->world, velocity);
             stand_character_threw(c);
         } else {
+            body_sync_set_holder(ep->sync, held, BODY_SYNC_ID_NONE);
             stand_character_release(c, ep->world, NULL);
         }
-        body_sync_set_holder(ep->sync, held, BODY_SYNC_ID_NONE);
         body_sync_claim(ep->sync, held, BODY_SYNC_HOLD_UNTIL_SETTLED);
         check_moves(st, ep);
         begin_measure(st, index, held);
@@ -1712,10 +1723,9 @@ static void drop_carried_of(body_sync_stand_t *st, uint8_t seat) {
         if (id && body_sync_authority(host->sync, id, &a) && a.holder == carrier && body_sync_is_local(host->sync, id)) {
             body_sync_set_holder(host->sync, id, BODY_SYNC_ID_NONE);
             body_sync_release(host->sync, id);
-            /* The seam's rule with the holder gone, from rest: the carry's velocity was its
+            /* The seam's let-go set its type; it falls from rest: the carry's velocity was its
                carrier's, and no throw let it go. */
             b3BodyId body = host->world->slots[slot].body;
-            b3Body_SetType(body, a.base_kinematic ? b3_kinematicBody : b3_dynamicBody);
             b3Body_SetLinearVelocity(body, (b3Vec3){0.0f, 0.0f, 0.0f});
             b3Body_SetAngularVelocity(body, (b3Vec3){0.0f, 0.0f, 0.0f});
             stand_world_set_held(host->world, slot, false, 0);
@@ -1748,17 +1758,17 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
             r->cue == 0 ? BODY_SYNC_CUE_PLAY : cue_take(st, ep, seat, (body_sync_cue_id_t){.origin = seat, .sequence = r->cue}, r->tick);
         if (v == BODY_SYNC_CUE_REFUSED || v == BODY_SYNC_CUE_FAR) {
             if (v == BODY_SYNC_CUE_FAR) {
-                ep->cue_implausible++;
+                ep->kept.cue_implausible++;
                 st->cue_implausible[seat]++;
             } else {
-                ep->cue_refused++;
+                ep->kept.cue_refused++;
             }
             st->claims_format[seat]++;
             return;
         }
         st->claims_in[seat]++;
         if (v == BODY_SYNC_CUE_OWN || v == BODY_SYNC_CUE_SEEN) {
-            ep->cue_seen++;
+            ep->kept.cue_seen++;
             st->claims_repeat[seat]++;
             return;
         }
@@ -1792,7 +1802,7 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
         uint32_t slot = body_sync_id_slot(r->target);
         if (r->source >= st->scene.template_count ||
             !stand_world_spawn(ep->world, r->target, &st->scene.templates[r->source], r->position, r->rotation, r->velocity, r->angular)) {
-            ep->claim_stale++;
+            ep->kept.claim_stale++;
             break;
         }
         body_sync_bind_t bind = {.body = ep->world->slots[slot].body, .body_class = BODY_SYNC_CLASS_LIGHT, .authority = BODY_SYNC_SEAT_HOST};
@@ -1811,17 +1821,17 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
             cue_hold(st, ep, id, r->tick);
             break;
         case BODY_SYNC_CUE_OWN:
-            ep->cue_echoes++;
+            ep->kept.cue_echoes++;
             break;
         case BODY_SYNC_CUE_SEEN:
-            ep->cue_seen++;
+            ep->kept.cue_seen++;
             break;
         case BODY_SYNC_CUE_REFUSED:
         case BODY_SYNC_CUE_CAPPED: /* the host's verdict alone: a guest never caps */
-            ep->cue_refused++;
+            ep->kept.cue_refused++;
             break;
         case BODY_SYNC_CUE_FAR:
-            ep->cue_implausible++;
+            ep->kept.cue_implausible++;
             break;
         }
         break;
@@ -1852,7 +1862,7 @@ static bool stand_bytes_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat, 
         }
         return false;
     }
-    ep->records_in[r.type]++;
+    ep->kept.records_in[r.type]++;
     stand_record_in(st, ep, seat, &r);
     bool carries_cue = r.type == STAND_REC_CUE || r.type == STAND_REC_HIT || r.type == STAND_REC_IMPACT;
     if (carries_cue && ((st->plant_cue_replay >> ep->index) & 1u)) {
@@ -1953,7 +1963,9 @@ static uint8_t table_source(void *context, body_sync_id_t id) {
     return slot < STAND_BODIES_MAX && st->spawn_source_id[slot] == id ? st->spawn_source[slot] : (uint8_t)BODY_SYNC_TABLE_SCENE;
 }
 
-static uint32_t table_write(body_sync_stand_t *st) { return body_sync_table_write(st->ep[0].sync, table_source, st, st->table, sizeof(st->table)); }
+static uint32_t table_write(body_sync_stand_t *st, uint8_t seat) {
+    return body_sync_table_write(st->ep[0].sync, table_source, st, st->table, sizeof(st->table), st->table_why[seat], sizeof(st->table_why[seat]));
+}
 
 typedef struct table_join {
     body_sync_stand_t *st;
@@ -2002,23 +2014,28 @@ static bool join_bind(void *context, body_sync_id_t id, b3BodyId *body, body_syn
 static bool table_apply(body_sync_stand_t *st, endpoint_t *ep, const uint8_t *data, uint32_t size) {
     table_join_t join = {.st = st, .ep = ep};
     body_sync_table_world_t world = {
-        .limits = {.seats = st->endpoints,
-                   .max_speed = st->limits.max_speed,
-                   .max_spin = st->limits.max_spin,
-                   .slots = STAND_BODIES_MAX,
-                   .spawn_base = ep->world->base,
-                   .template_count = st->scene.template_count,
-                   .context = &join,
-                   .scene_id = join_scene_id},
+        .context = &join,
+        .slots = STAND_BODIES_MAX,
+        .spawn_base = ep->world->base,
+        .template_count = st->scene.template_count,
+        .scene_id = join_scene_id,
         .spawn = join_spawn,
         .remove = join_remove,
         .bind = join_bind,
     };
-    memcpy(world.limits.bounds_min, st->scene.bounds_min, sizeof(world.limits.bounds_min));
-    memcpy(world.limits.bounds_max, st->scene.bounds_max, sizeof(world.limits.bounds_max));
-    char why[128];
-    if (!body_sync_table_apply(ep->sync, data, size, &world, why, sizeof(why))) {
+    if (!body_sync_table_apply(ep->sync, data, size, &world, st->table_why[ep->index], sizeof(st->table_why[ep->index]))) {
         return false;
+    }
+    for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
+        body_sync_id_t id = stand_world_id(ep->world, slot);
+        body_sync_authority_t a;
+        /* Held as the host has it, not as the table says: a table that lost the hold is caught. */
+        ep->join_watch[slot] = id && body_sync_authority(st->ep[0].sync, id, &a) && a.holder != BODY_SYNC_ID_NONE &&
+                               b3Body_IsValid(body_sync_body(ep->sync, id)) && !body_sync_is_local(ep->sync, id);
+        if (ep->join_watch[slot]) {
+            float q[4];
+            drawn_pose(ep, slot, ep->join_from[slot], q);
+        }
     }
     stand_character_init(&ep->character, ep->world, ep->index);
     return true;
@@ -2034,8 +2051,11 @@ static void host_greet(body_sync_stand_t *st, uint8_t seat) {
         body_sync_assign(host->sync, character, seat, BODY_SYNC_HOLD_UNTIL_RELEASE);
         check_moves(st, host);
     }
-    uint32_t size = table_write(st);
-    if (coop_session_send_baseline(host->session, seat, st->table, size) != COOP_SEND_OK) {
+    uint32_t size = seat < BODY_SYNC_ENDPOINTS_MAX ? table_write(st, seat) : 0;
+    if (size == 0 && seat < BODY_SYNC_ENDPOINTS_MAX) {
+        stand_metrics_closed(&st->metrics, seat, st->now, COOP_CLOSE_GAME_FIRST, st->table_why[seat]);
+    }
+    if (size == 0 || coop_session_send_baseline(host->session, seat, st->table, size) != COOP_SEND_OK) {
         coop_session_kick(host->session, seat, COOP_CLOSE_GAME_FIRST);
     }
 }
@@ -2147,6 +2167,9 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
         case COOP_EVENT_BASELINE:
             /* Only a late joiner waits for one, and a table it cannot take leaves it nothing to play. */
             if (!ep->awaiting_table || !table_apply(st, ep, ev.data, ev.size)) {
+                if (ep->awaiting_table) {
+                    stand_metrics_closed(&st->metrics, ep->index, st->now, COOP_CLOSE_LEFT, st->table_why[ep->index]);
+                }
                 guest_leave(st, ep->index);
                 break;
             }
@@ -2353,7 +2376,7 @@ static void record_drawn(const body_sync_stand_t *st, endpoint_t *ep, uint32_t k
         paused[k % RING_TICKS] = mark;
         if (mark) {
             ep->pause_window[slot]++;
-            ep->pause_window_max = ep->pause_window[slot] > ep->pause_window_max ? ep->pause_window[slot] : ep->pause_window_max;
+            ep->kept.pause_window_max = ep->pause_window[slot] > ep->kept.pause_window_max ? ep->pause_window[slot] : ep->kept.pause_window_max;
         }
     }
 }
@@ -2650,6 +2673,35 @@ static void apply_conditions(body_sync_stand_t *st, uint8_t guest) {
 }
 
 static void endpoint_free(endpoint_t *ep);
+
+static void traffic_add(body_sync_traffic_t *to, const body_sync_traffic_t *t) {
+    for (uint32_t k = 0; k < BODY_SYNC_TRAFFIC_COUNT; k++) {
+        to->sent_bytes[k] += t->sent_bytes[k];
+        to->received_bytes[k] += t->received_bytes[k];
+    }
+    to->packets_sent += t->packets_sent;
+    to->records_sent += t->records_sent;
+    to->stale += t->stale;
+    to->rejected += t->rejected;
+    to->refused += t->refused;
+    to->deferred += t->deferred;
+    to->stale_max_ticks = t->stale_max_ticks > to->stale_max_ticks ? t->stale_max_ticks : to->stale_max_ticks;
+    to->takes += t->takes;
+    to->take_refusals += t->take_refusals;
+    to->reclaims += t->reclaims;
+    to->returns += t->returns;
+    to->claim_timeouts += t->claim_timeouts;
+}
+
+/* A guest's seam traffic toward the host over the run: its earlier sessions' and this one's. */
+static void guest_seam_traffic(const endpoint_t *ep, body_sync_traffic_t *out) {
+    *out = ep->kept.seam_before;
+    body_sync_traffic_t now;
+    if (ep->sync && body_sync_traffic(ep->sync, BODY_SYNC_SEAT_HOST, &now)) {
+        traffic_add(out, &now);
+    }
+}
+
 static bool endpoint_build(body_sync_stand_t *st, endpoint_t *ep, bool bind, body_sync_error_t *error);
 static coop_session_t *guest_session(body_sync_stand_t *st, endpoint_t *ep, uint32_t tick);
 
@@ -2661,6 +2713,11 @@ static void try_join(body_sync_stand_t *st, uint8_t g) {
         return;
     }
     uint32_t join_tick = ep->join_tick;
+    body_sync_traffic_t before;
+    if (ep->sync && body_sync_traffic(ep->sync, BODY_SYNC_SEAT_HOST, &before)) {
+        traffic_add(&ep->kept.seam_before, &before);
+    }
+    memset(st->seam_prev[g - 1u][1], 0, sizeof(st->seam_prev[g - 1u][1])); /* the new seam counts from zero */
     endpoint_kept_t kept = ep->kept;
     endpoint_free(ep);
     memset(ep, 0, sizeof(*ep));
@@ -2679,13 +2736,16 @@ static void try_join(body_sync_stand_t *st, uint8_t g) {
     }
     ep->ticks_run = due(ep, st->now);
     ep->session = guest_session(st, ep, st->start_tick[g] + ep->ticks_run);
-    if (!ep->session) {
-        return;
-    }
-    ep->held_capacity = HELD_RECORDS_MAX * coop_session_record_max(ep->session);
-    ep->held_bytes = malloc(ep->held_capacity);
+    ep->held_capacity = ep->session ? HELD_RECORDS_MAX * coop_session_record_max(ep->session) : 0u;
+    ep->held_bytes = ep->session ? malloc(ep->held_capacity) : NULL;
     if (!ep->held_bytes) {
-        return; /* out of memory: it stays away */
+        /* Out of memory: it stays away, and a session it would never poll closes, or the host
+           would hold a seat for it. */
+        coop_session_destroy(ep->session);
+        ep->session = NULL;
+        net_link_destroy(ep->link);
+        ep->link = NULL;
+        return;
     }
     ep->active = true;
     ep->late = true;
@@ -3140,7 +3200,7 @@ static void sample_layer(body_sync_stand_t *st) {
             continue;
         }
         uint32_t gi = g - 1u;
-        stand_metrics_pause_window(&st->metrics, gi, ep->pause_window_max);
+        stand_metrics_pause_window(&st->metrics, gi, ep->kept.pause_window_max);
         for (uint32_t k = 0; k < ep->hit_count;) {
             float drawn[3], at[3], rot[4];
             stand_slot_t *gs = stand_world_slot(ep->world, ep->hits[k].id), *hs = stand_world_slot(host->world, ep->hits[k].id);
@@ -3203,7 +3263,15 @@ static void sample_layer(body_sync_stand_t *st) {
                 ep->rest_lag[slot] = 0;
                 continue;
             }
-            if (body_sync_is_local(ep->sync, id)) {
+            /* Followed while the body is hers too, or her return would read as a fresh flip. */
+            if (b3Body_IsAwake(hs->body) != ep->host_awake[slot]) {
+                ep->host_awake[slot] = b3Body_IsAwake(hs->body);
+                ep->host_flip[slot] = st->now;
+            }
+            /* Released but not yet taken back, it is still hers: the host simulates its copy of her
+               body, held within the dead zone of her pose, until it takes the return. */
+            body_sync_authority_t held_by;
+            if (body_sync_is_local(ep->sync, id) || (body_sync_authority(host->sync, id, &held_by) && held_by.seat == g)) {
                 ep->local_tick[slot] = st->now + 1u; /* this guest's own action: no rest of the layer's */
                 ep->was_resting[slot] = false;
                 ep->rest_lag[slot] = 0;
@@ -3217,10 +3285,6 @@ static void sample_layer(body_sync_stand_t *st) {
             stand_metrics_copy_speed(&st->metrics, gi, (double)stand_world_speed(ep->world, slot));
             bool asleep = rest_speed(ep, slot) < REST_STILL;
             bool host_asleep = rest_speed(host, slot) < REST_STILL;
-            if (b3Body_IsAwake(hs->body) != ep->host_awake[slot]) {
-                ep->host_awake[slot] = b3Body_IsAwake(hs->body);
-                ep->host_flip[slot] = st->now;
-            }
             /* The host body falling asleep sends its exact rest pose, which replaces the rounded one
                a copy of a still, awake owner stood on: one move a rest, once it has landed. */
             bool host_steady = st->now - ep->host_flip[slot] >= LAG_TICKS;
@@ -3344,6 +3408,28 @@ static void note_lost_takes(body_sync_stand_t *st) {
 /* Host: every body a guest's character carries, against that character's hold point as the host
    shows both. The guest sets the body there each tick before its step, so they part by one
    tick of the walk and the copy grid. */
+/* A late joiner's copy of a body held at the join stays where the table put it until its owner's
+   states play: bound held and kinematic, it neither falls nor drifts on before them. */
+static void sample_join(body_sync_stand_t *st) {
+    for (uint32_t g = 1; g < st->endpoints; g++) {
+        endpoint_t *ep = &st->ep[g];
+        for (uint32_t slot = 0; ep->active && ep->built && slot < STAND_BODIES_MAX; slot++) {
+            if (!ep->join_watch[slot]) {
+                continue;
+            }
+            body_sync_id_t id = stand_world_id(ep->world, slot);
+            double owner_tick;
+            if (!id || !b3Body_IsValid(body_sync_body(ep->sync, id)) || body_sync_playback(ep->sync, id, &owner_tick)) {
+                ep->join_watch[slot] = false;
+                continue;
+            }
+            float p[3], q[4];
+            drawn_pose(ep, slot, p, q);
+            stand_metrics_join_drift(&st->metrics, g - 1u, (double)stand_distance3(p, ep->join_from[slot]));
+        }
+    }
+}
+
 static void sample_carry(body_sync_stand_t *st) {
     endpoint_t *host = &st->ep[0];
     const body_sync_character_tuning_t *t = &st->scene.character;
@@ -3855,6 +3941,7 @@ static void sample(body_sync_stand_t *st) {
     note_lost_takes(st);
     sample_aligned(st);
     sample_carry(st);
+    sample_join(st);
     sample_local(st);
     stand_metrics_end_tick(&st->metrics);
 
@@ -4488,21 +4575,21 @@ static void check_cues(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
         if (!ep->built || out[e]) {
             continue;
         }
-        echoes += ep->cue_echoes;
+        echoes += ep->kept.cue_echoes;
         if (st->cue_order[e] > 0) {
             offenders++;
             snprintf(text, sizeof(text), "%s played %u cues after a newer one of their origin", endpoint_name(e, who, sizeof(who)), st->cue_order[e]);
             check_detail(c, text);
         }
-        if (ep->cue_refused > 0) {
+        if (ep->kept.cue_refused > 0) {
             offenders++;
-            snprintf(text, sizeof(text), "%s refused %u cues", endpoint_name(e, who, sizeof(who)), ep->cue_refused);
+            snprintf(text, sizeof(text), "%s refused %u cues", endpoint_name(e, who, sizeof(who)), ep->kept.cue_refused);
             check_detail(c, text);
         }
-        if (ep->cue_implausible > 0) {
+        if (ep->kept.cue_implausible > 0) {
             offenders++;
             snprintf(text, sizeof(text), "%s refused %u cues stamped far from its picture of their origin", endpoint_name(e, who, sizeof(who)),
-                     ep->cue_implausible);
+                     ep->kept.cue_implausible);
             check_detail(c, text);
         }
     }
@@ -4764,9 +4851,7 @@ static void evaluate(body_sync_stand_t *st) {
         memset(&a, 0, sizeof(a));
         memset(&b, 0, sizeof(b));
         body_sync_traffic(host->sync, (uint8_t)g, &a);
-        if (st->ep[g].built) {
-            body_sync_traffic(st->ep[g].sync, BODY_SYNC_SEAT_HOST, &b);
-        }
+        guest_seam_traffic(&st->ep[g], &b);
         gm->refused = a.refused + b.refused;
         gm->takes = a.takes;
         gm->take_refusals = a.take_refusals;
@@ -4786,16 +4871,16 @@ static void evaluate(body_sync_stand_t *st) {
             gm->cues_played += st->cues[i].plays[g];
             gm->cues_expected += (st->cues[i].due >> g) & 1u;
         }
-        gm->cue_echoes = st->ep[g].cue_echoes;
-        gm->cue_seen = st->ep[g].cue_seen;
-        gm->cue_refused = st->ep[g].cue_refused;
-        gm->cue_implausible = st->ep[g].cue_implausible + st->cue_implausible[g];
+        gm->cue_echoes = st->ep[g].kept.cue_echoes;
+        gm->cue_seen = st->ep[g].kept.cue_seen;
+        gm->cue_refused = st->ep[g].kept.cue_refused;
+        gm->cue_implausible = st->ep[g].kept.cue_implausible + st->cue_implausible[g];
         for (uint32_t i = 0; i < st->cue_count; i++) {
             gm->cues_heard += st->cues[i].id.origin != g ? st->cues[i].plays[g] : 0u;
         }
-        gm->cue_lead_ticks_max = st->ep[g].cue_lead_max;
-        gm->cue_late_ticks_max = st->ep[g].cue_late_max > st->ep[0].cue_late_from[g] ? st->ep[g].cue_late_max : st->ep[0].cue_late_from[g];
-        gm->cue_early = st->ep[g].cue_early + st->ep[0].cue_early_from[g];
+        gm->cue_lead_ticks_max = st->ep[g].kept.cue_lead_max;
+        gm->cue_late_ticks_max = st->ep[g].kept.cue_late_max > st->ep[0].kept.cue_late_from[g] ? st->ep[g].kept.cue_late_max : st->ep[0].kept.cue_late_from[g];
+        gm->cue_early = st->ep[g].kept.cue_early + st->ep[0].kept.cue_early_from[g];
         gm->cue_shed = st->ep[0].kept.cues_shed[g];
         gm->cue_capped = st->cue_capped[g];
         gm->claim_timeouts = b.claim_timeouts;
@@ -5364,7 +5449,7 @@ bool stand_testing_blob_in(body_sync_stand_t *st, uint32_t endpoint, uint8_t sea
 }
 
 uint32_t stand_testing_table(body_sync_stand_t *st, uint8_t *out, uint32_t capacity) {
-    uint32_t size = table_write(st);
+    uint32_t size = table_write(st, 0);
     if (size > capacity) {
         return 0;
     }
@@ -5374,6 +5459,10 @@ uint32_t stand_testing_table(body_sync_stand_t *st, uint8_t *out, uint32_t capac
 
 bool stand_testing_table_in(body_sync_stand_t *st, uint32_t endpoint, const uint8_t *data, uint32_t size) {
     return endpoint > 0 && endpoint < st->endpoints && table_apply(st, &st->ep[endpoint], data, size);
+}
+
+const char *stand_testing_table_why(const body_sync_stand_t *st, uint32_t endpoint) {
+    return endpoint < st->endpoints ? st->table_why[endpoint] : "";
 }
 
 uint32_t stand_testing_tick(body_sync_stand_t *st, uint32_t endpoint) {
@@ -5411,7 +5500,7 @@ uint32_t stand_testing_flood_to_host(body_sync_stand_t *st, uint32_t endpoint, u
 }
 
 uint32_t stand_testing_records_in(const body_sync_stand_t *st, uint32_t endpoint, stand_record_type_t type) {
-    return endpoint < st->endpoints && (uint32_t)type <= STAND_REC_CUE ? st->ep[endpoint].records_in[type] : 0u;
+    return endpoint < st->endpoints && (uint32_t)type <= STAND_REC_CUE ? st->ep[endpoint].kept.records_in[type] : 0u;
 }
 
 void stand_testing_cue_in(body_sync_stand_t *st, uint32_t endpoint, uint8_t origin, uint16_t sequence, uint32_t tick) {
@@ -5441,7 +5530,7 @@ uint32_t stand_testing_held(const body_sync_stand_t *st, uint32_t endpoint, uint
 }
 
 uint32_t stand_testing_cue_early(const body_sync_stand_t *st, uint32_t endpoint, uint8_t origin) {
-    return endpoint < st->endpoints && origin < BODY_SYNC_ENDPOINTS_MAX ? st->ep[endpoint].cue_early_from[origin] : 0u;
+    return endpoint < st->endpoints && origin < BODY_SYNC_ENDPOINTS_MAX ? st->ep[endpoint].kept.cue_early_from[origin] : 0u;
 }
 
 void stand_testing_drop_copy(body_sync_stand_t *st, uint32_t endpoint, uint8_t player) {
@@ -5479,7 +5568,7 @@ bool stand_testing_record(body_sync_stand_t *st, uint8_t seat, const uint8_t *da
 }
 
 uint32_t stand_testing_cue_implausible(const body_sync_stand_t *st, uint32_t endpoint) {
-    return st && endpoint < st->endpoints ? st->ep[endpoint].cue_implausible : 0u;
+    return st && endpoint < st->endpoints ? st->ep[endpoint].kept.cue_implausible : 0u;
 }
 
 void stand_testing_plant_declared_velocity(body_sync_stand_t *st, uint32_t endpoint, body_sync_id_t body, const float add[3], uint32_t ticks) {

@@ -92,6 +92,9 @@ extern "C" {
        host draws of this guest's) sat more than 1 cm or 2 degrees off its physics by its render offset
      carry_gap.max [m]: the farthest the host shows a body this guest's character carries from
        that character's hold point as the host shows it (a guest with no carry fails a check)
+     join_drift.max [m]: the farthest a guest that joined late drew a body the host held at the
+       join from its table pose, before the copy played its owner's first state; the worst of the
+       guests that measured one (a run where none did fails a check)
      pause_window.max [ticks]: the most ticks one copy's pull was paused in any 120 it was drawn
        (twice the layer's chain cap; the cap bounds it by (120 + 60) / 2, sync_soft.h)
      aligned_gap.max aligned_gap.p95 local_correction.max [m]   local_turn.max [deg]
@@ -276,6 +279,10 @@ typedef struct body_sync_guest_metrics {
        character's hold point, over the ticks it showed one (carry_ticks). */
     double carry_gap_max_m;
     uint32_t carry_ticks;
+    /* "join": a late joiner's copies of the bodies the host held at the join, from the table pose
+       until each played its owner's first state, over the copy-ticks measured (join_ticks). */
+    double join_drift_max_m;
+    uint32_t join_ticks;
     uint32_t rest_ticks;         /* copy-ticks the rest measures saw; none fails their checks */
     uint32_t rest_lag_max_ticks; /* the longest a copy moved on while its owner rested, untouched */
     uint32_t soft_places_max;    /* the most placements one predicted copy took (a stall, a snap) */

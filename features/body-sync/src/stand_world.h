@@ -133,7 +133,8 @@ stand_char_status_t stand_character_tick(stand_character_t *c, stand_world_t *wo
 body_sync_id_t stand_character_punch_target(const stand_character_t *c, const stand_world_t *world);
 bool stand_character_in_reach(const stand_character_t *c, const stand_world_t *world, uint32_t slot);
 void stand_character_attach(stand_character_t *c, stand_world_t *world, body_sync_id_t id);
-/* Lets go: `velocity` NULL drops in place. Returns the id let go. */
+/* Lets go: `velocity` NULL drops in place. The body keeps the type the seam's let-go gave it
+   (body_sync_set_holder to none, called first); a kinematic one stops. Returns the id let go. */
 body_sync_id_t stand_character_release(stand_character_t *c, stand_world_t *world, const float velocity[3]);
 void stand_character_position(const stand_character_t *c, const stand_world_t *world, float out[3]);
 /* Marks the throw that was just released, so the activity shows it. */

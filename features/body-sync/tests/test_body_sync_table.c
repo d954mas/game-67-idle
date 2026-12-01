@@ -61,16 +61,29 @@ static uint32_t honest(void) {
     return size;
 }
 
+static char why[160];
+
 static bool check(const uint8_t *data, uint32_t size) {
     uint32_t count = 0;
-    char why[96];
+    why[0] = '\0';
     return body_sync_table_check(data, size, &LIMITS, &count, why, sizeof(why));
+}
+
+/* Refused, and for the reason `what` names: each rule is pinned by a case of its own. */
+static void refused_for(const uint8_t *data, uint32_t size, const char *what) {
+    TEST_ASSERT_FALSE_MESSAGE(check(data, size), what);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(why, what), why);
+}
+
+static void put_u32(uint8_t *at, uint32_t v) {
+    for (int i = 0; i < 4; i++) {
+        at[i] = (uint8_t)(v >> (8 * i));
+    }
 }
 
 static void test_an_honest_table_reads_back(void) {
     uint32_t size = honest();
     uint32_t count = 0;
-    char why[96] = "";
     TEST_ASSERT_TRUE_MESSAGE(body_sync_table_check(table, size, &LIMITS, &count, why, sizeof(why)), why);
     TEST_ASSERT_EQUAL_UINT32(COUNT, count);
     for (uint32_t i = 0; i < COUNT; i++) {
@@ -82,56 +95,78 @@ static void test_an_honest_table_reads_back(void) {
     TEST_ASSERT_EQUAL_UINT32(0, body_sync_table_encode(entries, COUNT, bad, size - 1));
 }
 
+static uint32_t entry_at(uint32_t i) { return BODY_SYNC_TABLE_HEADER_BYTES + i * BODY_SYNC_TABLE_ENTRY_BYTES; }
+
 static void test_each_field_out_of_place_is_refused(void) {
     uint32_t size = honest();
-    const uint32_t e = BODY_SYNC_TABLE_HEADER_BYTES + 2u * BODY_SYNC_TABLE_ENTRY_BYTES, f = e + 15;
+    /* Entry 2 is a scene body with no holder; its floats start at f: position -1 0.5 0 (the
+       high byte of x at f + 3), rotation from f + 12, velocity from f + 28, spin from f + 40. */
+    const uint32_t e = entry_at(2), f = e + 15;
     struct {
         uint32_t at;
         uint8_t value;
         const char *what;
     } cases[] = {
-        {0, 1, "version"},
-        {1, 0xFF, "count past the size"},
-        {e + 0, SLOTS, "slot past the world"},
-        {e + 2, 0, "generation 0"},
+        {0, 1, "a version other than this one"},
+        {1, 0xFF, "a count past the joiner's slots"},
+        {1, COUNT - 1, "a size other than the count's"},
+        {e + 0, SLOTS, "a slot past the joiner's world"},
+        {e + 2, 0, "an id of generation 0"},
         {e + 0, 1, "a body named twice"},
         {e + 0, 6, "a scene body the joiner lacks"},
-        {e + 4, SEATS, "seat past the session's"},
-        {e + 7, 3, "hold past until rest"},
-        {e + 8, 2, "holder of generation 0"},
+        {e + 4, SEATS, "a seat past the session's"},
+        {e + 7, 3, "a hold past until rest"},
+        {e + 8, 2, "a holder out of range"}, /* slot 2, generation 0 */
         {e + 12, 0x10, "flags past the flag bits"},
         {e + 13, 2, "motion bits past the base"},
-        {e + 14, 0, "a scene body as a spawn below the spawned slots"},
-        {f + 3, 0x7F, "position past the bounds"},
-        {f + 3, 0xFF, "position not a number"},
-        {f + 15, 0x40, "rotation not a unit"},
-        {f + 35, 0x7F, "speed past the limit"},
-        {f + 47, 0x7F, "spin past the limit"},
+        {e + 14, 0, "a spawn below the spawned slots"},
+        {f + 3, 0x47, "a position past the bounds"}, /* x = 65536 */
+        {f + 3, 0x7F, "a position not a number"},    /* x = infinity */
+        {f + 15, 0x40, "a rotation not a unit"},
+        {f + 35, 0x7F, "a speed past its limit"},
+        {f + 47, 0x7F, "a spin past its limit"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         memcpy(bad, table, size);
         bad[cases[i].at] = cases[i].value;
-        TEST_ASSERT_FALSE_MESSAGE(check(bad, size), cases[i].what);
+        refused_for(bad, size, cases[i].what);
     }
     memcpy(bad, table, size);
     memcpy(bad + e + 8, bad + e, 4);
-    TEST_ASSERT_FALSE_MESSAGE(check(bad, size), "a holder: the body itself");
+    refused_for(bad, size, "a holder that is the body itself");
     memcpy(bad, table, size);
-    bad[e + 8] = 40;
-    bad[e + 10] = 1;
-    TEST_ASSERT_FALSE_MESSAGE(check(bad, size), "a holder the table does not name");
-    const uint32_t spawn = BODY_SYNC_TABLE_HEADER_BYTES + 7u * BODY_SYNC_TABLE_ENTRY_BYTES;
+    put_u32(bad + e + 8, body_sync_id_make(40, 1));
+    refused_for(bad, size, "a holder the table does not name");
+    /* The right slot under another generation names another body. */
+    memcpy(bad, table, size);
+    put_u32(bad + e + 8, body_sync_id_make(body_sync_id_slot(entries[0].id), 2));
+    refused_for(bad, size, "a holder the table does not name");
+    /* Body 1 is held by body 0; body 0 held by body 1 closes the chain, and so does a longer one. */
+    memcpy(bad, table, size);
+    put_u32(bad + entry_at(0) + 8, entries[1].id);
+    refused_for(bad, size, "a chain of holders that comes back to a body");
+    memcpy(bad, table, size);
+    put_u32(bad + entry_at(3) + 8, entries[1].id);
+    put_u32(bad + entry_at(0) + 8, entries[3].id);
+    refused_for(bad, size, "a chain of holders that comes back to a body");
+    /* A chain that ends is taken: body 3 held by body 1, held by body 0. */
+    memcpy(bad, table, size);
+    put_u32(bad + entry_at(3) + 8, entries[1].id);
+    TEST_ASSERT_TRUE_MESSAGE(check(bad, size), why);
+    const uint32_t spawn = entry_at(7);
     memcpy(bad, table, size);
     bad[spawn + 14] = TEMPLATES;
-    TEST_ASSERT_FALSE_MESSAGE(check(bad, size), "a template past the count");
+    refused_for(bad, size, "a spawn of no template");
     memcpy(bad, table, size);
     bad[spawn + 0] = BASE - 1; /* a spawn below the spawned slots */
-    TEST_ASSERT_FALSE(check(bad, size));
-    TEST_ASSERT_FALSE(check(table, size - 1));
-    TEST_ASSERT_FALSE(check(table, 2));
-    TEST_ASSERT_FALSE(check(NULL, 0));
+    refused_for(bad, size, "a spawn below the spawned slots");
+    refused_for(table, size - 1, "a size other than the count's");
+    refused_for(table, 2, "a size short of the header");
+    refused_for(NULL, 0, "a size short of the header");
     body_sync_table_limits_t wide = LIMITS;
     wide.slots = BODY_SYNC_BODIES_MAX + 1u;
+    TEST_ASSERT_FALSE(body_sync_table_check(table, size, &wide, NULL, why, sizeof(why)));
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(why, "the limits are out of range"), why);
     TEST_ASSERT_FALSE(body_sync_table_check(table, size, &wide, NULL, NULL, 0));
 }
 

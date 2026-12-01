@@ -28,12 +28,15 @@ enum {
     BODY_SYNC_TABLE_MAX = BODY_SYNC_TABLE_HEADER_BYTES + BODY_SYNC_BODIES_MAX * BODY_SYNC_TABLE_ENTRY_BYTES,
 };
 
+/* How far a rotation's length may be from 1 (the stub's wire allows as much). */
+#define BODY_SYNC_TABLE_UNIT_TOLERANCE 1e-3f
+
 typedef struct body_sync_table_entry {
     body_sync_id_t id;
     uint8_t seat;
     uint16_t number;
     body_sync_hold_t hold;
-    body_sync_id_t holder; /* BODY_SYNC_ID_NONE, or a body the table names */
+    body_sync_id_t holder; /* BODY_SYNC_ID_NONE, or another body the table names; no chain of holders closes */
     uint8_t flags;
     bool base_kinematic;
     uint8_t source; /* BODY_SYNC_TABLE_SCENE, or the template a spawned body was made from */
@@ -43,7 +46,8 @@ typedef struct body_sync_table_entry {
     float angular[3];
 } body_sync_table_entry_t;
 
-/* What the joiner's world and seam hold a table to. */
+/* What the joiner's world and seam hold a table to. body_sync_table_apply takes seats, bounds and
+   speeds from the joiner's config and the rest from its body_sync_table_world_t. */
 typedef struct body_sync_table_limits {
     uint32_t seats; /* the session's, the host's included */
     float bounds_min[3];
@@ -65,15 +69,17 @@ uint32_t body_sync_table_encode(const body_sync_table_entry_t *entries, uint32_t
 /* True when the whole table is in place, its body count in *count. False on the first field out
    of place, named in `why`: a size; a version; a slot past the joiner's world, a generation 0, a
    body named twice; a seat past the session's; a hold past BODY_SYNC_HOLD_UNTIL_REST; a holder
-   the table does not name, or the body itself; flags past BODY_SYNC_FLAG_BITS; motion bits past
+   the table does not name (slot and generation), the body itself, or a chain of holders that
+   comes back to a body; flags past BODY_SYNC_FLAG_BITS; motion bits past
    bit 0; a scene body the joiner lacks or one below spawn_base under another id; a spawn below
-   spawn_base or of a template past the count; a position past the bounds, a rotation not a
-   unit, a speed or a spin past its limit, a value not a number. Never reads outside the bytes
-   and never asserts. */
+   spawn_base or of a template past the count; a position past the bounds, a rotation more than
+   BODY_SYNC_TABLE_UNIT_TOLERANCE off a unit, a speed or a spin past its limit, a value not a
+   number. Never reads outside the bytes and never asserts. */
 bool body_sync_table_check(const uint8_t *data, uint32_t size, const body_sync_table_limits_t *limits, uint32_t *count, char *why,
                            size_t why_size);
 
-/* Entry `index` of a table body_sync_table_check took. */
+/* Entry `index` of a table body_sync_table_check took, as its bytes have it: a rotation within the
+   tolerance is not normalised here (body_sync_table_apply does before Box3D sees it). */
 void body_sync_table_entry(const uint8_t *data, uint32_t index, body_sync_table_entry_t *out);
 
 #ifdef __cplusplus

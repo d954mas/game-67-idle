@@ -42,14 +42,31 @@ bool sync_authority_local(const sync_authority_t *a, const sync_authority_body_t
     return b->seat == a->self || (!sync_authority_is_host(a) && b->claim_pending);
 }
 
+static body_sync_id_t named_holder(const sync_authority_t *a, const sync_authority_body_t *b) {
+    return sync_authority_local(a, b) || !b->has_in ? b->holder : b->in_holder;
+}
+
 void sync_authority_describe(const sync_authority_t *a, const sync_authority_body_t *b, body_sync_authority_t *out) {
     bool mine = sync_authority_local(a, b);
     out->seat = b->seat;
     out->number = b->number;
     out->hold = (body_sync_hold_t)(mine || !b->has_in ? b->hold : b->in_hold);
-    out->holder = mine || !b->has_in ? b->holder : b->in_holder;
+    out->holder = named_holder(a, b);
     out->base_kinematic = b->base_kinematic;
 }
+
+bool sync_authority_holder_ok(const sync_authority_t *a, body_sync_id_t id, body_sync_id_t holder) {
+    for (uint32_t steps = 0; holder != BODY_SYNC_ID_NONE; steps++) {
+        const sync_authority_body_t *h = sync_authority_body_const(a, holder);
+        if (!h || holder == id || steps >= BODY_SYNC_BODIES_MAX) {
+            return false;
+        }
+        holder = named_holder(a, h);
+    }
+    return true;
+}
+
+static body_sync_id_t id_of(const sync_authority_t *a, const sync_authority_body_t *b) { return body_sync_id_make(slot_of(a, b), b->generation); }
 
 /* Becoming local continues the last owner's body: its state bits and hold now, its motion type
    and velocities at the next apply. The carrier stays only where the header says (a seat that
@@ -211,7 +228,7 @@ static void guest_authority(sync_authority_t *a, sync_authority_body_t *b, const
     }
     /* The announcement names the holder; a claimant that set its own since keeps it. */
     if (from_record && now_local && (!was_local || answers_mine) && !b->holder_mine) {
-        b->holder = r->holder;
+        b->holder = sync_authority_holder_ok(a, id_of(a, b), r->holder) ? r->holder : BODY_SYNC_ID_NONE;
     }
     if (from_record && now_local && (!was_local || answers_mine)) {
         take_record(b, r, was_local);
@@ -317,10 +334,28 @@ bool sync_authority_set_agent(sync_authority_t *a, body_sync_id_t id, bool agent
     return false;
 }
 
-body_sync_result_t sync_authority_unbind(sync_authority_t *a, body_sync_id_t id) {
+body_sync_result_t sync_authority_unbind(sync_authority_t *a, body_sync_id_t id, uint64_t freed[SYNC_AUTHORITY_OWED_WORDS]) {
     sync_authority_body_t *b = sync_authority_body(a, id);
     if (!b) {
         return BODY_SYNC_UNKNOWN;
+    }
+    if (freed) {
+        memset(freed, 0, SYNC_AUTHORITY_OWED_WORDS * sizeof(freed[0]));
+    }
+    /* Nothing names a body that is gone: what it carried lets go, and the shell sets its motion. */
+    for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
+        sync_authority_body_t *o = &a->bodies[slot];
+        if (!o->bound || o == b) {
+            continue;
+        }
+        if (o->holder == id) {
+            if (freed && sync_authority_local(a, o)) {
+                freed[slot / 64] |= 1ull << (slot % 64);
+            }
+            o->holder = BODY_SYNC_ID_NONE;
+        }
+        o->in_holder = o->in_holder == id ? BODY_SYNC_ID_NONE : o->in_holder;
+        o->last_holder = o->last_holder == id ? BODY_SYNC_ID_NONE : o->last_holder;
     }
     uint32_t slot = slot_of(a, b);
     if (sync_authority_is_host(a) && b->seat != BODY_SYNC_SEAT_HOST && b->hold == BODY_SYNC_HOLD_UNTIL_REST) {
@@ -527,9 +562,8 @@ body_sync_result_t sync_authority_set_holder(sync_authority_t *a, body_sync_id_t
     if (!b) {
         return BODY_SYNC_UNKNOWN;
     }
-    if (!sync_authority_local(a, b) ||
-        (holder != BODY_SYNC_ID_NONE && (body_sync_id_slot(holder) >= BODY_SYNC_BODIES_MAX || body_sync_id_generation(holder) == 0))) {
-        return invalid(a, "set_holder: not local, or the holder is out of range");
+    if (!sync_authority_local(a, b) || !sync_authority_holder_ok(a, id, holder)) {
+        return invalid(a, "set_holder: not local, or the holder is not a bound body other than this one that it does not hold");
     }
     b->holder = holder;
     b->holder_mine = true;
@@ -660,10 +694,10 @@ void sync_authority_received_pose(sync_authority_t *a, sync_authority_body_t *b,
     }
 }
 
-void sync_authority_received(sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags) {
+void sync_authority_received(sync_authority_t *a, sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags) {
     b->has_in = true;
     b->in_hold = hold;
-    b->in_holder = holder;
+    b->in_holder = sync_authority_holder_ok(a, id_of(a, b), holder) ? holder : BODY_SYNC_ID_NONE;
     b->in_flags = flags;
 }
 
