@@ -108,7 +108,9 @@ static bool take_joined(coop_session_t *session, const coop_wire_msg_t *msg) {
 
 static bool take_left(coop_session_t *session, const coop_wire_msg_t *msg) {
     uint8_t seat = msg->seat;
-    if (session->phase != COOP_GUEST_SEATED || seat == session->own_seat || seat >= session->seats || !(session->roster & (1U << seat))) {
+    /* The host's seat never leaves on its own: its end closes the session. */
+    if (session->phase != COOP_GUEST_SEATED || seat == COOP_SEAT_HOST || seat == session->own_seat || seat >= session->seats ||
+        !(session->roster & (1U << seat))) {
         return false;
     }
     session->roster &= ~(1U << seat);

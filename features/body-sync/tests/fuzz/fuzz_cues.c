@@ -1,11 +1,15 @@
 /* Cue ids from a peer (body_sync_cues_take), mixed with this endpoint's own cues (cues_make),
-   the host's relay ticks (cues_relay_tick) and seat resets. Input: three bytes (this seat, the seats, the tick rate), then steps of eight
-   bytes: an operation, the sender, the origin, a sequence (2), a tick step, a step of the local
-   tick and the receiver's picture of the origin. A shadow kept from body_sync_cues.h alone, with
-   its own arithmetic, predicts every verdict (PLAY, OWN, SEEN, REFUSED, CAPPED, FAR) and every id
-   made or refused; the cap is its definition, W over the ticks of BODY_SYNC_CUE_LAG_MAX_S, and the
-   far bound two legs of those ticks and the longest playback delay. A tick step can stamp a cue
-   half the 32-bit circle away, and a picture lies on either edge of the far bound. */
+   the host's relay ticks (cues_relay_tick), the hold (cues_hold, _release, _held) and seat
+   resets. Input: three bytes (this seat, the seats, the tick rate), then steps of eight bytes: an
+   operation, the sender (a release's wait), the origin, a sequence (2), a tick step, a step of
+   the local tick and the receiver's picture of the origin (bit 5: a relay without a line). A
+   shadow kept from body_sync_cues.h alone, with its own arithmetic, predicts every verdict (PLAY,
+   OWN, SEEN, REFUSED, CAPPED, FAR), every id made or refused, every relayed tick (never after
+   `now`, never before the origin's last) and every cue the hold hands back, in what order and
+   whether early, with each origin's held cues after every step; the cap is its definition, W over
+   the ticks of BODY_SYNC_CUE_LAG_MAX_S, and the far bound two legs of those ticks and the longest
+   playback delay. A tick step can stamp a cue half the 32-bit circle away, and a picture lies on
+   either edge of the far bound. */
 
 #include "features/body_sync/body_sync_cues.h"
 #include "fuzz_common.h"
@@ -48,6 +52,14 @@ static bool apart(uint32_t a, uint32_t b, uint32_t bound) {
     return (forward < back ? forward : back) > bound;
 }
 
+enum { QUOTA = BODY_SYNC_CUE_HOLD_PER_ORIGIN };
+
+/* One origin's held cues as a ring: `head` the oldest, `n` of them. */
+typedef struct ring {
+    body_sync_cue_held_t cue[QUOTA];
+    uint32_t head, n;
+} ring_t;
+
 typedef struct model {
     uint8_t seat, seats;
     bool host;
@@ -55,20 +67,80 @@ typedef struct model {
     shadow_t made, heard[BODY_SYNC_SEATS_MAX];
     bool relay_any[BODY_SYNC_SEATS_MAX];
     uint32_t relay[BODY_SYNC_SEATS_MAX]; /* the latest tick relayed per origin */
+    ring_t held[BODY_SYNC_SEATS_MAX];
 } model_t;
 
-/* A relayed tick never steps back on the circle for its origin; another seat's or a bad origin's
-   passes as it is. */
-static uint32_t predict_relay(model_t *m, uint8_t origin, uint32_t line) {
-    if (origin >= m->seats || origin == m->seat) {
-        return line;
+/* No line: `now`. Past `now`: `now`. Then, for another seat inside the seats, never before the
+   last relayed of that origin. */
+static uint32_t predict_relay(model_t *m, uint8_t origin, bool known, uint32_t line, uint32_t now) {
+    uint32_t t = known ? line : now;
+    if (tick_before(now, t)) {
+        t = now;
     }
-    if (m->relay_any[origin] && tick_before(line, m->relay[origin])) {
-        return m->relay[origin];
+    if (origin >= m->seats || origin == m->seat) {
+        return t;
+    }
+    if (m->relay_any[origin] && tick_before(t, m->relay[origin])) {
+        t = m->relay[origin];
     }
     m->relay_any[origin] = true;
-    m->relay[origin] = line;
-    return line;
+    m->relay[origin] = t;
+    return t;
+}
+
+static bool predict_due(body_sync_cue_picture_t picture, uint32_t tick) { return !picture.known || !tick_before(picture.tick, tick); }
+
+/* True with the cue to play now: the cue itself for an origin never held, else the origin's
+   oldest when its ring is full. */
+static bool predict_hold(model_t *m, body_sync_cue_held_t cue, body_sync_cue_held_t *play) {
+    if (cue.id.origin >= m->seats || cue.id.origin == m->seat) {
+        *play = cue;
+        return true;
+    }
+    ring_t *r = &m->held[cue.id.origin];
+    bool full = r->n == QUOTA;
+    if (full) {
+        *play = r->cue[r->head];
+        r->head = (r->head + 1u) % QUOTA;
+        r->n--;
+    }
+    r->cue[(r->head + r->n) % QUOTA] = cue;
+    r->n++;
+    return full;
+}
+
+static bool predict_release(model_t *m, uint8_t origin, body_sync_cue_picture_t picture, uint32_t now, uint32_t wait,
+                            body_sync_cue_held_t *out, bool *early) {
+    if (origin >= BODY_SYNC_SEATS_MAX || m->held[origin].n == 0) {
+        return false;
+    }
+    ring_t *r = &m->held[origin];
+    const body_sync_cue_held_t *oldest = &r->cue[r->head];
+    bool due = predict_due(picture, oldest->tick);
+    if (!due && now - oldest->since < wait) {
+        return false;
+    }
+    *out = *oldest;
+    *early = !due;
+    r->head = (r->head + 1u) % QUOTA;
+    r->n--;
+    return true;
+}
+
+static bool same_cue(const body_sync_cue_held_t *a, const body_sync_cue_held_t *b) {
+    return a->id.origin == b->id.origin && a->id.sequence == b->id.sequence && a->tick == b->tick && a->since == b->since;
+}
+
+/* Every origin's held cues, oldest first, as the shadow has them. */
+static void check_held(const body_sync_cues_t *cues, const model_t *m) {
+    for (uint8_t o = 0; o < BODY_SYNC_SEATS_MAX; o++) {
+        const body_sync_cue_held_t *held = NULL;
+        uint32_t n = body_sync_cues_held(cues, o, &held);
+        FUZZ_CHECK(n == m->held[o].n);
+        for (uint32_t i = 0; i < n; i++) {
+            FUZZ_CHECK(same_cue(&held[i], &m->held[o].cue[(m->held[o].head + i) % QUOTA]));
+        }
+    }
 }
 
 static body_sync_cue_verdict_t predict_take(model_t *m, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now,
@@ -133,7 +205,7 @@ static void write_seeds(void) {
         for (uint32_t i = 0; i < 12; i++) {
             uint8_t *s = bytes + 3 + i * STEP;
             uint8_t origin = host ? (uint8_t)(1 + i % (seats - 1u)) : (uint8_t)(i % seats);
-            s[0] = (uint8_t)(i % 5 == 4 ? 1 : i % 7 == 6 ? 3 : 0);
+            s[0] = (uint8_t)(i % 5 == 4 ? 1 : i % 7 == 6 ? 3 : i % 4 == 1 ? 4 : i % 4 == 3 ? 5 : 0);
             s[1] = host ? origin : 0;
             s[2] = origin;
             s[3] = (uint8_t)(1 + i / 2);
@@ -183,7 +255,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         const uint32_t spans[8] = {0, 1, m.far - 1u, m.far, m.far + 1u, 0x80000000u, 0x7FFFFFF0u, 37};
         uint32_t span = spans[s[7] >> 1 & 7u];
         body_sync_cue_picture_t picture = {.known = (s[7] & 1u) != 0, .tick = (s[7] & 0x10u) ? tick - span : tick + span};
-        switch (s[0] % 4) {
+        switch (s[0] % 6) {
         case 0: {
             body_sync_cue_verdict_t expected = predict_take(&m, from, id, cue_tick, now, picture);
             FUZZ_CHECK(body_sync_cues_take(&cues, from, id, cue_tick, now, picture) == expected);
@@ -202,14 +274,33 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             if (from < BODY_SYNC_SEATS_MAX && from != seat) {
                 m.heard[from] = (shadow_t){0};
                 m.relay_any[from] = false;
+                m.held[from].n = 0;
             }
             break;
+        case 3: {
+            bool known = (s[7] & 0x20u) == 0;
+            uint32_t expected = predict_relay(&m, id.origin, known, cue_tick, now);
+            FUZZ_CHECK(body_sync_cues_relay_tick(&cues, id.origin, known, cue_tick, now) == expected);
+            break;
+        }
+        case 4: {
+            body_sync_cue_held_t want, got;
+            bool expected = predict_hold(&m, (body_sync_cue_held_t){.id = id, .tick = cue_tick, .since = now}, &want);
+            FUZZ_CHECK(body_sync_cues_hold(&cues, id, cue_tick, now, &got) == expected);
+            FUZZ_CHECK(!expected || same_cue(&got, &want));
+            break;
+        }
         default: {
-            uint32_t expected = predict_relay(&m, id.origin, cue_tick);
-            FUZZ_CHECK(body_sync_cues_relay_tick(&cues, id.origin, cue_tick) == expected);
+            body_sync_cue_held_t want, got;
+            bool want_early = false, got_early = false;
+            bool expected = predict_release(&m, id.origin, picture, now, s[1], &want, &want_early);
+            FUZZ_CHECK(body_sync_cues_release(&cues, id.origin, picture, now, s[1], &got, &got_early) == expected);
+            FUZZ_CHECK(!expected || (same_cue(&got, &want) && got_early == want_early));
+            FUZZ_CHECK(!expected || got_early || predict_due(picture, got.tick));
             break;
         }
         }
+        check_held(&cues, &m);
     }
     return 0;
 }

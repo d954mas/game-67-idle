@@ -139,7 +139,7 @@ Rules of the session on top of a well-formed packet, also `FORMAT`:
 - Host: a peer's first packet is a HELLO; a seated peer never sends one again.
 - Guest: lane 1 opens with exactly one WELCOME; JOINED names a seat below
   `seats` that is not the guest's own and was not announced; LEFT names an
-  announced seat; RECORD only after the host's seat joined (the JOINED of seat
+  announced seat other than the host's (its end closes the session); RECORD only after the host's seat joined (the JOINED of seat
   0, which an honest host sends right behind the welcome on the same lane). A
   BASELINE_FIRST while a baseline is open, a total above the guest's
   `baseline_max`, a PIECE with no baseline open or past the total.

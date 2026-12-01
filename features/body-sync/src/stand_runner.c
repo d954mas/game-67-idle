@@ -24,7 +24,6 @@ enum {
     SEAT_CLAIMS_MAX = 64,
     EFFECTS_MAX = 256,
     CUES_MAX = 512, /* cues the run records; one more fails cues_once */
-    CUE_HOLD_MAX = 64, /* relayed cues one endpoint holds; one more plays the oldest early */
     /* The longest a relayed cue waits for its origin's picture, ticks: the picture trails the
        record lane by the playback delay (at most 15 ticks) and the state lane's jitter; twice the
        delay. Past it the cue plays early, counted. */
@@ -126,13 +125,6 @@ typedef struct handover_track {
     double worst;
 } handover_track_t;
 
-/* A relayed cue waiting until its origin's picture on this endpoint reaches its tick. */
-typedef struct held_cue {
-    body_sync_cue_id_t id;
-    uint32_t tick;  /* the origin's tick of the event */
-    uint32_t since; /* stand tick it arrived */
-} held_cue_t;
-
 typedef struct endpoint {
     bool built;
     bool active; /* seated and its session alive */
@@ -209,10 +201,7 @@ typedef struct endpoint {
     body_sync_cues_t cues;
     uint32_t cue_echoes, cue_seen, cue_refused; /* body_sync_cues_take's OWN, SEEN and REFUSED */
     uint32_t cue_implausible;                   /* its FAR: a tick far from the picture of its origin */
-    /* Relayed cues waiting for their origin's picture on this endpoint, in arrival order. */
-    held_cue_t held[CUE_HOLD_MAX];
-    uint32_t held_count;
-    uint32_t cue_early;   /* played before the picture reached them: the hold full or its wait over */
+    uint32_t cue_early; /* played before the picture reached them: pushed out of a full hold or its wait over */
     /* Of the relayed cues played: the most a cue's tick led the picture of its origin (an early
        play), and the most it trailed it (a cue that came after its picture), ticks. */
     double cue_lead_max, cue_late_max;
@@ -221,9 +210,8 @@ typedef struct endpoint {
     uint32_t records_lost; /* other records a full queue could not take: effects_once fails on them */
     uint32_t records_in[STAND_REC_CUE + 1]; /* stand records taken, by type */
     uint32_t cue_reset_drops; /* held cues of a seat that left or joined again, never played */
-    /* Host: the same of each guest's cues it held. */
-    double cue_late_from[BODY_SYNC_ENDPOINTS_MAX];
-    uint32_t cue_early_from[BODY_SYNC_ENDPOINTS_MAX];
+    double cue_late_from[BODY_SYNC_ENDPOINTS_MAX]; /* host: cue_late_max of each guest's cues it held */
+    uint32_t cue_early_from[BODY_SYNC_ENDPOINTS_MAX]; /* cue_early by origin */
     /* stand_testing_plant_cue_replay: the last cue-bearing stand record taken, handed again after the next */
     bool replay_held;
     uint8_t replay_seat;
@@ -531,16 +519,17 @@ static bool cue_make(body_sync_stand_t *st, endpoint_t *ep, uint32_t tick, body_
     return true;
 }
 
-/* The tick of `origin`'s own clock this endpoint's picture shows: its playback timeline, with or
-   without a copy of its character. False while unknown. */
+/* The tick this endpoint's picture of `origin` shows, its playback timeline with or without a
+   copy of its character (body_sync_seat_playback): in `origin`'s own count, except on a guest for
+   another guest, whose timeline is relayed on the host's clock line for her. False while unknown. */
 static bool origin_picture(const body_sync_stand_t *st, const endpoint_t *ep, uint8_t origin, double *tick) {
     (void)st;
     return body_sync_seat_playback(ep->sync, origin, tick);
 }
 
-/* The same picture as body_sync_cues_take judges a cue's tick against: its whole ticks. In the
-   stand every seat counts from one tick, so a guest's picture of another guest, which plays on
-   the host's clock line for that guest, reads in that guest's count too. */
+/* The same picture as body_sync_cues_take judges a cue's tick against: its whole ticks, in the
+   count the cue's tick is in. A guest's picture of another guest plays on the host's clock line
+   for that guest, the count the host relays her cues on, whatever tick each seat counts from. */
 static body_sync_cue_picture_t cue_picture(const body_sync_stand_t *st, const endpoint_t *ep, uint8_t origin) {
     double tick;
     if (!origin_picture(st, ep, origin, &tick) || !(tick >= 0.0 && tick < 4294967296.0)) {
@@ -549,65 +538,59 @@ static body_sync_cue_picture_t cue_picture(const body_sync_stand_t *st, const en
     return (body_sync_cue_picture_t){.known = true, .tick = (uint32_t)tick};
 }
 
-static void cue_release(body_sync_stand_t *st, endpoint_t *ep, uint32_t i, bool early) {
-    held_cue_t h = ep->held[i];
+static void cue_release(body_sync_stand_t *st, endpoint_t *ep, const body_sync_cue_held_t *h, bool early) {
     double picture;
-    if (origin_picture(st, ep, h.id.origin, &picture)) {
-        double lead = (double)h.tick - picture;
+    if (origin_picture(st, ep, h->id.origin, &picture)) {
+        /* Both lie on one 32-bit circle: the lead is the shorter way round. */
+        double lead = (double)h->tick - picture;
+        lead += lead > 2147483648.0 ? -4294967296.0 : lead < -2147483648.0 ? 4294967296.0 : 0.0;
         ep->cue_lead_max = !ep->cue_lead_any || lead > ep->cue_lead_max ? lead : ep->cue_lead_max;
         ep->cue_late_max = -lead > ep->cue_late_max ? -lead : ep->cue_late_max;
         ep->cue_lead_any = true;
-        if (is_host_ep(ep) && h.id.origin < BODY_SYNC_ENDPOINTS_MAX && -lead > ep->cue_late_from[h.id.origin]) {
-            ep->cue_late_from[h.id.origin] = -lead;
+        if (is_host_ep(ep) && h->id.origin < BODY_SYNC_ENDPOINTS_MAX && -lead > ep->cue_late_from[h->id.origin]) {
+            ep->cue_late_from[h->id.origin] = -lead;
         }
     }
     ep->cue_early += early ? 1u : 0u;
-    if (early && is_host_ep(ep) && h.id.origin < BODY_SYNC_ENDPOINTS_MAX) {
-        ep->cue_early_from[h.id.origin]++;
+    if (early && h->id.origin < BODY_SYNC_ENDPOINTS_MAX) {
+        ep->cue_early_from[h->id.origin]++;
     }
-    cue_play(st, ep, h.id);
-    memmove(&ep->held[i], &ep->held[i + 1u], (ep->held_count - i - 1u) * sizeof(ep->held[0]));
-    ep->held_count--;
+    cue_play(st, ep, h->id);
 }
 
 /* A relayed cue plays when this endpoint's picture of its origin reaches its tick, so it stays in
-   step with what is drawn and in its origin's order; a full hold plays its oldest early. */
+   step with what is drawn and in its origin's order (body_sync_cues_hold); an origin's full hold
+   plays its own oldest early. */
 static void cue_hold(body_sync_stand_t *st, endpoint_t *ep, body_sync_cue_id_t id, uint32_t tick) {
-    if (ep->held_count >= CUE_HOLD_MAX) {
-        cue_release(st, ep, 0, true);
+    body_sync_cue_held_t pushed;
+    if (body_sync_cues_hold(&ep->cues, id, tick, st->now, &pushed)) {
+        cue_release(st, ep, &pushed, true);
     }
-    ep->held[ep->held_count++] = (held_cue_t){.id = id, .tick = tick, .since = st->now};
 }
 
 /* A seat that left or joined again counts anew: its held cues are an old session's and never
    play among the new one's. They are owed no more, and counted. */
 static void cue_seat_reset(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat) {
-    body_sync_cues_reset(&ep->cues, seat);
-    for (uint32_t i = 0; i < ep->held_count;) {
-        if (ep->held[i].id.origin != seat) {
-            i++;
-            continue;
-        }
-        cue_entry_t *e = cue_find(st, ep->held[i].id);
+    const body_sync_cue_held_t *held;
+    uint32_t count = body_sync_cues_held(&ep->cues, seat, &held);
+    for (uint32_t i = 0; i < count; i++) {
+        cue_entry_t *e = cue_find(st, held[i].id);
         if (e) {
             e->due &= (uint8_t)~(1u << ep->index);
         }
         ep->cue_reset_drops++;
-        memmove(&ep->held[i], &ep->held[i + 1u], (ep->held_count - i - 1u) * sizeof(ep->held[0]));
-        ep->held_count--;
     }
+    body_sync_cues_reset(&ep->cues, seat);
 }
 
 /* After apply: the cues whose picture has come play; one that waited CUE_HOLD_TICKS plays early. */
 static void cue_release_due(body_sync_stand_t *st, endpoint_t *ep) {
-    for (uint32_t i = 0; i < ep->held_count;) {
-        const held_cue_t *h = &ep->held[i];
-        double picture;
-        bool shown = origin_picture(st, ep, h->id.origin, &picture) && picture >= (double)h->tick;
-        if (shown || st->now - h->since >= CUE_HOLD_TICKS) {
-            cue_release(st, ep, i, !shown);
-        } else {
-            i++;
+    for (uint8_t origin = 0; origin < st->endpoints; origin++) {
+        body_sync_cue_picture_t picture = cue_picture(st, ep, origin);
+        body_sync_cue_held_t h;
+        bool early;
+        while (body_sync_cues_release(&ep->cues, origin, picture, st->now, CUE_HOLD_TICKS, &h, &early)) {
+            cue_release(st, ep, &h, early);
         }
     }
 }
@@ -622,15 +605,13 @@ static void cue_relay(body_sync_stand_t *st, body_sync_cue_id_t id, uint32_t tic
     if (e) {
         e->due |= 1u;
     }
-    uint32_t relayed = tick;
     if (id.origin != BODY_SYNC_SEAT_HOST) {
         cue_hold(st, host, id, tick);
-        uint32_t line;
-        if (!body_sync_seat_line_tick(host->sync, id.origin, tick, &line)) {
-            line = coop_session_tick(host->session);
-        }
-        relayed = st->plant_cue_no_restamp ? tick : body_sync_cues_relay_tick(&host->cues, id.origin, line);
     }
+    uint32_t line = 0;
+    bool line_known = body_sync_seat_line_tick(host->sync, id.origin, tick, &line);
+    uint32_t relayed = st->plant_cue_no_restamp ? tick
+                                                : body_sync_cues_relay_tick(&host->cues, id.origin, line_known, line, coop_session_tick(host->session));
     stand_record_t r = {.type = STAND_REC_CUE, .target = target, .cue_origin = id.origin, .cue = id.sequence, .tick = relayed, .cue_kind = (uint8_t)kind};
     for (uint32_t g = 1; g < st->endpoints; g++) {
         if (st->ep[g].active && !st->left[g]) {
@@ -4827,12 +4808,19 @@ void stand_testing_cues_reset(body_sync_stand_t *st, uint32_t endpoint, uint8_t 
 }
 
 uint32_t stand_testing_held(const body_sync_stand_t *st, uint32_t endpoint, uint8_t origin, uint16_t sequence) {
-    uint32_t n = 0;
-    for (uint32_t i = 0; endpoint < st->endpoints && i < st->ep[endpoint].held_count; i++) {
-        const held_cue_t *h = &st->ep[endpoint].held[i];
-        n += h->id.origin == origin && (sequence == 0 || h->id.sequence == sequence) ? 1u : 0u;
+    if (endpoint >= st->endpoints) {
+        return 0;
+    }
+    const body_sync_cue_held_t *held;
+    uint32_t count = body_sync_cues_held(&st->ep[endpoint].cues, origin, &held), n = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        n += sequence == 0 || held[i].id.sequence == sequence ? 1u : 0u;
     }
     return n;
+}
+
+uint32_t stand_testing_cue_early(const body_sync_stand_t *st, uint32_t endpoint, uint8_t origin) {
+    return endpoint < st->endpoints && origin < BODY_SYNC_ENDPOINTS_MAX ? st->ep[endpoint].cue_early_from[origin] : 0u;
 }
 
 void stand_testing_drop_copy(body_sync_stand_t *st, uint32_t endpoint, uint8_t player) {

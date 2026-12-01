@@ -119,6 +119,8 @@ static void check_event(run_t *r, int which, const coop_session_t *session, cons
         break;
     case COOP_EVENT_SEAT_LEFT:
         FUZZ_CHECK(w->joined[s]);
+        /* A guest's session ends with the host's seat: it closes, never reports that seat left. */
+        FUZZ_CHECK(host || s != COOP_SEAT_HOST);
         /* The attacker never takes the honest guest's seat away on an honest host. */
         FUZZ_CHECK(!(host && w->honest[s]));
         w->joined[s] = false;

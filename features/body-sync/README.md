@@ -40,7 +40,7 @@ one process or in two.
 | Header | What it gives |
 |---|---|
 | `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority and number, authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`), the host's gate on contact claims (`check_contact`, with the claimant's `contact_number`), the tick (`set_peer_tick`, `receive_state`, `receive_record`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`, `peek_record`/`pop_record`), `render_offset`, `traffic` by kind, the second layer's `is_predicted`, `is_pull_paused`, `is_layer_copy`, `lost_take` and `round_trip`. Includes Box3D. |
-| `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN or REFUSED for a cue from the wire), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
+| `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN, REFUSED, CAPPED or FAR for a cue from the wire), `relay_tick` (the host's tick for a cue it relays), `hold`, `release`, `due` and `held` (a cue waiting for its picture), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
 | `features/body_sync/body_sync_scene.h` | Scenes as C data: body descriptors (shape, size, mass or density, friction, restitution, linear and angular damping, pose, motion, role, flags, model tag, routes, breakable templates), player spawns, the character's tuning, `validate`, the 8-scene catalog and lookup in it or in a caller's table. |
 | `features/body_sync/body_sync_scenario.h` | The scenario grammar (top comment), the parsed struct, `parse` and `load`, which refuse with a line and a reason. |
 | `features/body_sync/body_sync_metrics.h` | Metric definitions and names, the report structs, schema `body_sync.metrics.v2`. |
@@ -945,12 +945,17 @@ bits, never 0), and tells each endpoint whether to play one:
   the origin among them, with the tick moved onto the host's clock line (the
   restamp, below). The origin's `take` returns OWN on the sequence alone: its
   own cue is never played twice. Every other endpoint, the
-  host included, holds the cue until its picture of the origin (that seat's
-  playback timeline, `body_sync_seat_playback`, with or without a copy of its
-  character) reaches the cue's tick, then plays it: in step with what is drawn
-  and in the origin's order. A full hold (64 cues in the stand) plays its
-  oldest early, and so does a wait past 30 ticks (twice the longest playback
-  delay): early, counted, never dropped. That is the hold; a full out-queue
+  host included, holds the cue (`body_sync_cues_hold`) until its picture of the
+  origin (that seat's playback timeline, `body_sync_seat_playback`, with or
+  without a copy of its character) reaches the cue's tick on the 32-bit circle
+  (`body_sync_cues_release`, `_due`), then plays it: in step with what is drawn
+  and in the origin's order. An unknown picture (no state of that origin played
+  yet; on the stub, a seat with no body played) has nothing to wait for and
+  plays the cue at once. Each origin holds at most
+  `BODY_SYNC_CUE_HOLD_PER_ORIGIN` (32) cues: past it that origin's own oldest
+  plays early, so one origin's flood never pushes out another's. A wait past
+  the caller's limit (30 ticks in the stand, twice its longest playback delay)
+  also plays early: early, counted, never dropped. That is the hold; a full out-queue
   sheds cues instead (below): dropped there, counted, and still owed, so
   `cues_once` fails on them. A cue that comes after its picture passed (the
   record lane resending a lost packet) plays at once and is measured as late
@@ -1017,12 +1022,20 @@ nothing to another guest. The host's picture of a guest runs on that guest's
 count, and the host judges and holds her cue on it. Every other guest's picture
 of her runs on the host's clock line for her: her states are relayed to play
 at packet tick - age (`sync_codec.h`). So the host relays her cue with
-`body_sync_cues_relay_tick(cues, origin, line)`, where `line` is
-`body_sync_seat_line_tick` of the cue's tick: the host tick at which that
-tick's state arrived at the earliest (the host's own tick before the seam has a
-line for her). The relayed tick never goes before the last one relayed for that
-origin, so a guest's order rule holds while the line moves. The host's own cues
-are on its line as made. A guest then judges, holds and orders every relayed
+`body_sync_cues_relay_tick(cues, origin, line_known, line, now)`, where `line`
+is `body_sync_seat_line_tick` of the cue's tick: the host tick at which that
+tick's state arrived at the earliest (`now` while the seam has no line for
+her). The earliest arrival is never after the actual one, so a tick past `now`
+is cut to `now`: a line that has not yet followed a jump of her clock (the
+seam's far run collects its samples first), or a stamp she forged inside the
+far bound, would otherwise hold that cue and every later one of hers on every
+guest. Then the relayed tick never goes before the last one relayed for that
+origin, so a guest's order rule holds while the line moves. The host's own seat
+is its own line (`body_sync_seat_line_tick` returns the tick itself), so its
+cues go as made. The stub's line is the least lag of the seat's last 64 state
+packets, the real seam's clock window, so a clock that falls behind moves it.
+`body_sync_seat_line_tick` is unknown while the seam holds no clock sample and
+for a tick half the circle from the line. A guest then judges, holds and orders every relayed
 cue against its picture in one count, whatever tick each seat started from.
 Her own cue comes back on the host's line and is OWN on its sequence; its tick
 is not judged.
@@ -1479,7 +1492,11 @@ taking any forward distance, and a relay after more than a window of refused
 cues playing; the host's cap within one of a guest's ticks; the window across
 the wrap; a newer cue at an older tick, a guest speaking for another seat,
 sequence 0 and NULL refused; a seat that joins again counts anew; a lane that
-doubles and reorders plays each cue once, strictly forward.
+doubles and reorders plays each cue once, strictly forward; the relayed tick cut
+to the host's now, `now` with no line, never stepping back per origin, the own
+seat and a reset, and a line behind a clock jump holding no later cue back; a
+held cue due across the wrap, at once with no picture, early past its wait and
+in its origin's order; one origin's flood pushing out only its own oldest.
 `test_body_sync_authority` (core) hands a claim record twice and an old one
 after another body's claim: each is polled once, and a seat that joined again
 is heard anew; a claim of the first body after 32768 claims of another is
@@ -1493,7 +1510,11 @@ shed cues and arrive; a removal past a queue full of removals is lost and fails
 other guest, the rest capped and every claim still judged, also when each is
 stamped a tick later than the last, and for an honest burst of 40 made over 40
 guest ticks; a cue shed by a full queue fails `cues_once`; a rejoin drops the old session's held cue; a guest with no copy of the
-host's character plays its cue in step, never early. `cues_relay` (three guests
+host's character plays its cue in step, never early; a relayed cue across the
+wrap behind its picture plays at the next tick, not early; a guest's cues
+stamped 1000 ticks ahead (a clock jump the line has not followed) relay no later
+than they came and play on the other guest, none early; one origin's flood of
+relayed cues leaves another origin's held cue to play once, on time. `cues_relay` (three guests
 at RTT 100, 200 and 300 ms with loss, doubles and reordering, each punching one
 box, the host too) and `cues_refused` (a punch at a dummy already down: played
 by its guest, refused by the host, played nowhere else) check `expect
@@ -1647,7 +1668,7 @@ FUZZ_SEED_DIR=corpus/fuzz_sync_packet ~/g67-fuzz/body-sync/fuzz_sync_packet
 | `fuzz_stub_state` | `stub_wire_read_state` | written again, the same bytes; the normalised rotation keeps the direction sent |
 | `fuzz_stub_record` | `stub_wire_read_record` | written again, the same bytes; a claim's sequence never 0 |
 | `fuzz_stand_record` | `stand_record_decode` | every rule `stand_logic.h` states per kind; encoded again, the same bytes; a spawn's normalised rotation keeps the direction sent |
-| `fuzz_cues` | `body_sync_cues_take`, `_make` | a shadow from `body_sync_cues.h` predicts every verdict and every id made or refused, ticks anywhere on the 32-bit circle |
+| `fuzz_cues` | `body_sync_cues_take`, `_make`, `_relay_tick`, `_hold`, `_release`, `_held` | a shadow from `body_sync_cues.h` predicts every verdict, every id made or refused, every relayed tick and every cue the hold hands back (order, early) with each origin's held cues, ticks anywhere on the 32-bit circle |
 | `fuzz_authority` | `sync_authority_receive` among honest claims, answers and moves, stamps near or anywhere | a record moves at most the body it names, on the host only to its seat or the host; the host's number rises on every move; a seat that left owns nothing; no claim waits past `SYNC_POLICY_CLAIM_ANSWER_MAX_S` |
 | `fuzz_seam_real`, `fuzz_seam_stub` | `body_sync_receive_state` and `_record` on Box3D worlds, payloads to 1200 bytes, stamps near or anywhere | OK or FORMAT only; no Box3D assert; every body's seat and hold in range |
 
@@ -1719,7 +1740,14 @@ host judging a guest's claim cue before it relays it and relaying it on its
 clock line for that guest (`body_sync_seat_line_tick`, `body_sync_cues_relay_tick`,
 `body_sync_cue_origin_t.relayed_any` and `.relayed`, fields added), the stand
 config's `start_tick` per endpoint, and the metric
-`cue_implausible` (a field added at the end of `body_sync_guest_metrics_t`); 0.9.1 one render offset
+`cue_implausible` (a field added at the end of `body_sync_guest_metrics_t`), the
+relayed tick cut to the host's now and `now` without a line (`body_sync_cues_relay_tick`
+takes `line_known` and `now`), the hold in the cue layer (`body_sync_cues_hold`,
+`_release`, `_due`, `_held`, `body_sync_cue_held_t`, `BODY_SYNC_CUE_HOLD_PER_ORIGIN`
+per origin, `body_sync_cues_t.held` and `.held_count`, fields added; a reset drops
+the seat's held cues), a cue whose origin has no picture played at once, the host's
+own seat its own line, `body_sync_seat_line_tick` unknown without a clock sample or
+half the circle off, and the stub's line over its last 64 state packets; 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as
 fast, with one 5 m reach (a lost take's and a handover's own reach and

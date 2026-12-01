@@ -535,6 +535,20 @@ static void test_rate_and_line(void) {
     TEST_ASSERT_FALSE(sync_playback_line_tick(&pb, 2, 650, &at));
 }
 
+/* The line tick of a sample half the circle from the window, or of a timeline whose far run
+   restarted its clock, is unknown rather than a step past int32. */
+static void test_a_line_tick_off_the_window_is_unknown(void) {
+    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_arrival(&pb, 1, 500, 0);
+    sync_playback_arrival(&pb, 1, 503, 1); /* the line runs 2 ticks above the first sample */
+    uint32_t at = 0;
+    TEST_ASSERT_TRUE(sync_playback_line_tick(&pb, 1, 510, &at));
+    TEST_ASSERT_FALSE(sync_playback_line_tick(&pb, 1, 500u + 0x80000000u, &at));
+    TEST_ASSERT_FALSE(sync_playback_line_tick(&pb, 1, 500u + 0x80000001u, &at));
+    pb.timelines[1].count = 0;
+    TEST_ASSERT_FALSE(sync_playback_line_tick(&pb, 1, 510, &at));
+}
+
 /* A stream that starts 600 ticks before the owner's 32-bit tick wraps plays on through the wrap:
    one arithmetic for time, relative to the timeline. */
 static void test_time_runs_through_the_wrap(void) {
@@ -758,6 +772,7 @@ int main(void) {
     RUN_TEST(test_render_offset);
     RUN_TEST(test_offset_cap_holds_and_fails_planted);
     RUN_TEST(test_rate_and_line);
+    RUN_TEST(test_a_line_tick_off_the_window_is_unknown);
     RUN_TEST(test_time_runs_through_the_wrap);
     RUN_TEST(test_the_delay_follows_the_late_tail);
     RUN_TEST(test_the_rate_is_bounded);

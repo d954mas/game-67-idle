@@ -48,6 +48,8 @@ void stand_testing_cue_in(body_sync_stand_t *stand, uint32_t endpoint, uint8_t o
 void stand_testing_cues_reset(body_sync_stand_t *stand, uint32_t endpoint, uint8_t seat);
 /* Cues of `origin` (`sequence`, or any for 0) `endpoint` holds for its picture now. */
 uint32_t stand_testing_held(const body_sync_stand_t *stand, uint32_t endpoint, uint8_t origin, uint16_t sequence);
+/* Cues of `origin` `endpoint` played early: pushed out of a full hold or past its wait. */
+uint32_t stand_testing_cue_early(const body_sync_stand_t *stand, uint32_t endpoint, uint8_t origin);
 /* `endpoint` loses its copy of `player`'s character: unbound and destroyed there alone. */
 void stand_testing_drop_copy(body_sync_stand_t *stand, uint32_t endpoint, uint8_t player);
 /* Stand records of `type` `endpoint` took so far, and the records its full queues lost. */

@@ -991,18 +991,89 @@ static uint32_t picture_of(body_sync_stand_t *stand, uint32_t endpoint, uint8_t 
 }
 
 /* A relayed cue after both legs stalled just under the close limit, and one stamped just across
-   the wrap from the picture: honest, held for the picture, none refused. */
+   the wrap behind the picture: honest, held, none refused. The one behind is due at once on the
+   circle and plays at the next tick, not early. */
 static void test_a_relayed_cue_inside_the_far_bound_is_held(void) {
     body_sync_stand_t *stand = make(cap_text, MODE_HOST);
     for (int i = 0; i < 60; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     }
+    const uint32_t legs = 2u * BODY_SYNC_CUE_LAG_MAX_S * BODY_SYNC_TICK_HZ;
     uint32_t picture = picture_of(stand, 2, 1);
-    stand_testing_cue_in(stand, 2, 1, 7, picture + 2u * BODY_SYNC_CUE_LAG_MAX_S * 60u + BODY_SYNC_CUE_DELAY_MAX_TICKS - 1u);
+    stand_testing_cue_in(stand, 2, 1, 7, picture + legs + BODY_SYNC_CUE_DELAY_MAX_TICKS - 1u);
     TEST_ASSERT_EQUAL_UINT32(1, stand_testing_held(stand, 2, 1, 7));
-    stand_testing_cue_in(stand, 2, 0, 5, picture_of(stand, 2, 0) - (2u * BODY_SYNC_CUE_LAG_MAX_S * 60u - 1u));
+    uint32_t behind = picture_of(stand, 2, 0) - (legs - 1u);
+    TEST_ASSERT_TRUE_MESSAGE(behind > picture_of(stand, 2, 0), "the cue does not lie across the wrap");
+    stand_testing_cue_in(stand, 2, 0, 5, behind);
     TEST_ASSERT_EQUAL_UINT32(0, stand_testing_cue_implausible(stand, 2));
     TEST_ASSERT_EQUAL_UINT32(1, stand_testing_held(stand, 2, 0, 5));
+    TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_held(stand, 2, 0, 5), "a cue behind its picture across the wrap was not due");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_cue_early(stand, 2, 0), "a cue behind its picture across the wrap played early");
+    body_sync_stand_destroy(stand);
+}
+
+/* A hit claim from guest `seat` stamped (coop stamp and claim alike) with `tick`. */
+static void send_hit_stamped(body_sync_stand_t *stand, uint8_t seat, body_sync_id_t target, uint16_t cue, uint32_t tick) {
+    const stand_slot_t *slot = stand_world_slot(stand_testing_world(stand, 0), target);
+    TEST_ASSERT_NOT_NULL(slot);
+    b3Vec3 at = b3Body_GetPosition(slot->body);
+    stand_record_t r = {.type = STAND_REC_HIT, .target = target, .action = BODY_SYNC_SCENARIO_ACTIONS_MAX - 1, .origin = {at.x, at.y, at.z},
+                        .tick = tick, .cue = cue};
+    uint8_t bytes[STAND_RECORD_MAX];
+    uint32_t size = stand_record_encode(&r, bytes, sizeof(bytes));
+    TEST_ASSERT_TRUE(size > 0);
+    TEST_ASSERT_TRUE(stand_testing_record_stamped(stand, seat, tick, bytes, size));
+}
+
+/* Guest 1's cues come stamped 1000 ticks ahead of the host's picture of her, inside the far
+   bound: a clock that jumped before the host's line for her followed, or a forger. The host
+   relays them no later than they came, so guest 2 plays both in step, none early, and none
+   waits on the stale stamp. */
+static void test_a_cue_stamped_ahead_inside_the_bound_is_relayed_no_later_than_it_came(void) {
+    body_sync_stand_t *stand = make(cap_text, MODE_HOST);
+    for (int i = 0; i < 90; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    uint32_t relayed = stand_testing_records_in(stand, 2, STAND_REC_CUE);
+    uint32_t ahead = stand_testing_tick(stand, 1) + 1000u;
+    send_hit_stamped(stand, 1, id_of("box"), stand_testing_cue(stand, 1), ahead);
+    for (int i = 0; i < 5; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    send_hit_stamped(stand, 1, id_of("box"), stand_testing_cue(stand, 1), ahead + 5u);
+    for (int i = 0; i < 90; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(relayed + 2u, stand_testing_records_in(stand, 2, STAND_REC_CUE), "a cue was not relayed");
+    TEST_ASSERT_EQUAL_UINT32(0, stand_testing_cue_implausible(stand, 2));
+    TEST_ASSERT_EQUAL_UINT32(0, stand_testing_held(stand, 2, 1, 0));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_cue_early(stand, 2, 1), "a cue stamped ahead was relayed past its arrival");
+    body_sync_stand_destroy(stand);
+}
+
+/* Guest 2 holds a cue of the host's while guest 1's relayed cues flood in ahead of her picture:
+   the flood pushes out only guest 1's own oldest, and the host's cue still plays once, when its
+   picture reaches it. */
+static void test_one_origins_flood_plays_no_other_origins_cue_early(void) {
+    body_sync_stand_t *stand = make(cap_text, MODE_HOST);
+    for (int i = 0; i < 60; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    stand_testing_cue_in(stand, 2, 0, 900, picture_of(stand, 2, 0) + 5u);
+    TEST_ASSERT_EQUAL_UINT32(1, stand_testing_held(stand, 2, 0, 900));
+    const uint32_t flood = 3u * BODY_SYNC_CUE_HOLD_PER_ORIGIN;
+    uint32_t ahead = picture_of(stand, 2, 1) + 300u;
+    for (uint32_t k = 0; k < flood; k++) {
+        stand_testing_cue_in(stand, 2, 1, (uint16_t)(100u + k), ahead);
+    }
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, stand_testing_held(stand, 2, 0, 900), "the flood pushed out another origin's cue");
+    TEST_ASSERT_TRUE(stand_testing_cue_early(stand, 2, 1) >= flood - BODY_SYNC_CUE_HOLD_PER_ORIGIN);
+    for (int i = 0; i < 40 && stand_testing_held(stand, 2, 0, 900) > 0; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_held(stand, 2, 0, 900), "the host's cue never played");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_cue_early(stand, 2, 0), "the host's cue played early");
     body_sync_stand_destroy(stand);
 }
 
@@ -1229,6 +1300,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
     RUN_TEST(test_a_cue_stamped_far_from_its_origin_is_refused);
     RUN_TEST(test_a_relayed_cue_inside_the_far_bound_is_held);
+    RUN_TEST(test_a_cue_stamped_ahead_inside_the_bound_is_relayed_no_later_than_it_came);
+    RUN_TEST(test_one_origins_flood_plays_no_other_origins_cue_early);
     RUN_TEST(test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relayed);
     RUN_TEST(test_cues_relay_between_guests_counting_from_different_ticks);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
@@ -1279,6 +1352,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
     RUN_TEST(test_a_cue_stamped_far_from_its_origin_is_refused);
     RUN_TEST(test_a_relayed_cue_inside_the_far_bound_is_held);
+    RUN_TEST(test_a_cue_stamped_ahead_inside_the_bound_is_relayed_no_later_than_it_came);
+    RUN_TEST(test_one_origins_flood_plays_no_other_origins_cue_early);
     RUN_TEST(test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relayed);
     RUN_TEST(test_cues_relay_between_guests_counting_from_different_ticks);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);

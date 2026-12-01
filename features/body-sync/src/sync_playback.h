@@ -223,8 +223,9 @@ bool sync_playback_plausible(const sync_playback_t *p, uint8_t timeline, uint32_
 bool sync_playback_admit(sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t local);
 
 /* Host: the local tick at which `sample` lies on the timeline's clock line, its earliest
-   arrival, so a relayed record's age leaves out the first leg's jitter. False before the
-   timeline has heard anything. */
+   arrival, so a relayed record's age leaves out the first leg's jitter. False while the
+   timeline holds no sample (before the first, and after a far run restarts its clock) and for a
+   sample so far from the window that the local tick leaves the signed 32-bit step. */
 bool sync_playback_line_tick(const sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t *local);
 
 /* The rotation taking `from` to `to` on the shorter arc, as world axis times angle (radians). */

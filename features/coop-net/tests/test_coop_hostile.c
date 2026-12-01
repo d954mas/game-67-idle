@@ -308,6 +308,17 @@ static uint32_t attack_guest(const packet_t *packets, int count, bool welcome_fi
     return closed;
 }
 
+/* A LEFT naming the host's seat, which coop_wire_write refuses to build: LEFTs of seats 1 and 2
+   differ only in the seat's bits, and their AND clears them. */
+static packet_t left_of_host(void) {
+    packet_t left = wire((coop_wire_msg_t){.kind = COOP_WIRE_LEFT, .seat = 1});
+    packet_t other = wire((coop_wire_msg_t){.kind = COOP_WIRE_LEFT, .seat = 2});
+    for (uint32_t i = 0; i < left.size; i++) {
+        left.data[i] &= other.data[i];
+    }
+    return left;
+}
+
 static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
     attacks = 0;
     format_closes = 0;
@@ -340,6 +351,7 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
         wire((coop_wire_msg_t){.kind = COOP_WIRE_JOINED, .seat = 0}), /* announced already */
         wire((coop_wire_msg_t){.kind = COOP_WIRE_JOINED, .seat = 5}), /* past the seats */
         wire((coop_wire_msg_t){.kind = COOP_WIRE_LEFT, .seat = 2}),   /* never announced */
+        left_of_host(),                                                /* the host's seat, announced */
         joined_padded,
         on_lane(record, COOP_LANE_BASELINE, true),
         on_lane(record, COOP_LANE_RECORDS, false),

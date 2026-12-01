@@ -11,10 +11,12 @@
    - The id goes with the intent to the host and, when the host accepts it, the host plays it and
      sends the same id to every guest, the origin among them, with the tick moved onto the host's
      clock line for that origin (body_sync_cues_relay_tick), the count every guest's picture of
-     the origin runs on. A receiver asks body_sync_cues_take
-     and plays only on PLAY: its own cue coming back is OWN, a copy or one older than the newest
-     played from that origin is SEEN, bytes no honest peer sends are REFUSED, and a tick no open
-     session delivers is FAR.
+     the origin runs on. A receiver asks body_sync_cues_take and plays only on PLAY: its own cue
+     coming back is OWN, a copy or one older than the newest played from that origin is SEEN,
+     bytes no honest peer sends are REFUSED, and a tick no open session delivers is FAR.
+   - A receiver other than the origin holds a cue it plays (body_sync_cues_hold) until its
+     picture of the origin reaches the cue's tick (body_sync_cues_release), so the cue plays in
+     step with what is drawn and in its origin's order.
 
    A cue rides a record lane that keeps order (coop-net's records). The trade: a late cue after a
    newer one of its origin is dropped, not played out of order; on an ordered lane none is late.
@@ -48,6 +50,9 @@ enum {
     BODY_SYNC_CUE_LAG_MAX_S = 10,
     /* The real seam's longest playback delay (body_sync_config_t.delay_max), ticks. */
     BODY_SYNC_CUE_DELAY_MAX_TICKS = 60,
+    /* Cues one origin may wait with in a hold: a flood of one origin pushes out its own oldest,
+       never another origin's. Above the cap one tick of the host's may relay (27 at 60 Hz). */
+    BODY_SYNC_CUE_HOLD_PER_ORIGIN = 32,
 };
 
 /* The far rule. A receiver's picture of an origin (body_sync_seat_playback) plays that origin's
@@ -89,6 +94,13 @@ typedef struct body_sync_cue_picture {
     uint32_t tick;
 } body_sync_cue_picture_t;
 
+/* A cue waiting in a hold for this endpoint's picture of its origin. */
+typedef struct body_sync_cue_held {
+    body_sync_cue_id_t id;
+    uint32_t tick;  /* in the count the picture runs on */
+    uint32_t since; /* the caller's tick it was held */
+} body_sync_cue_held_t;
+
 typedef struct body_sync_cue_origin {
     bool any; /* a cue taken since the seat was last reset */
     uint16_t sequence;
@@ -106,6 +118,8 @@ typedef struct body_sync_cues {
     uint32_t far_ticks; /* BODY_SYNC_CUE_FAR_TICKS of the tick rate */
     body_sync_cue_origin_t made; /* this endpoint's own newest */
     body_sync_cue_origin_t heard[BODY_SYNC_SEATS_MAX];
+    body_sync_cue_held_t held[BODY_SYNC_SEATS_MAX][BODY_SYNC_CUE_HOLD_PER_ORIGIN]; /* per origin, oldest first */
+    uint8_t held_count[BODY_SYNC_SEATS_MAX];
 } body_sync_cues_t;
 
 /* False for a seat outside `seats`, `seats` outside 1..BODY_SYNC_SEATS_MAX or `tick_hz` outside
@@ -142,17 +156,43 @@ bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id
 body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now,
                                             body_sync_cue_picture_t picture);
 
-/* Host: the tick a cue of `origin` is relayed with. `line_tick` is the cue's tick moved onto the
-   host's clock line for that origin (body_sync_seat_line_tick; the host's own tick while the seam
-   has no line yet), raised to the last tick relayed of that origin when it lies before it (on the
-   circle), so a guest's order rule holds while the line moves. The host's own cues are on its
-   line as made and are relayed as they are. A seat outside the seats or this endpoint's own:
-   `line_tick` unchanged. */
-uint32_t body_sync_cues_relay_tick(body_sync_cues_t *cues, uint8_t origin, uint32_t line_tick);
+/* Host: the tick a cue of `origin` is relayed with, `now` the host's tick it is relayed in.
+   `line_tick` is the cue's tick moved onto the host's clock line for that origin
+   (body_sync_seat_line_tick, `line_known` its result); with no line yet the cue goes at `now`.
+   The line gives the earliest arrival of that tick, and the cue has arrived, so a tick past
+   `now` (on the circle) is cut to `now`: a line that has not yet followed a jump of the origin's
+   clock, or a forged stamp, would otherwise hold that cue and, by the order rule below, every
+   later one of its origin on every guest. Then a tick before the last relayed of that origin is
+   raised to it, so a guest's order rule holds while the line moves. A seat outside the seats or
+   this endpoint's own: the first two rules alone (the host's own seat is its own line). */
+uint32_t body_sync_cues_relay_tick(body_sync_cues_t *cues, uint8_t origin, bool line_known, uint32_t line_tick, uint32_t now);
+
+/* A cue at `tick` is due against `picture`, this endpoint's picture of its origin, once the
+   picture has reached it on the 32-bit circle. An unknown picture (no state of that origin
+   played yet; on the stub, a seat with no body played) has nothing to wait for: due. */
+bool body_sync_cues_due(body_sync_cue_picture_t picture, uint32_t tick);
+
+/* Holds a cue taken as PLAY at `tick` (the count its picture runs on), from the caller's tick
+   `now`, until body_sync_cues_release hands it back. True when the caller must play one now,
+   early, in *play: its origin already held BODY_SYNC_CUE_HOLD_PER_ORIGIN and its own oldest is
+   pushed out, or the origin is outside the seats or this endpoint's own and is not held. */
+bool body_sync_cues_hold(body_sync_cues_t *cues, body_sync_cue_id_t id, uint32_t tick, uint32_t now, body_sync_cue_held_t *play);
+
+/* The next held cue of `origin` to play at the caller's `now`, in *out: its oldest, once due
+   against `picture` (*early false) or once it has waited `wait` ticks since it was held (*early
+   true: the picture lags past what the caller allows, such as twice its playback delay). A later
+   cue never plays before an older one of its origin. False when none is ready; a caller asks
+   again until false. */
+bool body_sync_cues_release(body_sync_cues_t *cues, uint8_t origin, body_sync_cue_picture_t picture, uint32_t now, uint32_t wait,
+                            body_sync_cue_held_t *out, bool *early);
+
+/* The cues `origin` holds, oldest first: their count and, in *out, the first. */
+uint32_t body_sync_cues_held(const body_sync_cues_t *cues, uint8_t origin, const body_sync_cue_held_t **out);
 
 /* The seat joined again or left: its sequences count anew (coop-net's seat session), so what
-   this endpoint took from it is forgotten; a caller drops that seat's cues it still holds to
-   play, which would otherwise play among the new session's. Its own seat is never reset. */
+   this endpoint took from it is forgotten and its held cues are dropped, which would otherwise
+   play among the new session's (a caller that counts them reads body_sync_cues_held first).
+   Its own seat is never reset. */
 void body_sync_cues_reset(body_sync_cues_t *cues, uint8_t seat);
 
 /* "play", "own", "seen", "refused", "capped", "far"; "unknown" past the last. */

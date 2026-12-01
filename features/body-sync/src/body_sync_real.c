@@ -2520,8 +2520,12 @@ bool body_sync_seat_playback(const body_sync_t *s, uint8_t seat, double *owner_t
 }
 
 bool body_sync_seat_line_tick(const body_sync_t *s, uint8_t seat, uint32_t owner_tick, uint32_t *host_tick) {
-    if (!s || !host_tick || !is_host(s) || !seat_ok(s, seat)) {
+    if (!s || !host_tick || !is_host(s) || seat >= s->config.seats) {
         return false;
+    }
+    if (seat == s->config.seat) {
+        *host_tick = owner_tick;
+        return true;
     }
     return sync_playback_line_tick(&s->playback, seat, owner_tick, host_tick);
 }

@@ -378,8 +378,11 @@ bool body_sync_seat_playback(const body_sync_t *sync, uint8_t seat, double *owne
 /* Host: the host's tick at which `seat`'s own tick `owner_tick` lies on the host's clock line for
    that seat, its earliest arrival. Every guest's picture of `seat` counts on this line (relayed
    states play at packet tick - age), so a cue of `seat` the host relays carries it to play in
-   step there (body_sync_cues_relay_tick). False on a guest, for the host's own seat and before
-   that seat's first state since it joined. The stub's line is the least lag it has seen since. */
+   step there (body_sync_cues_relay_tick). The host's own seat is its own line: `owner_tick`.
+   False on a guest, while the seam holds no clock sample of that seat (before its first state
+   since it joined, and while a jump of its clock restarts the line) and for a tick so far from
+   the line that it leaves the signed 32-bit step. The stub's line is the least lag of the seat's
+   last 64 state packets. */
 bool body_sync_seat_line_tick(const body_sync_t *sync, uint8_t seat, uint32_t owner_tick, uint32_t *host_tick);
 
 /* Measurement: true for a copy this side simulates itself now and pulls toward its owner (the

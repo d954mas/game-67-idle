@@ -436,6 +436,32 @@ static void test_the_host_does_not_echo_a_guests_bodies(void) {
 
 /* An honest body past the box or the speeds is written at the limits, so the peer accepts it
    and no session closes over it. */
+/* The host's clock line for a guest is its own seat's tick for the host, none on a guest, and,
+   on the stub, the least lag of the guest's last state packets: when the guest's clock falls
+   300 ticks behind (a throttled tab), the line follows within that window instead of keeping the
+   old lag, which would put her ticks 300 ticks in the past for good. */
+static void test_the_line_follows_a_clock_that_falls_behind(void) {
+    uint32_t at = 0;
+    TEST_ASSERT_TRUE(body_sync_seat_line_tick(host.sync, BODY_SYNC_SEAT_HOST, 77, &at));
+    TEST_ASSERT_EQUAL_UINT32(77, at);
+    TEST_ASSERT_FALSE(body_sync_seat_line_tick(guest.sync, BODY_SYNC_SEAT_HOST, 77, &at));
+#ifndef SEAM_REAL
+    tick_all();
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    for (int i = 0; i < 30; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE(body_sync_seat_line_tick(host.sync, GUEST, tick_no, &at));
+    TEST_ASSERT_TRUE((int32_t)(at - tick_no) >= -2 && (int32_t)(at - tick_no) <= 2);
+    tick_back[GUEST] = 300;
+    for (int i = 0; i < 200; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE(body_sync_seat_line_tick(host.sync, GUEST, tick_no - tick_back[GUEST], &at));
+    TEST_ASSERT_TRUE_MESSAGE((int32_t)(at - tick_no) >= -2 && (int32_t)(at - tick_no) <= 2, "the line kept a lag the guest's clock left behind");
+#endif
+}
+
 static void test_writes_stay_within_the_limits(void) {
     tick_all();
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED);
@@ -1878,6 +1904,7 @@ int main(void) {
     RUN_TEST(test_a_released_claim_is_withdrawn);
     RUN_TEST(test_the_owner_keeps_its_hold_through_the_grant);
     RUN_TEST(test_the_host_does_not_echo_a_guests_bodies);
+    RUN_TEST(test_the_line_follows_a_clock_that_falls_behind);
     RUN_TEST(test_writes_stay_within_the_limits);
     RUN_TEST(test_new_owners_start_without_the_old_carrier);
     RUN_TEST(test_a_stale_release_does_not_undo_a_forced_move);

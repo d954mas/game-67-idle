@@ -106,21 +106,75 @@ body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from
     return host && count > cues->per_tick ? BODY_SYNC_CUE_CAPPED : BODY_SYNC_CUE_PLAY;
 }
 
-uint32_t body_sync_cues_relay_tick(body_sync_cues_t *cues, uint8_t origin, uint32_t line_tick) {
+uint32_t body_sync_cues_relay_tick(body_sync_cues_t *cues, uint8_t origin, bool line_known, uint32_t line_tick, uint32_t now) {
+    uint32_t tick = line_known ? line_tick : now;
+    /* The line gives the earliest arrival, and this cue has arrived: a tick past `now` is a line
+       not yet moved after a clock jump, or a forged stamp. */
+    if (before(now, tick)) {
+        tick = now;
+    }
     if (!cues || origin >= cues->seats || origin == cues->seat) {
-        return line_tick;
+        return tick;
     }
     body_sync_cue_origin_t *o = &cues->heard[origin];
-    if (!o->relayed_any || !before(line_tick, o->relayed)) {
-        o->relayed = line_tick;
-        o->relayed_any = true;
+    if (o->relayed_any && before(tick, o->relayed)) {
+        tick = o->relayed;
     }
-    return o->relayed;
+    o->relayed = tick;
+    o->relayed_any = true;
+    return tick;
+}
+
+bool body_sync_cues_due(body_sync_cue_picture_t picture, uint32_t tick) { return !picture.known || !before(picture.tick, tick); }
+
+bool body_sync_cues_hold(body_sync_cues_t *cues, body_sync_cue_id_t id, uint32_t tick, uint32_t now, body_sync_cue_held_t *play) {
+    body_sync_cue_held_t cue = {.id = id, .tick = tick, .since = now};
+    if (!cues || id.origin >= cues->seats || id.origin == cues->seat) {
+        *play = cue;
+        return true;
+    }
+    body_sync_cue_held_t *held = cues->held[id.origin];
+    uint8_t *count = &cues->held_count[id.origin];
+    bool pushed = *count >= BODY_SYNC_CUE_HOLD_PER_ORIGIN;
+    if (pushed) {
+        *play = held[0];
+        memmove(&held[0], &held[1], (size_t)(*count - 1u) * sizeof(held[0]));
+        (*count)--;
+    }
+    held[(*count)++] = cue;
+    return pushed;
+}
+
+bool body_sync_cues_release(body_sync_cues_t *cues, uint8_t origin, body_sync_cue_picture_t picture, uint32_t now, uint32_t wait,
+                            body_sync_cue_held_t *out, bool *early) {
+    if (!cues || origin >= BODY_SYNC_SEATS_MAX || cues->held_count[origin] == 0) {
+        return false;
+    }
+    body_sync_cue_held_t *held = cues->held[origin];
+    bool due = body_sync_cues_due(picture, held[0].tick);
+    if (!due && now - held[0].since < wait) {
+        return false;
+    }
+    *out = held[0];
+    *early = !due;
+    memmove(&held[0], &held[1], (size_t)(cues->held_count[origin] - 1u) * sizeof(held[0]));
+    cues->held_count[origin]--;
+    return true;
+}
+
+uint32_t body_sync_cues_held(const body_sync_cues_t *cues, uint8_t origin, const body_sync_cue_held_t **out) {
+    if (!cues || origin >= BODY_SYNC_SEATS_MAX) {
+        *out = NULL;
+        return 0;
+    }
+    *out = cues->held[origin];
+    return cues->held_count[origin];
 }
 
 void body_sync_cues_reset(body_sync_cues_t *cues, uint8_t seat) {
     if (cues && seat < BODY_SYNC_SEATS_MAX && seat != cues->seat) {
         cues->heard[seat] = (body_sync_cue_origin_t){0};
+        cues->held_count[seat] = 0;
     }
 }
 

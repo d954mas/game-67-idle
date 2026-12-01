@@ -22,7 +22,12 @@ _Static_assert(BODY_SYNC_TRAFFIC_COUNT == 5, "body_sync_metrics.h repeats the se
 #define SNAP_DISTANCE 2.0f
 /* State packets per seat whose fate the stub waits for: past a second of them at 60 Hz the
    oldest is forgotten, as one never answered. */
-enum { SENT_WINDOW = 64 };
+enum {
+    SENT_WINDOW = 64,
+    /* State packets a seat's clock line spans, as the real seam's clock window: a clock that falls
+       behind (a throttled tab) moves the line within it rather than going far for good. */
+    LINE_SAMPLES = 64,
+};
 
 typedef struct sent_packet {
     bool used;
@@ -63,9 +68,10 @@ struct body_sync {
     sync_authority_t authority;
     entry_t entries[BODY_SYNC_BODIES_MAX];
     bool joined[BODY_SYNC_SEATS_MAX];
-    /* Host: per seat, the least of (host tick - state tick) since it joined, its clock line. */
-    bool line_any[BODY_SYNC_SEATS_MAX];
-    uint32_t line_lag[BODY_SYNC_SEATS_MAX];
+    /* Host: per seat, (host tick - state tick) of its last LINE_SAMPLES state packets since it
+       joined, a ring; the least is its clock line. */
+    uint32_t line_lags[BODY_SYNC_SEATS_MAX][LINE_SAMPLES];
+    uint8_t line_count[BODY_SYNC_SEATS_MAX], line_next[BODY_SYNC_SEATS_MAX];
     uint32_t cursor[BODY_SYNC_SEATS_MAX];
     bool writing[BODY_SYNC_SEATS_MAX];
     body_sync_traffic_t traffic[BODY_SYNC_SEATS_MAX];
@@ -155,7 +161,8 @@ static void forget_round_trip(body_sync_t *s, uint8_t seat) {
     memset(s->sent[seat], 0, sizeof(s->sent[seat]));
     s->sent_next[seat] = 0;
     s->round_trip[seat] = s->round_trip_dev[seat] = 0.0f;
-    s->line_any[seat] = false;
+    s->line_count[seat] = 0;
+    s->line_next[seat] = 0;
 }
 
 /* The tick order holds within one session of a seat: a join forgets what the seat sent before,
@@ -434,11 +441,9 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
     }
     body_sync_traffic_t *t = &s->traffic[seat];
     if (is_host(s)) {
-        uint32_t lag = s->now - tick;
-        if (!s->line_any[seat] || (int32_t)(lag - s->line_lag[seat]) < 0) {
-            s->line_lag[seat] = lag;
-            s->line_any[seat] = true;
-        }
+        s->line_lags[seat][s->line_next[seat]] = s->now - tick;
+        s->line_next[seat] = (uint8_t)((s->line_next[seat] + 1u) % LINE_SAMPLES);
+        s->line_count[seat] += s->line_count[seat] < LINE_SAMPLES ? 1u : 0u;
     }
     t->received_bytes[BODY_SYNC_TRAFFIC_HEADER] += STUB_HEADER_BYTES;
     t->received_bytes[BODY_SYNC_TRAFFIC_COPY] += (uint64_t)count * STUB_COPY_BYTES;
@@ -839,10 +844,23 @@ bool body_sync_seat_playback(const body_sync_t *s, uint8_t seat, double *owner_t
 }
 
 bool body_sync_seat_line_tick(const body_sync_t *s, uint8_t seat, uint32_t owner_tick, uint32_t *host_tick) {
-    if (!s || !host_tick || !is_host(s) || !seat_ok(s, seat) || !s->line_any[seat]) {
+    if (!s || !host_tick || !is_host(s) || seat >= s->config.seats) {
         return false;
     }
-    *host_tick = owner_tick + s->line_lag[seat];
+    if (seat == s->config.seat) {
+        *host_tick = owner_tick;
+        return true;
+    }
+    uint32_t count = s->line_count[seat];
+    if (count == 0) {
+        return false;
+    }
+    /* Lags compare on the circle: a seat counting from another tick lags by any 32-bit amount. */
+    uint32_t lag = s->line_lags[seat][0];
+    for (uint32_t i = 1; i < count; i++) {
+        lag = (int32_t)(s->line_lags[seat][i] - lag) < 0 ? s->line_lags[seat][i] : lag;
+    }
+    *host_tick = owner_tick + lag;
     return true;
 }
 

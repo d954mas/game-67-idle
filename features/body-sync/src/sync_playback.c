@@ -574,12 +574,17 @@ bool sync_playback_plausible(const sync_playback_t *p, uint8_t timeline, uint32_
 }
 
 bool sync_playback_line_tick(const sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t *local) {
-    if (timeline >= BODY_SYNC_SEATS_MAX || !p->timelines[timeline].active) {
+    if (timeline >= BODY_SYNC_SEATS_MAX || !p->timelines[timeline].active || p->timelines[timeline].count == 0) {
         return false;
     }
     clock_t_ c;
     measure(&p->timelines[timeline], &c);
     double l = ((double)(int32_t)(sample - c.base_sample) - c.line) / c.rate;
+    /* A sample half the circle from the window (a forged stamp) puts the step past int32; NaN
+       fails too. Inside, l + 0.5 rounds within int32. */
+    if (!(l >= -2147483648.0 && l < 2147483647.0)) {
+        return false;
+    }
     *local = c.base_local + (uint32_t)(int32_t)floor(l + 0.5);
     return true;
 }
