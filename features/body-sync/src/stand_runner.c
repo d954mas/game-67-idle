@@ -351,6 +351,8 @@ struct body_sync_stand {
     uint32_t cue_last[BODY_SYNC_ENDPOINTS_MAX][BODY_SYNC_ENDPOINTS_MAX]; /* per endpoint and origin: index + 1 of the newest played */
     uint32_t cue_order[BODY_SYNC_ENDPOINTS_MAX]; /* cues played after a newer one of their origin */
     bool plant_cue_dedup_off, plant_cue_echo; /* stand_testing_plant_cue_dedup_off, _echo */
+    bool plant_cue_no_restamp;                /* stand_testing_plant_cue_no_restamp */
+    uint32_t start_tick[BODY_SYNC_ENDPOINTS_MAX]; /* body_sync_stand_config_t.start_tick */
     uint8_t plant_cue_replay; /* stand_testing_plant_cue_replay: endpoint bits */
     action_track_t actions[BODY_SYNC_SCENARIO_ACTIONS_MAX];
     uint64_t seam_prev[BODY_SYNC_GUESTS_MAX][2][BODY_SYNC_TRAFFIC_COUNT];
@@ -611,17 +613,25 @@ static void cue_release_due(body_sync_stand_t *st, endpoint_t *ep) {
 }
 
 /* The host plays a cue it made or accepted and sends the same id to every seated guest, its
-   origin among them: the origin's window knows it as its own. */
+   origin among them: the origin's window knows it as its own. A guest's cue, at `tick` of her own
+   count, the host holds on its picture of her and relays on its clock line for her, the count
+   every guest's picture of her runs on. */
 static void cue_relay(body_sync_stand_t *st, body_sync_cue_id_t id, uint32_t tick, stand_cue_kind_t kind, body_sync_id_t target) {
     endpoint_t *host = &st->ep[0];
     cue_entry_t *e = cue_find(st, id);
     if (e) {
         e->due |= 1u;
     }
+    uint32_t relayed = tick;
     if (id.origin != BODY_SYNC_SEAT_HOST) {
         cue_hold(st, host, id, tick);
+        uint32_t line;
+        if (!body_sync_seat_line_tick(host->sync, id.origin, tick, &line)) {
+            line = coop_session_tick(host->session);
+        }
+        relayed = st->plant_cue_no_restamp ? tick : body_sync_cues_relay_tick(&host->cues, id.origin, line);
     }
-    stand_record_t r = {.type = STAND_REC_CUE, .target = target, .cue_origin = id.origin, .cue = id.sequence, .tick = tick, .cue_kind = (uint8_t)kind};
+    stand_record_t r = {.type = STAND_REC_CUE, .target = target, .cue_origin = id.origin, .cue = id.sequence, .tick = relayed, .cue_kind = (uint8_t)kind};
     for (uint32_t g = 1; g < st->endpoints; g++) {
         if (st->ep[g].active && !st->left[g]) {
             if (e) {
@@ -4075,6 +4085,7 @@ static float *pace_reference(body_sync_stand_t *st, uint32_t i, uint8_t walker, 
     body_sync_stand_config_t config = {.scene = &st->scene, .scenario = &st->scenario, .override_seed = true, .seed = st->seed,
                                        .override_light_mass = true, .light_mass_max = st->light_mass,
                                        .override_authority = true, .authority = st->authority};
+    memcpy(config.start_tick, st->start_tick, sizeof(config.start_tick));
     body_sync_error_t error;
     body_sync_stand_t *ref = create_stand(&config, true, &error);
     *len = 0;
@@ -4113,6 +4124,7 @@ static void solo_reference(body_sync_stand_t *st) {
     body_sync_stand_config_t config = {.scene = &st->scene, .scenario = &st->scenario, .override_seed = true, .seed = st->seed,
                                        .override_light_mass = true, .light_mass_max = st->light_mass,
                                        .override_authority = true, .authority = st->authority};
+    memcpy(config.start_tick, st->start_tick, sizeof(config.start_tick));
     body_sync_error_t error;
     body_sync_stand_t *ref = create_stand(&config, true, &error);
     if (!ref) {
@@ -4509,6 +4521,7 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
     st->seed = config->override_seed ? config->seed : st->scenario.seed;
     st->light_mass = config->override_light_mass ? config->light_mass_max : st->scenario.light_mass_max;
     st->authority = config->override_authority ? config->authority : st->scenario.authority;
+    memcpy(st->start_tick, config->start_tick, sizeof(st->start_tick));
     if (st->authority == BODY_SYNC_AUTHORITY_INTERACTION && !(st->light_mass > 0.0f)) {
         error_text(error, 0, "authority interaction needs light_mass: it takes only light bodies");
         free(st);
@@ -4600,7 +4613,8 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
     const uint64_t build_key = 0xB0D75A11C0DEull ^ BODY_SYNC_TICK_HZ;
     host->link = net_link_sim_host(st->sim, 1, places);
     coop_session_config_t hc = {.link = host->link, .seats = st->endpoints, .build_key = build_key, .world_key = st->scene.name,
-                                .world_key_size = (uint32_t)strlen(st->scene.name), .tick_hz = BODY_SYNC_TICK_HZ};
+                                .world_key_size = (uint32_t)strlen(st->scene.name), .tick_hz = BODY_SYNC_TICK_HZ,
+                                .tick = st->start_tick[0]};
     host->session = host->link ? coop_session_host(&hc) : NULL;
     if (!host->session) {
         error_text(error, 0, "the host's session did not start");
@@ -4612,7 +4626,7 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
         endpoint_t *ep = &st->ep[g];
         ep->link = net_link_sim_guest(st->sim, 100u + g);
         coop_session_config_t gc = {.link = ep->link, .build_key = build_key, .player_key = g, .world_key = st->scene.name,
-                                    .world_key_size = (uint32_t)strlen(st->scene.name)};
+                                    .world_key_size = (uint32_t)strlen(st->scene.name), .tick = st->start_tick[g]};
         ep->session = ep->link ? coop_session_join(&gc) : NULL;
         if (!ep->session) {
             error_text(error, 0, "a guest's session did not start");
@@ -4776,6 +4790,8 @@ uint32_t stand_testing_tick(body_sync_stand_t *st, uint32_t endpoint) {
 void stand_testing_plant_cue_dedup_off(body_sync_stand_t *st) { st->plant_cue_dedup_off = true; }
 
 void stand_testing_plant_cue_echo(body_sync_stand_t *st) { st->plant_cue_echo = true; }
+
+void stand_testing_plant_cue_no_restamp(body_sync_stand_t *st) { st->plant_cue_no_restamp = true; }
 
 void stand_testing_plant_cue_replay(body_sync_stand_t *st, uint32_t endpoint) {
     st->plant_cue_replay |= endpoint < st->endpoints ? (uint8_t)(1u << endpoint) : 0u;

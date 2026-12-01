@@ -71,6 +71,9 @@ typedef struct body_sync_stand_config {
        `authority`: the command line's --authority, so one scenario runs under both policies. */
     bool override_authority;
     uint8_t authority;
+    /* The tick each endpoint's session counts from (coop_session_config_t.tick), 0 by default:
+       seats counting from different ticks, as in a game where a guest joins later. */
+    uint32_t start_tick[BODY_SYNC_ENDPOINTS_MAX];
 } body_sync_stand_config_t;
 
 /* Builds every endpoint's world, seam, session and the network, and connects the guests. NULL

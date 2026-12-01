@@ -941,9 +941,10 @@ bits, never 0), and tells each endpoint whether to play one:
   a copy is never judged again. Past a tick's cue cap `make` gives no id and
   the intent goes without one (the stand's cue 0, which parses): an intent is
   never dropped for its cue.
-- When the host accepts the intent it sends the same id, with the origin's
-  tick, to every seated guest, the origin among them. The origin's `take`
-  returns OWN: its own cue is never played twice. Every other endpoint, the
+- When the host accepts the intent it sends the same id to every seated guest,
+  the origin among them, with the tick moved onto the host's clock line (the
+  restamp, below). The origin's `take` returns OWN on the sequence alone: its
+  own cue is never played twice. Every other endpoint, the
   host included, holds the cue until its picture of the origin (that seat's
   playback timeline, `body_sync_seat_playback`, with or without a copy of its
   character) reaches the cue's tick, then plays it: in step with what is drawn
@@ -1011,11 +1012,20 @@ cues only while it lies within the bound of a known picture: a forged far one
 refuses only its own origin's cues, and only until a picture comes. The stand
 counts FAR apart from REFUSED (`cue_implausible`), and `cues_once` fails on any.
 
-The picture must count in the origin's ticks. On the host it does: a guest's
-states play on that guest's own count. On a guest, another guest's states are
-relayed and play on the host's clock line for that guest (`sync_codec.h`), so
-the picture reads in the host's ticks: the same count only where the seats
-count from one tick, as the stand's do.
+The restamp. Each side counts its own ticks (coop-net), so a guest's tick means
+nothing to another guest. The host's picture of a guest runs on that guest's
+count, and the host judges and holds her cue on it. Every other guest's picture
+of her runs on the host's clock line for her: her states are relayed to play
+at packet tick - age (`sync_codec.h`). So the host relays her cue with
+`body_sync_cues_relay_tick(cues, origin, line)`, where `line` is
+`body_sync_seat_line_tick` of the cue's tick: the host tick at which that
+tick's state arrived at the earliest (the host's own tick before the seam has a
+line for her). The relayed tick never goes before the last one relayed for that
+origin, so a guest's order rule holds while the line moves. The host's own cues
+are on its line as made. A guest then judges, holds and orders every relayed
+cue against its picture in one count, whatever tick each seat started from.
+Her own cue comes back on the host's line and is OWN on its sequence; its tick
+is not judged.
 
 The stand's out-queues put state before cues: a queue full when a removal,
 spawn, verdict or claim comes sheds its oldest cue (counted in `cue_shed`, still
@@ -1705,7 +1715,10 @@ their picture of its origin; 0.12.0 the far rule inside `body_sync_cues_take`
 (it takes the receiver's picture of the origin, `body_sync_cue_picture_t`, and
 returns the new verdict FAR), its bound two legs and a playback delay
 (`BODY_SYNC_CUE_FAR_TICKS`, `body_sync_cues_t.far_ticks`, a field added), the
-host judging a guest's claim cue before it relays it, and the metric
+host judging a guest's claim cue before it relays it and relaying it on its
+clock line for that guest (`body_sync_seat_line_tick`, `body_sync_cues_relay_tick`,
+`body_sync_cue_origin_t.relayed_any` and `.relayed`, fields added), the stand
+config's `start_tick` per endpoint, and the metric
 `cue_implausible` (a field added at the end of `body_sync_guest_metrics_t`); 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as

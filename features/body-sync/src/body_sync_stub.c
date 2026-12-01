@@ -63,6 +63,9 @@ struct body_sync {
     sync_authority_t authority;
     entry_t entries[BODY_SYNC_BODIES_MAX];
     bool joined[BODY_SYNC_SEATS_MAX];
+    /* Host: per seat, the least of (host tick - state tick) since it joined, its clock line. */
+    bool line_any[BODY_SYNC_SEATS_MAX];
+    uint32_t line_lag[BODY_SYNC_SEATS_MAX];
     uint32_t cursor[BODY_SYNC_SEATS_MAX];
     bool writing[BODY_SYNC_SEATS_MAX];
     body_sync_traffic_t traffic[BODY_SYNC_SEATS_MAX];
@@ -152,6 +155,7 @@ static void forget_round_trip(body_sync_t *s, uint8_t seat) {
     memset(s->sent[seat], 0, sizeof(s->sent[seat]));
     s->sent_next[seat] = 0;
     s->round_trip[seat] = s->round_trip_dev[seat] = 0.0f;
+    s->line_any[seat] = false;
 }
 
 /* The tick order holds within one session of a seat: a join forgets what the seat sent before,
@@ -429,6 +433,13 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
         return format(s, seat, why);
     }
     body_sync_traffic_t *t = &s->traffic[seat];
+    if (is_host(s)) {
+        uint32_t lag = s->now - tick;
+        if (!s->line_any[seat] || (int32_t)(lag - s->line_lag[seat]) < 0) {
+            s->line_lag[seat] = lag;
+            s->line_any[seat] = true;
+        }
+    }
     t->received_bytes[BODY_SYNC_TRAFFIC_HEADER] += STUB_HEADER_BYTES;
     t->received_bytes[BODY_SYNC_TRAFFIC_COPY] += (uint64_t)count * STUB_COPY_BYTES;
     t->received_bytes[BODY_SYNC_TRAFFIC_SIM] += (uint64_t)count * STUB_SIM_BYTES;
@@ -825,6 +836,14 @@ bool body_sync_seat_playback(const body_sync_t *s, uint8_t seat, double *owner_t
         }
     }
     return any;
+}
+
+bool body_sync_seat_line_tick(const body_sync_t *s, uint8_t seat, uint32_t owner_tick, uint32_t *host_tick) {
+    if (!s || !host_tick || !is_host(s) || !seat_ok(s, seat) || !s->line_any[seat]) {
+        return false;
+    }
+    *host_tick = owner_tick + s->line_lag[seat];
+    return true;
 }
 
 bool body_sync_is_predicted(const body_sync_t *s, body_sync_id_t id) {

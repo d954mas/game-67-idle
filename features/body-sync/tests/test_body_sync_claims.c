@@ -41,6 +41,7 @@ static bool plant_keeps_flight;
 static body_sync_scene_t scene;
 static body_sync_scenario_t scenario;
 static bool third_player; /* the next make() gives the breakables a third player and a rock for it */
+static uint32_t start_ticks[BODY_SYNC_ENDPOINTS_MAX]; /* the next make()'s session start ticks */
 
 enum { MODE_HOST, MODE_INTERACTION };
 
@@ -77,6 +78,8 @@ static body_sync_stand_t *make(const char *text, int mode) {
         third_player = false;
     }
     body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
+    memcpy(config.start_tick, start_ticks, sizeof(start_ticks));
+    memset(start_ticks, 0, sizeof(start_ticks));
     if (mode == MODE_INTERACTION) {
         config.override_authority = true;
         config.authority = BODY_SYNC_AUTHORITY_INTERACTION;
@@ -931,6 +934,55 @@ static void test_a_cue_stamped_far_from_its_origin_is_refused(void) {
     body_sync_stand_destroy(stand);
 }
 
+static const char *relay_text = "scenario cues_relay\nscene four_chars_item\nseed 23\nguests 3\nsettle 12s\n"
+                                "net g1 rtt 100ms jitter 10ms loss 5% dup 10% reorder 10% reorder_delay 40ms\n"
+                                "net g2 rtt 200ms jitter 20ms loss 5% dup 10% reorder 10% reorder_delay 40ms\n"
+                                "net g3 rtt 300ms jitter 30ms loss 10% dup 20% reorder 20% reorder_delay 60ms\n"
+                                "p1 punch box as h1\np1 walk box speed 1 as w1\np1 punch box as h1b\np2 walk box speed 1.5 as w2\n"
+                                "p2 punch box as h2\np3 walk box speed 1.5 as w3\np3 punch box as h3\np0 walk box speed 2 as w0\n"
+                                "p0 punch box as h0\np0 walk box speed 1 as w0b\np0 punch box as h0b\n"
+                                "expect cues_once\nexpect cue_early.count <= 0\nexpect cue_late_ticks.max <= 54t\nexpect cues_heard.count >= 2\n"
+                                "expect cue_echoes.count >= 1\n";
+
+/* cues_relay with guest 2 counting from 5000 ticks below the others, as one that joined later:
+   the host relays each guest's cue on its clock line for her, so every guest's cues play once
+   and in step everywhere, none far. Relayed in the guest's own count (planted), her cues lie
+   5000 ticks from the other guests' pictures of her: refused as far, and cues_once fails. */
+static const body_sync_report_t *relay_from_another_count(bool restamp, body_sync_stand_t **out) {
+    start_ticks[0] = start_ticks[1] = start_ticks[3] = 5000u;
+    body_sync_stand_t *stand = make(relay_text, MODE_HOST);
+    if (!restamp) {
+        stand_testing_plant_cue_no_restamp(stand);
+    }
+    *out = stand;
+    return body_sync_stand_run(stand);
+}
+
+static void test_cues_relay_between_guests_counting_from_different_ticks(void) {
+    body_sync_stand_t *stand;
+    const body_sync_report_t *report = relay_from_another_count(true, &stand);
+    for (uint32_t g = 0; g < 3; g++) {
+        TEST_ASSERT_EQUAL_UINT32(0, report->guests[g].cue_implausible);
+        TEST_ASSERT_TRUE(report->guests[g].cues_heard >= 2);
+    }
+    all_pass(report);
+    body_sync_stand_destroy(stand);
+
+    report = relay_from_another_count(false, &stand);
+    TEST_ASSERT_FALSE(report->passed);
+    uint32_t far = 0;
+    bool caught = false;
+    for (uint32_t g = 0; g < 3; g++) {
+        far += report->guests[g].cue_implausible;
+    }
+    for (uint32_t i = 0; i < report->check_count; i++) {
+        caught = caught || (report->checks[i].kind == BODY_SYNC_EXPECT_CUES_ONCE && !report->checks[i].passed);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(far > 0, "cues in another count were not refused as far");
+    TEST_ASSERT_TRUE_MESSAGE(caught, "cues relayed in another count passed cues_once");
+    body_sync_stand_destroy(stand);
+}
+
 /* `endpoint`'s picture of `origin`, in whole ticks. */
 static uint32_t picture_of(body_sync_stand_t *stand, uint32_t endpoint, uint8_t origin) {
     double tick = 0.0;
@@ -1178,6 +1230,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_cue_stamped_far_from_its_origin_is_refused);
     RUN_TEST(test_a_relayed_cue_inside_the_far_bound_is_held);
     RUN_TEST(test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relayed);
+    RUN_TEST(test_cues_relay_between_guests_counting_from_different_ticks);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
     RUN_TEST(test_an_old_contact_tick_has_no_evidence_host);
@@ -1227,6 +1280,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_cue_stamped_far_from_its_origin_is_refused);
     RUN_TEST(test_a_relayed_cue_inside_the_far_bound_is_held);
     RUN_TEST(test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relayed);
+    RUN_TEST(test_cues_relay_between_guests_counting_from_different_ticks);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_interaction);

@@ -33,6 +33,8 @@ uint16_t stand_testing_cue(body_sync_stand_t *stand, uint8_t seat);
    (dedup off), or plays its own cue when the host's copy comes back (an echo played again). */
 void stand_testing_plant_cue_dedup_off(body_sync_stand_t *stand);
 void stand_testing_plant_cue_echo(body_sync_stand_t *stand);
+/* The host relays a guest's cue with the guest's own tick, not moved onto its clock line. */
+void stand_testing_plant_cue_no_restamp(body_sync_stand_t *stand);
 /* `endpoint` takes every stand record that carries a cue a second time, right after the next one
    that does: a late copy behind a newer cue, as a doubling and reordering path would hand it. One
    call for each endpoint so planted. */

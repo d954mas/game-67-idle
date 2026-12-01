@@ -370,10 +370,17 @@ bool body_sync_playback(const body_sync_t *sync, body_sync_id_t id, double *owne
 /* The tick of `seat`'s own clock this endpoint's copies of that seat's bodies show now (its
    playback timeline), whatever bodies it has; this endpoint's own seat reads its last apply tick.
    On a guest another guest's timeline is relayed and counts on the host's clock line for that
-   guest: the host's ticks, the same count only where the seats count from one tick. False while
-   unknown. The stub reads the newest state a copy of that seat played. A game holds a
-   relayed cue (body_sync_cues.h) until this reaches the cue's tick. */
+   guest (body_sync_seat_line_tick), whatever tick each seat counts from. False while unknown.
+   The stub reads the newest state a copy of that seat played. A game holds a relayed cue
+   (body_sync_cues.h) until this reaches the cue's tick. */
 bool body_sync_seat_playback(const body_sync_t *sync, uint8_t seat, double *owner_tick);
+
+/* Host: the host's tick at which `seat`'s own tick `owner_tick` lies on the host's clock line for
+   that seat, its earliest arrival. Every guest's picture of `seat` counts on this line (relayed
+   states play at packet tick - age), so a cue of `seat` the host relays carries it to play in
+   step there (body_sync_cues_relay_tick). False on a guest, for the host's own seat and before
+   that seat's first state since it joined. The stub's line is the least lag it has seen since. */
+bool body_sync_seat_line_tick(const body_sync_t *sync, uint8_t seat, uint32_t owner_tick, uint32_t *host_tick);
 
 /* Measurement: true for a copy this side simulates itself now and pulls toward its owner (the
    second layer, light_mass_max), whose drawn pose is a prediction rather than its playback pose;

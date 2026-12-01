@@ -2519,6 +2519,13 @@ bool body_sync_seat_playback(const body_sync_t *s, uint8_t seat, double *owner_t
     return sync_playback_seat_tick(&s->playback, seat, owner_tick);
 }
 
+bool body_sync_seat_line_tick(const body_sync_t *s, uint8_t seat, uint32_t owner_tick, uint32_t *host_tick) {
+    if (!s || !host_tick || !is_host(s) || !seat_ok(s, seat)) {
+        return false;
+    }
+    return sync_playback_line_tick(&s->playback, seat, owner_tick, host_tick);
+}
+
 bool body_sync_is_predicted(const body_sync_t *s, body_sync_id_t id) {
     const sync_authority_body_t *a = sync_authority_body_const(&s->authority, id);
     return a && !sync_authority_local(&s->authority, a) && s->entries[body_sync_id_slot(id)].soft;

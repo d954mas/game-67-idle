@@ -1,5 +1,5 @@
-/* Cue ids from a peer (body_sync_cues_take), mixed with this endpoint's own cues (cues_make)
-   and seat resets. Input: three bytes (this seat, the seats, the tick rate), then steps of eight
+/* Cue ids from a peer (body_sync_cues_take), mixed with this endpoint's own cues (cues_make),
+   the host's relay ticks (cues_relay_tick) and seat resets. Input: three bytes (this seat, the seats, the tick rate), then steps of eight
    bytes: an operation, the sender, the origin, a sequence (2), a tick step, a step of the local
    tick and the receiver's picture of the origin. A shadow kept from body_sync_cues.h alone, with
    its own arithmetic, predicts every verdict (PLAY, OWN, SEEN, REFUSED, CAPPED, FAR) and every id
@@ -53,7 +53,23 @@ typedef struct model {
     bool host;
     uint32_t cap, far;
     shadow_t made, heard[BODY_SYNC_SEATS_MAX];
+    bool relay_any[BODY_SYNC_SEATS_MAX];
+    uint32_t relay[BODY_SYNC_SEATS_MAX]; /* the latest tick relayed per origin */
 } model_t;
+
+/* A relayed tick never steps back on the circle for its origin; another seat's or a bad origin's
+   passes as it is. */
+static uint32_t predict_relay(model_t *m, uint8_t origin, uint32_t line) {
+    if (origin >= m->seats || origin == m->seat) {
+        return line;
+    }
+    if (m->relay_any[origin] && tick_before(line, m->relay[origin])) {
+        return m->relay[origin];
+    }
+    m->relay_any[origin] = true;
+    m->relay[origin] = line;
+    return line;
+}
 
 static body_sync_cue_verdict_t predict_take(model_t *m, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now,
                                             body_sync_cue_picture_t picture) {
@@ -117,7 +133,7 @@ static void write_seeds(void) {
         for (uint32_t i = 0; i < 12; i++) {
             uint8_t *s = bytes + 3 + i * STEP;
             uint8_t origin = host ? (uint8_t)(1 + i % (seats - 1u)) : (uint8_t)(i % seats);
-            s[0] = (uint8_t)(i % 5 == 4 ? 1 : 0);
+            s[0] = (uint8_t)(i % 5 == 4 ? 1 : i % 7 == 6 ? 3 : 0);
             s[1] = host ? origin : 0;
             s[2] = origin;
             s[3] = (uint8_t)(1 + i / 2);
@@ -167,7 +183,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         const uint32_t spans[8] = {0, 1, m.far - 1u, m.far, m.far + 1u, 0x80000000u, 0x7FFFFFF0u, 37};
         uint32_t span = spans[s[7] >> 1 & 7u];
         body_sync_cue_picture_t picture = {.known = (s[7] & 1u) != 0, .tick = (s[7] & 0x10u) ? tick - span : tick + span};
-        switch (s[0] % 3) {
+        switch (s[0] % 4) {
         case 0: {
             body_sync_cue_verdict_t expected = predict_take(&m, from, id, cue_tick, now, picture);
             FUZZ_CHECK(body_sync_cues_take(&cues, from, id, cue_tick, now, picture) == expected);
@@ -181,12 +197,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             FUZZ_CHECK(!made || (out.origin == seat && out.sequence == expected));
             break;
         }
-        default:
+        case 2:
             body_sync_cues_reset(&cues, from);
             if (from < BODY_SYNC_SEATS_MAX && from != seat) {
                 m.heard[from] = (shadow_t){0};
+                m.relay_any[from] = false;
             }
             break;
+        default: {
+            uint32_t expected = predict_relay(&m, id.origin, cue_tick);
+            FUZZ_CHECK(body_sync_cues_relay_tick(&cues, id.origin, cue_tick) == expected);
+            break;
+        }
         }
     }
     return 0;

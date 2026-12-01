@@ -98,8 +98,24 @@ body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from
         /* The cap counts in the host's own ticks: the guest stamps `tick` herself. */
         count = now == o->counted ? o->count + 1u : 1u;
     }
-    *o = (body_sync_cue_origin_t){.any = true, .sequence = id.sequence, .tick = tick, .count = count, .counted = now};
+    o->any = true;
+    o->sequence = id.sequence;
+    o->tick = tick;
+    o->count = count;
+    o->counted = now;
     return host && count > cues->per_tick ? BODY_SYNC_CUE_CAPPED : BODY_SYNC_CUE_PLAY;
+}
+
+uint32_t body_sync_cues_relay_tick(body_sync_cues_t *cues, uint8_t origin, uint32_t line_tick) {
+    if (!cues || origin >= cues->seats || origin == cues->seat) {
+        return line_tick;
+    }
+    body_sync_cue_origin_t *o = &cues->heard[origin];
+    if (!o->relayed_any || !before(line_tick, o->relayed)) {
+        o->relayed = line_tick;
+        o->relayed_any = true;
+    }
+    return o->relayed;
 }
 
 void body_sync_cues_reset(body_sync_cues_t *cues, uint8_t seat) {
