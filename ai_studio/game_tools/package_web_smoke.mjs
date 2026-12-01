@@ -1167,6 +1167,9 @@ export async function smokePackagedWebArtifact({
   requiredEntries = [],
   live = null,
   memoryBudget = null,
+  readinessAsset,
+  readinessAttempts,
+  expectSdkReady = true,
 }) {
   smokeProbePlan(mode);
   remoteEndpointMatcher(allowedRemoteUrls);
@@ -1180,6 +1183,9 @@ export async function smokePackagedWebArtifact({
       || release.entrypoint !== "index.html" || !SHA256.test(release.runtimeBuildFingerprint || "")
       || !entries.has(release.entrypoint) || !requiredEntries.every((path) => entries.has(path))) {
     throw new Error(`reopened package release contract is invalid: ${basename(packagePath)}`);
+  }
+  if (readinessAsset !== undefined && (typeof readinessAsset !== "string" || !entries.has(readinessAsset))) {
+    throw new Error("readiness asset must name a file in the package");
   }
   const server = await serveEntries(entries, release.entrypoint);
   // the poki adapter is REQUIRED to fetch the official SDK from the poki CDN;
@@ -1234,6 +1240,13 @@ export async function smokePackagedWebArtifact({
     if (memoryBudget && observation.ready) failures.push(...assessMemoryBudget(observation.memory, memoryBudget));
     if (session) failures.push(...session.finish(mode));
     if (failures.length > 0) throw new Error(`packaged web smoke failed: ${failures.join("; ")}`);
+    if (readinessAsset !== undefined) {
+      const { verifyAssetReadiness } = await import("./web_asset_readiness.mjs");
+      observation.assetReadiness = await verifyAssetReadiness({
+        url: server.url, asset: readinessAsset, timeoutMs,
+        expectedAttempts: readinessAttempts, expectSdkReady,
+      });
+    }
     return observation;
   } catch (error) {
     if (!session) throw error;

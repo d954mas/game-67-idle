@@ -183,6 +183,7 @@ possibility, not a feature.
   settings and lifecycle composition. Its contract version records the public
   API; compatibility still requires the owning validation commands. Reference:
   `audio-core/README.md` + `audio-core/INSTALL.md`.
+- `startup-pack/` (`L1`) loads the required web pack with ten attempts and restores background retries after the first playable frame. See [installation](startup-pack/INSTALL.md).
 - `scenes-core/` (`L1`, `0.3.0`): reusable singleton scene history,
   scene-owned lifecycle/preload, modal/input/UI policy, strict
   `game.scene.*` automation, and an agent scaffold. The default template owns
@@ -208,7 +209,10 @@ possibility, not a feature.
   volume of a camera slice. The game owns the depth atlas, the passes and the
   knobs (cascade count, splits, resolution, PCF margin). Reference:
   `shadow-cascades/README.md` + `shadow-cascades/INSTALL.md`.
-- [Garment cloth](garment-cloth/README.md) (`L0`, `1.3.0`) simulates an
+- [Character controls](character-controls/README.md) maps keyboard and touch
+  input to camera-relative motion and scales look deltas by sensitivity.
+  Bindings, camera limits and action execution belong to the game.
+- [Garment cloth](garment-cloth/README.md) (`L0`, `9.1.0`) simulates an
   authored triangle proxy with XPBD stretch and signed bending, skeletal
   motion limits and capsule contacts. [Install and cook a mesh](garment-cloth/INSTALL.md).
 - [Net bits](net-bits/README.md) (`L0`, `0.1.0`, opt-in): a bit-level codec

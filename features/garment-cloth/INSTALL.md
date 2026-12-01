@@ -14,7 +14,7 @@ target_link_libraries(game PRIVATE garment_cloth)
 target_link_libraries(game_debug PRIVATE garment_cloth_debug)
 ```
 
-Record the feature source and version (`9.0.0`) from `feature.json` in the consuming game's `dependencies.json`.
+Record the feature source and version from `feature.json` in the consuming game's `dependencies.json`.
 
 ## Author an outfit
 
@@ -137,3 +137,13 @@ From the Studio root, run the feature owner suite:
 ```powershell
 node ai_studio/feature_testing/run.mjs
 ```
+
+## Bone chains
+
+Link `garment_bone_chain` for particle-only presets, or `garment_bone_chain_surface` for
+sampled garment contacts. Each executable links one variant. Their public compile definitions
+select the matching state layout in `garment/bone_chain.h`. The compact variant uses four
+surface slots and accepts particle-only presets. The surface variant supports 4096 samples.
+Both targets are independent of the triangle-cloth library and require only the C runtime.
+
+Link `garment_joint_chain` and include `garment/joint_chain.h` for the two-group joint-only solver. Its state and blend array retain the joint-only ABI. Link one chain target per executable.

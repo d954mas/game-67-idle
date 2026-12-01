@@ -62,3 +62,10 @@ if(TARGET garment_geom)
 endif()
 set_tests_properties(test_garment_actor test_garment_asset test_garment_blob test_garment_cloth test_garment_cook
     test_garment_authoring test_garment_colliders test_garment_record_layout test_garment_render ${host_tests} PROPERTIES LABELS "core")
+
+add_executable(test_garment_bone_chain test_bone_chain.c)
+target_link_libraries(test_garment_bone_chain PRIVATE garment_bone_chain unity)
+nt_set_warning_flags(test_garment_bone_chain)
+nt_set_sanitizer_flags(test_garment_bone_chain)
+add_test(NAME test_garment_bone_chain COMMAND test_garment_bone_chain)
+set_tests_properties(test_garment_bone_chain PROPERTIES LABELS "core")

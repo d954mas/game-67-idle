@@ -150,6 +150,12 @@ The declaration copy and pack bytes also participate in the release metadata
 and artifact hashes. The source declaration and staging
 record are not shipped as separate files.
 
+### Required asset readiness
+
+The blank template's web verification holds the required pack, checks Reload after ten failed requests, then serves the pack on the tenth attempt after reload. Games using `startup-pack` and declaring `webReadinessAsset` get the same boundary checks plus their SDK readiness check.
+
+Games with an asynchronous startup pack can set `"webReadinessAsset": "assets/game.ntpack"` in `game.json`. During `node tools/game.mjs verify`, Chrome holds that file on the reopened archive, returns HTTP 503 until the game offers a reload, then lets the retry succeed. The loading overlay must stay visible while the request is held. The SDK must receive `gameLoadingFinished` and `gameReady` only after recovery. This check uses the standard web shell's `game-loading-overlay`, `runtime-overlay`, and `runtime-reload` elements.
+
 ## Release optimization gate
 
 Release code is compiled and linked for speed. `-Os`, `-Oz` and a

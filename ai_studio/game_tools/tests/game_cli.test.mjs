@@ -334,13 +334,14 @@ test("game test and plain verify require dependency proof plus Node and native C
     }, {
       gameDir,
       doctor: () => ({ gameId: "example" }),
-      loadMetadata: () => ({ dependencies: {}, proof: "game" }),
+      loadMetadata: () => ({ dependencies: {}, proof: "game", webReadinessAsset: "assets/boot.ntpack" }),
       verifyDependencies: (metadata, opts) => calls.push(opts?.cleanliness === "warn" ? "dependencies:warn" : "dependencies"),
       nodeTest: () => calls.push("node"),
       nativeTest: () => calls.push("native"),
       package: () => { calls.push("package"); return { zipPath: "example.zip" }; },
-      smoke: ({ frameExpectation }) => {
+      smoke: ({ frameExpectation, readinessAsset }) => {
         assert.equal(frameExpectation, "rendered");
+        assert.equal(readinessAsset, "assets/boot.ntpack");
         calls.push("smoke");
       },
     }, NO_RELEASE_TREE);

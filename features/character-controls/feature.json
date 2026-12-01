@@ -1,0 +1,17 @@
+{
+  "schema": "ai_studio.feature.v1",
+  "id": "character-controls",
+  "version": "1.0.0",
+  "title": "Character controls",
+  "status": "opt-in",
+  "kind": "gameplay-foundation",
+  "summary": "Camera-relative planar movement, logical touch contacts, action merging and per-device look gain.",
+  "copy_model": "in-place",
+  "layer": "L1",
+  "owners": ["features/character-controls"],
+  "dependencies": ["C11 and libm"],
+  "provides": ["character_merge_input", "character_planar_from_camera", "character_touch_step", "character_look_delta"],
+  "manuals": {"install": "features/character-controls/INSTALL.md"},
+  "commands": {"test_core": "ctest --test-dir build/character-controls -C Debug -L core --output-on-failure"},
+  "registers": {"cmake_targets": ["character_controls"], "ctest_targets": ["test_character_controls"]}
+}

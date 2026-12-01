@@ -13,7 +13,9 @@ void shell_tick_init(World *world) {
 
 void shell_tick(World *world, const game_input_frame_t *input) {
 #if GAME_MUSIC_PACK_ENABLED
+#ifndef NT_PLATFORM_WEB
     nt_resource_step();
+#endif
     game_music_pack_update(true);
 #endif
     game_features_update(world, g_nt_app.dt);
