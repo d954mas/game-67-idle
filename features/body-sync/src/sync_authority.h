@@ -68,6 +68,10 @@ typedef struct sync_authority_body {
     bool motion_known;
     bool kinematic;
     uint8_t locks;
+    /* The type the body takes while nobody holds it: the bind's, or what its owner set
+       (sync_authority_set_base_motion); a copy's as its owner last sent it. */
+    bool base_kinematic;
+    bool base_mine; /* the owner set it since this endpoint became local */
     /* Host: a counted release's tick, the sender's stamp, until the next resume reads it or another
        move of the body forgets it: whether the newest state received is the owner's last. */
     bool released;
@@ -313,16 +317,21 @@ void sync_authority_received(sync_authority_body_t *b, uint8_t hold, body_sync_i
 /* The newest data bytes received for a copy. */
 void sync_authority_received_data(sync_authority_body_t *b, uint8_t size, const uint8_t *data);
 /* A copy's motion as received (known false: never received). */
-void sync_authority_received_motion(sync_authority_body_t *b, bool known, bool kinematic, uint8_t locks);
+void sync_authority_received_motion(sync_authority_body_t *b, bool known, bool kinematic, bool base_kinematic, uint8_t locks);
 
 /* A local body's motion as the shell read it at collect. */
 void sync_authority_note_motion(sync_authority_t *a, sync_authority_body_t *b, bool kinematic, uint8_t locks);
 /* The motion type of a body this endpoint gains or keeps authority over, on every seam and every
    path (a claim, a grant, a take-back, a release, a timeout, a seat's leave, a forced move): held,
-   kinematic, its holder drives it; else the type it was bound with. A type received is never
+   kinematic, its holder drives it; else its base type. The current type received is never
    adopted: a held body goes out kinematic, and a new owner without its holder would keep it
    kinematic with nothing to move it. */
-bool sync_authority_resume_kinematic(const sync_authority_body_t *b, bool bound_kinematic);
+bool sync_authority_resume_kinematic(const sync_authority_body_t *b);
+/* Local only: the type the body takes while nobody holds it, replicated with its motion. */
+body_sync_result_t sync_authority_set_base_motion(sync_authority_t *a, body_sync_id_t id, bool kinematic);
+/* After sync_authority_bind: the hold, holder, flags and base type the body starts with (a late
+   joiner's table carries the host's). */
+void sync_authority_bound_as(sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags, bool base_kinematic);
 /* The locks a resume continues from: a record's, else the state received, else the bind's. */
 uint8_t sync_authority_resume_locks(const sync_authority_body_t *b, bool received_known, uint8_t received_locks, uint8_t bound_locks);
 /* The shell set this motion at a resume. */

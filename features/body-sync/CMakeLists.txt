@@ -20,7 +20,7 @@ endfunction()
 
 # The parts that decide without touching a body: the codec, the sender, the naive receiver,
 # authority and the stub's record bytes. No Box3D, so their tests run alone.
-add_library(body_sync_parts STATIC src/sync_codec.c src/sync_sender.c src/sync_receiver.c src/sync_playback.c src/sync_soft.c src/sync_policy.c src/sync_authority.c src/stub_wire.c)
+add_library(body_sync_parts STATIC src/sync_codec.c src/sync_sender.c src/sync_receiver.c src/sync_playback.c src/sync_soft.c src/sync_policy.c src/sync_authority.c src/stub_wire.c src/sync_table.c)
 target_include_directories(body_sync_parts PUBLIC include src)
 target_link_libraries(body_sync_parts PUBLIC net_bits)
 body_sync_flags(body_sync_parts)
@@ -36,9 +36,9 @@ body_sync_flags(body_sync_cues)
 # names b3BodyId, so Box3D's include goes with either.
 foreach(impl body_sync body_sync_stub)
     if(impl STREQUAL "body_sync")
-        add_library(${impl} STATIC src/body_sync_real.c)
+        add_library(${impl} STATIC src/body_sync_real.c src/body_sync_table.c)
     else()
-        add_library(${impl} STATIC src/body_sync_stub.c)
+        add_library(${impl} STATIC src/body_sync_stub.c src/body_sync_table.c)
     endif()
     target_include_directories(${impl} PUBLIC include)
     box3d_enable(${impl})

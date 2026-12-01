@@ -50,6 +50,8 @@ void stand_testing_plant_cue_replay(body_sync_stand_t *stand, uint32_t endpoint)
 /* The host queues `count` stand records of `type` (a cue of its own, or a removal of an id no
    endpoint binds) for guest `seat` now, as a burst would fill the queue; returns how many it took. */
 uint32_t stand_testing_flood(body_sync_stand_t *stand, uint8_t seat, stand_record_type_t type, uint32_t count);
+/* The same from guest `endpoint` to the host: hit claims of an id no endpoint binds. */
+uint32_t stand_testing_flood_to_host(body_sync_stand_t *stand, uint32_t endpoint, uint32_t count);
 /* Guest `endpoint` takes a cue record from the host now: origin, sequence and the origin's tick. */
 void stand_testing_cue_in(body_sync_stand_t *stand, uint32_t endpoint, uint8_t origin, uint16_t sequence, uint32_t tick);
 /* `endpoint` resets seat `seat`'s cues as a leave or a rejoin does. */

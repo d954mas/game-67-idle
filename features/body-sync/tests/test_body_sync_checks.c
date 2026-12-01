@@ -374,10 +374,12 @@ static void test_a_record_out_of_place_is_refused(void) {
    bytes flipped at random are refused or taken, never a crash. */
 static void test_a_table_out_of_place_is_refused(void) {
     body_sync_stand_t *stand = run("scenario planted\nscene pile60\nguests 1\np1 walk 1 1\nexpect no_stuck\n");
-    static uint8_t table[3 + 1024 * 60], bad[sizeof(table)];
+    static uint8_t table[BODY_SYNC_TABLE_MAX], bad[sizeof(table)];
     uint32_t size = stand_testing_table(stand, table, sizeof(table));
-    TEST_ASSERT_TRUE(size > 3 + 60);
-    const uint32_t entry = 3 + 60; /* the second body's: id, seat, number, template, then 13 floats */
+    TEST_ASSERT_TRUE(size > BODY_SYNC_TABLE_HEADER_BYTES + BODY_SYNC_TABLE_ENTRY_BYTES);
+    /* The second body's (body_sync_table.h): id, seat, number, hold, holder, flags, motion,
+       source, then 13 floats. */
+    const uint32_t entry = BODY_SYNC_TABLE_HEADER_BYTES + BODY_SYNC_TABLE_ENTRY_BYTES, floats = entry + 15;
     struct {
         uint32_t at;
         uint8_t value;
@@ -388,11 +390,15 @@ static void test_a_table_out_of_place_is_refused(void) {
         {entry + 1, 0x7F, "slot past the bodies"},
         {entry + 2, 0, "generation 0"},
         {entry + 4, 9, "seat past the endpoints"},
-        {entry + 7, 200, "template past the scene's"},
-        {entry + 8 + 3, 0x7F, "position past the bounds"},
-        {entry + 8 + 3, 0xFF, "position past the bounds or not a number"},
-        {entry + 8 + 15, 0x40, "rotation not a unit"},
-        {entry + 8 + 31, 0x7F, "speed past the limit"},
+        {entry + 7, 3, "hold past until rest"},
+        {entry + 8, 0x7F, "holder the table does not name"},
+        {entry + 12, 0x10, "flags past the flag bits"},
+        {entry + 13, 2, "motion bits past the base"},
+        {entry + 14, 200, "template past the scene's"},
+        {floats + 3, 0x7F, "position past the bounds"},
+        {floats + 3, 0xFF, "position past the bounds or not a number"},
+        {floats + 15, 0x40, "rotation not a unit"},
+        {floats + 31, 0x7F, "speed past the limit"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         memcpy(bad, table, size);
@@ -414,6 +420,46 @@ static void test_a_table_out_of_place_is_refused(void) {
         }
         (void)stand_testing_table_in(stand, 1, bad, size);
     }
+    body_sync_stand_destroy(stand);
+}
+
+/* A move that keeps the type the last owner sent instead of the hold's: the host takes a carry back
+   and it hangs kinematic with nobody holding it, which the check at every move of authority sees. */
+static void test_no_stuck_fails_on_a_move_that_adopts_the_received_type(void) {
+    const char *text = "scenario planted\nscene two_chars_item\nguests 1\nnet g1 rtt 60ms\np1 walk box\np1 grab box as g\n"
+                       "at 3s p0 recall box\nexpect result g granted\nexpect no_stuck\n";
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_parse(text, strlen(text), &scenario, &error), error.text);
+    scene_named(scenario.scene)->build(&scene);
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
+    body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
+    TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    body_sync_plant_adopt_received_type(stand_testing_sync(stand, 0));
+    body_sync_stand_run(stand);
+    fails(stand, 9, "kinematic with no holder and a dynamic base after a move of authority");
+    body_sync_stand_destroy(stand);
+}
+
+/* Records a full queue lost are the run's evidence, not one session's: a guest that loses some,
+   leaves and joins again still fails effects_once. */
+static void test_effects_fail_on_losses_before_a_rejoin(void) {
+    const char *text = "scenario planted\nscene two_chars_item\nguests 1\np1 walk -2 -1\nat 2s leave g1\nat 3s join g1\n"
+                       "at 5s p1 walk 1 1\nexpect effects_once\n";
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_parse(text, strlen(text), &scenario, &error), error.text);
+    scene_named(scenario.scene)->build(&scene);
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
+    body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
+    TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    for (int i = 0; i < 30; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    TEST_ASSERT_TRUE(stand_testing_flood_to_host(stand, 1, 1000) < 1000);
+    uint32_t lost = stand_testing_records_lost(stand, 1);
+    TEST_ASSERT_TRUE(lost > 0);
+    body_sync_stand_run(stand);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(lost, stand_testing_records_lost(stand, 1), "the rejoin forgot the records lost");
+    fails(stand, 8, "a guest lost");
     body_sync_stand_destroy(stand);
 }
 
@@ -1209,9 +1255,11 @@ int main(int argc, char **argv) {
     RUN_TEST(test_no_stuck_fails_on_a_kinematic_body_nobody_holds);
     RUN_TEST(test_no_stuck_fails_on_a_holder_that_holds_nothing);
     RUN_TEST(test_no_stuck_fails_on_a_body_under_a_seat_that_left);
+    RUN_TEST(test_no_stuck_fails_on_a_move_that_adopts_the_received_type);
     RUN_TEST(test_effects_fail_on_a_knock_shown_twice_on_a_guest);
     RUN_TEST(test_effects_ignore_a_characters_own_flag_bits);
     RUN_TEST(test_effects_fail_on_a_knock_applied_twice);
+    RUN_TEST(test_effects_fail_on_losses_before_a_rejoin);
     RUN_TEST(test_effects_fail_on_a_broken_body_back_on_a_guest);
     RUN_TEST(test_effects_fail_on_a_spawn_missing_on_a_guest);
     RUN_TEST(test_effects_fail_on_a_break_that_lost_its_spawns);

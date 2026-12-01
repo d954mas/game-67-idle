@@ -32,6 +32,10 @@ add_test(NAME test_body_sync_seam_real COMMAND test_body_sync_seam_real WORKING_
 body_sync_test(test_body_sync_codec LIBS body_sync_parts)
 body_sync_test(test_body_sync_sender LIBS body_sync_parts)
 body_sync_test(test_body_sync_authority LIBS body_sync_parts)
+body_sync_test(test_body_sync_table LIBS body_sync_parts)
+if(UNIX)
+    target_link_libraries(test_body_sync_table PRIVATE m)
+endif()
 # The contact gate's revocation cases must each fail on a planted defect: a recall recorded as
 # an arbitrated end.
 add_test(NAME test_body_sync_authority_mf_revoked_as_arbitrated
@@ -192,7 +196,7 @@ set(BODY_SYNC_SLOW_SCENARIOS stack_punch pile_throw cabinet_carry mannequin_hits
     throw_dummy throw_glass_door throw_walker recall_flight recall_carry remove_owned
     catch_guest_throw_100 catch_guest_throw_250 catch_race catch_miss return_rest cues_relay cues_refused
     sleep_hit_take record_large seat_join_late seat_rejoin seat_host_leave edge_minimize_guest edge_minimize_host
-    edge_deaf_long_guest edge_deaf_long_host)
+    edge_deaf_long_guest edge_deaf_long_host knock_fall_move seat_join_held)
 # The same scenarios with the second layer on (the real seam; the stub has no layer): their
 # checks hold in both modes. The layer scenes name it themselves.
 set(BODY_SYNC_LAYER_KG 20)
@@ -206,7 +210,7 @@ set(BODY_SYNC_REAL_SCENARIOS char_push layer_bounce layer_pile layer_push layer_
 set(BODY_SYNC_TWICE_SCENARIOS two_walk bounce_wall cut_short cut_long hitch_guest hitch_host rate_mismatch rate_rough two_ping)
 set(BODY_SYNC_IMPLS "body_sync_stand_cli|" "body_sync_stand_cli_stub|stub_")
 
-set(core_tests test_body_sync_logic test_body_sync_cues test_body_sync_playback test_body_sync_soft test_body_sync_policy test_body_sync_wire test_body_sync_stub test_body_sync_seam_real test_body_sync_codec test_body_sync_sender test_body_sync_authority test_body_sync_real
+set(core_tests test_body_sync_logic test_body_sync_table test_body_sync_cues test_body_sync_playback test_body_sync_soft test_body_sync_policy test_body_sync_wire test_body_sync_stub test_body_sync_seam_real test_body_sync_codec test_body_sync_sender test_body_sync_authority test_body_sync_real
     test_body_sync_stand test_body_sync_stand_mf_hold_fixed test_body_sync_stand_mf_heavy_throw_light
     test_body_sync_checks test_body_sync_authority_mf_revoked_as_arbitrated
     test_body_sync_authority_mf_evidence_grows_over_gaps

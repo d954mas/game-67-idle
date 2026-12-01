@@ -212,8 +212,11 @@ typedef enum coop_event_type {
        Lanes do not wait for each other, so records overtake a baseline on its way, and the
        session does not hold them back. Count the RECORD events from the host since WELCOME:
        the first `records_before` of them were sent before the baseline was cut and are already
-       inside it; the later ones follow it and must be applied after it. Between WELCOME and
-       BASELINE, state packets describe a world this side does not hold yet. */
+       inside it; the later ones follow it and must be applied after it. The session hands the
+       baseline out only once all `records_before` have come, so the count never names a record
+       still to come: one past what the host sent (a peer's word) holds the baseline back for
+       good, and the game's wait for it ends the join. Between WELCOME and BASELINE, state
+       packets describe a world this side does not hold yet. */
     COOP_EVENT_BASELINE,
 } coop_event_type_t;
 

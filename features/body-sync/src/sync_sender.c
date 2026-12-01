@@ -61,7 +61,7 @@ static void pose_of(const sync_record_t *r, float out[7]) {
 static bool same_value(const sync_rare_t *a, const sync_rare_t *b, uint8_t group) {
     switch (group) {
     case SYNC_RARE_MOTION:
-        return a->kinematic == b->kinematic && a->locks == b->locks;
+        return a->kinematic == b->kinematic && a->base_kinematic == b->base_kinematic && a->locks == b->locks;
     case SYNC_RARE_FLAGS:
         return a->flags == b->flags;
     case SYNC_RARE_AUTHORITY:

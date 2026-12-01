@@ -226,6 +226,7 @@ static void play_groups(sync_buffered_t *b, const sync_rare_t *rare, uint32_t ti
         switch (bit) {
         case SYNC_RARE_MOTION:
             b->rare.kinematic = rare->kinematic;
+            b->rare.base_kinematic = rare->base_kinematic;
             b->rare.locks = rare->locks;
             break;
         case SYNC_RARE_FLAGS:
@@ -318,6 +319,7 @@ static void merge_rare(sync_rare_t *to, const sync_rare_t *from) {
     uint8_t missing = (uint8_t)(from->groups & ~to->groups);
     if (missing & SYNC_RARE_MOTION) {
         to->kinematic = from->kinematic;
+        to->base_kinematic = from->base_kinematic;
         to->locks = from->locks;
     }
     if (missing & SYNC_RARE_FLAGS) {

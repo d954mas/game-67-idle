@@ -292,9 +292,14 @@ and the session does not hold them back. BASELINE_FIRST carries how many records
 the host had sent to that seat before the call; the event reports it as
 `records_before`. The guest counts the RECORD events from the host since
 WELCOME: the first `records_before` of them precede the baseline's cut and are
-already inside it, the later ones follow it and must be applied after it.
-Between WELCOME and BASELINE, state packets describe a world the guest does not
-hold yet.
+already inside it, the later ones follow it and must be applied after it. The
+session hands a whole baseline out only once every one of those records has
+come (the reliable lane delivers them in order, or the peer disconnects), so a
+game never waits on a record the count names. The count is the host's word: one
+past what it sent holds the baseline back for good instead of having the game
+drop every later record as inside it, and the game's own wait for a baseline
+ends the join. Between WELCOME and BASELINE, state packets describe a world the
+guest does not hold yet.
 
 ## Memory
 
@@ -348,7 +353,9 @@ All four suites run on `net_link_sim` in virtual time, label `core`:
   a raw host link); each offender is closed with `FORMAT`, the session goes on
   and the seats that behave keep their traffic; a peer that replays its numbers
   and stamps is heard once, and a forged stamp never makes its peer tick
-  negative.
+  negative; a baseline whose `records_before` counts records never sent never
+  reaches the game while every record does, and an honest count hands it out
+  right after its last record.
 
 `node features/validate_contracts.mjs` checks this contract.
 

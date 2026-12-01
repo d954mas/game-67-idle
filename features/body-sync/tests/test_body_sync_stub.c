@@ -1296,6 +1296,166 @@ static void test_a_rejoined_guest_with_new_ticks_is_heard(void) {
     TEST_ASSERT_TRUE_MESSAGE(fabsf(g.x - h.x) < 0.1f, "the host froze the rejoined guest's body");
 }
 
+/* A body its owner carried (kinematic, at its driver's velocity) that the host takes back with no
+   holder falls from rest: the carry's velocity was never its own. */
+static void test_a_take_back_from_a_carry_starts_at_rest(void) {
+    tick_all();
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    tick_all();
+    TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0));
+    b3Body_SetType(guest.bodies[0], b3_kinematicBody);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(guest.sync, ID0, body_sync_id_make(299, 1)));
+    for (int i = 0; i < 10; i++) {
+        b3Body_SetLinearVelocity(guest.bodies[0], (b3Vec3){1.5f, 0.0f, 0.0f});
+        tick_all();
+    }
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL(b3_dynamicBody, b3Body_GetType(host.bodies[0]));
+    TEST_ASSERT_TRUE_MESSAGE(speed_of(host.bodies[0]) < 1e-4f, "the take-back kept the carry's velocity");
+}
+
+/* The base type travels with the body: what its owner sets for when nobody holds it outlives every
+   later move, whoever simulates it next; only the owner sets it. */
+static void test_a_base_motion_travels_and_outlives_every_move(void) {
+    tick_all();
+    TEST_ASSERT_EQUAL(BODY_SYNC_INVALID, body_sync_set_base_motion(guest.sync, ID0, true));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_base_motion(host.sync, ID0, true));
+    TEST_ASSERT_EQUAL_MESSAGE(b3_kinematicBody, b3Body_GetType(host.bodies[0]), "a free body did not take its base at once");
+    tick_all();
+    tick_all();
+    body_sync_authority_t a;
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
+    TEST_ASSERT_TRUE_MESSAGE(a.base_kinematic, "the copy did not hear the base");
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    tick_all();
+    TEST_ASSERT_EQUAL_MESSAGE(b3_kinematicBody, b3Body_GetType(guest.bodies[0]), "the grant lost the host's base");
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_base_motion(guest.sync, ID0, false)); /* knocked over */
+    TEST_ASSERT_EQUAL(b3_dynamicBody, b3Body_GetType(guest.bodies[0]));
+    tick_all();
+    tick_all();
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL_MESSAGE(b3_dynamicBody, b3Body_GetType(host.bodies[0]), "the move put back the bind's type over the owner's base");
+    TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
+    TEST_ASSERT_FALSE(a.base_kinematic);
+    /* A held body is its holder's to drive; let go, it takes its base at the next move. */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, body_sync_id_make(299, 1)));
+    b3Body_SetType(host.bodies[0], b3_kinematicBody);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_base_motion(host.sync, ID0, false));
+    TEST_ASSERT_EQUAL_MESSAGE(b3_kinematicBody, b3Body_GetType(host.bodies[0]), "a held body was given its base");
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(host.sync, ID0, BODY_SYNC_ID_NONE));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL(b3_dynamicBody, b3Body_GetType(host.bodies[0]));
+}
+
+/* A late joiner's world for body_sync_table_apply: scene bodies in slots 0 and 1, spawns made on
+   demand in the air with no floor below; template 1 cannot be made. */
+typedef struct joiner {
+    b3WorldId world;
+    b3BodyId bodies[BODY_SYNC_BODIES_MAX];
+    uint32_t live;
+} joiner_t;
+static joiner_t joiner;
+
+static b3BodyId joiner_make(uint32_t slot, const float at[3]) {
+    b3BodyDef d = b3DefaultBodyDef();
+    d.type = b3_dynamicBody;
+    d.position = (b3Vec3){at[0], at[1], at[2]};
+    b3BodyId body = b3CreateBody(joiner.world, &d);
+    b3ShapeDef shape = b3DefaultShapeDef();
+    b3BoxHull cube = b3MakeBoxHull(0.2f, 0.2f, 0.2f);
+    b3CreateHullShape(body, &shape, &cube.base);
+    joiner.bodies[slot] = body;
+    joiner.live++;
+    return body;
+}
+
+static body_sync_id_t joiner_scene(void *context, uint32_t slot) {
+    (void)context;
+    return slot < 2 && b3Body_IsValid(joiner.bodies[slot]) ? body_sync_id_make(slot, 1) : BODY_SYNC_ID_NONE;
+}
+
+static b3BodyId joiner_spawn(void *context, const body_sync_table_entry_t *e) {
+    (void)context;
+    return e->source == 1 ? b3_nullBodyId : joiner_make(body_sync_id_slot(e->id), e->position);
+}
+
+static void joiner_remove(void *context, body_sync_id_t id) {
+    (void)context;
+    b3DestroyBody(joiner.bodies[body_sync_id_slot(id)]);
+    joiner.bodies[body_sync_id_slot(id)] = b3_nullBodyId;
+    joiner.live--;
+}
+
+static bool joiner_bind(void *context, body_sync_id_t id, b3BodyId *body, body_sync_class_t *body_class) {
+    (void)context;
+    *body = joiner.bodies[body_sync_id_slot(id)];
+    *body_class = BODY_SYNC_CLASS_LIGHT;
+    return b3Body_IsValid(*body);
+}
+
+/* A table is taken whole or not at all: a spawn that fails undoes the spawns before it and leaves
+   the scene bodies the table lacks; a table taken binds a body in a hand held, and it hangs in
+   that hand instead of falling before its owner's first state. */
+static void test_a_late_joiner_takes_its_table_whole_or_not_at_all(void) {
+    memset(&joiner, 0, sizeof(joiner));
+    b3WorldDef def = b3DefaultWorldDef();
+    def.gravity = (b3Vec3){0.0f, -12.0f, 0.0f};
+    joiner.world = b3CreateWorld(&def);
+    joiner_make(0, (const float[3]){0.0f, 1.0f, 0.0f});
+    joiner_make(1, (const float[3]){1.0f, 1.0f, 0.0f});
+    body_sync_config_t config = config_for(joiner.world, OTHER);
+    config.light_mass_max = 20.0f; /* a light copy with no holder would be simulated here, and fall */
+    body_sync_t *seam = body_sync_create(&config);
+    TEST_ASSERT_NOT_NULL(seam);
+    body_sync_seat_joined(seam, BODY_SYNC_SEAT_HOST);
+    const body_sync_id_t carrier = body_sync_id_make(500, 1);
+    body_sync_table_entry_t e[3] = {
+        {.id = body_sync_id_make(0, 1), .seat = GUEST, .number = 3, .holder = carrier, .flags = 2, .source = BODY_SYNC_TABLE_SCENE,
+         .position = {0.0f, 2.0f, 0.0f}, .rotation = {0.0f, 0.0f, 0.0f, 1.0f}},
+        {.id = carrier, .seat = GUEST, .source = 0, .position = {0.0f, 1.0f, 0.0f}, .rotation = {0.0f, 0.0f, 0.0f, 1.0f}},
+        {.id = body_sync_id_make(501, 1), .hold = BODY_SYNC_HOLD_UNTIL_SETTLED, .source = 1, .position = {2.0f, 2.0f, 0.0f},
+         .rotation = {0.0f, 0.0f, 0.0f, 1.0f}, .velocity = {3.0f, 0.0f, 0.0f}},
+    };
+    static uint8_t bytes[BODY_SYNC_TABLE_HEADER_BYTES + 3 * BODY_SYNC_TABLE_ENTRY_BYTES];
+    body_sync_table_world_t world = {
+        .limits = {.seats = SEATS,
+                   .bounds_min = {config.bounds_min[0], config.bounds_min[1], config.bounds_min[2]},
+                   .bounds_max = {config.bounds_max[0], config.bounds_max[1], config.bounds_max[2]},
+                   .max_speed = config.max_speed,
+                   .max_spin = config.max_spin,
+                   .slots = BODY_SYNC_BODIES_MAX,
+                   .spawn_base = 2,
+                   .template_count = 2,
+                   .scene_id = joiner_scene},
+        .spawn = joiner_spawn,
+        .remove = joiner_remove,
+        .bind = joiner_bind,
+    };
+    char why[128];
+    uint32_t size = body_sync_table_encode(e, 3, bytes, sizeof(bytes));
+    TEST_ASSERT_FALSE(body_sync_table_apply(seam, bytes, size, &world, why, sizeof(why)));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, joiner.live, "a failed spawn left the world changed");
+    TEST_ASSERT_TRUE(b3Body_IsValid(joiner.bodies[0]) && b3Body_IsValid(joiner.bodies[1]));
+    body_sync_authority_t a;
+    TEST_ASSERT_FALSE(body_sync_authority(seam, e[0].id, &a));
+    size = body_sync_table_encode(e, 2, bytes, sizeof(bytes));
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_table_apply(seam, bytes, size, &world, why, sizeof(why)), why);
+    TEST_ASSERT_FALSE_MESSAGE(b3Body_IsValid(joiner.bodies[1]), "a scene body the host no longer has stayed");
+    for (int i = 0; i < 20; i++) {
+        body_sync_apply(seam, tick_no + (uint32_t)i);
+        b3World_Step(joiner.world, 1.0f / 60.0f, 4);
+        body_sync_collect(seam, tick_no + (uint32_t)i);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(fabsf(b3Body_GetPosition(joiner.bodies[0]).y - 2.0f) < 1e-3f, "the body in a hand fell");
+    TEST_ASSERT_TRUE(body_sync_authority(seam, e[0].id, &a));
+    TEST_ASSERT_EQUAL_UINT8(GUEST, a.seat);
+    TEST_ASSERT_EQUAL_UINT16(3, a.number);
+    TEST_ASSERT_EQUAL_UINT32(carrier, a.holder);
+    TEST_ASSERT_EQUAL_UINT8(2, body_sync_flags(seam, e[0].id));
+    body_sync_destroy(seam);
+    b3DestroyWorld(joiner.world);
+}
+
 /* A claimant's carry stays kinematic through the grant, by its holder, and takes the locks the
    host changed. */
 static void test_a_claimants_carry_stays_kinematic_and_takes_the_hosts_locks(void) {
@@ -1941,6 +2101,9 @@ int main(void) {
     RUN_TEST(test_a_settled_hold_ignores_its_last_holder);
     RUN_TEST(test_a_rejoined_guest_with_new_ticks_is_heard);
     RUN_TEST(test_a_claimants_carry_stays_kinematic_and_takes_the_hosts_locks);
+    RUN_TEST(test_a_take_back_from_a_carry_starts_at_rest);
+    RUN_TEST(test_a_base_motion_travels_and_outlives_every_move);
+    RUN_TEST(test_a_late_joiner_takes_its_table_whole_or_not_at_all);
     RUN_TEST(test_a_copy_reads_hold_and_holder_from_its_owner);
     RUN_TEST(test_a_slot_bound_again_starts_over);
     RUN_TEST(test_a_grant_carries_the_hosts_change_of_that_tick);

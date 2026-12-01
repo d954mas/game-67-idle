@@ -23,6 +23,7 @@ static void write_seeds(void) {
         r.flags = (uint8_t)(fuzz_rand(&rng) & 0x0F);
         r.motion_known = fuzz_rand(&rng) & 1u;
         r.kinematic = fuzz_rand(&rng) & 1u;
+        r.base_kinematic = fuzz_rand(&rng) & 1u;
         r.locks = (uint8_t)(fuzz_rand(&rng) & STUB_LOCKS_ALL);
         r.data_size = (uint8_t)(fuzz_rand(&rng) % (STUB_DATA_MAX + 1));
         for (int k = 0; k < r.data_size; k++) {

@@ -32,6 +32,7 @@ static uint32_t valid_packet(uint32_t count) {
         b->holder = i % 3u == 0 ? 0u : (i | (2u << 16));
         b->flags = (uint8_t)(i & 0x0Fu);
         b->kinematic = (i & 4u) != 0;
+        b->base_kinematic = (i & 8u) != 0;
         b->asleep = (i & 2u) != 0;
         b->locks = (uint8_t)((i * 11u) & STUB_LOCKS_ALL);
         b->position[0] = (float)i * 0.5f;
@@ -71,6 +72,7 @@ static void test_state_round_trips(void) {
         TEST_ASSERT_EQUAL_UINT32(bodies[i].holder, out[i].holder);
         TEST_ASSERT_EQUAL_UINT8(bodies[i].flags, out[i].flags);
         TEST_ASSERT_EQUAL(bodies[i].kinematic, out[i].kinematic);
+        TEST_ASSERT_EQUAL(bodies[i].base_kinematic, out[i].base_kinematic);
         TEST_ASSERT_EQUAL(bodies[i].asleep, out[i].asleep);
         TEST_ASSERT_EQUAL_UINT8(bodies[i].locks, out[i].locks);
         TEST_ASSERT_EQUAL_MEMORY(bodies[i].position, out[i].position, sizeof(out[i].position));
@@ -132,11 +134,9 @@ static void test_each_field_is_bounded(void) {
     uint32_t size = valid_packet(1);
     TEST_ASSERT_TRUE(read_one(size, out));
 
-    for (uint8_t bit = 0x20; bit && bit <= 0x40; bit = (uint8_t)(bit << 1)) {
-        valid_packet(1);
-        packet[AT_FLAGS] |= bit; /* reserved */
-        TEST_ASSERT_FALSE(read_one(size, out));
-    }
+    valid_packet(1);
+    packet[AT_FLAGS] |= STUB_FLAG_RESERVED;
+    TEST_ASSERT_FALSE(read_one(size, out));
     valid_packet(1);
     packet[AT_LOCKS] = STUB_LOCKS_ALL;
     TEST_ASSERT_TRUE(read_one(size, out));
@@ -202,7 +202,7 @@ static void test_each_field_is_bounded(void) {
 static void test_records_round_trip_and_keep_their_direction(void) {
     const stub_record_t records[] = {
         {.type = STUB_REC_CLAIM, .id = 5u | (1u << 16), .hold = 1, .sequence = 9},
-        {.type = STUB_REC_RELEASE, .id = 6u | (2u << 16), .flags = 9, .motion_known = true, .kinematic = true, .locks = 0x2A, .data_size = 3,
+        {.type = STUB_REC_RELEASE, .id = 6u | (2u << 16), .flags = 9, .motion_known = true, .kinematic = true, .base_kinematic = true, .locks = 0x2A, .data_size = 3,
          .data = {7, 8, 9}},
         {.type = STUB_REC_ASSIGN, .id = 7u | (3u << 16), .seat = 2, .number = 900, .hold = 1, .sequence = 4, .flags = 5, .motion_known = true,
          .locks = 0x15, .data_size = 8, .data = {1, 2, 3, 4, 5, 6, 7, 8}},
@@ -224,16 +224,17 @@ static void test_records_round_trip_and_keep_their_direction(void) {
         TEST_ASSERT_EQUAL_UINT8(records[i].flags, out.flags);
         TEST_ASSERT_EQUAL(records[i].motion_known, out.motion_known);
         TEST_ASSERT_EQUAL(records[i].kinematic, out.kinematic);
+        TEST_ASSERT_EQUAL(records[i].base_kinematic, out.base_kinematic);
         TEST_ASSERT_EQUAL_UINT8(records[i].locks, out.locks);
         if (records[i].type != STUB_REC_CLAIM) {
             TEST_ASSERT_EQUAL_UINT8(records[i].data_size, out.data_size);
             TEST_ASSERT_EQUAL_MEMORY(records[i].data, out.data, STUB_DATA_MAX);
             /* The body's eleven bytes end the record: flags, locks, data size, data. Their
-               reserved bits (the top two of the flags and of the locks) and a size past
+               reserved bits (the top one of the flags, the top two of the locks) and a size past
                STUB_DATA_MAX are refused. */
             uint32_t body = size - (3u + STUB_DATA_MAX);
             for (uint32_t at = body; at <= body + 1; at++) {
-                for (uint8_t bit = 0x40; bit; bit = (uint8_t)(bit << 1)) {
+                for (uint8_t bit = at == body ? 0x80 : 0x40; bit; bit = (uint8_t)(bit << 1)) {
                     buffer[at] ^= bit;
                     TEST_ASSERT_FALSE(stub_wire_read_record(buffer, size, SEATS, from_host, &out, why, sizeof(why)));
                     buffer[at] ^= bit;

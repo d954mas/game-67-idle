@@ -58,6 +58,7 @@ sync_intake_t sync_receiver_host_intake(sync_receiver_t *r, uint8_t seat, uint32
 static void keep_rare(sync_received_t *b, const sync_rare_t *in) {
     if (in->groups & SYNC_RARE_MOTION) {
         b->rare.kinematic = in->kinematic;
+        b->rare.base_kinematic = in->base_kinematic;
         b->rare.locks = in->locks;
     }
     if (in->groups & SYNC_RARE_FLAGS) {

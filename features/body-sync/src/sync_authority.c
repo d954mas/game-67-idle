@@ -48,6 +48,7 @@ void sync_authority_describe(const sync_authority_t *a, const sync_authority_bod
     out->number = b->number;
     out->hold = (body_sync_hold_t)(mine || !b->has_in ? b->hold : b->in_hold);
     out->holder = mine || !b->has_in ? b->holder : b->in_holder;
+    out->base_kinematic = b->base_kinematic;
 }
 
 /* Becoming local continues the last owner's body: its state bits and hold now, its motion type
@@ -65,16 +66,21 @@ static void take_local(sync_authority_body_t *b, bool keep_holder) {
     b->holder_mine = false;
     b->flags_mine = 0;
     b->locks_mine = false;
+    b->base_mine = false;
     b->take_motion = false;
     b->resume = true;
 }
 
-/* A record's flags and locks, for a body that becomes or stays local through it. Its motion type
-   is never the record's: the resume derives it from the hold (sync_authority_resume_kinematic). */
+/* A record's flags, locks and base type, for a body that becomes or stays local through it. Its
+   current type is never the record's: the resume derives it from the hold and the base
+   (sync_authority_resume_kinematic). */
 static void take_record(sync_authority_body_t *b, const stub_record_t *r, bool keep_own) {
     if (r->motion_known && !(keep_own && b->locks_mine)) {
         b->take_motion = true;
         b->take_locks = r->locks;
+    }
+    if (!(keep_own && b->base_mine)) {
+        b->base_kinematic = r->base_kinematic;
     }
     b->resume = true;
     uint8_t own = keep_own ? b->flags_mine : 0u;
@@ -93,6 +99,7 @@ static void record_body(const sync_authority_t *a, const sync_authority_body_t *
     r->motion_known = b->motion_known;
     r->kinematic = b->kinematic;
     r->locks = b->locks;
+    r->base_kinematic = b->base_kinematic;
 }
 
 /* Host: the one place authority changes on the host. `granted` is the claim answered, 0 for a
@@ -789,10 +796,11 @@ body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uin
     return BODY_SYNC_OK;
 }
 
-void sync_authority_received_motion(sync_authority_body_t *b, bool known, bool kinematic, uint8_t locks) {
+void sync_authority_received_motion(sync_authority_body_t *b, bool known, bool kinematic, bool base_kinematic, uint8_t locks) {
     if (known) {
         b->motion_known = true;
         b->kinematic = kinematic;
+        b->base_kinematic = base_kinematic;
         b->locks = locks;
     }
 }
@@ -809,8 +817,27 @@ void sync_authority_note_motion(sync_authority_t *a, sync_authority_body_t *b, b
     b->locks = locks;
 }
 
-bool sync_authority_resume_kinematic(const sync_authority_body_t *b, bool bound_kinematic) {
-    return b->holder != BODY_SYNC_ID_NONE || bound_kinematic;
+bool sync_authority_resume_kinematic(const sync_authority_body_t *b) { return b->holder != BODY_SYNC_ID_NONE || b->base_kinematic; }
+
+body_sync_result_t sync_authority_set_base_motion(sync_authority_t *a, body_sync_id_t id, bool kinematic) {
+    sync_authority_body_t *b = sync_authority_body(a, id);
+    if (!b) {
+        return BODY_SYNC_UNKNOWN;
+    }
+    if (!sync_authority_local(a, b)) {
+        return invalid(a, "set_base_motion: not local");
+    }
+    b->base_kinematic = kinematic;
+    b->base_mine = true;
+    return BODY_SYNC_OK;
+}
+
+void sync_authority_bound_as(sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags, bool base_kinematic) {
+    b->hold = hold;
+    b->holder = holder;
+    b->last_holder = holder;
+    b->flags = flags;
+    b->base_kinematic = base_kinematic;
 }
 
 uint8_t sync_authority_resume_locks(const sync_authority_body_t *b, bool received_known, uint8_t received_locks, uint8_t bound_locks) {

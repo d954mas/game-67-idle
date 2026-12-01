@@ -77,7 +77,8 @@ void stub_wire_put_header(uint8_t *buffer, uint16_t count) {
 
 void stub_wire_put_body(uint8_t *p, const stub_body_state_t *b) {
     put_u32(p, b->id);
-    p[4] = (uint8_t)((b->flags & 0x0F) | (b->kinematic ? STUB_FLAG_KINEMATIC : 0) | (b->asleep ? STUB_FLAG_ASLEEP : 0));
+    p[4] = (uint8_t)((b->flags & 0x0F) | (b->kinematic ? STUB_FLAG_KINEMATIC : 0) | (b->base_kinematic ? STUB_FLAG_BASE_KINEMATIC : 0) |
+                     (b->asleep ? STUB_FLAG_ASLEEP : 0));
     p[5] = (uint8_t)(b->locks & STUB_LOCKS_ALL);
     p += 6;
     for (int i = 0; i < 3; i++, p += 4) {
@@ -139,6 +140,7 @@ bool stub_wire_read_state(const uint8_t *data, uint32_t size, uint32_t seats, co
         b->locks = p[5];
         b->flags = flags & 0x0F;
         b->kinematic = (flags & STUB_FLAG_KINEMATIC) != 0;
+        b->base_kinematic = (flags & STUB_FLAG_BASE_KINEMATIC) != 0;
         b->asleep = (flags & STUB_FLAG_ASLEEP) != 0;
         const uint8_t *f = p + 6;
         for (int k = 0; k < 3; k++, f += 4) {
@@ -196,22 +198,23 @@ static uint32_t record_size(stub_record_type_t type) {
     return type == STUB_REC_CLAIM ? 8u : type == STUB_REC_RELEASE ? 20u : type == STUB_REC_ASSIGN ? 27u : 0u;
 }
 
-/* Eleven bytes: flags in bits 0..3, kinematic in 4, motion known in 5; the locks; the data's
-   size and all STUB_DATA_MAX bytes. */
+/* Eleven bytes: flags in bits 0..3, kinematic in 4, motion known in 5, base kinematic in 6; the
+   locks; the data's size and all STUB_DATA_MAX bytes. */
 static void put_body(uint8_t *at, const stub_record_t *r) {
-    at[0] = (uint8_t)((r->flags & 0x0Fu) | (r->kinematic ? 0x10u : 0u) | (r->motion_known ? 0x20u : 0u));
+    at[0] = (uint8_t)((r->flags & 0x0Fu) | (r->kinematic ? 0x10u : 0u) | (r->motion_known ? 0x20u : 0u) | (r->base_kinematic ? 0x40u : 0u));
     at[1] = (uint8_t)(r->locks & STUB_LOCKS_ALL);
     at[2] = r->data_size > STUB_DATA_MAX ? (uint8_t)STUB_DATA_MAX : r->data_size;
     memcpy(at + 3, r->data, STUB_DATA_MAX);
 }
 
 static bool get_body(const uint8_t *at, stub_record_t *out) {
-    if ((at[0] & 0xC0u) || (at[1] & ~STUB_LOCKS_ALL) || at[2] > STUB_DATA_MAX) {
+    if ((at[0] & 0x80u) || (at[1] & ~STUB_LOCKS_ALL) || at[2] > STUB_DATA_MAX) {
         return false;
     }
     out->flags = at[0] & 0x0Fu;
     out->kinematic = (at[0] & 0x10u) != 0;
     out->motion_known = (at[0] & 0x20u) != 0;
+    out->base_kinematic = (at[0] & 0x40u) != 0;
     out->locks = at[1];
     out->data_size = at[2];
     memcpy(out->data, at + 3, STUB_DATA_MAX);

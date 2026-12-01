@@ -27,7 +27,7 @@ static void same_record(const sync_record_t *a, const sync_record_t *b) {
     double bound = (double)net_bits_quat_error(a->sim ? SYNC_SIM_QUAT_BITS : SYNC_COPY_QUAT_BITS) + 1e-6;
     FUZZ_CHECK(fuzz_rotation_angle(a->rotation, b->rotation) <= bound);
     const sync_rare_t *x = &a->rare, *y = &b->rare;
-    FUZZ_CHECK(x->groups == y->groups && x->kinematic == y->kinematic && x->locks == y->locks && x->flags == y->flags);
+    FUZZ_CHECK(x->groups == y->groups && x->kinematic == y->kinematic && x->base_kinematic == y->base_kinematic && x->locks == y->locks && x->flags == y->flags);
     FUZZ_CHECK(x->seat == y->seat && x->number == y->number && x->hold == y->hold);
     FUZZ_CHECK(x->holder_slot == y->holder_slot && x->holder_generation_low == y->holder_generation_low);
     FUZZ_CHECK(x->data_size == y->data_size && x->data_size <= SYNC_DATA_MAX && memcmp(x->data, y->data, x->data_size) == 0);
@@ -69,6 +69,7 @@ static void write_seeds(void) {
             fuzz_quat(&rng, r.rotation);
             r.rare.groups = (uint8_t)((seed * 7u + i) & SYNC_RARE_ALL);
             r.rare.kinematic = fuzz_rand(&rng) & 1u;
+            r.rare.base_kinematic = fuzz_rand(&rng) & 1u;
             r.rare.locks = (uint8_t)(fuzz_rand(&rng) & 0x3Fu);
             r.rare.flags = (uint8_t)(fuzz_rand(&rng) & 0x0Fu);
             r.rare.seat = (uint8_t)(fuzz_rand(&rng) % BODY_SYNC_SEATS_MAX);

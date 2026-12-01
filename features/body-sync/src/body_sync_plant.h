@@ -57,6 +57,9 @@ void body_sync_plant_frozen_drive(body_sync_t *sync);
 /* This side's render offsets never close: every placement's glide holds its copy off its physics
    for good, the catch-up that does not end. */
 void body_sync_plant_offset_holds(body_sync_t *sync);
+/* A body this side takes over from its copy keeps the motion type its last owner sent, not the
+   hold's: a carry taken back hangs kinematic with nobody holding it. */
+void body_sync_plant_adopt_received_type(body_sync_t *sync);
 /* Every render offset in the process closes by the share alone: an offset of up to 1 m steps more
    than 5 cm a tick. The law is one for all seams, so this plant is too. */
 void body_sync_plant_offset_uncapped(body_sync_t *sync);

@@ -87,6 +87,7 @@ typedef struct body_sync_authority {
     uint16_t number; /* grows on every change the host makes; older numbers lose */
     body_sync_hold_t hold;
     body_sync_id_t holder; /* the character carrying it, BODY_SYNC_ID_NONE when free */
+    bool base_kinematic;   /* the type it takes while nobody holds it (body_sync_set_base_motion) */
 } body_sync_authority_t;
 
 /* A claim that reached the host, in arrival order. Host only; false when none waits. Every

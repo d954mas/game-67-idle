@@ -95,7 +95,10 @@ struct coop_session {
     double handshake_rtt_s; /* hello to welcome; negative until then */
     uint8_t *baseline_in;
     bool baseline_open;     /* a first piece came and the last has not */
-    bool baseline_held;     /* whole, waiting for the welcome */
+    /* Whole, waiting for the host's seat and for the records sent before its cut: it is handed
+       out only once every one of its records_before has come. */
+    bool baseline_held;
+    uint32_t records_from_host; /* RECORD events from the host since the welcome */
     uint32_t baseline_total;
     uint32_t baseline_got;
     uint32_t baseline_tick;

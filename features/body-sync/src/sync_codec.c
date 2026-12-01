@@ -34,6 +34,7 @@ typedef struct w_mask {
 
 typedef struct w_rmotion {
     bool kinematic;
+    bool base;
     uint32_t locks;
 } w_rmotion_t;
 
@@ -118,7 +119,7 @@ bool sync_codec_init(sync_codec_t *c, const sync_limits_t *limits) {
                                        NET_BITS_RANGED(w_motion_t, vz, v.min, v.max, v.step), NET_BITS_RANGED(w_motion_t, wx, w.min, w.max, w.step),
                                        NET_BITS_RANGED(w_motion_t, wy, w.min, w.max, w.step), NET_BITS_RANGED(w_motion_t, wz, w.min, w.max, w.step)};
     const net_bits_field_t mask[] = {NET_BITS_UINT(w_mask_t, mask, SYNC_RARE_GROUPS)};
-    const net_bits_field_t rmotion[] = {NET_BITS_BOOL(w_rmotion_t, kinematic), NET_BITS_UINT(w_rmotion_t, locks, 6)};
+    const net_bits_field_t rmotion[] = {NET_BITS_BOOL(w_rmotion_t, kinematic), NET_BITS_BOOL(w_rmotion_t, base), NET_BITS_UINT(w_rmotion_t, locks, 6)};
     const net_bits_field_t rflags[] = {NET_BITS_UINT(w_rflags_t, flags, 4)};
     const net_bits_field_t rauthority[] = {NET_BITS_UINT(w_rauthority_t, seat, 2), NET_BITS_UINT(w_rauthority_t, number, 16),
                                            NET_BITS_UINT(w_rauthority_t, hold, 2)};
@@ -138,7 +139,7 @@ bool sync_codec_init(sync_codec_t *c, const sync_limits_t *limits) {
     if (!layout(&c->head, c->head_fields, 6, sizeof(w_head_t), &hash) || !layout(&c->origin, c->origin_fields, 2, sizeof(w_origin_t), &hash) || !layout(&c->copy_pose, c->copy_fields, 4, sizeof(w_pose_t), &hash) ||
         !layout(&c->sim_pose, c->sim_fields, 4, sizeof(w_pose_t), &hash) || !layout(&c->motion, c->motion_fields, 6, sizeof(w_motion_t), &hash) ||
         !layout(&c->rare_mask, c->mask_fields, 1, sizeof(w_mask_t), &hash) ||
-        !layout(&c->rare_motion, c->rmotion_fields, 2, sizeof(w_rmotion_t), &hash) ||
+        !layout(&c->rare_motion, c->rmotion_fields, 3, sizeof(w_rmotion_t), &hash) ||
         !layout(&c->rare_flags, c->rflags_fields, 1, sizeof(w_rflags_t), &hash) ||
         !layout(&c->rare_authority, c->rauthority_fields, 3, sizeof(w_rauthority_t), &hash) ||
         !layout(&c->rare_holder, c->rholder_fields, 3, sizeof(w_rholder_t), &hash)) {
@@ -246,7 +247,7 @@ static void write_body(net_bits_writer_t *wr, const sync_codec_t *c, const sync_
     w_mask_t mask = {g};
     net_bits_write_record(wr, &c->rare_mask, &mask);
     if (g & SYNC_RARE_MOTION) {
-        w_rmotion_t m = {r->rare.kinematic, r->rare.locks};
+        w_rmotion_t m = {r->rare.kinematic, r->rare.base_kinematic, r->rare.locks};
         net_bits_write_record(wr, &c->rare_motion, &m);
     }
     if (g & SYNC_RARE_FLAGS) {
@@ -397,6 +398,7 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
                     return fail(error, error_size, "motion group cut short");
                 }
                 r->rare.kinematic = m.kinematic;
+                r->rare.base_kinematic = m.base;
                 r->rare.locks = (uint8_t)m.locks;
             }
             if (mask.mask & SYNC_RARE_FLAGS) {

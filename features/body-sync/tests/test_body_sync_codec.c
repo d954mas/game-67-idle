@@ -42,6 +42,7 @@ static sync_record_t random_record(void) {
     }
     r.rare.groups = (uint8_t)(next() & SYNC_RARE_ALL);
     r.rare.kinematic = next() & 1u;
+    r.rare.base_kinematic = next() & 1u;
     r.rare.locks = (uint8_t)(next() & 0x3Fu);
     r.rare.flags = (uint8_t)(next() & 0x0Fu);
     r.rare.seat = (uint8_t)(next() % SEATS);
@@ -139,6 +140,11 @@ static void test_records_round_trip_within_their_steps(void) {
             double bound = (double)net_bits_quat_error(in[i].sim ? SYNC_SIM_QUAT_BITS : SYNC_COPY_QUAT_BITS);
             TEST_ASSERT_TRUE(angle_between(in[i].rotation, out[i].rotation) <= bound + 1e-6);
             TEST_ASSERT_EQUAL_UINT8(in[i].rare.groups, out[i].rare.groups);
+            if (in[i].rare.groups & SYNC_RARE_MOTION) {
+                TEST_ASSERT_EQUAL(in[i].rare.kinematic, out[i].rare.kinematic);
+                TEST_ASSERT_EQUAL(in[i].rare.base_kinematic, out[i].rare.base_kinematic);
+                TEST_ASSERT_EQUAL_UINT8(in[i].rare.locks, out[i].rare.locks);
+            }
             /* A record is only as long as what it carries. */
             TEST_ASSERT_TRUE(sync_codec_record_bits(&codec, &in[i]) <= codec.record_bits_max);
         }

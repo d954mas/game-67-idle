@@ -1,0 +1,27 @@
+# A guest joins while another holds the box, and again while the box flies from her throw: the
+# host's table carries each body's hold and holder, so the joiner binds the box held in that hand,
+# or in flight under its thrower, and it neither falls nor stops before the thrower's first state.
+scenario seat_join_held
+scene four_chars_item
+seed 73
+guests 2
+settle 8s
+
+net g1 rtt 100ms jitter 20ms loss 2%
+net g2 rtt 150ms jitter 20ms loss 2%
+
+p1 walk box
+p1 grab box as grab
+at 3s join g2
+at 5s leave g2
+at 7s p1 throw 3 1 0 speed 5 as throw
+at 7s join g2
+at 10s p2 walk box
+p2 grab box as grab2
+
+expect result grab granted
+expect result throw done
+expect result grab2 granted
+expect agree_at_rest 1cm 2deg
+expect no_stuck
+expect effects_once

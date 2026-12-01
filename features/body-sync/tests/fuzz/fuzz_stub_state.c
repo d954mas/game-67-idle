@@ -35,6 +35,7 @@ static void write_seeds(void) {
             b->holder = (fuzz_rand(&rng) & 1u) ? (uint32_t)(fuzz_rand(&rng) % STUB_SLOTS) | (1u << 16) : 0u;
             b->flags = (uint8_t)(fuzz_rand(&rng) & 0x0F);
             b->kinematic = fuzz_rand(&rng) & 1u;
+            b->base_kinematic = fuzz_rand(&rng) & 1u;
             b->asleep = fuzz_rand(&rng) & 1u;
             b->locks = (uint8_t)(fuzz_rand(&rng) & STUB_LOCKS_ALL);
             b->data_size = (uint8_t)(fuzz_rand(&rng) % (STUB_DATA_MAX + 1));

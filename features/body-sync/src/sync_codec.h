@@ -19,7 +19,7 @@
      motion     sim and not at rest: velocity on a 1/32 m/s grid in [-max_speed, max_speed],
                 spin on a 1/16 rad/s grid in [-max_spin, max_spin]; absent at rest (zero)
      rare       when the rare bit is set: a 5-bit group mask, then each group present in order
-                  motion     kinematic 1, motion locks 6
+                  motion     kinematic 1, base kinematic 1, motion locks 6
                   flags      the caller's BODY_SYNC_FLAG_BITS
                   authority  seat 2, number 16, hold 1
                   holder     present 1, then slot 10 and generation low SYNC_GEN_BITS
@@ -85,6 +85,7 @@ typedef struct sync_limits {
 typedef struct sync_rare {
     uint8_t groups; /* sync_rare_group_t bits carried; the members of other groups are unset */
     bool kinematic;
+    bool base_kinematic; /* the type with nobody holding it (body_sync_set_base_motion) */
     uint8_t locks; /* linear x y z, angular x y z from bit 0 */
     uint8_t flags; /* below 1 << BODY_SYNC_FLAG_BITS */
     uint8_t seat;
@@ -120,7 +121,7 @@ typedef struct sync_record {
 typedef struct sync_codec {
     sync_limits_t limits;
     net_bits_field_t head_fields[6], origin_fields[2], copy_fields[4], sim_fields[4], motion_fields[6];
-    net_bits_field_t mask_fields[1], rmotion_fields[2], rflags_fields[1], rauthority_fields[3], rholder_fields[3];
+    net_bits_field_t mask_fields[1], rmotion_fields[3], rflags_fields[1], rauthority_fields[3], rholder_fields[3];
     net_bits_layout_t head, origin, copy_pose, sim_pose, motion, rare_mask, rare_motion, rare_flags, rare_authority, rare_holder;
     uint32_t record_bits_max; /* a sim record in motion with every rare group, its "more" bit included */
     uint32_t record_bits_min; /* a copy record with no rare group */

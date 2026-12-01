@@ -40,6 +40,18 @@ static void push_baseline(coop_session_t *session) {
     coop_session_push(session, &event);
 }
 
+/* A whole baseline goes out once the host's seat joined and every record sent before its cut has
+   come: those are inside it, and the reliable lane delivers each of them in order or the peer
+   disconnects. The guest never learns a count beyond what arrives, so a records_before past the
+   records the host really sent holds the baseline back for good instead of having the game drop
+   records that were never inside it. */
+static void hand_out_baseline(coop_session_t *session) {
+    if (session->baseline_held && host_joined(session) && session->records_from_host >= session->baseline_records_before) {
+        session->baseline_held = false;
+        push_baseline(session);
+    }
+}
+
 /* False on a protocol break. */
 static bool take_piece(coop_session_t *session, const coop_wire_msg_t *msg) {
     if (msg->kind == COOP_WIRE_BASELINE_FIRST) {
@@ -59,11 +71,8 @@ static bool take_piece(coop_session_t *session, const coop_wire_msg_t *msg) {
     session->baseline_got += msg->size;
     if (session->baseline_got == session->baseline_total) {
         session->baseline_open = false;
-        if (host_joined(session)) {
-            push_baseline(session);
-        } else {
-            session->baseline_held = true;
-        }
+        session->baseline_held = true;
+        hand_out_baseline(session);
     }
     return true;
 }
@@ -99,9 +108,8 @@ static bool take_joined(coop_session_t *session, const coop_wire_msg_t *msg) {
     path->identity = seat == COOP_SEAT_HOST ? net_link_identity(session->link, session->host_peer) : msg->identity;
     coop_event_t event = {.type = COOP_EVENT_SEAT_JOINED, .seat = seat, .identity = path->identity};
     coop_session_push(session, &event);
-    if (seat == COOP_SEAT_HOST && session->baseline_held) {
-        session->baseline_held = false;
-        push_baseline(session);
+    if (seat == COOP_SEAT_HOST) {
+        hand_out_baseline(session);
     }
     return true;
 }
@@ -139,6 +147,8 @@ static void message(coop_session_t *session, const net_link_event_t *event) {
         if (ok) {
             coop_event_t record = {.type = COOP_EVENT_RECORD, .seat = COOP_SEAT_HOST, .tick = msg.tick, .data = msg.bytes, .size = msg.size};
             coop_session_push(session, &record);
+            session->records_from_host++;
+            hand_out_baseline(session);
         }
         break;
     case COOP_WIRE_STATE:

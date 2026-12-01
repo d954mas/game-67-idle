@@ -417,6 +417,60 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
     coop_world_close(&world);
 }
 
+/* A baseline's records_before is the host's word: one past every record it sends never reaches
+   the game, so the game drops no record as inside it; an honest count hands the baseline out
+   right after its last record. */
+static void test_a_baseline_waits_for_the_records_it_counts(void) {
+    attacks = 0;
+    coop_world_open(&world, 83, 4, NULL);
+    host_end = (raw_end_t){.link = net_link_sim_host(world.sim, 100, 4)};
+    TEST_ASSERT_NOT_NULL(host_end.link);
+    packet_t record = wire(record_msg());
+    const uint32_t counts[] = {0xFFFFFFFFu, 2u};
+    for (int round = 0; round < 2; round++) {
+        uint32_t before = counts[round];
+        coop_side_config_t side = {.identity = 960u + (uint32_t)round, .player_key = 1, .build_key = BUILD, .baseline_max = 64};
+        host_end.messages = 0;
+        coop_world_join(&world, 0, &side);
+        for (int step = 0; step < SETTLE_STEPS && host_end.messages == 0; step++) {
+            coop_world_step(&world);
+            raw_poll(&host_end);
+        }
+        raw_host_welcome();
+        settle_guest(5, false);
+        packet_t whole = wire((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .total = 4, .records_before = before, .bytes = PAYLOAD, .size = 4});
+        send_packet(host_end.link, host_end.peer, &whole);
+        settle_guest(5, false);
+        TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE));
+        for (int i = 0; i < 3; i++) {
+            send_packet(host_end.link, host_end.peer, &record);
+        }
+        settle_guest(10, false);
+        const coop_log_t *log = &world.guest_log[0];
+        TEST_ASSERT_EQUAL_UINT32(3, coop_log_count(log, COOP_EVENT_RECORD));
+        TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(log, COOP_EVENT_CLOSED));
+        if (before > 3) {
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, coop_log_count(log, COOP_EVENT_BASELINE), "a baseline counting records never sent");
+        } else {
+            uint32_t records = 0;
+            bool after = false;
+            for (uint32_t i = 0; i < log->count; i++) {
+                records += log->items[i].event.type == COOP_EVENT_RECORD ? 1u : 0u;
+                if (log->items[i].event.type == COOP_EVENT_BASELINE) {
+                    TEST_ASSERT_EQUAL_UINT32(before, records);
+                    TEST_ASSERT_EQUAL_UINT32(before, log->items[i].event.records_before);
+                    after = true;
+                }
+            }
+            TEST_ASSERT_TRUE(after);
+        }
+        coop_world_drop(&world, 0);
+        settle_guest(5, false);
+    }
+    net_link_destroy(host_end.link);
+    coop_world_close(&world);
+}
+
 // #endregion
 
 // #region forged stamps
@@ -496,6 +550,7 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_host_closes_every_offender_and_keeps_the_others);
     RUN_TEST(test_a_guest_closes_a_host_that_breaks_the_protocol);
+    RUN_TEST(test_a_baseline_waits_for_the_records_it_counts);
     RUN_TEST(test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path);
     return UNITY_END();
 }

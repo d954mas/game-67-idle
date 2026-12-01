@@ -39,7 +39,8 @@ one process or in two.
 
 | Header | What it gives |
 |---|---|
-| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority and number, authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`), the host's gate on contact claims (`check_contact`, with the claimant's `contact_number`), the tick (`set_peer_tick`, `receive_state`, `receive_record`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`, `peek_record`/`pop_record`), `render_offset`, `traffic` by kind, the second layer's `is_predicted`, `is_pull_paused`, `is_layer_copy`, `lost_take` and `round_trip`. Includes Box3D. |
+| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact claims (`check_contact`, with the claimant's `contact_number`), the tick (`set_peer_tick`, `receive_state`, `receive_record`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`, `peek_record`/`pop_record`), `render_offset`, `traffic` by kind, the second layer's `is_predicted`, `is_pull_paused`, `is_layer_copy`, `lost_take` and `round_trip`. Includes Box3D. |
+| `features/body_sync/body_sync_table.h` | A late joiner's table as bytes with no Box3D: its entry (id, owner, number, hold, holder, flags, base type, source, pose and velocities), `encode`, the joiner's limits, and `check`, which refuses the whole table on any field out of place before any of it is applied. |
 | `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN, REFUSED, CAPPED or FAR for a cue from the wire), `relay_tick` (the host's tick for a cue it relays), `hold`, `release`, `due` and `held` (a cue waiting for its picture), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
 | `features/body_sync/body_sync_scene.h` | Scenes as C data: body descriptors (shape, size, mass or density, friction, restitution, linear and angular damping, pose, motion, role, flags, model tag, routes, breakable templates), player spawns, the character's tuning, `validate`, the 8-scene catalog and lookup in it or in a caller's table. |
 | `features/body_sync/body_sync_scenario.h` | The scenario grammar (top comment), the parsed struct, `parse` and `load`, which refuse with a line and a reason. |
@@ -58,12 +59,15 @@ What a caller of the seam relies on:
   NetworkRigidbody, Roblox's network ownership and Fusion do it. Whenever an
   endpoint gains or keeps authority (a claim, its grant, a take-back, a
   release, a claim's timeout, a seat's leave, a forced move), the seam sets a
-  held body kinematic, driven by its holder, and any other the type it was
-  bound with: bind a body as authored, so it is dynamic unless it is a mover
-  that stays kinematic. A received type was the last owner's hold: adopted by
-  a new owner without that holder, a carry would hang kinematic with nothing to
-  move it, for good. A type set at run time on a body nobody holds lasts until
-  its next move. A body that resumes free from a copy its owner drove
+  held body kinematic, driven by its holder, and any other its base type: the
+  type it was bound with (bind a body as authored, so it is dynamic unless it is
+  a mover that stays kinematic) until its owner sets another with
+  `body_sync_set_base_motion` (a route mannequin knocked over is dynamic from
+  then on). The base travels with the body's motion and in every authority
+  record, so whoever simulates the body next keeps it. A received current type
+  was the last owner's hold: adopted by a new owner without that holder, a carry
+  would hang kinematic with nothing to move it, for good. A type set through
+  Box3D alone on a body nobody holds lasts until its next move. A body that resumes free from a copy its owner drove
   kinematic (a carry) starts at rest at the newest pose received: the
   velocity it carried was its driver's, and no throw let it go. One function
   holds the rule for both implementations (`sync_authority_resume_kinematic`),
@@ -171,7 +175,7 @@ One record, bits:
 | sim pose | position x y z, rotation | 1/4096 m over the box; smallest three at 15 bits |
 | motion (sim, not at rest) | velocity, spin | 1/32 m/s in ±max_speed; 1/16 rad/s in ±max_spin |
 | rare (when its bit is set) | 5-bit group mask, then the groups present | |
-| - motion | kinematic 1, locks 6 | |
+| - motion | kinematic 1, base kinematic 1, locks 6 | |
 | - flags | the caller's 4 bits | |
 | - authority | seat 2, number 16, hold 2 | |
 | - holder | present 1, slot 10, generation 4 | |
@@ -179,7 +183,7 @@ One record, bits:
 
 On the stand's limits (box 80 x 65 x 80 m, 100 m/s, 200 rad/s) a copy is 96
 bits, a moving sim record 201, a rest record 123, a relayed record 8 more,
-every rare group 51 more and the data group 4 plus 8 a byte.
+every rare group 52 more and the data group 4 plus 8 a byte.
 The generation goes as its low **4 bits**: a stale record whose generation
 matches modulo 16 reads as current; records are newest-wins per sender, so
 only a pose sent before a respawn and read after it could pass. The host
@@ -1191,16 +1195,25 @@ leave or join is a join (it is away from tick 0): a new link once the network
 has a place for it (the old one frees when the host has polled its leave), a
 new world from the scene and a new seam with nothing bound. On its seat the host
 gives her character back to her seat (`body_sync_assign`; a leave gave it to
-the host) and sends its table as a coop baseline: every body its seam has bound,
-with its id, owner, authority number, template (a spawned body) and motion. The
-guest checks all of it before it applies any (a size, an id, a seat, a template,
-a pose past the scene's bounds or limits, a scene body it lacks: the whole table
-is refused and it leaves), removes the scene bodies the host no longer has,
-spawns the ones it made, places every body where the host has it and binds each
-under the host's owner and number (`body_sync_bind`'s late joiner). States
-before the table are dropped; records are held in their order (64 at most, else
-it leaves) and follow the table, the first `records_before` of them dropped as
-inside it. A join that holds no table in 10 s ends and the guest stays away. An
+the host) and sends its table as a coop baseline: the seam's table
+(`body_sync_table_write`, `body_sync_table.h`), every body its seam has bound with
+its id, owner, authority number, hold, holder, flags, base type, template (a
+spawned body), pose and velocities. The guest takes it with
+`body_sync_table_apply`, the stand giving only its world's callbacks: the whole
+table is checked before any of it is applied (a size, an id, a seat, a hold, a
+holder the table does not name, flags, a template, a spawn below the world's
+spawned slots, a pose past the scene's bounds or limits, a scene body it lacks:
+refused whole, and it leaves); then it spawns the bodies the host made, and a
+spawn that fails undoes the others; only then are the scene bodies the host no
+longer has removed; every body is placed where the host has it, given its base
+type and bound under the host's owner, number, hold, holder and flags. A body in
+a hand at the join is bound held and kinematic, one in flight flies under its
+owner, and neither falls before its owner's first state (`seat_join_held`).
+States before the table are dropped; records are held in their order (64 at
+most, room for that many of the session's largest, else it leaves) and follow
+the table, the first `records_before` of them dropped as inside it (coop-net
+hands the table out only once all of those have come, so the count never names a
+record still to come). A join that holds no table in 10 s ends and the guest stays away. An
 action due while its player is away starts once her world holds the table.
 `expect left` takes the host too, and a reason: `left` (its own), `host_left`,
 `timeout`, `stalled`, `kicked` (a kick or a protocol break).
@@ -1548,8 +1561,7 @@ than a budget allows is `load_overflow`, the 16-bit packet number's wrap is
 `test_body_sync_sender`'s, and a guest pushing a stack or standing on a host's
 body is the second layer's (`layer_push`, `layer_stand`). Not yet covered: a
 table larger than one baseline a seat may hold (a scene past about a thousand
-bodies), and a late joiner's body that is in a hand or in flight at the join
-(its hold travels in the owner's states, never in the table).
+bodies).
 
 ## Validation
 
@@ -1677,9 +1689,22 @@ bit flips (refused or taken, never a crash). `mf_left_reason` and
 `mf_host_left_unsaid` must fail on another reason and on a host's leave the
 scenario does not name; `mf_timeout_unexpected` on a deaf guest's grab whose
 timeout the scenario does not expect.
+`test_body_sync_table` (core) holds the late joiner's table to its check: an
+honest table reads back field for field, every field out of place is refused
+(a size, a version, a slot, a generation, a body named twice, a scene body the
+joiner lacks, a seat, a hold, a holder of generation 0, the body itself or one
+the table does not name, flags, motion bits, a spawn below the spawned slots or
+of no template, a position past the bounds or not a number, a rotation not a
+unit, a speed or a spin past its limit), and 20 000 tables with random bit flips
+are refused or taken whole, a taken one within every limit and encoded back to
+the same bytes. The seam suite applies a table on both implementations: a spawn
+that fails leaves the world as it was, and a table taken binds a body in a hand
+held, under its holder, number and flags, still in the air.
 `test_body_sync_checks` (core) plants a defect after a clean run (a body only
 a guest has, one a guest lacks, a moved copy, a kinematic body nobody holds, a
-body under a seat that left, a knock applied twice, a broken body back, a
+move of authority that adopts the type its last owner sent (a carry taken back
+hanging kinematic), records a guest's full queue lost before she leaves and
+joins again, a body under a seat that left, a knock applied twice, a broken body back, a
 spawn missing, a break that lost its spawns, a pause held past the cap, a
 still copy crept off its host body) and requires the check to fail, holds a
 creeping awake host body's end of a rest to a host wake, and checks that the
@@ -1745,6 +1770,7 @@ FUZZ_SEED_DIR=corpus/fuzz_sync_packet ~/g67-fuzz/body-sync/fuzz_sync_packet
 | `fuzz_sync_packet` | `sync_packet_read` | every record within the limits; written again, reads back the same records, the rotation within `net_bits_quat_error` at its width |
 | `fuzz_stub_state` | `stub_wire_read_state` | written again, the same bytes; the normalised rotation keeps the direction sent |
 | `fuzz_stub_record` | `stub_wire_read_record` | written again, the same bytes; a claim's sequence never 0 |
+| `fuzz_table` | `body_sync_table_check` | every rule `body_sync_table.h` states for a table it takes (slots, generations, a body named once, seats, holds, holders the table names, flags, scene bodies the joiner has, spawns of a template above the spawn base, poses and speeds within the limits); encoded again, the same bytes |
 | `fuzz_stand_record` | `stand_record_decode` | every rule `stand_logic.h` states per kind; encoded again, the same bytes; a spawn's normalised rotation keeps the direction sent |
 | `fuzz_cues` | `body_sync_cues_take`, `_make`, `_relay_tick`, `_hold`, `_release`, `_held` | a shadow from `body_sync_cues.h` predicts every verdict, every id made or refused, every relayed tick and every cue the hold hands back (order, early) with each origin's held cues, ticks anywhere on the 32-bit circle |
 | `fuzz_authority` | `sync_authority_receive` among honest claims, answers and moves, stamps near or anywhere | a record moves at most the body it names, on the host only to its seat or the host; the host's number rises on every move; a seat that left owns nothing; no claim waits past `SYNC_POLICY_CLAIM_ANSWER_MAX_S` |
@@ -1833,7 +1859,17 @@ host and with a reason; `BODY_SYNC_NET_LEAVE`, `_JOIN`, `body_sync_left_reason_t
 timeout pass only as a grab's refusal the scenario expects and checking the motion type at every
 move of authority, the motion type following the hold instead of the last owner
 (`sync_authority_resume_kinematic`; a claim on the stub takes a copy over within the call), and
-nine scenarios of the edge-case catalog; 0.9.1 one render offset
+nine scenarios of the edge-case catalog; 0.13.0 a body's base type
+(`body_sync_set_base_motion`, `body_sync_authority_t.base_kinematic`, a field added; its bit on the
+wire beside the current type, in the real seam's motion group and the stub's state flags (format
+0xB8) and authority records), the motion rule kinematic while held or with a kinematic base, and the
+stand's `no_stuck` comparing every local body with that rule at every move of authority; the late
+joiner's table in the seam (`body_sync_table.h`: `body_sync_table_encode`, `_check`, `_entry`;
+`body_sync_table_write`, `body_sync_table_apply`, `body_sync_table_world_t`), its entries carrying
+hold, holder, flags and base type, applied in two phases, and `body_sync_bind_t.hold`, `.holder`
+and `.flags` (fields added); the stand's evidence of lost records, shed cues, stalls and deafness
+kept across a rejoin, its held records sized from the session's largest, a player's carry dropped
+from rest by the rule, and the host's own leave in the closed sessions; 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as
 fast, with one 5 m reach (a lost take's and a handover's own reach and

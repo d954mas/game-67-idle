@@ -10,7 +10,7 @@
 
 
 enum {
-    STUB_WIRE_VERSION = 0xB7,
+    STUB_WIRE_VERSION = 0xB8,
     STUB_HEADER_BYTES = 3, /* version, body count */
     /* id 4, flags 1, locks 1, position 12, rotation 16 | velocities 24 | seat 1, number 2, hold 1 | holder 4 */
     STUB_COPY_BYTES = 34,
@@ -20,10 +20,11 @@ enum {
     STUB_DATA_MAX = 8, /* BODY_SYNC_DATA_MAX; asserted in the stub */
     STUB_DATA_BYTES = 1 + STUB_DATA_MAX, /* the caller's opaque bytes: a size, then all eight */
     STUB_BODY_BYTES = STUB_COPY_BYTES + STUB_SIM_BYTES + STUB_AUTHORITY_BYTES + STUB_HELD_BYTES + STUB_DATA_BYTES,
-    /* The flags byte: the owner's four bits, then these; bits 5 and 6 are reserved and refused. */
+    /* The flags byte: the owner's four bits, then these; bit 6 is reserved and refused. */
     STUB_FLAG_KINEMATIC = 0x10,
+    STUB_FLAG_BASE_KINEMATIC = 0x20,
     STUB_FLAG_ASLEEP = 0x80,
-    STUB_FLAG_RESERVED = 0x60,
+    STUB_FLAG_RESERVED = 0x40,
     /* The locks byte: linear x y z, angular x y z from bit 0; bits 6 and 7 are refused. */
     STUB_LOCKS_ALL = 0x3F,
     STUB_RECORD_BYTES_MAX = 27,
@@ -47,6 +48,7 @@ typedef struct stub_body_state {
     uint32_t holder;
     uint8_t flags; /* the owner's low bits */
     bool kinematic;
+    bool base_kinematic; /* the type with nobody holding it (body_sync_set_base_motion) */
     bool asleep;
     uint8_t locks; /* STUB_LOCKS_ALL bits: the owner's motion locks */
     uint8_t data_size;
@@ -93,6 +95,7 @@ typedef struct stub_record {
     uint8_t flags;
     bool motion_known;
     bool kinematic;
+    bool base_kinematic; /* always known: the bind's type until its owner sets another */
     uint8_t locks;
     uint8_t data_size; /* the body's opaque bytes, as flags travel */
     uint8_t data[STUB_DATA_MAX];
