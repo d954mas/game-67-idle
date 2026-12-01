@@ -118,6 +118,9 @@ extern "C" {
        as refused
      cue_capped.count [claims]: this guest's claims that came past the host's cue cap in one host
        tick: judged as intents without a cue, the cue neither played nor relayed
+     cue_implausible.count [cues]: relayed cues this guest refused, and this guest's claims the
+       host refused, for a tick further from the receiver's picture of the cue's origin than
+       BODY_SYNC_CUE_FAR_TICKS (body_sync_cues.h); cues_once fails on any
      own_ticks.max [actor ticks]: the worst own action's ticks from its input until its actor's
        own picture shows it: a walk's character or a thrown body drawn moving with the action's
        own step rather than the motion before it, a grabbed body carried in the actor's hand,
@@ -307,6 +310,7 @@ typedef struct body_sync_guest_metrics {
     double cue_lead_ticks_max, cue_late_ticks_max;
     uint32_t claim_timeouts; /* this guest's claims the host left unanswered past the limit */
     uint32_t cue_capped;     /* this guest's claims whose cue the host's per-tick cap dropped */
+    uint32_t cue_implausible; /* cues refused as stamped far from their origin's picture (FAR) */
 } body_sync_guest_metrics_t;
 
 typedef struct body_sync_action_metrics {

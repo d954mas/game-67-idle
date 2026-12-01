@@ -1,15 +1,16 @@
 /* Cue ids from a peer (body_sync_cues_take), mixed with this endpoint's own cues (cues_make)
-   and seat resets. Input: three bytes (this seat, the seats, the tick rate), then steps of seven
-   bytes: an operation, the sender, the origin, a sequence (2), a tick step and a step of the
-   local tick. A shadow kept from body_sync_cues.h alone, with its own arithmetic, predicts every
-   verdict (PLAY, OWN, SEEN, REFUSED, CAPPED) and every id made or refused; the cap is its
-   definition, W over the ticks of BODY_SYNC_CUE_LAG_MAX_S. A tick step can stamp a cue half
-   the 32-bit circle away. */
+   and seat resets. Input: three bytes (this seat, the seats, the tick rate), then steps of eight
+   bytes: an operation, the sender, the origin, a sequence (2), a tick step, a step of the local
+   tick and the receiver's picture of the origin. A shadow kept from body_sync_cues.h alone, with
+   its own arithmetic, predicts every verdict (PLAY, OWN, SEEN, REFUSED, CAPPED, FAR) and every id
+   made or refused; the cap is its definition, W over the ticks of BODY_SYNC_CUE_LAG_MAX_S, and the
+   far bound two legs of those ticks and the longest playback delay. A tick step can stamp a cue
+   half the 32-bit circle away, and a picture lies on either edge of the far bound. */
 
 #include "features/body_sync/body_sync_cues.h"
 #include "fuzz_common.h"
 
-enum { STEP = 7, W = BODY_SYNC_CUE_WINDOW };
+enum { STEP = 8, W = BODY_SYNC_CUE_WINDOW };
 
 typedef struct shadow {
     bool any;
@@ -38,14 +39,24 @@ static uint32_t cap_of(uint32_t tick_hz) {
     return p;
 }
 
+/* Ticks an honest cue lies from its picture at most: two legs to the close limit, one delay. */
+static uint32_t far_of(uint32_t tick_hz) { return tick_hz * BODY_SYNC_CUE_LAG_MAX_S * 2u + BODY_SYNC_CUE_DELAY_MAX_TICKS; }
+
+/* `a` lies more than `bound` from `b` around the 32-bit circle, the shorter way. */
+static bool apart(uint32_t a, uint32_t b, uint32_t bound) {
+    uint32_t forward = a - b, back = b - a;
+    return (forward < back ? forward : back) > bound;
+}
+
 typedef struct model {
     uint8_t seat, seats;
     bool host;
-    uint32_t cap;
+    uint32_t cap, far;
     shadow_t made, heard[BODY_SYNC_SEATS_MAX];
 } model_t;
 
-static body_sync_cue_verdict_t predict_take(model_t *m, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now) {
+static body_sync_cue_verdict_t predict_take(model_t *m, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now,
+                                            body_sync_cue_picture_t picture) {
     if (id.origin >= m->seats || id.sequence == 0 || from >= m->seats || from == m->seat) {
         return BODY_SYNC_CUE_REFUSED;
     }
@@ -63,7 +74,16 @@ static body_sync_cue_verdict_t predict_take(model_t *m, uint8_t from, body_sync_
         if (d <= 0) {
             return !m->host || d > -W ? BODY_SYNC_CUE_SEEN : BODY_SYNC_CUE_REFUSED;
         }
-        if ((m->host && d > W) || tick_before(tick, o->tick)) {
+        if (m->host && d > W) {
+            return BODY_SYNC_CUE_REFUSED;
+        }
+    }
+    if (picture.known && apart(tick, picture.tick, m->far)) {
+        return BODY_SYNC_CUE_FAR;
+    }
+    if (o->any) {
+        bool anchor_far = picture.known && apart(o->tick, picture.tick, m->far);
+        if (!anchor_far && tick_before(tick, o->tick)) {
             return BODY_SYNC_CUE_REFUSED;
         }
         count = o->counted == now ? o->count + 1u : 1u;
@@ -104,6 +124,7 @@ static void write_seeds(void) {
             s[4] = 0;
             s[5] = (uint8_t)(i & 1u);
             s[6] = 1;
+            s[7] = (uint8_t)(i % 3 == 0 ? 0 : 1);
         }
         fuzz_seed_write("cues", seed, bytes, sizeof(bytes));
     }
@@ -128,8 +149,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     uint32_t tick_hz = 1 + (data[2] % 4 == 0 ? 999u : data[2]);
     body_sync_cues_t cues;
     FUZZ_CHECK(body_sync_cues_init(&cues, seat, seats, tick_hz));
-    model_t m = {.seat = seat, .seats = (uint8_t)seats, .host = seat == BODY_SYNC_SEAT_HOST, .cap = cap_of(tick_hz)};
+    model_t m = {.seat = seat, .seats = (uint8_t)seats, .host = seat == BODY_SYNC_SEAT_HOST, .cap = cap_of(tick_hz), .far = far_of(tick_hz)};
     FUZZ_CHECK(m.cap >= 1);
+    FUZZ_CHECK(m.far < 0x80000000u);
     uint32_t tick = 0, now = 0;
     for (size_t at = 3; at + STEP <= size; at += STEP) {
         const uint8_t *s = data + at;
@@ -140,10 +162,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         /* bits 2-5: how far, bit 6: half the circle further, bit 7: back */
         uint32_t off = (uint32_t)(s[5] >> 2 & 0x0Fu) + ((s[5] & 0x40u) ? 0x7FFFFFF0u : 0u);
         uint32_t cue_tick = (s[5] & 0x80u) ? tick - off : tick + off;
+        /* bit 0: known, bits 1-3: how far from `tick` (on, inside, at and past the far bound, the
+           half circle, or a few ticks), bit 4: back */
+        const uint32_t spans[8] = {0, 1, m.far - 1u, m.far, m.far + 1u, 0x80000000u, 0x7FFFFFF0u, 37};
+        uint32_t span = spans[s[7] >> 1 & 7u];
+        body_sync_cue_picture_t picture = {.known = (s[7] & 1u) != 0, .tick = (s[7] & 0x10u) ? tick - span : tick + span};
         switch (s[0] % 3) {
         case 0: {
-            body_sync_cue_verdict_t expected = predict_take(&m, from, id, cue_tick, now);
-            FUZZ_CHECK(body_sync_cues_take(&cues, from, id, cue_tick, now) == expected);
+            body_sync_cue_verdict_t expected = predict_take(&m, from, id, cue_tick, now, picture);
+            FUZZ_CHECK(body_sync_cues_take(&cues, from, id, cue_tick, now, picture) == expected);
             break;
         }
         case 1: {

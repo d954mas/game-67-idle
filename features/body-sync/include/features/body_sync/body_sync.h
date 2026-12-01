@@ -369,7 +369,9 @@ bool body_sync_playback(const body_sync_t *sync, body_sync_id_t id, double *owne
 
 /* The tick of `seat`'s own clock this endpoint's copies of that seat's bodies show now (its
    playback timeline), whatever bodies it has; this endpoint's own seat reads its last apply tick.
-   False while unknown. The stub reads the newest state a copy of that seat played. A game holds a
+   On a guest another guest's timeline is relayed and counts on the host's clock line for that
+   guest: the host's ticks, the same count only where the seats count from one tick. False while
+   unknown. The stub reads the newest state a copy of that seat played. A game holds a
    relayed cue (body_sync_cues.h) until this reaches the cue's tick. */
 bool body_sync_seat_playback(const body_sync_t *sync, uint8_t seat, double *owner_tick);
 

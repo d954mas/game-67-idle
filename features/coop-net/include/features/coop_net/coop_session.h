@@ -187,7 +187,8 @@ typedef enum coop_event_type {
        welcome (information: this side's tick is its own), `data` the host's world key. */
     COOP_EVENT_WELCOME = 1,
     /* A player took `seat`. The host gets it for each guest; a guest gets it for every other
-       player, the host and those seated before it included. A seat is returned to the same
+       player, the host and those seated before it included, the host's first: right after
+       WELCOME and before any record, state or baseline of the host's. A seat is returned to the same
        link identity with the same player key: a player who is still seated and connects
        again takes its seat over (the host closes the old connection with REPLACED and reports
        SEAT_LEFT, then SEAT_JOINED). That is safe where the transport authenticates identities

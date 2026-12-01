@@ -18,6 +18,13 @@ static int32_t distance(uint16_t newest, uint16_t sequence) {
    let one cue stamped near 2^32 stand as its origin's newest and refuse every later one. */
 static bool before(uint32_t tick, uint32_t than) { return (int32_t)(tick - than) < 0; }
 
+/* `tick` further than `far` from `picture` either way, the difference folded onto the circle as
+   a signed 32-bit step: half the circle (-2^31) is far whichever way it is read. */
+static bool far_from(uint32_t tick, uint32_t picture, uint32_t far) {
+    int64_t d = (int32_t)(tick - picture);
+    return d > (int64_t)far || d < -(int64_t)far;
+}
+
 bool body_sync_cues_init(body_sync_cues_t *cues, uint8_t seat, uint32_t seats, uint32_t tick_hz) {
     if (!cues || seats < 1 || seats > BODY_SYNC_SEATS_MAX || seat >= seats || tick_hz < 1 || tick_hz > 1000) {
         return false;
@@ -26,6 +33,7 @@ bool body_sync_cues_init(body_sync_cues_t *cues, uint8_t seat, uint32_t seats, u
     cues->seat = seat;
     cues->seats = (uint8_t)seats;
     cues->per_tick = BODY_SYNC_CUE_WINDOW / (tick_hz * BODY_SYNC_CUE_LAG_MAX_S);
+    cues->far_ticks = BODY_SYNC_CUE_FAR_TICKS(tick_hz);
     return true;
 }
 
@@ -47,7 +55,8 @@ bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id
     return true;
 }
 
-body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now) {
+body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now,
+                                            body_sync_cue_picture_t picture) {
     if (!cues) {
         return BODY_SYNC_CUE_REFUSED;
     }
@@ -71,7 +80,19 @@ body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from
         if (d <= 0) {
             return !host || d > -window ? BODY_SYNC_CUE_SEEN : BODY_SYNC_CUE_REFUSED;
         }
-        if ((host && d > window) || before(tick, o->tick)) {
+        if (host && d > window) {
+            return BODY_SYNC_CUE_REFUSED;
+        }
+    }
+    if (picture.known && far_from(tick, picture.tick, cues->far_ticks)) {
+        return BODY_SYNC_CUE_FAR;
+    }
+    if (o->any) {
+        /* A newest tick far from a known picture orders nothing: an honest one that old lies
+           behind every tick the far rule lets through, and one far ahead was forged while no
+           picture was known. */
+        bool orders = !picture.known || !far_from(o->tick, picture.tick, cues->far_ticks);
+        if (orders && before(tick, o->tick)) {
             return BODY_SYNC_CUE_REFUSED;
         }
         /* The cap counts in the host's own ticks: the guest stamps `tick` herself. */
@@ -88,6 +109,6 @@ void body_sync_cues_reset(body_sync_cues_t *cues, uint8_t seat) {
 }
 
 const char *body_sync_cue_verdict_name(body_sync_cue_verdict_t verdict) {
-    static const char *names[] = {"play", "own", "seen", "refused", "capped"};
+    static const char *names[] = {"play", "own", "seen", "refused", "capped", "far"};
     return (uint32_t)verdict < sizeof(names) / sizeof(names[0]) ? names[verdict] : "unknown";
 }

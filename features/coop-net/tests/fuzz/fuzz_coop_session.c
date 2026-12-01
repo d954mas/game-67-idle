@@ -99,7 +99,7 @@ static void check_event(run_t *r, int which, const coop_session_t *session, cons
         w->closed = true;
         return;
     case COOP_EVENT_BASELINE:
-        FUZZ_CHECK(!host && w->welcomed && e->size <= BASELINE_MAX);
+        FUZZ_CHECK(!host && w->welcomed && w->joined[COOP_SEAT_HOST] && e->size <= BASELINE_MAX);
         FUZZ_CHECK(!w->honest[COOP_SEAT_HOST] || memcmp(e->data, baseline, e->size) == 0);
         return;
     default:

@@ -3,8 +3,10 @@
 #include <string.h>
 
 /* The guest: hello, welcome, the roster the host announces, and baselines put back together.
-   Lanes do not wait for each other, so a state packet or a baseline may overtake the welcome:
-   state that early is dropped as if lost, a baseline is held until the welcome. */
+   The host's seat joins with the JOINED right behind the welcome on the record lane, and nothing
+   of the host's reaches the game before it. Lanes do not wait for each other, so a state packet
+   or a baseline may overtake that JOINED: state that early is dropped as if lost, a baseline is
+   held until it. A record cannot overtake it on its own lane, so one before it is a break. */
 
 static void closed(coop_session_t *session, uint32_t reason) {
     coop_event_t event = {.type = COOP_EVENT_CLOSED, .seat = COOP_SEAT_HOST, .reason = reason};
@@ -19,6 +21,11 @@ static void fatal(coop_session_t *session, uint32_t reason) {
         net_link_close(session->link, session->host_peer, reason);
     }
     closed(session, reason);
+}
+
+/* The host's seat joined: its records, state and baseline may reach the game. */
+static bool host_joined(const coop_session_t *session) {
+    return session->phase == COOP_GUEST_SEATED && (session->roster & (1U << COOP_SEAT_HOST));
 }
 
 static void push_baseline(coop_session_t *session) {
@@ -52,7 +59,7 @@ static bool take_piece(coop_session_t *session, const coop_wire_msg_t *msg) {
     session->baseline_got += msg->size;
     if (session->baseline_got == session->baseline_total) {
         session->baseline_open = false;
-        if (session->phase == COOP_GUEST_SEATED) {
+        if (host_joined(session)) {
             push_baseline(session);
         } else {
             session->baseline_held = true;
@@ -77,10 +84,6 @@ static bool take_welcome(coop_session_t *session, const coop_wire_msg_t *msg) {
     path->identity = net_link_identity(session->link, session->host_peer);
     coop_event_t event = {.type = COOP_EVENT_WELCOME, .seat = msg->seat, .tick = msg->tick, .data = msg->bytes, .size = msg->size};
     coop_session_push(session, &event);
-    if (session->baseline_held) {
-        session->baseline_held = false;
-        push_baseline(session);
-    }
     return true;
 }
 
@@ -96,6 +99,10 @@ static bool take_joined(coop_session_t *session, const coop_wire_msg_t *msg) {
     path->identity = seat == COOP_SEAT_HOST ? net_link_identity(session->link, session->host_peer) : msg->identity;
     coop_event_t event = {.type = COOP_EVENT_SEAT_JOINED, .seat = seat, .identity = path->identity};
     coop_session_push(session, &event);
+    if (seat == COOP_SEAT_HOST && session->baseline_held) {
+        session->baseline_held = false;
+        push_baseline(session);
+    }
     return true;
 }
 
@@ -119,21 +126,21 @@ static void message(coop_session_t *session, const net_link_event_t *event) {
         fatal(session, COOP_CLOSE_FORMAT);
         return;
     }
-    bool seated = session->phase == COOP_GUEST_SEATED;
+    bool host = host_joined(session);
     bool ok = true;
     switch (msg.kind) {
     case COOP_WIRE_WELCOME: ok = take_welcome(session, &msg); break;
     case COOP_WIRE_JOINED: ok = take_joined(session, &msg); break;
     case COOP_WIRE_LEFT: ok = take_left(session, &msg); break;
     case COOP_WIRE_RECORD:
-        ok = seated;
+        ok = host;
         if (ok) {
             coop_event_t record = {.type = COOP_EVENT_RECORD, .seat = COOP_SEAT_HOST, .tick = msg.tick, .data = msg.bytes, .size = msg.size};
             coop_session_push(session, &record);
         }
         break;
     case COOP_WIRE_STATE:
-        if (seated) {
+        if (host) {
             coop_seat_take_state(session, &session->seat[COOP_SEAT_HOST], &msg, COOP_SEAT_HOST);
         }
         break;

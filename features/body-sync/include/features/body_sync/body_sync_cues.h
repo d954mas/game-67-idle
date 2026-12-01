@@ -11,7 +11,8 @@
    - The id goes with the intent to the host and, when the host accepts it, the host plays it and
      sends the same id to every guest, the origin among them. A receiver asks body_sync_cues_take
      and plays only on PLAY: its own cue coming back is OWN, a copy or one older than the newest
-     played from that origin is SEEN, bytes no honest peer sends are REFUSED.
+     played from that origin is SEEN, bytes no honest peer sends are REFUSED, and a tick no open
+     session delivers is FAR.
 
    A cue rides a record lane that keeps order (coop-net's records). The trade: a late cue after a
    newer one of its origin is dropped, not played out of order; on an ordered lane none is late.
@@ -43,7 +44,20 @@ enum {
     /* The longest an open session holds a record (net-link's path timeout, coop-net's stall
        close), seconds. */
     BODY_SYNC_CUE_LAG_MAX_S = 10,
+    /* The real seam's longest playback delay (body_sync_config_t.delay_max), ticks. */
+    BODY_SYNC_CUE_DELAY_MAX_TICKS = 60,
 };
+
+/* The far rule. A receiver's picture of an origin (body_sync_seat_playback) plays that origin's
+   states a playback delay behind them and never ahead of the newest. A relayed cue crosses two
+   legs, origin to host and host to guest, each held at most BODY_SYNC_CUE_LAG_MAX_S before the
+   session closes, and so do the states behind the picture. An honest cue's tick T, made before
+   it arrives at A, against the picture P: T - P <= 2 x LAG_MAX x tick_hz + DELAY_MAX (P stalled
+   two legs and a delay behind A) and P - T <= 2 x LAG_MAX x tick_hz (P never past A, T at most
+   two legs before A). The bound is the larger: 20060 ticks at 1000 Hz, far below 2^31, so the
+   distance folds onto the 32-bit circle without ambiguity. A cue the host takes straight from
+   its origin crosses one leg, inside the same bound. */
+#define BODY_SYNC_CUE_FAR_TICKS(tick_hz) (2u * BODY_SYNC_CUE_LAG_MAX_S * (uint32_t)(tick_hz) + BODY_SYNC_CUE_DELAY_MAX_TICKS)
 
 /* The seat that made the cue and its own count of cues, never 0 (it skips 0 at the wrap). */
 typedef struct body_sync_cue_id {
@@ -60,7 +74,17 @@ typedef enum body_sync_cue_verdict {
        intent it rides is still the guest's, judged as one without a cue: an honest burst arriving
        at once after a resend loses cues, never intents. */
     BODY_SYNC_CUE_CAPPED,
+    /* Refused for its tick alone: further than far_ticks from this endpoint's picture of its
+       origin, which no open session delivers. Nothing changes. */
+    BODY_SYNC_CUE_FAR,
 } body_sync_cue_verdict_t;
+
+/* This endpoint's picture of a cue's origin: the origin's tick it shows now, in the origin's own
+   count (body_sync_seat_playback's, in [0, 2^32), its whole ticks), or unknown. */
+typedef struct body_sync_cue_picture {
+    bool known;
+    uint32_t tick;
+} body_sync_cue_picture_t;
 
 typedef struct body_sync_cue_origin {
     bool any; /* a cue taken since the seat was last reset */
@@ -73,7 +97,8 @@ typedef struct body_sync_cue_origin {
 typedef struct body_sync_cues {
     uint8_t seat;
     uint8_t seats;
-    uint32_t per_tick; /* cues one origin's tick may hold: W over the ticks of BODY_SYNC_CUE_LAG_MAX_S */
+    uint32_t per_tick;  /* cues one origin's tick may hold: W over the ticks of BODY_SYNC_CUE_LAG_MAX_S */
+    uint32_t far_ticks; /* BODY_SYNC_CUE_FAR_TICKS of the tick rate */
     body_sync_cue_origin_t made; /* this endpoint's own newest */
     body_sync_cue_origin_t heard[BODY_SYNC_SEATS_MAX];
 } body_sync_cues_t;
@@ -89,23 +114,31 @@ bool body_sync_cues_init(body_sync_cues_t *cues, uint8_t seat, uint32_t seats, u
    goes, without one. */
 bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id_t *out);
 
-/* A cue `id` at its origin's `tick`, as `from` handed it in this endpoint's tick `now`: on the
-   host a guest speaks only for itself; on a guest only the host speaks, for any origin. REFUSED
-   for any other sender, an origin outside the seats, sequence 0, a newer sequence at an older
-   tick (on the 32-bit circle), an own sequence this endpoint never made or outside the window,
-   and on the host a sequence outside the window; CAPPED on the host for a guest's cue past
-   per_tick taken in one `now`. PLAY and CAPPED move that origin's newest, its tick included: a
-   caller refuses first a relayed cue whose tick is further from its picture of the origin
-   (body_sync_seat_playback) than BODY_SYNC_CUE_LAG_MAX_S of ticks, which no open session
-   delivers and which would stand as that origin's newest until its seat resets. */
-body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now);
+/* A cue `id` at its origin's `tick`, as `from` handed it in this endpoint's tick `now`, against
+   `picture`, this endpoint's picture of the origin: on the host a guest speaks only for itself
+   (the host judges a guest's cue before it relays it); on a guest only the host speaks, for any
+   origin. REFUSED for any other sender, an origin outside the seats, sequence 0, a newer
+   sequence at an older tick (on the 32-bit circle), an own sequence this endpoint never made or
+   outside the window, and on the host a sequence outside the window; FAR for a new cue whose
+   tick lies further than far_ticks from a known picture, either way on the circle; CAPPED on the
+   host for a guest's cue past per_tick taken in one `now`. An own cue, a copy and an older cue
+   change nothing whatever their tick, so the far rule judges only a cue that would move its
+   origin's newest. PLAY and CAPPED move it, its tick included.
+
+   An unknown picture (a seat that joined a moment ago and has sent no state yet) judges no
+   distance: an honest first cue may come before its origin's first state. A tick taken then
+   orders that origin's later cues only while it lies within far_ticks of a known picture, so a
+   forged one stops counting once a picture comes, and until then refuses only its own origin's
+   cues. */
+body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now,
+                                            body_sync_cue_picture_t picture);
 
 /* The seat joined again or left: its sequences count anew (coop-net's seat session), so what
    this endpoint took from it is forgotten; a caller drops that seat's cues it still holds to
    play, which would otherwise play among the new session's. Its own seat is never reset. */
 void body_sync_cues_reset(body_sync_cues_t *cues, uint8_t seat);
 
-/* "play", "own", "seen", "refused", "capped"; "unknown" past the last. */
+/* "play", "own", "seen", "refused", "capped", "far"; "unknown" past the last. */
 const char *body_sync_cue_verdict_name(body_sync_cue_verdict_t verdict);
 
 #ifdef __cplusplus

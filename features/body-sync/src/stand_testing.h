@@ -22,6 +22,10 @@ void stand_testing_mark_left(body_sync_stand_t *stand, uint8_t seat);
    would hand it, stamped with that guest's tick: parsed, then judged at the host's next tick.
    False when it was not taken. */
 bool stand_testing_record(body_sync_stand_t *stand, uint8_t seat, const uint8_t *data, uint32_t size);
+/* The same with the coop stamp the guest put on it, which a hostile guest forges. */
+bool stand_testing_record_stamped(body_sync_stand_t *stand, uint8_t seat, uint32_t stamp, const uint8_t *data, uint32_t size);
+/* Cues `endpoint` refused as FAR: stamped far from its picture of their origin. */
+uint32_t stand_testing_cue_implausible(const body_sync_stand_t *stand, uint32_t endpoint);
 /* A cue `seat` makes now, as its own punch or contact would (played there, in the run's record):
    its sequence, for a claim a test hands the host with stand_testing_record; 0 when none. */
 uint16_t stand_testing_cue(body_sync_stand_t *stand, uint8_t seat);

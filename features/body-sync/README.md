@@ -955,10 +955,8 @@ bits, never 0), and tells each endpoint whether to play one:
   record lane resending a lost packet) plays at once and is measured as late
   (`cue_late_ticks`, bounded in the cue scenarios by one resend a leg). A seat
   reset drops that origin's held cues: an old session's cue never plays among
-  the new one's. A relayed cue whose tick lies further than
-  `BODY_SYNC_CUE_LAG_MAX_S` of ticks from that picture, either way, is refused
-  before `take`: no open session delivers one, and as its origin's newest it
-  would refuse that origin's later cues as older.
+  the new one's. A cue whose tick lies far from that picture is refused by
+  `take` as FAR (the far rule, below).
 - A refused intent sends nothing: the origin played its prediction once and no
   one else plays it.
 
@@ -986,6 +984,38 @@ the window), and a guest speaking for another seat are REFUSED. A seat that
 joins again or leaves is reset (`body_sync_cues_reset`): its count starts over
 with its session, so a caller also drops that seat's intents it still holds
 unjudged (the stand clears its pending claims on SEAT_LEFT).
+
+The far rule. `take` is handed the receiver's picture of the cue's origin
+(`body_sync_cue_picture_t`: `body_sync_seat_playback` in whole ticks, or
+unknown) and returns FAR, changing nothing, for a new cue whose tick lies
+further from it than `BODY_SYNC_CUE_FAR_TICKS(tick_hz)` either way, the
+distance folded onto the 32-bit circle. As its origin's newest such a tick
+would refuse every later cue of that origin as older until the seat resets.
+The bound: a relayed cue crosses two legs, origin to host and host to guest,
+each held at most `BODY_SYNC_CUE_LAG_MAX_S` before the session closes, and the
+picture plays the origin's states up to the longest playback delay
+(`BODY_SYNC_CUE_DELAY_MAX_TICKS`, the seam's 60) behind them and never past the
+newest. So an honest cue leads the picture by at most two legs and a delay (the
+states stalled behind it) and trails it by at most two legs (the picture never
+passes the cue's arrival): `2 x 10 s x tick_hz + 60` ticks, 1260 at 60 Hz and
+20060 at 1000 Hz, far below 2^31. A cue the host takes from its origin crosses
+one leg, inside the same bound. Own cues, copies and older cues change nothing
+and are not judged by it.
+
+The host judges a guest's claim cue against its own picture of that guest
+before it takes it, so a far one is refused with its claim and never relayed.
+With no picture yet (a seat that has sent no state since it joined, on the host
+or on a guest just welcomed) nothing is judged: an honest first cue may come
+before its origin's first state. The tick taken then orders that origin's later
+cues only while it lies within the bound of a known picture: a forged far one
+refuses only its own origin's cues, and only until a picture comes. The stand
+counts FAR apart from REFUSED (`cue_implausible`), and `cues_once` fails on any.
+
+The picture must count in the origin's ticks. On the host it does: a guest's
+states play on that guest's own count. On a guest, another guest's states are
+relayed and play on the host's clock line for that guest (`sync_codec.h`), so
+the picture reads in the host's ticks: the same count only where the seats
+count from one tick, as the stand's do.
 
 The stand's out-queues put state before cues: a queue full when a removal,
 spawn, verdict or claim comes sheds its oldest cue (counted in `cue_shed`, still
@@ -1671,7 +1701,12 @@ owed, a claim of sequence 0 refused, and the metrics `cues_heard`,
 their 32-bit circle in `body_sync_cues_take` and `_make` (a cue stamped at the
 last tick no longer refuses its origin's later ones) and the stand's guests
 refusing a relayed cue further than `BODY_SYNC_CUE_LAG_MAX_S` of ticks from
-their picture of its origin; 0.9.1 one render offset
+their picture of its origin; 0.12.0 the far rule inside `body_sync_cues_take`
+(it takes the receiver's picture of the origin, `body_sync_cue_picture_t`, and
+returns the new verdict FAR), its bound two legs and a playback delay
+(`BODY_SYNC_CUE_FAR_TICKS`, `body_sync_cues_t.far_ticks`, a field added), the
+host judging a guest's claim cue before it relays it, and the metric
+`cue_implausible` (a field added at the end of `body_sync_guest_metrics_t`); 0.9.1 one render offset
 law for every offset, a tenth of it a tick at 60 Hz, never less than 2 cm and up to 1 m never more
 than 5 cm (past 1 m 5 cm plus a tenth of the rest), set per second so another tick rate closes as
 fast, with one 5 m reach (a lost take's and a handover's own reach and

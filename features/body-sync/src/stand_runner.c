@@ -208,6 +208,7 @@ typedef struct endpoint {
     uint32_t claim_stale;
     body_sync_cues_t cues;
     uint32_t cue_echoes, cue_seen, cue_refused; /* body_sync_cues_take's OWN, SEEN and REFUSED */
+    uint32_t cue_implausible;                   /* its FAR: a tick far from the picture of its origin */
     /* Relayed cues waiting for their origin's picture on this endpoint, in arrival order. */
     held_cue_t held[CUE_HOLD_MAX];
     uint32_t held_count;
@@ -331,6 +332,7 @@ struct body_sync_stand {
     uint32_t claims_rejected[BODY_SYNC_ENDPOINTS_MAX], claims_idle[BODY_SYNC_ENDPOINTS_MAX], claim_effects[BODY_SYNC_ENDPOINTS_MAX];
     uint32_t claims_format[BODY_SYNC_ENDPOINTS_MAX];
     uint32_t cue_capped[BODY_SYNC_ENDPOINTS_MAX]; /* claims whose cue the host's cap dropped, judged without it */
+    uint32_t cue_implausible[BODY_SYNC_ENDPOINTS_MAX]; /* claims the host refused for a cue tick far from its picture */
     uint32_t claims_ended[BODY_SYNC_ENDPOINTS_MAX];
     float claim_reach_scale, claim_approach_scale; /* 1 and 1; stand_testing_plant_claim_limits */
     float plant_catch_m; /* stand_testing_plant_catch_offset */
@@ -534,13 +536,15 @@ static bool origin_picture(const body_sync_stand_t *st, const endpoint_t *ep, ui
     return body_sync_seat_playback(ep->sync, origin, tick);
 }
 
-/* A relayed cue's tick against this endpoint's picture of its origin: no open session holds a
-   record longer than BODY_SYNC_CUE_LAG_MAX_S, so an honest one lies within that many seconds of
-   ticks of it either way. One past it would stand as the origin's newest in body_sync_cues_take
-   and refuse its later cues as older until the seat resets. Unknown picture: nothing to judge by. */
-static bool cue_tick_plausible(const body_sync_stand_t *st, const endpoint_t *ep, uint8_t origin, uint32_t tick) {
-    double picture;
-    return !origin_picture(st, ep, origin, &picture) || fabs((double)tick - picture) <= (double)BODY_SYNC_TICK_HZ * (double)BODY_SYNC_CUE_LAG_MAX_S;
+/* The same picture as body_sync_cues_take judges a cue's tick against: its whole ticks. In the
+   stand every seat counts from one tick, so a guest's picture of another guest, which plays on
+   the host's clock line for that guest, reads in that guest's count too. */
+static body_sync_cue_picture_t cue_picture(const body_sync_stand_t *st, const endpoint_t *ep, uint8_t origin) {
+    double tick;
+    if (!origin_picture(st, ep, origin, &tick) || !(tick >= 0.0 && tick < 4294967296.0)) {
+        return (body_sync_cue_picture_t){.known = false};
+    }
+    return (body_sync_cue_picture_t){.known = true, .tick = (uint32_t)tick};
 }
 
 static void cue_release(body_sync_stand_t *st, endpoint_t *ep, uint32_t i, bool early) {
@@ -630,7 +634,7 @@ static void cue_relay(body_sync_stand_t *st, body_sync_cue_id_t id, uint32_t tic
 
 /* body_sync_cues_take with the plants: a dedup that lets copies through, an echo played again. */
 static body_sync_cue_verdict_t cue_take(const body_sync_stand_t *st, endpoint_t *ep, uint8_t from, body_sync_cue_id_t id, uint32_t tick) {
-    body_sync_cue_verdict_t v = body_sync_cues_take(&ep->cues, from, id, tick, coop_session_tick(ep->session));
+    body_sync_cue_verdict_t v = body_sync_cues_take(&ep->cues, from, id, tick, coop_session_tick(ep->session), cue_picture(st, ep, id.origin));
     if ((v == BODY_SYNC_CUE_SEEN && st->plant_cue_dedup_off) || (v == BODY_SYNC_CUE_OWN && st->plant_cue_echo)) {
         return BODY_SYNC_CUE_PLAY;
     }
@@ -1572,12 +1576,19 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
             return;
         }
         /* A claim's cue id is its id: a copy of one taken is a repeat and is not judged again, and
-           one past the seat's cue cap for its tick is refused with it. A claim without a cue (0)
-           rests on the lane's once-in-order alone. */
+           one past the seat's cue cap for its tick is refused with it. A cue stamped far from the
+           host's picture of its seat is refused with its claim, before it could be relayed or
+           stand as that seat's newest on the host. A claim without a cue (0) rests on the lane's
+           once-in-order alone. */
         body_sync_cue_verdict_t v =
             r->cue == 0 ? BODY_SYNC_CUE_PLAY : cue_take(st, ep, seat, (body_sync_cue_id_t){.origin = seat, .sequence = r->cue}, r->tick);
-        if (v == BODY_SYNC_CUE_REFUSED) {
-            ep->cue_refused++;
+        if (v == BODY_SYNC_CUE_REFUSED || v == BODY_SYNC_CUE_FAR) {
+            if (v == BODY_SYNC_CUE_FAR) {
+                ep->cue_implausible++;
+                st->cue_implausible[seat]++;
+            } else {
+                ep->cue_refused++;
+            }
             st->claims_format[seat]++;
             return;
         }
@@ -1631,10 +1642,6 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
     }
     case STAND_REC_CUE: {
         body_sync_cue_id_t id = {.origin = r->cue_origin, .sequence = r->cue};
-        if (!cue_tick_plausible(st, ep, id.origin, r->tick)) {
-            ep->cue_refused++;
-            break;
-        }
         switch (cue_take(st, ep, seat, id, r->tick)) {
         case BODY_SYNC_CUE_PLAY:
             cue_hold(st, ep, id, r->tick);
@@ -1648,6 +1655,9 @@ static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat,
         case BODY_SYNC_CUE_REFUSED:
         case BODY_SYNC_CUE_CAPPED: /* the host's verdict alone: a guest never caps */
             ep->cue_refused++;
+            break;
+        case BODY_SYNC_CUE_FAR:
+            ep->cue_implausible++;
             break;
         }
         break;
@@ -3954,6 +3964,12 @@ static void check_cues(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
             snprintf(text, sizeof(text), "%s refused %u cues", endpoint_name(e, who, sizeof(who)), ep->cue_refused);
             check_detail(c, text);
         }
+        if (ep->cue_implausible > 0) {
+            offenders++;
+            snprintf(text, sizeof(text), "%s refused %u cues stamped far from its picture of their origin", endpoint_name(e, who, sizeof(who)),
+                     ep->cue_implausible);
+            check_detail(c, text);
+        }
     }
     if (offenders == 0) {
         snprintf(text, sizeof(text), "%u cues, %u plays of %u due, %u own cues back unplayed", st->cue_count, plays, due, echoes);
@@ -4236,6 +4252,7 @@ static void evaluate(body_sync_stand_t *st) {
         gm->cue_echoes = st->ep[g].cue_echoes;
         gm->cue_seen = st->ep[g].cue_seen;
         gm->cue_refused = st->ep[g].cue_refused;
+        gm->cue_implausible = st->ep[g].cue_implausible + st->cue_implausible[g];
         for (uint32_t i = 0; i < st->cue_count; i++) {
             gm->cues_heard += st->cues[i].id.origin != g ? st->cues[i].plays[g] : 0u;
         }
@@ -4825,11 +4842,19 @@ uint16_t stand_testing_cue(body_sync_stand_t *st, uint8_t seat) {
     return id.sequence;
 }
 
-bool stand_testing_record(body_sync_stand_t *st, uint8_t seat, const uint8_t *data, uint32_t size) {
+bool stand_testing_record_stamped(body_sync_stand_t *st, uint8_t seat, uint32_t stamp, const uint8_t *data, uint32_t size) {
     if (!st || seat == BODY_SYNC_SEAT_HOST || seat >= st->endpoints || size < 1 || data[0] != STAND_FAMILY_STAND) {
         return false;
     }
-    return stand_bytes_in(st, &st->ep[0], seat, coop_session_tick(st->ep[seat].session), data + 1, size - 1);
+    return stand_bytes_in(st, &st->ep[0], seat, stamp, data + 1, size - 1);
+}
+
+bool stand_testing_record(body_sync_stand_t *st, uint8_t seat, const uint8_t *data, uint32_t size) {
+    return st && seat < st->endpoints && stand_testing_record_stamped(st, seat, coop_session_tick(st->ep[seat].session), data, size);
+}
+
+uint32_t stand_testing_cue_implausible(const body_sync_stand_t *st, uint32_t endpoint) {
+    return st && endpoint < st->endpoints ? st->ep[endpoint].cue_implausible : 0u;
 }
 
 void stand_testing_plant_declared_velocity(body_sync_stand_t *st, uint32_t endpoint, body_sync_id_t body, const float add[3], uint32_t ticks) {

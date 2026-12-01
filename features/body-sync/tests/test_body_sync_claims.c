@@ -913,20 +913,75 @@ static void test_a_rejoin_drops_the_old_sessions_held_cues(void) {
     body_sync_stand_destroy(stand);
 }
 
-/* Guest 2 takes cues of guest 1 stamped far from her picture of guest 1 (the last tick of the
-   circle, half the circle on): refused, so neither stands as guest 1's newest, and guest 1's next
-   cue at an honest tick still waits for its picture. */
+/* Guest 2 takes cues of guest 1 stamped far from her picture of guest 1 (a quarter of the circle
+   back, half the circle on): refused as far, counted apart, so neither stands as guest 1's
+   newest, and guest 1's next cue at an honest tick still waits for its picture. */
 static void test_a_cue_stamped_far_from_its_origin_is_refused(void) {
     body_sync_stand_t *stand = make(cap_text, MODE_HOST);
     for (int i = 0; i < 60; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     }
     uint32_t now = stand_testing_tick(stand, 1);
-    stand_testing_cue_in(stand, 2, 1, 7, 0xFFFFFFFFu);
+    stand_testing_cue_in(stand, 2, 1, 7, now - 0x40000000u);
     stand_testing_cue_in(stand, 2, 1, 8, now + 0x7FFFFFF0u);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_held(stand, 2, 1, 0), "a far-stamped cue was taken");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, stand_testing_cue_implausible(stand, 2), "a far-stamped cue was not counted as far");
     stand_testing_cue_in(stand, 2, 1, 9, now + 300u);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, stand_testing_held(stand, 2, 1, 9), "a far-stamped cue blocked its origin's next one");
+    body_sync_stand_destroy(stand);
+}
+
+/* `endpoint`'s picture of `origin`, in whole ticks. */
+static uint32_t picture_of(body_sync_stand_t *stand, uint32_t endpoint, uint8_t origin) {
+    double tick = 0.0;
+    TEST_ASSERT_TRUE(body_sync_seat_playback(stand_testing_sync(stand, endpoint), origin, &tick));
+    return (uint32_t)tick;
+}
+
+/* A relayed cue after both legs stalled just under the close limit, and one stamped just across
+   the wrap from the picture: honest, held for the picture, none refused. */
+static void test_a_relayed_cue_inside_the_far_bound_is_held(void) {
+    body_sync_stand_t *stand = make(cap_text, MODE_HOST);
+    for (int i = 0; i < 60; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    uint32_t picture = picture_of(stand, 2, 1);
+    stand_testing_cue_in(stand, 2, 1, 7, picture + 2u * BODY_SYNC_CUE_LAG_MAX_S * 60u + BODY_SYNC_CUE_DELAY_MAX_TICKS - 1u);
+    TEST_ASSERT_EQUAL_UINT32(1, stand_testing_held(stand, 2, 1, 7));
+    stand_testing_cue_in(stand, 2, 0, 5, picture_of(stand, 2, 0) - (2u * BODY_SYNC_CUE_LAG_MAX_S * 60u - 1u));
+    TEST_ASSERT_EQUAL_UINT32(0, stand_testing_cue_implausible(stand, 2));
+    TEST_ASSERT_EQUAL_UINT32(1, stand_testing_held(stand, 2, 0, 5));
+    body_sync_stand_destroy(stand);
+}
+
+/* A hostile guest stamps a claim and its cue half the circle from the host's picture of her (her
+   coop stamp forged with it, so the record parses): the host refuses the claim as far and
+   relays nothing, and her honest claim after it is judged. */
+static void test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relayed(void) {
+    body_sync_stand_t *stand = make(cap_text, MODE_HOST);
+    for (int i = 0; i < 90; i++) {
+        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    }
+    uint32_t relayed = stand_testing_records_in(stand, 2, STAND_REC_CUE);
+    uint16_t cue = stand_testing_cue(stand, 1);
+    uint32_t far = stand_testing_tick(stand, 1) + 0x80000000u;
+    const stand_slot_t *slot = stand_world_slot(stand_testing_world(stand, 0), id_of("box"));
+    TEST_ASSERT_NOT_NULL(slot);
+    b3Vec3 p = b3Body_GetPosition(slot->body);
+    stand_record_t r = {.type = STAND_REC_HIT, .target = id_of("box"), .action = BODY_SYNC_SCENARIO_ACTIONS_MAX - 1, .origin = {p.x, p.y, p.z},
+                        .tick = far, .cue = cue};
+    uint8_t bytes[STAND_RECORD_MAX];
+    uint32_t size = stand_record_encode(&r, bytes, sizeof(bytes));
+    TEST_ASSERT_TRUE(size > 0);
+    TEST_ASSERT_TRUE(stand_testing_record_stamped(stand, 1, far, bytes, size));
+    TEST_ASSERT_EQUAL_UINT32(1, stand_testing_cue_implausible(stand, 0));
+    send_hit(stand, 1, id_of("box"), stand_testing_cue(stand, 1));
+    const body_sync_report_t *report = body_sync_stand_run(stand);
+    TEST_ASSERT_EQUAL_UINT32(1, report->guests[0].cue_implausible);
+    TEST_ASSERT_EQUAL_UINT32(1, report->guests[0].claims_format);
+    TEST_ASSERT_EQUAL_UINT32(1, report->guests[0].claims);
+    TEST_ASSERT_EQUAL_UINT32(0, report->guests[1].cue_implausible);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(relayed + 1u, stand_testing_records_in(stand, 2, STAND_REC_CUE), "the far cue was relayed or the honest one lost");
     body_sync_stand_destroy(stand);
 }
 
@@ -1121,6 +1176,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_shed_cue_fails_cues_once);
     RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
     RUN_TEST(test_a_cue_stamped_far_from_its_origin_is_refused);
+    RUN_TEST(test_a_relayed_cue_inside_the_far_bound_is_held);
+    RUN_TEST(test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relayed);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
     RUN_TEST(test_an_old_contact_tick_has_no_evidence_host);
@@ -1168,6 +1225,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_shed_cue_fails_cues_once);
     RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
     RUN_TEST(test_a_cue_stamped_far_from_its_origin_is_refused);
+    RUN_TEST(test_a_relayed_cue_inside_the_far_bound_is_held);
+    RUN_TEST(test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relayed);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_interaction);

@@ -353,6 +353,9 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
     for (size_t i = 0; i < sizeof(late) / sizeof(late[0]); i++) {
         attack_guest(&late[i], 1, true, false);
     }
+    /* Welcomed, but the host's seat never joined: the record lane carries the JOINED before any
+       record, so a record ahead of it is a break. */
+    attack_guest((packet_t[]){welcome, record}, 2, false, false);
     attack_guest((packet_t[]){first_of_50, first_of_50}, 2, true, false); /* a first piece mid-baseline */
     attack_guest((packet_t[]){first_of_8, piece_of_6}, 2, true, false);   /* past the announced size */
     uint64_t seed = 0xFEED;
@@ -362,8 +365,8 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
     }
     TEST_ASSERT_TRUE(format_closes > attacks * 3 / 4);
 
-    /* What may overtake the welcome on other lanes is not a break: early state is dropped, an
-       early baseline waits for the welcome. */
+    /* What may overtake the welcome or the host's JOINED on other lanes is not a break: early
+       state is dropped, an early baseline waits for the host's seat to join. */
     attacks++;
     coop_side_config_t side = {.identity = 990, .player_key = 1, .build_key = BUILD, .baseline_max = 64};
     host_end.messages = 0;
@@ -377,16 +380,25 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
     send_packet(host_end.link, host_end.peer, &whole);
     settle_guest(5, false);
     TEST_ASSERT_EQUAL_UINT32(0, world.guest_log[0].count);
-    raw_host_welcome();
+    send_packet(host_end.link, host_end.peer, &welcome);
+    settle_guest(5, false);
+    packet_t later_state = wire((coop_wire_msg_t){.kind = COOP_WIRE_STATE, .number = 2, .tick = 4, .bytes = PAYLOAD, .size = sizeof(PAYLOAD)});
+    send_packet(host_end.link, host_end.peer, &later_state);
+    settle_guest(5, false);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, world.guest_log[0].count, "the host's state or baseline came before its seat joined");
+    TEST_ASSERT_EQUAL_INT(COOP_EVENT_WELCOME, world.guest_log[0].items[0].event.type);
+    packet_t host_seat = wire((coop_wire_msg_t){.kind = COOP_WIRE_JOINED, .seat = 0});
+    send_packet(host_end.link, host_end.peer, &host_seat);
     settle_guest(5, false);
     TEST_ASSERT_EQUAL_UINT32(3, world.guest_log[0].count);
-    TEST_ASSERT_EQUAL_INT(COOP_EVENT_WELCOME, world.guest_log[0].items[0].event.type);
-    TEST_ASSERT_EQUAL_INT(COOP_EVENT_BASELINE, world.guest_log[0].items[1].event.type);
-    TEST_ASSERT_EQUAL_UINT32(4, world.guest_log[0].items[1].event.size);
-    TEST_ASSERT_EQUAL_UINT32(77, world.guest_log[0].items[1].event.tick);
-    TEST_ASSERT_EQUAL_MEMORY(PAYLOAD, world.guest_log[0].items[1].data, 4);
-    TEST_ASSERT_EQUAL_INT(COOP_EVENT_SEAT_JOINED, world.guest_log[0].items[2].event.type);
-    TEST_ASSERT_TRUE(world.guest_log[0].items[2].event.identity == 100);
+    TEST_ASSERT_EQUAL_INT(COOP_EVENT_SEAT_JOINED, world.guest_log[0].items[1].event.type);
+    TEST_ASSERT_EQUAL_UINT8(COOP_SEAT_HOST, world.guest_log[0].items[1].event.seat);
+    TEST_ASSERT_TRUE(world.guest_log[0].items[1].event.identity == 100);
+    TEST_ASSERT_EQUAL_INT(COOP_EVENT_BASELINE, world.guest_log[0].items[2].event.type);
+    TEST_ASSERT_EQUAL_UINT32(4, world.guest_log[0].items[2].event.size);
+    TEST_ASSERT_EQUAL_UINT32(77, world.guest_log[0].items[2].event.tick);
+    TEST_ASSERT_EQUAL_MEMORY(PAYLOAD, world.guest_log[0].items[2].data, 4);
+    TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(&world.guest_log[0], COOP_EVENT_CLOSED));
     coop_world_drop(&world, 0);
     settle_guest(5, false);
     net_link_destroy(host_end.link);

@@ -435,6 +435,7 @@ static const struct {
     {"cue_seen.count", STAND_UNIT_COUNT},        {"cue_refused.count", STAND_UNIT_COUNT},
     {"cues_heard.count", STAND_UNIT_COUNT},      {"cue_early.count", STAND_UNIT_COUNT},       {"cue_shed.count", STAND_UNIT_COUNT},
     {"cue_lead_ticks.max", STAND_UNIT_TICKS},    {"cue_late_ticks.max", STAND_UNIT_TICKS},    {"cue_capped.count", STAND_UNIT_COUNT},    {"claim_timeouts.count", STAND_UNIT_COUNT},
+    {"cue_implausible.count", STAND_UNIT_COUNT},
 };
 
 bool stand_metric_unit(const char *name, stand_metric_unit_t *unit) {
@@ -719,6 +720,8 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = (double)m->claim_timeouts;
         } else if (strcmp(name, "cue_capped.count") == 0) {
             v = (double)m->cue_capped;
+        } else if (strcmp(name, "cue_implausible.count") == 0) {
+            v = (double)m->cue_implausible;
         } else if (strcmp(name, "late_drops.count") == 0) {
             v = (double)m->late_drops;
         } else if (strcmp(name, "step.count") == 0) {
@@ -1098,6 +1101,9 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "cue_capped");
         putf(&j, "%u", gm->cue_capped);
+        put(&j, ",");
+        key(&j, "cue_implausible");
+        putf(&j, "%u", gm->cue_implausible);
         put(&j, ",");
         key(&j, "claims_ended");
         putf(&j, "%u", gm->claims_ended);
