@@ -269,17 +269,16 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
         if (!net_link_stats(session->link, path->peer, &stats)) {
             return;
         }
-        /* Waits for room and for its turn, the session's own messages (its cut) first. */
+        /* Waits for its turn, the session's own messages (its cut) first, and for room; short of
+           room it is short of bytes, not of a slot, and claims none. */
+        coop_slots_want(&path->slots, COOP_SLOT_PIECE);
         coop_seat_beat_now(session, path);
-        if (!coop_slots_may(&path->slots, COOP_SLOT_PIECE, session->now_s)) {
-            coop_slots_refused(&path->slots, COOP_SLOT_PIECE, session->now_s);
+        if (!coop_slots_ask(&path->slots, COOP_SLOT_PIECE)) {
             return;
         }
-        if (stats.pending_reliable_bytes > 0 && (uint64_t)stats.pending_reliable_bytes + header + chunk > baseline_ceiling(session)) {
-            return;
-        }
-        if (!coop_session_room_for(session, path->peer, header + chunk)) {
-            coop_slots_refused(&path->slots, COOP_SLOT_PIECE, session->now_s);
+        if ((stats.pending_reliable_bytes > 0 && (uint64_t)stats.pending_reliable_bytes + header + chunk > baseline_ceiling(session)) ||
+            !coop_session_room_for(session, path->peer, header + chunk)) {
+            coop_slots_drop(&path->slots, COOP_SLOT_PIECE);
             return;
         }
         coop_wire_msg_t msg = {
@@ -290,7 +289,7 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
             .size = chunk,
         };
         if (!coop_session_send_wire(session, path->peer, &msg)) {
-            coop_slots_refused(&path->slots, COOP_SLOT_PIECE, session->now_s); /* the next tick tries again */
+            coop_slots_full(&path->slots, COOP_SLOT_PIECE); /* the next tick tries again */
             return;
         }
         coop_slots_took(&path->slots, COOP_SLOT_PIECE);

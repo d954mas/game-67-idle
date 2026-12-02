@@ -55,9 +55,9 @@ void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz) {
     coop_recv_window_reset(&seat->recv);
     coop_rtt_reset(&seat->rtt);
     coop_clock_reset(&seat->clock, tick_hz);
-    /* A refusal not retried for two heartbeats is given up: a game may drop its record, and one
-       heartbeat would end it exactly at the next tick of a 1 Hz session. */
-    coop_slots_reset(&seat->slots, 2.0 * (double)COOP_HEARTBEAT_S);
+    /* Two heartbeats of ticks: a game that sends a record now and then keeps its claim between
+       tries, and a claim nobody comes back for holds the heartbeat back no longer than that. */
+    coop_slots_reset(&seat->slots, (uint32_t)(2.0 * (double)COOP_HEARTBEAT_S * (double)tick_hz));
 }
 
 const char *coop_session_config_error(const coop_session_config_t *config, bool host) {
@@ -347,6 +347,7 @@ static void heartbeat(coop_session_t *session, coop_seat_t *path, coop_slot_clas
         coop_send_window_push(&path->send, session->now_s);
         path->idle = 0;
         path->state_sent_s = session->now_s;
+        path->state_this_tick = true; /* whoever sent it, the tick has its packet */
         coop_slots_took(&path->slots, as);
     }
     coop_seat_slots_look(session, path);
@@ -354,7 +355,7 @@ static void heartbeat(coop_session_t *session, coop_seat_t *path, coop_slot_clas
 
 void coop_seat_beat_now(coop_session_t *session, coop_seat_t *path) {
     coop_seat_slots_look(session, path);
-    if (coop_slots_waiting(&path->slots, COOP_SLOT_HEARTBEAT, session->now_s) && coop_slots_may(&path->slots, COOP_SLOT_HEARTBEAT, session->now_s)) {
+    if (coop_slots_ask(&path->slots, COOP_SLOT_HEARTBEAT)) {
         heartbeat(session, path, COOP_SLOT_HEARTBEAT);
     }
 }
@@ -367,9 +368,7 @@ static void heartbeats_due(coop_session_t *session) {
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
         coop_seat_t *path = path_of(session, seat);
         if (path && !path->state_this_tick) {
-            const uint32_t next = path->send.next;
             coop_seat_beat_now(session, path);
-            path->state_this_tick = path->send.next != next; /* a heartbeat went: the tick has its packet */
         }
     }
 }
@@ -385,11 +384,12 @@ static void heartbeats_idle(coop_session_t *session) {
         } else {
             path->idle++;
             coop_seat_slots_look(session, path);
-            if (!path->baseline_busy && path->idle >= coop_session_idle_limit(session) && coop_slots_may(&path->slots, COOP_SLOT_STATE, session->now_s)) {
+            if (!path->baseline_busy && path->idle >= coop_session_idle_limit(session) && coop_slots_ask(&path->slots, COOP_SLOT_STATE)) {
                 heartbeat(session, path, COOP_SLOT_STATE);
             }
         }
         path->state_this_tick = false;
+        coop_slots_end_tick(&path->slots);
     }
 }
 
@@ -649,7 +649,7 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     }
     coop_session_flush_outboxes(session);
     coop_seat_slots_look(session, path);
-    if (!coop_slots_may(&path->slots, COOP_SLOT_STATE, session->now_s)) {
+    if (!coop_slots_ask(&path->slots, COOP_SLOT_STATE)) {
         return COOP_SEND_DROPPED; /* the slot order holds the state back: it is replaced every tick */
     }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .bytes = data, .size = size};
@@ -685,25 +685,28 @@ coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t sea
     if (size > coop_session_record_max(session)) {
         return COOP_SEND_TOO_LARGE;
     }
+    coop_slots_want(&path->slots, COOP_SLOT_RECORD);
     coop_seat_beat_now(session, path);
-    if (!coop_slots_may(&path->slots, COOP_SLOT_RECORD, session->now_s)) {
-        coop_slots_refused(&path->slots, COOP_SLOT_RECORD, session->now_s);
+    if (!coop_slots_ask(&path->slots, COOP_SLOT_RECORD)) {
         return COOP_SEND_FULL; /* not its turn: it keeps its claim on the next slot */
     }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_RECORD, .tick = session->tick, .bytes = data, .size = size};
     uint32_t wire_size = coop_wire_write(&msg, session->scratch, session->scratch_size);
     if (wire_size == 0) {
+        coop_slots_drop(&path->slots, COOP_SLOT_RECORD);
         return COOP_SEND_TOO_LARGE;
     }
     if (!coop_session_room_for(session, path->peer, wire_size)) {
-        coop_slots_refused(&path->slots, COOP_SLOT_RECORD, session->now_s);
-        return COOP_SEND_FULL; /* into the session's reserve */
+        coop_slots_drop(&path->slots, COOP_SLOT_RECORD);
+        return COOP_SEND_FULL; /* into the session's reserve: short of bytes, not of a slot */
     }
     net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size);
     if (result == NET_LINK_SEND_OK) {
         coop_slots_took(&path->slots, COOP_SLOT_RECORD);
     } else if (result == NET_LINK_SEND_FULL) {
-        coop_slots_refused(&path->slots, COOP_SLOT_RECORD, session->now_s);
+        coop_slots_full(&path->slots, COOP_SLOT_RECORD);
+    } else {
+        coop_slots_drop(&path->slots, COOP_SLOT_RECORD);
     }
     return from_link(result);
 }

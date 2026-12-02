@@ -56,8 +56,8 @@ Results a caller can rely on:
   `DROPPED` as the link says. Only a transmitted state packet takes a number
   (written on `OK` only), so consecutive transmitted packets are one apart and
   the peer's acknowledgements read by continuity. A state send also answers
-  `DROPPED` while the session's own messages, or a refused record or baseline
-  piece, wait for the path's next message slot.
+  `DROPPED` while the session's own messages, a due heartbeat, or a record or
+  baseline piece that holds a claim wait for the path's next message slot.
 - Each side's tick is its own count from `config.tick`, never adjusted;
   `WELCOME` reports the host's tick only as information.
 
@@ -114,14 +114,14 @@ values go as two 32-bit halves, low half first.
 | 3 JOINED | 1 | host | seat `int[0..7]` 3, identity 64 | 9 | nothing |
 | 4 LEFT | 1 | host | seat `int[0..7]` 3, reason 32 | 5 | nothing |
 | 5 RECORD | 1 | both | sender tick 32 | 5 | payload, 1 byte or more |
-| 6 STATE | 0 | both | number 16, sender tick 32, has_ack 1, ack 16, ack mask 32, ack wait 16 | 15 | payload; none in the session's empty packet |
+| 6 STATE | 0 | both | number 32, sender tick 32, has_ack 1, ack 32, ack mask 32, ack wait 16 | 19 | payload; none in the session's empty packet |
 | 7 BASELINE_FIRST | 2 | host | total bytes 32, host tick 32 | 9 | first piece, 1..total bytes |
 | 8 BASELINE_PIECE | 2 | host | none | 1 | next piece, 1 byte or more |
 | 9 CUT | 1 | host | none | 1 | nothing |
 
 The magic is "COOP" as little-endian bytes (`43 4F 4F 50`), but it sits
 behind the 4-bit kind, so on the wire every byte of it is shifted by four bits:
-a HELLO of protocol 3 starts `31 F4 F4 04 35` (kind 1 in the low nibble of byte
+a HELLO of protocol 4 starts `31 F4 F4 04 45` (kind 1 in the low nibble of byte
 0 and the magic's low nibble above it; the magic's top nibble and the
 protocol's low nibble in byte 4). Lanes 1 and 2 are reliable, lane 0
 unreliable.
@@ -240,10 +240,16 @@ emptied the link, so its own stall never reads as the peer's silence:
   `DROPPED` meanwhile), retried at every `end_tick`. Each `end_tick` then gives
   a path's message slots in this order: the outbox, a heartbeat due by the
   clock (`COOP_HEARTBEAT_S`; a record or a baseline piece sends a due one
-  first, and is refused `FULL` only when it cannot go), baseline pieces, and an idle heartbeat only when
-  no reliable work waits. A record or baseline piece the link refused takes the
-  next slot before the game's state (for a heartbeat at most), so state and
-  pieces take turns on a link of one slot. A guest's hello the link
+  first, and is refused `FULL` only when it cannot go), baseline pieces, then
+  the game's state and idle heartbeats (`src/coop_slots.c`). A record or a
+  baseline piece that lost a slot to another class holds a claim: the heartbeat
+  and the state yield to it until a claim has had its turn, and records and
+  pieces take turns, so they share a link of one slot. Fairness counts turns,
+  not seconds, so it holds at any frame spacing. A refusal by the session's own
+  byte reserve claims nothing; a claim the link refuses on two turns yielded to
+  it in a row is backpressure and holds back no one until it loses a slot to
+  another class again; a claim the game does not retry for two heartbeats of
+  ticks is given up. A guest's hello the link
   refuses goes again each tick until the handshake deadline. The outbox holds `COOP_OUTBOX_MAX`
   messages (24 at 8 seats): a welcome and the roster, a cut, and a LEFT and a
   JOINED for several changes of other seats while the guest cannot take them;

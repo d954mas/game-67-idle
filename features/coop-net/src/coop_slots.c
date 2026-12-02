@@ -3,83 +3,147 @@
 #include <string.h>
 
 /* The order: the session's own messages first, since the guest's view of the seats depends on
-   them. A due heartbeat next, but never twice in a row while reliable work waits, so it goes at
-   least every second slot and the reliable work in between; records and baseline pieces take
-   turns among themselves. The game's state last: it is replaced every tick, the rest is not. */
+   them; a due heartbeat next; the game's state last, since it is replaced every tick. A record or
+   a piece that lost a slot to another class holds a live claim: the heartbeat and the state each
+   yield to it until a claim has had one turn, and records and pieces take turns among themselves. */
 
-void coop_slots_reset(coop_slots_t *slots, double wait_s) {
+static bool reliable(coop_slot_class_t which) { return which == COOP_SLOT_RECORD || which == COOP_SLOT_PIECE; }
+
+static bool live(const coop_slots_t *slots, coop_slot_class_t which) { return slots->claim[which] == COOP_SLOT_CLAIM_LIVE; }
+
+void coop_slots_reset(coop_slots_t *slots, uint32_t give_up_ticks) {
     memset(slots, 0, sizeof(*slots));
-    slots->last = COOP_SLOT_CLASSES;
     slots->last_reliable = COOP_SLOT_CLASSES;
-    slots->wait_s = wait_s;
+    slots->give_up_ticks = give_up_ticks < 2U ? 2U : give_up_ticks;
 }
 
 void coop_slots_due(coop_slots_t *slots, coop_slot_class_t which, bool due) {
-    if (which < COOP_SLOT_CLASSES) {
-        slots->waiting[which] = due;
-    }
-}
-
-bool coop_slots_waiting(const coop_slots_t *slots, coop_slot_class_t which, double now_s) {
-    if (which >= COOP_SLOT_CLASSES || !slots->waiting[which]) {
-        return false;
-    }
     if (which == COOP_SLOT_SESSION || which == COOP_SLOT_HEARTBEAT) {
-        return true; /* held by a condition the caller restates, not by a refusal */
+        slots->due[which] = due;
     }
-    return now_s - slots->since_s[which] < slots->wait_s;
 }
 
-static bool reliable_waits(const coop_slots_t *slots, double now_s) {
-    return coop_slots_waiting(slots, COOP_SLOT_RECORD, now_s) || coop_slots_waiting(slots, COOP_SLOT_PIECE, now_s);
+void coop_slots_want(coop_slots_t *slots, coop_slot_class_t which) {
+    if (reliable(which)) {
+        slots->tried_tick[which] = true;
+        slots->missed[which] = 0;
+    }
 }
 
-bool coop_slots_may(const coop_slots_t *slots, coop_slot_class_t which, double now_s) {
-    if (which >= COOP_SLOT_CLASSES) {
+static void tried(coop_slots_t *slots, coop_slot_class_t which, coop_slot_claim_t claim) {
+    slots->claim[which] = (uint8_t)claim;
+    slots->offered[which] = false;
+    slots->tried_tick[which] = true;
+    slots->missed[which] = 0;
+    slots->tried[which] = slots->taken;
+}
+
+/* A heartbeat or the state asks: it yields to live claims until one of them has had a turn since
+   it first yielded, then goes, so it waits one claim's turn in a row at most. */
+static bool holds_for_claims(coop_slots_t *slots, coop_slot_class_t holder) {
+    if (!live(slots, COOP_SLOT_RECORD) && !live(slots, COOP_SLOT_PIECE)) {
         return false;
     }
-    if (which == COOP_SLOT_SESSION) {
-        return true;
-    }
-    if (coop_slots_waiting(slots, COOP_SLOT_SESSION, now_s)) {
+    if (slots->yielded[holder] && slots->yielded_at[holder] != slots->claim_turns) {
         return false;
     }
-    const bool beat_waits = coop_slots_waiting(slots, COOP_SLOT_HEARTBEAT, now_s);
+    if (!slots->yielded[holder]) {
+        slots->yielded[holder] = true;
+        slots->yielded_at[holder] = slots->claim_turns;
+    }
+    for (coop_slot_class_t c = COOP_SLOT_RECORD; c <= COOP_SLOT_PIECE; c++) {
+        slots->offered[c] = slots->offered[c] || live(slots, c);
+    }
+    return true;
+}
+
+bool coop_slots_ask(coop_slots_t *slots, coop_slot_class_t which) {
     switch (which) {
+    case COOP_SLOT_SESSION:
+        return true;
     case COOP_SLOT_HEARTBEAT:
-        return !(slots->last == COOP_SLOT_HEARTBEAT && reliable_waits(slots, now_s));
+        return slots->due[COOP_SLOT_HEARTBEAT] && !slots->due[COOP_SLOT_SESSION] && !holds_for_claims(slots, which);
+    case COOP_SLOT_STATE:
+        return !slots->due[COOP_SLOT_SESSION] && !slots->due[COOP_SLOT_HEARTBEAT] && !holds_for_claims(slots, which);
     case COOP_SLOT_RECORD:
     case COOP_SLOT_PIECE: {
-        if (beat_waits && slots->last != COOP_SLOT_HEARTBEAT) {
-            return false;
-        }
         const coop_slot_class_t other = which == COOP_SLOT_RECORD ? COOP_SLOT_PIECE : COOP_SLOT_RECORD;
-        return !(coop_slots_waiting(slots, other, now_s) && slots->last_reliable == which);
+        const bool held = slots->due[COOP_SLOT_SESSION] || (slots->due[COOP_SLOT_HEARTBEAT] && !slots->yielded[COOP_SLOT_HEARTBEAT]) ||
+                          (live(slots, other) && slots->last_reliable == which);
+        if (held) {
+            tried(slots, which, COOP_SLOT_CLAIM_LIVE); /* lost the slot to another class */
+            slots->strikes[which] = 0;
+        }
+        return !held;
     }
-    case COOP_SLOT_STATE:
-        return !beat_waits && !reliable_waits(slots, now_s);
     default:
         return false;
     }
 }
 
 void coop_slots_took(coop_slots_t *slots, coop_slot_class_t which) {
-    if (which >= COOP_SLOT_CLASSES) {
-        return;
-    }
-    slots->waiting[which] = false;
-    if (which == COOP_SLOT_SESSION) {
+    if (which >= COOP_SLOT_CLASSES || which == COOP_SLOT_SESSION) {
         return; /* first whatever the turn: it takes no turn from the others */
     }
-    slots->last = which;
-    if (which == COOP_SLOT_RECORD || which == COOP_SLOT_PIECE) {
+    slots->taken++;
+    for (coop_slot_class_t c = COOP_SLOT_RECORD; c <= COOP_SLOT_PIECE; c++) {
+        slots->offered[c] = false; /* whatever turn was offered went to this one */
+    }
+    if (reliable(which)) {
+        tried(slots, which, COOP_SLOT_CLAIM_NONE);
+        slots->strikes[which] = 0;
         slots->last_reliable = which;
+        slots->claim_turns++;
+    } else {
+        slots->yielded[which] = false;
+        if (which == COOP_SLOT_HEARTBEAT) {
+            slots->due[which] = false;
+        }
     }
 }
 
-void coop_slots_refused(coop_slots_t *slots, coop_slot_class_t which, double now_s) {
-    if (which == COOP_SLOT_RECORD || which == COOP_SLOT_PIECE) {
-        slots->waiting[which] = true;
-        slots->since_s[which] = now_s;
+void coop_slots_full(coop_slots_t *slots, coop_slot_class_t which) {
+    if (!reliable(which)) {
+        return;
+    }
+    /* Refused on a second yielded turn in a row, or refused again with no slot taken by anyone
+       since it was spent: the link is short of room, not of a slot. Refused after another class
+       took one: contention. */
+    const bool contention = slots->taken != slots->tried[which];
+    if (slots->offered[which]) {
+        const bool spent = ++slots->strikes[which] >= 2U;
+        tried(slots, which, spent ? COOP_SLOT_CLAIM_SPENT : COOP_SLOT_CLAIM_LIVE);
+        if (spent) {
+            slots->strikes[which] = 0;
+            slots->claim_turns++;
+        }
+    } else if (slots->claim[which] == COOP_SLOT_CLAIM_SPENT && !contention) {
+        tried(slots, which, COOP_SLOT_CLAIM_SPENT);
+    } else {
+        tried(slots, which, COOP_SLOT_CLAIM_LIVE);
+        slots->strikes[which] = 0;
+    }
+}
+
+void coop_slots_drop(coop_slots_t *slots, coop_slot_class_t which) {
+    if (reliable(which)) {
+        const bool own_turn = slots->offered[which];
+        tried(slots, which, COOP_SLOT_CLAIM_NONE);
+        slots->strikes[which] = 0;
+        if (own_turn) {
+            slots->claim_turns++;
+        }
+    }
+}
+
+void coop_slots_end_tick(coop_slots_t *slots) {
+    for (coop_slot_class_t c = COOP_SLOT_RECORD; c <= COOP_SLOT_PIECE; c++) {
+        if (live(slots, c) && !slots->tried_tick[c] && ++slots->missed[c] >= slots->give_up_ticks) {
+            slots->claim[c] = COOP_SLOT_CLAIM_NONE;
+            slots->offered[c] = false;
+            slots->missed[c] = 0;
+            slots->strikes[c] = 0;
+        }
+        slots->tried_tick[c] = false;
     }
 }

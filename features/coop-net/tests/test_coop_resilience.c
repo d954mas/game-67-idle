@@ -1189,6 +1189,75 @@ static void test_one_slot_at_one_tick_a_second_shares_heartbeats_and_reliable_wo
     coop_world_close(&world);
 }
 
+/* A loss burst leaves two largest records waiting ten seconds for their resend, so the link's
+   reliable room stays short while the game retries a third record every tick: that is
+   backpressure, not a contest for a message slot, so the state still goes at least every second
+   tick and the reading guest is not closed STALLED. */
+static uint32_t state_gap, state_gap_max;
+static void state_and_a_largest_record_every_tick(void *context, coop_world_t *w, int side) {
+    (void)context;
+    static uint8_t record[16384];
+    static const uint8_t payload[8] = {3};
+    if (side != COOP_WORLD_HOST || !coop_session_seated(w->host, 1)) {
+        return;
+    }
+    if (coop_session_send_state(w->host, 1, payload, sizeof(payload), NULL) == COOP_SEND_OK) {
+        state_gap = 0;
+    } else if (++state_gap > state_gap_max) {
+        state_gap_max = state_gap;
+    }
+    (void)coop_session_send_record(w->host, 1, record, coop_session_record_max(w->host));
+}
+
+static void test_reliable_backpressure_holds_back_neither_state_nor_heartbeat(void) {
+    net_link_sim_config_t config = {.reliable_queue_bytes = 49152, .max_reliable_bytes = 16384};
+    coop_world_open(&world, 94, 2, &config);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    world.on_tick = send_state;
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    static uint8_t record[16384];
+    const uint32_t largest = coop_session_record_max(world.host);
+    net_link_conditions_t clean = {0}, burst = {.loss = 1.0F, .retransmit_ms = 10000.0F};
+    coop_world_conditions(&world, 0, &clean, &burst);
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, largest));
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, largest));
+    coop_world_conditions(&world, 0, &clean, &clean);
+    state_gap = state_gap_max = 0;
+    world.on_tick = state_and_a_largest_record_every_tick;
+    coop_world_run(&world, 4.0 * (double)COOP_SILENCE_TIMEOUT_MIN_S);
+    TEST_ASSERT_NULL_MESSAGE(host_left(1), "the reading guest was closed");
+    TEST_ASSERT_TRUE_MESSAGE(state_gap_max <= 1, "the state was held back two ticks in a row");
+    coop_world_close(&world);
+}
+
+/* One message slot and frames two seconds apart, longer than any wait counted in time: a record
+   retried every frame still takes turns with the due heartbeat and arrives. */
+static void test_a_record_goes_with_frames_two_seconds_apart(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 95, 1, &tiny);
+    coop_side_config_t host = host_side();
+    host.tick_hz = 1;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    world.dt = 1.0;
+    coop_world_run(&world, 5.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.guest_log[0]);
+    world.dt = 2.0;
+    slow_records_sent = 0;
+    world.on_tick = slow_record_every_tick;
+    coop_world_run(&world, 40.0);
+    TEST_ASSERT_TRUE_MESSAGE(coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD) >= 1, "the record never went");
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -1233,5 +1302,7 @@ int main(void) {
     RUN_TEST(test_a_record_goes_at_one_tick_a_second);
     RUN_TEST(test_a_reordered_old_guest_packet_marks_nothing_after_65536_packets);
     RUN_TEST(test_one_slot_at_one_tick_a_second_shares_heartbeats_and_reliable_work);
+    RUN_TEST(test_reliable_backpressure_holds_back_neither_state_nor_heartbeat);
+    RUN_TEST(test_a_record_goes_with_frames_two_seconds_apart);
     return UNITY_END();
 }

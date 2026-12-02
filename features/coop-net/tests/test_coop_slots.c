@@ -6,94 +6,140 @@
 void setUp(void) {}
 void tearDown(void) {}
 
-#define WAIT_S 2.0
-
 static coop_slots_t slots;
 
-static void fresh(void) { coop_slots_reset(&slots, WAIT_S); }
+static void fresh(void) { coop_slots_reset(&slots, 2); }
+
+/* A path with `free` message slots this turn; each class tries it the way the session does: a
+   record or a piece states its demand, lets a due heartbeat go first, then asks. */
+static uint32_t free_slots;
+
+static bool try_link(coop_slot_class_t which) {
+    if (free_slots == 0) {
+        coop_slots_full(&slots, which);
+        return false;
+    }
+    free_slots--;
+    coop_slots_took(&slots, which);
+    return true;
+}
+
+static bool beat(void) { return coop_slots_ask(&slots, COOP_SLOT_HEARTBEAT) && try_link(COOP_SLOT_HEARTBEAT); }
+
+static bool reliable_call(coop_slot_class_t which) {
+    coop_slots_want(&slots, which);
+    (void)beat();
+    return coop_slots_ask(&slots, which) && try_link(which);
+}
+
+static bool state_call(void) { return coop_slots_ask(&slots, COOP_SLOT_STATE) && try_link(COOP_SLOT_STATE); }
 
 static void test_the_session_goes_first_and_holds_the_rest(void) {
     fresh();
     coop_slots_due(&slots, COOP_SLOT_SESSION, true);
-    TEST_ASSERT_TRUE(coop_slots_may(&slots, COOP_SLOT_SESSION, 0.0));
+    coop_slots_due(&slots, COOP_SLOT_HEARTBEAT, true);
+    TEST_ASSERT_TRUE(coop_slots_ask(&slots, COOP_SLOT_SESSION));
     for (int c = COOP_SLOT_HEARTBEAT; c < COOP_SLOT_CLASSES; c++) {
-        TEST_ASSERT_FALSE(coop_slots_may(&slots, (coop_slot_class_t)c, 0.0));
-    }
-    coop_slots_due(&slots, COOP_SLOT_SESSION, false);
-    for (int c = 0; c < COOP_SLOT_CLASSES; c++) {
-        TEST_ASSERT_TRUE(coop_slots_may(&slots, (coop_slot_class_t)c, 0.0));
+        TEST_ASSERT_FALSE(coop_slots_ask(&slots, (coop_slot_class_t)c));
     }
 }
 
 static void test_records_and_pieces_take_turns(void) {
     fresh();
-    coop_slots_refused(&slots, COOP_SLOT_RECORD, 0.0);
-    coop_slots_refused(&slots, COOP_SLOT_PIECE, 0.0);
-    coop_slots_took(&slots, COOP_SLOT_RECORD);
-    coop_slots_refused(&slots, COOP_SLOT_RECORD, 0.1);
-    TEST_ASSERT_FALSE(coop_slots_may(&slots, COOP_SLOT_RECORD, 0.1));
-    TEST_ASSERT_TRUE(coop_slots_may(&slots, COOP_SLOT_PIECE, 0.1));
-    coop_slots_took(&slots, COOP_SLOT_PIECE);
-    coop_slots_refused(&slots, COOP_SLOT_PIECE, 0.2);
-    TEST_ASSERT_TRUE(coop_slots_may(&slots, COOP_SLOT_RECORD, 0.2));
-    TEST_ASSERT_FALSE(coop_slots_may(&slots, COOP_SLOT_PIECE, 0.2));
+    free_slots = 1;
+    TEST_ASSERT_TRUE(reliable_call(COOP_SLOT_RECORD));
+    TEST_ASSERT_FALSE(reliable_call(COOP_SLOT_PIECE)); /* lost the slot: a live claim */
+    free_slots = 1;
+    TEST_ASSERT_FALSE(reliable_call(COOP_SLOT_RECORD));
+    TEST_ASSERT_TRUE(reliable_call(COOP_SLOT_PIECE));
+    free_slots = 1;
+    TEST_ASSERT_TRUE(reliable_call(COOP_SLOT_RECORD));
 }
 
-static void test_state_gives_way_to_waiting_work(void) {
+static void test_the_state_yields_a_live_claim_one_turn(void) {
     fresh();
-    TEST_ASSERT_TRUE(coop_slots_may(&slots, COOP_SLOT_STATE, 0.0));
-    coop_slots_refused(&slots, COOP_SLOT_RECORD, 0.0);
-    TEST_ASSERT_FALSE(coop_slots_may(&slots, COOP_SLOT_STATE, 0.5));
-    coop_slots_took(&slots, COOP_SLOT_RECORD);
-    TEST_ASSERT_TRUE(coop_slots_may(&slots, COOP_SLOT_STATE, 0.5));
+    free_slots = 1;
+    TEST_ASSERT_TRUE(state_call());
+    TEST_ASSERT_FALSE(reliable_call(COOP_SLOT_RECORD)); /* lost to the state */
+    free_slots = 1;
+    TEST_ASSERT_FALSE(state_call());
+    TEST_ASSERT_TRUE(reliable_call(COOP_SLOT_RECORD));
+    free_slots = 1;
+    TEST_ASSERT_TRUE(state_call()); /* yielded once, the record went: the state's turn */
+    TEST_ASSERT_FALSE(reliable_call(COOP_SLOT_RECORD));
+    free_slots = 1;
+    TEST_ASSERT_FALSE(state_call());
+    TEST_ASSERT_TRUE(reliable_call(COOP_SLOT_RECORD));
     coop_slots_due(&slots, COOP_SLOT_HEARTBEAT, true);
-    TEST_ASSERT_FALSE(coop_slots_may(&slots, COOP_SLOT_STATE, 0.5));
+    TEST_ASSERT_FALSE(coop_slots_ask(&slots, COOP_SLOT_STATE)); /* a due heartbeat goes first */
 }
 
-static void test_a_refusal_not_retried_is_given_up(void) {
+/* The game stops retrying: the state yields while the claim may still be retried, then goes. */
+static void test_a_claim_not_retried_is_given_up(void) {
     fresh();
-    coop_slots_refused(&slots, COOP_SLOT_PIECE, 10.0);
-    TEST_ASSERT_TRUE(coop_slots_waiting(&slots, COOP_SLOT_PIECE, 10.0 + WAIT_S * 0.9));
-    TEST_ASSERT_FALSE(coop_slots_may(&slots, COOP_SLOT_STATE, 10.0 + WAIT_S * 0.9));
-    TEST_ASSERT_FALSE(coop_slots_waiting(&slots, COOP_SLOT_PIECE, 10.0 + WAIT_S));
-    TEST_ASSERT_TRUE(coop_slots_may(&slots, COOP_SLOT_STATE, 10.0 + WAIT_S));
-}
-
-/* One slot a turn; in each turn the classes ask in the session's order (a due heartbeat, the
-   game's record, a baseline piece, the game's state) and the first one allowed takes it. */
-static coop_slot_class_t turn(const bool wants[COOP_SLOT_CLASSES], double now_s) {
-    static const coop_slot_class_t order[] = {COOP_SLOT_HEARTBEAT, COOP_SLOT_RECORD, COOP_SLOT_PIECE, COOP_SLOT_STATE};
-    coop_slot_class_t taken = COOP_SLOT_CLASSES;
-    for (unsigned i = 0; i < sizeof(order) / sizeof(order[0]); i++) {
-        coop_slot_class_t c = order[i];
-        if (!wants[c]) {
-            continue;
-        }
-        if (taken == COOP_SLOT_CLASSES && coop_slots_may(&slots, c, now_s)) {
-            coop_slots_took(&slots, c);
-            taken = c;
-        } else {
-            coop_slots_refused(&slots, c, now_s);
-        }
+    free_slots = 1;
+    TEST_ASSERT_TRUE(state_call());
+    TEST_ASSERT_FALSE(reliable_call(COOP_SLOT_PIECE));
+    coop_slots_end_tick(&slots);
+    bool went = false;
+    uint32_t ticks = 0;
+    for (; ticks < 10 && !went; ticks++) {
+        free_slots = 1;
+        went = state_call();
+        coop_slots_end_tick(&slots);
     }
-    return taken;
+    TEST_ASSERT_TRUE_MESSAGE(went, "a claim nobody retries held the state back for good");
+    TEST_ASSERT_TRUE(ticks > 1); /* not given up the first tick it was not retried */
 }
 
-static void test_a_due_heartbeat_goes_at_least_every_second_turn(void) {
+/* A game that retries every second tick keeps its claim and gets its turn. */
+static void test_a_claim_retried_every_second_tick_goes(void) {
     fresh();
-    bool wants[COOP_SLOT_CLASSES] = {false};
-    wants[COOP_SLOT_RECORD] = wants[COOP_SLOT_PIECE] = wants[COOP_SLOT_STATE] = true;
-    uint32_t since_beat = 0, since_record = 0, since_piece = 0;
-    for (int t = 0; t < 100; t++) {
-        wants[COOP_SLOT_HEARTBEAT] = true;
-        coop_slots_due(&slots, COOP_SLOT_HEARTBEAT, true);
-        coop_slot_class_t taken = turn(wants, 0.1 * t);
-        since_beat = taken == COOP_SLOT_HEARTBEAT ? 0 : since_beat + 1;
-        since_record = taken == COOP_SLOT_RECORD ? 0 : since_record + 1;
-        since_piece = taken == COOP_SLOT_PIECE ? 0 : since_piece + 1;
-        TEST_ASSERT_TRUE(since_beat < 2);
-        TEST_ASSERT_TRUE(since_record < 4 && since_piece < 4);
+    bool went = false;
+    for (uint32_t tick = 0; tick < 20 && !went; tick++) {
+        free_slots = 1;
+        (void)state_call();
+        if (tick % 2U == 1U) {
+            went = reliable_call(COOP_SLOT_RECORD);
+        }
+        coop_slots_end_tick(&slots);
     }
+    TEST_ASSERT_TRUE(went);
+}
+
+/* A claim refused on two turns yielded to it in a row is backpressure: it holds back neither the
+   heartbeat nor the state, until it loses a slot to another class again. */
+static void test_a_claim_refused_on_its_own_turn_is_spent(void) {
+    fresh();
+    free_slots = 1;
+    TEST_ASSERT_TRUE(state_call());
+    TEST_ASSERT_FALSE(reliable_call(COOP_SLOT_RECORD));
+    free_slots = 0;
+    TEST_ASSERT_FALSE(state_call());
+    TEST_ASSERT_FALSE(reliable_call(COOP_SLOT_RECORD)); /* its turn: the slot may not have drained yet */
+    TEST_ASSERT_FALSE(state_call());
+    TEST_ASSERT_FALSE(reliable_call(COOP_SLOT_RECORD)); /* its turn again, and still no room */
+    coop_slots_due(&slots, COOP_SLOT_HEARTBEAT, true);
+    TEST_ASSERT_TRUE(coop_slots_ask(&slots, COOP_SLOT_HEARTBEAT));
+    coop_slots_due(&slots, COOP_SLOT_HEARTBEAT, false);
+    for (int i = 0; i < 5; i++) {
+        TEST_ASSERT_FALSE(reliable_call(COOP_SLOT_RECORD)); /* no one took a slot meanwhile */
+        TEST_ASSERT_TRUE(coop_slots_ask(&slots, COOP_SLOT_STATE));
+    }
+    free_slots = 1;
+    TEST_ASSERT_TRUE(state_call());
+    TEST_ASSERT_FALSE(reliable_call(COOP_SLOT_RECORD)); /* lost to the state: contention again */
+    TEST_ASSERT_FALSE(coop_slots_ask(&slots, COOP_SLOT_STATE));
+}
+
+static void test_a_refusal_for_bytes_claims_nothing(void) {
+    fresh();
+    coop_slots_want(&slots, COOP_SLOT_RECORD);
+    TEST_ASSERT_TRUE(coop_slots_ask(&slots, COOP_SLOT_RECORD));
+    coop_slots_drop(&slots, COOP_SLOT_RECORD);
+    TEST_ASSERT_TRUE(coop_slots_ask(&slots, COOP_SLOT_STATE));
+    coop_slots_due(&slots, COOP_SLOT_HEARTBEAT, true);
+    TEST_ASSERT_TRUE(coop_slots_ask(&slots, COOP_SLOT_HEARTBEAT));
 }
 
 static uint64_t rng = 0x9E3779B97F4A7C15ull;
@@ -104,53 +150,99 @@ static uint32_t draw(void) {
     return (uint32_t)(rng >> 32);
 }
 
-/* Random wants and outcomes: a class that keeps asking goes within a few turns, whatever else
-   asks, and the state goes whenever nothing else waits. */
+/* One slot a frame and a record every frame. The heartbeat is due on every frame (frames a
+   second or more apart) or on some of them (shorter frames); nothing here reads a clock, so the
+   record and a heartbeat due frame after frame alternate whatever the spacing. */
+static void test_records_and_due_heartbeats_alternate_whatever_the_frame_spacing(void) {
+    for (int run = 0; run < 1000; run++) {
+        fresh();
+        const uint32_t due_one_in = 1U + draw() % 4U;
+        uint32_t record_missed = 0, beat_missed = 0;
+        for (int frame = 0; frame < 200; frame++) {
+            free_slots = 1;
+            const bool due = draw() % due_one_in == 0U;
+            coop_slots_due(&slots, COOP_SLOT_HEARTBEAT, due);
+            const bool recorded = reliable_call(COOP_SLOT_RECORD);
+            if (due) {
+                (void)beat();
+            }
+            const bool beaten = due && !slots.due[COOP_SLOT_HEARTBEAT];
+            coop_slots_end_tick(&slots);
+            record_missed = recorded ? 0 : record_missed + 1;
+            beat_missed = !due || beaten ? 0 : beat_missed + 1;
+            TEST_ASSERT_TRUE_MESSAGE(record_missed <= 1, "the record missed two frames in a row");
+            TEST_ASSERT_TRUE_MESSAGE(beat_missed <= 1, "a due heartbeat missed two frames in a row");
+        }
+    }
+}
+
+/* Random demands, callers in random order, and turns with no slot at all: a class that keeps
+   asking goes within a few turns that had a slot. */
+/* Random demands, callers in random order, ticks with no slot at all: a class that keeps asking
+   goes within eight ticks that had a slot: the one it lost its claim on, then the heartbeat takes
+   at most every second slot, the state every second of the rest, the other reliable class every
+   second of what remains. */
 static void test_no_class_starves(void) {
+    uint32_t worst = 0;
     for (int run = 0; run < 1000; run++) {
         fresh();
         bool wants[COOP_SLOT_CLASSES] = {false};
         uint32_t waited[COOP_SLOT_CLASSES] = {0};
         for (int t = 0; t < 60; t++) {
-            const double now = 0.05 * t;
             for (int c = COOP_SLOT_HEARTBEAT; c <= COOP_SLOT_PIECE; c++) {
-                if (!wants[c] && draw() % 3U == 0U) {
-                    wants[c] = true;
-                }
+                wants[c] = wants[c] || draw() % 3U == 0U;
             }
             wants[COOP_SLOT_STATE] = draw() % 2U == 0U;
             coop_slots_due(&slots, COOP_SLOT_HEARTBEAT, wants[COOP_SLOT_HEARTBEAT]);
-            const bool link_full = draw() % 4U == 0U;
-            coop_slot_class_t taken = COOP_SLOT_CLASSES;
-            if (!link_full) {
-                taken = turn(wants, now);
-            } else {
-                for (int c = COOP_SLOT_HEARTBEAT; c <= COOP_SLOT_PIECE; c++) {
-                    if (wants[c]) {
-                        coop_slots_refused(&slots, (coop_slot_class_t)c, now);
-                    }
+            free_slots = draw() % 4U == 0U ? 0U : 1U;
+            const bool had_slot = free_slots > 0;
+            coop_slot_class_t order[] = {COOP_SLOT_HEARTBEAT, COOP_SLOT_RECORD, COOP_SLOT_PIECE, COOP_SLOT_STATE};
+            for (int i = 3; i > 0; i--) {
+                const uint32_t j = draw() % (uint32_t)(i + 1);
+                const coop_slot_class_t swap = order[i];
+                order[i] = order[j];
+                order[j] = swap;
+            }
+            bool went[COOP_SLOT_CLASSES] = {false};
+            for (int i = 0; i < 4; i++) {
+                const coop_slot_class_t c = order[i];
+                if (!wants[c]) {
+                    continue;
+                }
+                if (c == COOP_SLOT_HEARTBEAT) {
+                    went[c] = beat();
+                } else if (c == COOP_SLOT_STATE) {
+                    went[c] = state_call();
+                } else {
+                    went[c] = reliable_call(c);
                 }
             }
+            coop_slots_end_tick(&slots);
+            went[COOP_SLOT_HEARTBEAT] = wants[COOP_SLOT_HEARTBEAT] && !slots.due[COOP_SLOT_HEARTBEAT]; /* a record's or a piece's call may send it */
             for (int c = COOP_SLOT_HEARTBEAT; c <= COOP_SLOT_PIECE; c++) {
-                if (taken == (coop_slot_class_t)c) {
+                if (went[c]) {
                     wants[c] = false;
                     waited[c] = 0;
-                } else if (wants[c] && !link_full) {
+                } else if (wants[c] && had_slot) {
                     waited[c]++;
-                    TEST_ASSERT_TRUE_MESSAGE(waited[c] <= 3, "a waiting class was passed over too often");
+                    worst = waited[c] > worst ? waited[c] : worst;
                 }
             }
         }
     }
+    TEST_ASSERT_TRUE_MESSAGE(worst <= 8, "a waiting class was passed over too often");
 }
 
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_session_goes_first_and_holds_the_rest);
     RUN_TEST(test_records_and_pieces_take_turns);
-    RUN_TEST(test_state_gives_way_to_waiting_work);
-    RUN_TEST(test_a_refusal_not_retried_is_given_up);
-    RUN_TEST(test_a_due_heartbeat_goes_at_least_every_second_turn);
+    RUN_TEST(test_the_state_yields_a_live_claim_one_turn);
+    RUN_TEST(test_a_claim_not_retried_is_given_up);
+    RUN_TEST(test_a_claim_retried_every_second_tick_goes);
+    RUN_TEST(test_a_claim_refused_on_its_own_turn_is_spent);
+    RUN_TEST(test_a_refusal_for_bytes_claims_nothing);
+    RUN_TEST(test_records_and_due_heartbeats_alternate_whatever_the_frame_spacing);
     RUN_TEST(test_no_class_starves);
     return UNITY_END();
 }
