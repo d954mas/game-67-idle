@@ -328,7 +328,8 @@ own lane, so records overtake them; the guest puts the order back:
   a lossy path): the records between their cuts are inside the newer one and
   are not handed out.
 - The hold is bounded: `record_hold_max` bytes (zero: `baseline_max`; never
-  less than one largest record), each record or CUT held costing 9 bytes more.
+  less than one CUT and one largest record behind it), each record or CUT held
+  costing 9 bytes more.
   Past it the guest closes with `BACKLOG`. A CUT whose baseline never comes
   ends there, or at the game's own limit for a join with no baseline: the
   session never times a join out. A baseline whose CUT never comes is never

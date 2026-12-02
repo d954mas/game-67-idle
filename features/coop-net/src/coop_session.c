@@ -149,7 +149,8 @@ coop_session_t *coop_session_join(const coop_session_config_t *config) {
     }
     session->player_key = config->player_key;
     if (config->baseline_max > 0) {
-        uint32_t floor = session->reliable_max + COOP_HOLD_ENTRY_BYTES;
+        /* One largest record behind the open cut's own entry. */
+        uint32_t floor = coop_session_record_max(session) + 2U * COOP_HOLD_ENTRY_BYTES;
         uint32_t cap = config->record_hold_max > 0 ? config->record_hold_max : config->baseline_max;
         session->hold.cap = cap > floor ? cap : floor;
         session->hold.bytes = malloc(session->hold.cap);

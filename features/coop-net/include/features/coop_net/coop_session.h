@@ -102,7 +102,8 @@ typedef struct coop_session_config {
     uint32_t baseline_max;
     /* Bytes of the host's records a guest holds back between a baseline's cut and the baseline
        (see COOP_EVENT_BASELINE); each record or cut held costs 9 more. Past it the guest closes
-       with BACKLOG. Zero: baseline_max. Never less than one largest record. Guest only. */
+       with BACKLOG. Zero: baseline_max. Never less than the cut and one largest record behind
+       it. Guest only. */
     uint32_t record_hold_max;
     /* A connected peer that has not sent a valid hello after this long is closed with
        HANDSHAKE; a guest not welcomed in this time closes with HANDSHAKE. Zero: 5 seconds. */

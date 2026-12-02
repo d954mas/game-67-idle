@@ -57,6 +57,7 @@ typedef struct coop_side_config {
     float handshake_timeout_s;
     uint32_t tick_hz; /* zero: 60 */
     bool keep_seats;
+    uint32_t record_hold_max;
 } coop_side_config_t;
 
 /* `config` may be NULL for defaults; its lanes are always the session's. */

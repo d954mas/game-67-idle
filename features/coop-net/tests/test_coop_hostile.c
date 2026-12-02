@@ -15,7 +15,7 @@ void tearDown(void) {}
 
 static coop_world_t world;
 
-enum { BUILD = 5, SETTLE_STEPS = 30 };
+enum { BUILD = 5, SETTLE_STEPS = 30, SMALL_RELIABLE = 512 };
 
 typedef struct packet {
     uint8_t data[128];
@@ -429,12 +429,10 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
 
 /* A fresh guest welcomed by the raw host, its host's seat joined. */
 static void guest_of_raw_host(uint64_t identity, uint32_t baseline_max, uint32_t record_hold_max) {
-    coop_side_config_t side = {.identity = identity, .player_key = 1, .build_key = BUILD, .baseline_max = baseline_max};
+    coop_side_config_t side = {.identity = identity, .player_key = 1, .build_key = BUILD, .baseline_max = baseline_max, .record_hold_max = record_hold_max};
     host_end.messages = 0;
     host_end.disconnected = false;
-    coop_session_t *guest = coop_world_join(&world, 0, &side);
-    TEST_ASSERT_NOT_NULL(guest);
-    guest->hold.cap = record_hold_max > 0 && record_hold_max < guest->hold.cap ? record_hold_max : guest->hold.cap;
+    TEST_ASSERT_NOT_NULL(coop_world_join(&world, 0, &side));
     for (int step = 0; step < SETTLE_STEPS && host_end.messages == 0; step++) {
         coop_world_step(&world);
         raw_poll(&host_end);
@@ -484,7 +482,8 @@ static void send_all(const packet_t *packets, int count) {
    their side of their cut; a cut with no baseline holds every later record, within the cap. */
 static void test_cut_orders_a_host_may_send(void) {
     attacks = 0;
-    coop_world_open(&world, 83, 4, NULL);
+    net_link_sim_config_t small = {.max_reliable_bytes = SMALL_RELIABLE};
+    coop_world_open(&world, 83, 4, &small);
     host_end = (raw_end_t){.link = net_link_sim_host(world.sim, 100, 4)};
     TEST_ASSERT_NOT_NULL(host_end.link);
     packet_t cut_here = wire((coop_wire_msg_t){.kind = COOP_WIRE_CUT});
@@ -525,7 +524,7 @@ static void test_cut_orders_a_host_may_send(void) {
        closes the session with BACKLOG. */
     guest_of_raw_host(962, 64, 100);
     send_all((packet_t[]){cut_here}, 1);
-    for (uint8_t n = 1; n <= 20 && !host_end.disconnected; n++) {
+    for (uint8_t n = 1; n <= 200 && !host_end.disconnected; n++) {
         send_all((packet_t[]){numbered_record(n)}, 1);
     }
     guest_story(story, sizeof(story));
@@ -538,7 +537,7 @@ static void test_cut_orders_a_host_may_send(void) {
 
     /* So do cuts alone. */
     guest_of_raw_host(963, 64, 100);
-    for (int n = 0; n < 20 && !host_end.disconnected; n++) {
+    for (int n = 0; n < 200 && !host_end.disconnected; n++) {
         send_all((packet_t[]){cut_here}, 1);
     }
     TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_BACKLOG, host_end.reason);
@@ -551,6 +550,39 @@ static void test_cut_orders_a_host_may_send(void) {
     TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_FORMAT, host_end.reason);
     coop_world_drop(&world, 0);
     settle_guest(5, false);
+    net_link_destroy(host_end.link);
+    coop_world_close(&world);
+}
+
+/* The hold's floor is one largest record behind the open cut, whatever the guest asked for. */
+static void test_one_largest_record_fits_behind_a_cut(void) {
+    net_link_sim_config_t small = {.max_reliable_bytes = SMALL_RELIABLE};
+    coop_world_open(&world, 85, 4, &small);
+    host_end = (raw_end_t){.link = net_link_sim_host(world.sim, 100, 4)};
+    TEST_ASSERT_NOT_NULL(host_end.link);
+    packet_t cut_here = wire((coop_wire_msg_t){.kind = COOP_WIRE_CUT});
+    const uint32_t asked[] = {0, 1};
+    for (int round = 0; round < 2; round++) {
+        guest_of_raw_host(980u + (uint32_t)round, 64, asked[round]);
+        static uint8_t payload[SMALL_RELIABLE];
+        static uint8_t packet[SMALL_RELIABLE];
+        uint32_t largest = coop_session_record_max(world.guest[0]);
+        memset(payload, 7, sizeof(payload));
+        uint32_t size = coop_wire_write(&(coop_wire_msg_t){.kind = COOP_WIRE_RECORD, .tick = 9, .bytes = payload, .size = largest}, packet, sizeof(packet));
+        TEST_ASSERT_TRUE(size > 0);
+        send_all((packet_t[]){cut_here}, 1);
+        TEST_ASSERT_EQUAL(NET_LINK_SEND_OK, net_link_send(host_end.link, host_end.peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, packet, size));
+        settle_guest(10, false);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, coop_log_count(&world.guest_log[0], COOP_EVENT_CLOSED), "one largest record behind a cut overflowed the hold");
+        TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD));
+        send_all((packet_t[]){whole_baseline(30)}, 1);
+        const coop_log_t *log = &world.guest_log[0];
+        TEST_ASSERT_EQUAL_UINT32(1, coop_log_count(log, COOP_EVENT_BASELINE));
+        TEST_ASSERT_EQUAL_INT(COOP_EVENT_RECORD, log->items[log->count - 1].event.type);
+        TEST_ASSERT_EQUAL_UINT32(largest, log->items[log->count - 1].event.size);
+        coop_world_drop(&world, 0);
+        settle_guest(5, false);
+    }
     net_link_destroy(host_end.link);
     coop_world_close(&world);
 }
@@ -631,6 +663,7 @@ int main(void) {
     RUN_TEST(test_a_host_closes_every_offender_and_keeps_the_others);
     RUN_TEST(test_a_guest_closes_a_host_that_breaks_the_protocol);
     RUN_TEST(test_cut_orders_a_host_may_send);
+    RUN_TEST(test_one_largest_record_fits_behind_a_cut);
     RUN_TEST(test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path);
     return UNITY_END();
 }
