@@ -164,11 +164,12 @@ typedef struct endpoint {
     bool before_known;   /* the table came, and with it the host's records_before */
     uint32_t join_tick;
     uint64_t records_before;
-    uint32_t records_seen; /* RECORD events of the host since its welcome */
+    uint64_t records_seen; /* RECORD events of the host since its welcome */
     uint32_t held_count, held_used, held_capacity;
     struct {
         uint8_t seat;
-        uint32_t tick, at, size, seq;
+        uint32_t tick, at, size;
+        uint64_t seq;
     } held[HELD_RECORDS_MAX];
     uint8_t *held_bytes; /* held_capacity, while late */
     uint8_t index; /* endpoint 0 is the host, g its seat */

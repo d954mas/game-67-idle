@@ -350,9 +350,11 @@ static void test_field_rules_are_refused(void) {
     net_bits_write(&c.writer, 0, 32);
     net_bits_write(&c.writer, 0, 32);
     net_bits_write(&c.writer, 0, 32);
+    net_bits_write(&c.writer, 0, 32);
     TEST_ASSERT_FALSE(parse_routed(c.data, craft_end(&c, 4), COOP_WIRE_BASELINE_FIRST, &back));
     craft_begin(&c, COOP_WIRE_BASELINE_FIRST);
     net_bits_write(&c.writer, 3, 32);
+    net_bits_write(&c.writer, 0, 32);
     net_bits_write(&c.writer, 0, 32);
     net_bits_write(&c.writer, 0, 32);
     TEST_ASSERT_FALSE(parse_routed(c.data, craft_end(&c, 4), COOP_WIRE_BASELINE_FIRST, &back));
