@@ -269,15 +269,17 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
         if (!net_link_stats(session->link, path->peer, &stats)) {
             return;
         }
-        /* Waits for room, and behind the session's own messages (its cut first). */
-        if (path->outbox_count > 0 || !coop_seat_beat_first(session, path)) {
+        /* Waits for room and for its turn, the session's own messages (its cut) first. */
+        coop_seat_beat_now(session, path);
+        if (!coop_slots_may(&path->slots, COOP_SLOT_PIECE, session->now_s)) {
+            coop_slots_refused(&path->slots, COOP_SLOT_PIECE, session->now_s);
             return;
         }
         if (stats.pending_reliable_bytes > 0 && (uint64_t)stats.pending_reliable_bytes + header + chunk > baseline_ceiling(session)) {
             return;
         }
         if (!coop_session_room_for(session, path->peer, header + chunk)) {
-            coop_seat_reliable_result(session, path, true);
+            coop_slots_refused(&path->slots, COOP_SLOT_PIECE, session->now_s);
             return;
         }
         coop_wire_msg_t msg = {
@@ -288,10 +290,10 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
             .size = chunk,
         };
         if (!coop_session_send_wire(session, path->peer, &msg)) {
-            coop_seat_reliable_result(session, path, true); /* the next tick tries again, ahead of the game's state */
+            coop_slots_refused(&path->slots, COOP_SLOT_PIECE, session->now_s); /* the next tick tries again */
             return;
         }
-        coop_seat_reliable_result(session, path, false);
+        coop_slots_took(&path->slots, COOP_SLOT_PIECE);
         path->baseline_sent += chunk;
         if (path->baseline_sent == path->baseline_size) {
             path->baseline_busy = false;

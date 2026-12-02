@@ -700,6 +700,40 @@ static void test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path(voi
 
 // #endregion
 
+/* A state packet numbered exactly half the number space past the newest is neither newer nor
+   older: refused and counted, and the path goes on. */
+static void test_a_state_half_the_numbers_away_is_refused(void) {
+    static state_count_t count;
+    count = (state_count_t){0};
+    coop_world_open(&world, 84, 2, NULL);
+    coop_side_config_t host = {.seats = 3, .build_key = BUILD};
+    coop_world_host(&world, &host);
+    raw_end_t raw = {.link = net_link_sim_guest(world.sim, 78)};
+    step_raw(&raw, 5);
+    packet_t hello = wire((coop_wire_msg_t){.kind = COOP_WIRE_HELLO, .protocol = COOP_SESSION_PROTOCOL, .build_key = BUILD, .player_key = 1});
+    send_packet(raw.link, raw.peer, &hello);
+    step_raw(&raw, 5);
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    world.context = &count;
+    world.on_event = count_states;
+    send_state(&raw, 0, 100);
+    step_raw(&raw, 2);
+    coop_seat_stats_t before;
+    TEST_ASSERT_TRUE(coop_session_seat_stats(world.host, 1, &before));
+    send_state(&raw, 0x80000000U, 200);
+    step_raw(&raw, 2);
+    coop_seat_stats_t after;
+    TEST_ASSERT_TRUE(coop_session_seat_stats(world.host, 1, &after));
+    TEST_ASSERT_EQUAL_UINT32(before.state_received, after.state_received);
+    TEST_ASSERT_EQUAL_UINT32(before.state_stale + 1U, after.state_stale);
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    send_state(&raw, 1, 201);
+    step_raw(&raw, 2);
+    TEST_ASSERT_TRUE(coop_session_seat_stats(world.host, 1, &after));
+    TEST_ASSERT_EQUAL_UINT32(before.state_received + 1U, after.state_received);
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_host_closes_every_offender_and_keeps_the_others);
@@ -708,5 +742,6 @@ int main(void) {
     RUN_TEST(test_one_largest_record_fits_behind_a_cut);
     RUN_TEST(test_records_of_a_replaced_baseline_are_never_held);
     RUN_TEST(test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path);
+    RUN_TEST(test_a_state_half_the_numbers_away_is_refused);
     return UNITY_END();
 }

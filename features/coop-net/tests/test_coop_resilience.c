@@ -1150,6 +1150,45 @@ static void test_a_reordered_old_guest_packet_marks_nothing_after_65536_packets(
     coop_world_close(&world);
 }
 
+/* One tick a second and one message slot, both sides reading: a record retried every tick and a
+   baseline take turns with the heartbeat, so records arrive, the baseline completes and the
+   guest is not closed. */
+static uint32_t slow_records_sent;
+static void slow_record_every_tick(void *context, coop_world_t *w, int side) {
+    (void)context;
+    static const uint8_t record[8] = {10};
+    if (side == COOP_WORLD_HOST && coop_session_seated(w->host, 1) &&
+        coop_session_send_record(w->host, 1, record, sizeof(record)) == COOP_SEND_OK) {
+        slow_records_sent++;
+    }
+}
+
+static void test_one_slot_at_one_tick_a_second_shares_heartbeats_and_reliable_work(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 93, 1, &tiny);
+    coop_side_config_t host = host_side();
+    host.tick_hz = 1;
+    host.baseline_max = 4096;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.baseline_max = 4096;
+    coop_world_join(&world, 0, &guest);
+    world.dt = 1.0;
+    coop_world_run(&world, 5.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    coop_log_clear(&world.guest_log[0]);
+    static uint8_t baseline[3000];
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(world.host, 1, baseline, sizeof(baseline)));
+    slow_records_sent = 0;
+    world.on_tick = slow_record_every_tick;
+    coop_world_run(&world, 60.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_NOT_NULL_MESSAGE(coop_log_find(&world.guest_log[0], COOP_EVENT_BASELINE, COOP_SEAT_NONE), "the baseline never completed");
+    TEST_ASSERT_TRUE_MESSAGE(coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD) >= 10, "the records starved");
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -1193,5 +1232,6 @@ int main(void) {
     RUN_TEST(test_a_long_loss_burst_recovers);
     RUN_TEST(test_a_record_goes_at_one_tick_a_second);
     RUN_TEST(test_a_reordered_old_guest_packet_marks_nothing_after_65536_packets);
+    RUN_TEST(test_one_slot_at_one_tick_a_second_shares_heartbeats_and_reliable_work);
     return UNITY_END();
 }

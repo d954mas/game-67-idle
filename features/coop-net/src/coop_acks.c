@@ -108,7 +108,13 @@ coop_recv_verdict_t coop_recv_window_accept(coop_recv_window_t *window, uint32_t
         window->newest_tick = tick;
         return COOP_RECV_NEW;
     }
-    int32_t ahead = (int32_t)(number - window->newest);
+    /* Exactly half the number space away is neither newer nor older: refused. Distances are
+       taken unsigned, so no input can overflow them. */
+    const uint32_t forward = number - window->newest;
+    if (forward == 0x80000000U) {
+        return COOP_RECV_OLD;
+    }
+    int32_t ahead = (int32_t)forward;
     /* Ahead by its number yet stamped before what was taken: forged or replayed. */
     if (ahead > 0 && (int32_t)(tick - window->newest_tick) < 0) {
         return COOP_RECV_OLD;
@@ -125,7 +131,7 @@ coop_recv_verdict_t coop_recv_window_accept(coop_recv_window_t *window, uint32_t
     if (ahead == 0) {
         return COOP_RECV_AGAIN;
     }
-    int32_t bit = -ahead - 1;
+    const uint32_t bit = (window->newest - number) - 1U;
     if (bit >= COOP_ACK_MASK_BITS) {
         /* Stamped after everything taken, yet far behind by its number: a sender that started
            its numbers over; without a restart every new packet would read as old. */

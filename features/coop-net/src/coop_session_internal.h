@@ -7,6 +7,7 @@
 #include "coop_clock.h"
 #include "coop_hold.h"
 #include "coop_pending.h"
+#include "coop_slots.h"
 #include "coop_wire.h"
 
 enum {
@@ -65,10 +66,7 @@ typedef struct coop_seat {
     bool state_this_tick; /* a state packet of the game's went on this path this tick */
     uint32_t idle;        /* ticks since this side last sent a state packet on this path */
     double state_sent_s;  /* when it last did: a heartbeat goes at least every COOP_HEARTBEAT_S */
-    /* The link or the reserve refused a record or a baseline piece on this path (last at
-       reliable_refused_s), and no reliable send went since: the next message slot is theirs. */
-    bool reliable_refused;
-    double reliable_refused_s;
+    coop_slots_t slots; /* who takes this path's next message slot */
     uint32_t state_sent;
     uint32_t state_received;
     uint32_t state_stale;
@@ -206,14 +204,11 @@ bool coop_session_room_for(const coop_session_t *session, net_link_peer_t peer, 
 void coop_host_end_tick(coop_session_t *session, bool judge);
 /* Hands baseline pieces to the links, between the tick's due heartbeats and its idle ones. */
 void coop_host_feed_baselines(coop_session_t *session);
-/* A heartbeat is due on `path` by the clock and has not gone: it takes the next message slot,
-   before records and baseline pieces. */
-bool coop_seat_beat_due(const coop_session_t *session, const coop_seat_t *path);
-/* Sends the path's heartbeat if it is due; true when none is due any more, so the reliable
-   work that asked may take the next slot. */
-bool coop_seat_beat_first(coop_session_t *session, coop_seat_t *path);
-/* A reliable send on `path` was refused (true) or went (false): see reliable_refused. */
-void coop_seat_reliable_result(coop_session_t *session, coop_seat_t *path, bool refused);
+/* States the path's outbox and heartbeat to its slot order before anyone asks it. */
+void coop_seat_slots_look(const coop_session_t *session, coop_seat_t *path);
+/* Sends the path's due heartbeat now when the slot order lets it: reliable work asks this first,
+   so a heartbeat never waits behind the work that would take its slot. */
+void coop_seat_beat_now(coop_session_t *session, coop_seat_t *path);
 /* A long gap between two set_time calls, or between two judged ticks: this side's own pause. */
 double coop_session_gap_max(const coop_session_t *session);
 /* Silence and stalls are judged only when this tick's polls emptied the link. */
