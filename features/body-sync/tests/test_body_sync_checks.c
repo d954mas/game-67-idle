@@ -1330,6 +1330,7 @@ static void test_own_ticks_fails_on_a_shove_kept_on_her_character(void) {
             TEST_ASSERT_TRUE_MESSAGE(r->checks[i].passed, r->checks[i].detail);
         }
     }
+    body_sync_stand_destroy(clean);
     body_sync_stand_t *kept = run_shipped_at_200ms("layer_leave", true);
     const body_sync_report_t *k = body_sync_stand_report(kept);
     bool seen = false;
@@ -1339,17 +1340,18 @@ static void test_own_ticks_fails_on_a_shove_kept_on_her_character(void) {
             TEST_ASSERT_FALSE_MESSAGE(k->checks[i].passed, "own_ticks passed with the shove kept on her character: the check cannot see the defect");
         }
     }
+    body_sync_stand_destroy(kept);
     TEST_ASSERT_TRUE_MESSAGE(seen, "no own_ticks check");
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && strcmp(argv[1], "--mug-table") == 0) {
-        if (argc > 1 && strcmp(argv[1], "--own-ticks") == 0) {
+    if (argc > 1 && strcmp(argv[1], "--own-ticks") == 0) {
         UNITY_BEGIN();
         RUN_TEST(test_own_ticks_fails_on_a_shove_kept_on_her_character);
         return UNITY_END();
     }
-    UNITY_BEGIN();
+    if (argc > 1 && strcmp(argv[1], "--mug-table") == 0) {
+        UNITY_BEGIN();
         RUN_TEST(test_moved_solo_holds_the_host_to_the_throw_and_fails_on_a_harder_push);
         RUN_TEST(test_mug_table_host_margins_cover_the_hits_phase_and_the_grid);
         return UNITY_END();
