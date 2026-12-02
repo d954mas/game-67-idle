@@ -164,6 +164,7 @@ static bool take_welcome(coop_session_t *session, const coop_wire_msg_t *msg) {
     uint64_t received[COOP_LANE_COUNT];
     memcpy(received, path->received_bytes, sizeof(received));
     coop_seat_reset(path, msg->tick_hz);
+    coop_seat_watch(session, path);
     memcpy(path->received_bytes, received, sizeof(received));
     path->seated = true;
     path->peer = session->host_peer;

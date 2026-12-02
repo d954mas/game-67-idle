@@ -51,12 +51,15 @@ typedef struct coop_seat {
     /* State packets this path may still deliver: state_per_tick_max a tick of this side's time,
        kept up to COOP_STATE_BURST_TICKS ticks of it, or to what one gap between set_time calls
        brought. */
-    float state_credit;
-    /* Watching the peer since the seat was taken: when it was last heard, and when the link's
-       reliable queue to it last moved (empty, or less of it left than was handed over). */
+    double state_credit;
+    /* Watching the peer since the seat was taken (coop_seat_watch): when it was last heard, and
+       when the link's reliable queue to it last moved. The queue is sampled at set_time, when
+       everything handed over before was flushed at the last end_tick: it moved when it was
+       empty at either look or less of it is left than was handed over in between. */
     bool watched;
     double heard_s;
     double reliable_moved_s;
+    bool reliable_sampled;
     uint32_t reliable_pending_seen;
     uint64_t reliable_sent_seen;
     /* Bytes handed to the link for this path and taken from it, per lane, session headers in. */
@@ -94,7 +97,10 @@ struct coop_session {
     bool drained;        /* a poll has emptied the queue */
     double drained_s;    /* when the last poll did */
     bool rtt_samples_ok; /* false right after a long gap since that poll */
-    uint32_t idle_ticks; /* an empty state packet goes on a path idle this many ticks */
+    uint32_t idle_ticks; /* asked for: an empty state packet goes on a path idle this many ticks, within coop_session_idle_limit */
+    bool time_set;      /* set_time was called once: the first call refills no allowance */
+    bool judged;        /* the paths were judged once; judged_s is when */
+    double judged_s;
     double silence_timeout_s;
     uint32_t state_per_tick_max;
     bool open;
@@ -156,10 +162,16 @@ void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz);
 void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop_wire_msg_t *msg, uint8_t seat_index);
 
 void coop_host_handle(coop_session_t *session, const net_link_event_t *event);
-void coop_host_set_time(coop_session_t *session);
+void coop_host_set_time(coop_session_t *session, bool own_gap);
 void coop_host_end_tick(coop_session_t *session);
 /* Silence and stalls are judged only when this tick's polls emptied the link. */
 bool coop_session_heard_all(const coop_session_t *session);
+/* Starts watching a path that was just seated: its silence and its reliable queue's age count
+   from now, and it may deliver a burst of state packets at once. */
+void coop_seat_watch(coop_session_t *session, coop_seat_t *path);
+/* The longest wait between two state packets this side sends on a path: idle_ticks within a
+   quarter of silence_timeout_s, so the peer hears a heartbeat at least four times a timeout. */
+uint32_t coop_session_idle_limit(const coop_session_t *session);
 /* A path's silence, from when it was first watched; true when it passed the timeout. */
 bool coop_seat_silent(coop_session_t *session, coop_seat_t *path);
 /* `reason` reaches the host's game, `told` the other guests. A kick never keeps the seat. */

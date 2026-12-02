@@ -1,3 +1,4 @@
+#include "coop_session_internal.h"
 #include "coop_test_world.h"
 #include "features/net_link/net_link_transport.h"
 #include "unity.h"
@@ -229,6 +230,179 @@ static void test_a_silence_timeout_out_of_range_is_refused(void) {
     coop_world_close(&world);
 }
 
+static coop_world_t *world_with(uint64_t seed, uint32_t capacity, uint32_t max_reliable, float delay_ms) {
+    net_link_sim_config_t config = {.reliable_queue_bytes = capacity, .max_reliable_bytes = max_reliable};
+    coop_world_open(&world, seed, 2, &config);
+    coop_side_config_t host = host_side();
+    host.baseline_max = 1U << 18;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.baseline_max = 1U << 18;
+    coop_world_join(&world, 0, &guest);
+    net_link_conditions_t path = {.delay_ms = delay_ms};
+    coop_world_conditions(&world, 0, &path, &path);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    return &world;
+}
+
+/* Three largest records at once, to a guest that reads: the queue it never had a chance to drain
+   is no stall. */
+static void test_an_honest_burst_of_largest_records_is_no_stall(void) {
+    world_with(11, 65536, 16384, 50.0F);
+    static uint8_t record[16384];
+    uint32_t largest = coop_session_record_max(world.host);
+    for (int i = 0; i < 3; i++) {
+        TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, largest));
+    }
+    coop_world_run(&world, 2.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    coop_world_close(&world);
+}
+
+/* A guest that joins a host already running longer than the silence timeout is judged from its
+   seating, not from the host's clock origin. */
+static void test_a_fresh_join_on_a_long_running_host_is_no_stall(void) {
+    net_link_sim_config_t config = {0};
+    coop_world_open(&world, 12, 2, &config);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_world_run(&world, 2.0 * (double)COOP_SILENCE_TIMEOUT_DEFAULT_S);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    net_link_conditions_t path = {.delay_ms = 50.0F};
+    coop_world_conditions(&world, 0, &path, &path);
+    world.on_tick = send_state;
+    coop_world_run(&world, 2.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    coop_world_close(&world);
+}
+
+/* A baseline larger than the link's queue, on a link of 64 KB: it flows by its own ceiling and is
+   no stall. */
+static void test_a_baseline_on_a_small_link_is_no_stall(void) {
+    world_with(13, 65536, 16384, 50.0F);
+    static uint8_t baseline[200000];
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(world.host, 1, baseline, sizeof(baseline)));
+    coop_world_run(&world, 6.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_NOT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_BASELINE, COOP_SEAT_NONE));
+    coop_world_close(&world);
+}
+
+/* The host's own stall longer than its silence timeout, then a record: the guest never had a
+   chance to take it, so its age starts over. */
+static void test_the_hosts_own_stall_is_no_guests_stall(void) {
+    net_link_sim_config_t config = {0};
+    coop_world_open(&world, 14, 2, &config);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = 5.0F;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.silence_timeout_s = 60.0F;
+    coop_world_join(&world, 0, &guest);
+    net_link_conditions_t path = {.delay_ms = 50.0F};
+    coop_world_conditions(&world, 0, &path, &path);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    coop_session_t *host_session = world.host;
+    world.host = NULL;
+    coop_world_run(&world, 10.0);
+    world.host = host_session;
+    static const uint8_t record[32] = {0};
+    coop_world_step(&world);
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, sizeof(record)));
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    coop_world_close(&world);
+}
+
+/* A link whose queue holds exactly three largest messages still gets the byte judgement: a deaf
+   guest is closed with STALLED before a record meets FULL. */
+static void test_a_deaf_guest_on_a_three_message_link_is_closed_before_full(void) {
+    world_with(15, 3U * 16384U, 16384, 10.0F);
+    world.deaf = 1U;
+    static uint8_t record[1000];
+    bool full = false;
+    for (int step = 0; step < 600 && coop_session_seated(world.host, 1); step++) {
+        coop_world_step(&world);
+        if (coop_session_seated(world.host, 1)) {
+            full |= coop_session_send_record(world.host, 1, record, sizeof(record)) == COOP_SEND_FULL;
+        }
+    }
+    TEST_ASSERT_FALSE(full);
+    coop_world_step(&world);
+    const coop_logged_t *left = host_left(1);
+    TEST_ASSERT_NOT_NULL(left);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, left->event.reason);
+    coop_world_close(&world);
+}
+
+/* A seat starts with its burst allowance: the host's first packets behind the welcome are read. */
+static void test_a_fresh_seat_reads_its_first_state_packets(void) {
+    seat_one(16, NULL);
+    coop_seat_stats_t guest_side_stats;
+    TEST_ASSERT_TRUE(coop_session_seat_stats(world.guest[0], COOP_SEAT_HOST, &guest_side_stats));
+    TEST_ASSERT_EQUAL_UINT32(0, guest_side_stats.state_flooded);
+    TEST_ASSERT_EQUAL_UINT32(0, host_stats_of(1).state_flooded);
+    coop_world_close(&world);
+}
+
+/* The allowance counts exactly at any scale: after a long gap at the highest tick rate each
+   packet still costs one, and the first set_time grants nothing for the clock's origin. */
+static void test_the_flood_allowance_counts_exactly_after_a_long_gap(void) {
+    coop_world_open(&world, 17, 1, NULL);
+    net_link_t *link = net_link_sim_host(world.sim, 1, 1);
+    coop_session_config_t config = {.link = link, .seats = 2, .tick_hz = 65535};
+    coop_session_t *session = coop_session_host(&config);
+    TEST_ASSERT_NOT_NULL(session);
+    coop_session_set_time(session, 20000.0);
+    double first = (double)session->seat[1].state_credit;
+    TEST_ASSERT_TRUE(first <= (double)(COOP_STATE_PER_TICK_DEFAULT * COOP_STATE_BURST_TICKS));
+    coop_session_set_time(session, 20016.0);
+    double before = (double)session->seat[1].state_credit;
+    coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = 1, .tick = 5};
+    coop_seat_take_state(session, &session->seat[1], &msg, 1);
+    TEST_ASSERT_TRUE((double)session->seat[1].state_credit == before - 1.0);
+    coop_session_destroy(session);
+    net_link_destroy(link);
+    coop_world_close(&world);
+}
+
+/* The heartbeat comes well inside the silence timeout: a refused config where it cannot, and
+   idle ticks clamped where it could not otherwise. */
+static void test_heartbeats_stay_inside_the_silence_timeout(void) {
+    coop_world_open(&world, 18, 1, NULL);
+    net_link_t *link = net_link_sim_host(world.sim, 1, 1);
+    coop_session_config_t config = {.link = link, .seats = 2, .tick_hz = 1, .silence_timeout_s = 1.0F};
+    TEST_ASSERT_NOT_NULL(coop_session_config_error(&config, true));
+    net_link_destroy(link);
+    coop_world_close(&world);
+
+    coop_world_open(&world, 19, 1, NULL);
+    coop_side_config_t host = host_side();
+    host.tick_hz = 4;
+    host.silence_timeout_s = 4.0F;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.silence_timeout_s = 4.0F;
+    coop_world_join(&world, 0, &guest);
+    world.dt = 0.25;
+    coop_world_run(&world, 3.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_session_set_idle_ticks(world.host, COOP_IDLE_TICKS_MAX);
+    coop_session_set_idle_ticks(world.guest[0], COOP_IDLE_TICKS_MAX);
+    coop_world_run(&world, 60.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -239,5 +413,13 @@ int main(void) {
     RUN_TEST(test_a_deaf_guest_is_closed_with_stalled_once_nothing_was_taken_for_the_timeout);
     RUN_TEST(test_a_flooding_guest_reaches_the_game_at_a_bounded_rate);
     RUN_TEST(test_a_silence_timeout_out_of_range_is_refused);
+    RUN_TEST(test_an_honest_burst_of_largest_records_is_no_stall);
+    RUN_TEST(test_a_fresh_join_on_a_long_running_host_is_no_stall);
+    RUN_TEST(test_a_baseline_on_a_small_link_is_no_stall);
+    RUN_TEST(test_the_hosts_own_stall_is_no_guests_stall);
+    RUN_TEST(test_a_deaf_guest_on_a_three_message_link_is_closed_before_full);
+    RUN_TEST(test_a_fresh_seat_reads_its_first_state_packets);
+    RUN_TEST(test_the_flood_allowance_counts_exactly_after_a_long_gap);
+    RUN_TEST(test_heartbeats_stay_inside_the_silence_timeout);
     return UNITY_END();
 }

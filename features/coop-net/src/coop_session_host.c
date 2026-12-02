@@ -163,6 +163,7 @@ static void greet(coop_session_t *session, int slot, const coop_wire_msg_t *hell
     }
     coop_seat_t *path = &session->seat[seat];
     coop_seat_reset(path, session->tick_hz);
+    coop_seat_watch(session, path);
     path->seated = true;
     path->peer = pending.peer;
     path->identity = pending.identity;
@@ -236,12 +237,45 @@ void coop_host_handle(coop_session_t *session, const net_link_event_t *event) {
     }
 }
 
-void coop_host_set_time(coop_session_t *session) {
+/* One look at a guest's reliable queue, when all that was handed over before is on the wire:
+   it moved when it was empty at either look or when less of it is left than was handed over
+   in between. A queue the guest never had a chance to take from has no age. */
+static void sample_reliable(coop_session_t *session, coop_seat_t *path, bool own_gap) {
+    net_link_stats_t stats;
+    if (!net_link_stats(session->link, path->peer, &stats)) {
+        return;
+    }
+    const uint64_t sent = path->sent_bytes[COOP_LANE_RECORDS] + path->sent_bytes[COOP_LANE_BASELINE];
+    const uint64_t pending = stats.pending_reliable_bytes;
+    const bool moved = pending == 0 || path->reliable_pending_seen == 0 || (uint64_t)path->reliable_pending_seen + (sent - path->reliable_sent_seen) > pending;
+    if (own_gap || !path->reliable_sampled || moved) {
+        path->reliable_moved_s = session->now_s;
+    }
+    path->reliable_sampled = true;
+    path->reliable_pending_seen = stats.pending_reliable_bytes;
+    path->reliable_sent_seen = sent;
+}
+
+void coop_host_set_time(coop_session_t *session, bool own_gap) {
     for (int slot = 0; slot < COOP_PENDING_MAX; slot++) {
         if (session->pending[slot].peer != NET_LINK_PEER_NONE && session->now_s - session->pending[slot].since_s > session->handshake_timeout_s) {
             drop_pending(session, slot, COOP_CLOSE_HANDSHAKE);
         }
     }
+    for (uint8_t seat = 1; seat < session->seats; seat++) {
+        coop_seat_t *path = &session->seat[seat];
+        if (path->seated && path->watched) {
+            sample_reliable(session, path, own_gap);
+        }
+    }
+}
+
+/* The byte judgement holds where the link's queue has room for three largest messages: past
+   two largest short of its capacity the next record could meet FULL. */
+static uint64_t stall_bytes(const coop_session_t *session) {
+    const uint64_t capacity = net_link_reliable_capacity(session->link);
+    const uint64_t room = 2ULL * session->reliable_max;
+    return capacity >= room + session->reliable_max ? capacity - room : 0;
 }
 
 /* Hands the next pieces of a baseline to the link while it keeps little of it queued. */
@@ -258,7 +292,13 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
         if (!net_link_stats(session->link, path->peer, &stats)) {
             return;
         }
-        if (stats.pending_reliable_bytes > 0 && (uint64_t)stats.pending_reliable_bytes + header + chunk > COOP_BASELINE_IN_FLIGHT) {
+        /* Below the stall judgement's bytes by a largest message, so records still fit beside it. */
+        uint64_t ceiling = COOP_BASELINE_IN_FLIGHT;
+        const uint64_t judged = stall_bytes(session);
+        if (judged > 0 && judged - session->reliable_max < ceiling) {
+            ceiling = judged - session->reliable_max;
+        }
+        if (stats.pending_reliable_bytes > 0 && (uint64_t)stats.pending_reliable_bytes + header + chunk > ceiling) {
             return;
         }
         coop_wire_msg_t msg = {
@@ -278,34 +318,36 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
     }
 }
 
-/* A guest that takes nothing more of the reliable queue. Judged by bytes where the link names
-   its capacity: closing while two largest messages still fit leaves room for the close and
-   keeps the game's own records from meeting FULL first. Judged by age everywhere: the queue
-   moved when it emptied or when less of it is left than was handed over since the last look. */
-static bool stalled(coop_session_t *session, coop_seat_t *path) {
-    net_link_stats_t stats;
-    if (!net_link_stats(session->link, path->peer, &stats)) {
+/* A guest that takes nothing more of the reliable queue, judged on the queue as set_time saw it:
+   bytes on the wire that did not move. Near the link's capacity it gets a grace of two round
+   trips and a quarter second, the time an honest reader needs to acknowledge a burst, so the
+   close comes before the next records meet FULL; below it, the silence timeout. */
+static bool stalled(const coop_session_t *session, const coop_seat_t *path) {
+    if (!path->reliable_sampled) {
         return false;
     }
-    const uint64_t sent = path->sent_bytes[COOP_LANE_RECORDS] + path->sent_bytes[COOP_LANE_BASELINE];
-    const uint64_t pending = stats.pending_reliable_bytes;
-    if (pending == 0 || (uint64_t)path->reliable_pending_seen + (sent - path->reliable_sent_seen) > pending) {
-        path->reliable_moved_s = session->now_s;
-    }
-    path->reliable_pending_seen = stats.pending_reliable_bytes;
-    path->reliable_sent_seen = sent;
-    const uint64_t capacity = net_link_reliable_capacity(session->link);
-    const uint64_t room = 2ULL * session->reliable_max;
-    if (capacity > room + session->reliable_max && pending > capacity - room) {
+    const double age = session->now_s - path->reliable_moved_s;
+    const uint64_t judged = stall_bytes(session);
+    const double rtt = path->rtt.samples > 0 ? path->rtt.smoothed : 0.125;
+    if (judged > 0 && path->reliable_pending_seen > judged && age > 0.25 + 2.0 * rtt) {
         return true;
     }
-    return session->now_s - path->reliable_moved_s > session->silence_timeout_s;
+    return age > session->silence_timeout_s;
 }
 
 /* A guest closed here never comes back to this loop: its seat is vacated at once. */
 static void judge_guests(coop_session_t *session) {
     if (!coop_session_heard_all(session)) {
         return;
+    }
+    /* Back from a stretch it did not judge (its own stall, or polls that never emptied the
+       link): what the guests could not answer meanwhile is no age of theirs. */
+    double gap_max = session->tick_hz > 0 && 3.0 / (double)session->tick_hz > COOP_RTT_GAP_S ? 3.0 / (double)session->tick_hz : COOP_RTT_GAP_S;
+    bool resumed = session->judged && session->now_s - session->judged_s > gap_max;
+    session->judged = true;
+    session->judged_s = session->now_s;
+    for (uint8_t seat = 1; resumed && seat < session->seats; seat++) {
+        session->seat[seat].reliable_moved_s = session->now_s;
     }
     for (uint8_t seat = 1; seat < session->seats; seat++) {
         coop_seat_t *path = &session->seat[seat];

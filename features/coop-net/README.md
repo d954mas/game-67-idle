@@ -206,25 +206,36 @@ emptied the link, so its own stall never reads as the peer's silence:
   state packet at least every idle ticks, so silence is a stopped process or a
   dead path. 45 s: a stall of 30 s (a minimised window, a debugger, a hung
   driver; the stand's edge_minimize scenarios) resumes in its seat with its
-  catch-up to spare, one of a minute does not hold the others' world. A link with a timeout of its own (Steam's `timeout_s`, 10 s by
-  default) must be opened with a longer one when the session's reason should
-  be the one both sides read; a link that gives up first ends the seat with
-  the link's `TIMEOUT`, kept all the same. Steam notices silence only while
-  reliable data waits, and its networking thread may answer for a process
-  whose game loop stopped, so the session's own judgement is the one that
-  holds on every transport.
-- **Stall.** A host closes with `STALLED` a guest whose reliable queue on the
-  link came within two largest messages of `net_link_reliable_capacity` (where
-  the link names one and it holds three), so the close and the game's own
-  records never meet `FULL` first; and one that took nothing of the queue for
-  `silence_timeout_s` (it moved when it emptied or when less of it was left
-  than was handed over since). A guest that stops reading but still sends is
+  catch-up to spare, one of a minute does not hold the others' world. A link that names its own timeout
+  (`net_link_timeout_s`: Steam's `timeout_s`, 10 s by default) must have a
+  longer one, or `coop_session_host` and `coop_session_join` refuse the config
+  (`coop_session_config_error` says why), since the link would end every seat
+  first with its own `TIMEOUT`; with a link that cannot tell, keep it longer
+  all the same. Steam notices silence only while reliable data waits, and its
+  networking thread may answer for a process whose game loop stopped, so the
+  session's own judgement is the one that holds on every transport. Heartbeats
+  stay inside it: a host refuses a timeout shorter than four ticks, and the
+  idle ticks between a side's state packets are held to a quarter of the
+  timeout.
+- **Stall.** A host judges a guest's reliable queue as `set_time` saw it,
+  when everything handed over before was on the wire: the queue moved when it
+  was empty at either look, or when less of it was left than was handed over
+  in between, so bytes queued this tick, or a queue the guest never had a
+  chance to take from, have no age; seating and the host's own stall or
+  unpolled stretch start the age over. The host closes with `STALLED` a guest
+  whose queue sits past two largest messages short of
+  `net_link_reliable_capacity` (where the link names one and it holds three or
+  more) without moving for two round trips and a quarter second, so the close
+  comes before the game's records meet `FULL`; and one whose queue did not move
+  for `silence_timeout_s`. A baseline keeps its pieces in flight a largest
+  message below that judgement. A guest that stops reading but still sends is
   heard, so only this catches it on a transport that never times it out.
 - **Flood.** A path delivers at most `state_per_tick_max` state packets a tick
   (default 33, all an acknowledgement can name) on this side's clock, empty
   ones included; unused allowance carries over for `COOP_STATE_BURST_TICKS`
   ticks, or for one whole gap between `set_time` calls, so the packets that
-  waited out this side's own stall all arrive. The rest is dropped unread and
+  waited out this side's own stall all arrive; a seat starts with the burst,
+  and the first `set_time` grants nothing for the clock's origin. The rest is dropped unread and
   counted in `state_flooded`; nobody is closed for it.
 
 ## Pacing a weak channel
