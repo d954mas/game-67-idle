@@ -1335,6 +1335,45 @@ static void test_a_received_holder_is_checked(void) {
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.stale, after.stale, "a refused holder was counted again by a state that did not name it");
 }
 
+/* A refused holder is counted with the record whose holder group the receiver merged: an older
+   state that reaches the copy after the claim ended merged none, and counts nothing. */
+static void test_a_reordered_older_state_does_not_count_a_refused_holder_again(void) {
+    for (int i = 0; i < 90; i++) {
+        tick_all();
+    }
+    static sync_codec_t codec;
+    TEST_ASSERT_TRUE(sync_codec_init(&codec, &LIMITS));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    body_sync_traffic_t before, after;
+    const uint32_t ahead[2] = {tick_no + 6u, tick_no + 3u};
+    for (int round = 0; round < 2; round++) {
+        sync_record_t r;
+        memset(&r, 0, sizeof(r));
+        r.slot = 0;
+        r.generation_low = 1;
+        r.position[0] = 3.0f;
+        r.position[1] = 0.2f;
+        r.rotation[3] = 1.0f;
+        r.rare.groups = SYNC_RARE_HOLDER;
+        r.rare.holder_slot = 37; /* a slot bound under another generation */
+        r.rare.holder_generation_low = 3;
+        TEST_ASSERT_TRUE(sync_codec_limit(&codec, &r));
+        sync_packet_writer_t w;
+        sync_packet_begin(&w, packet, sizeof(packet));
+        TEST_ASSERT_TRUE(sync_packet_add(&w, &codec, &r));
+        uint32_t size = sync_packet_finish(&w);
+        TEST_ASSERT_TRUE(body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &before));
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, ahead[round], packet, size));
+        TEST_ASSERT_TRUE(body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &after));
+        if (round == 0) {
+            TEST_ASSERT_TRUE_MESSAGE(after.stale > before.stale, "the refused holder of a claimed body went uncounted");
+            TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
+        } else {
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.stale, after.stale, "an older state counted the holder it did not merge");
+        }
+    }
+}
+
 /* What the host relays of a guest's body carries its motion as the guest sent it: an honest relay
    never hands the other guests a base type that nobody set. */
 static void test_a_relay_carries_the_owners_base(void) {
@@ -4375,6 +4414,7 @@ int main(void) {
     RUN_TEST(test_a_copy_before_its_first_state_keeps_its_bound_base);
     RUN_TEST(test_a_heavy_body_bound_held_is_not_light);
     RUN_TEST(test_a_received_holder_is_checked);
+    RUN_TEST(test_a_reordered_older_state_does_not_count_a_refused_holder_again);
     RUN_TEST(test_a_relay_carries_the_owners_base);
     return UNITY_END();
 }

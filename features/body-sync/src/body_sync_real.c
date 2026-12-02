@@ -810,15 +810,16 @@ static void timeline_of(const sync_record_t *r, uint8_t seat, uint32_t tick, uin
 /* The groups the receiver keeps for a body, as authority reads them; `hold` and `flags` stand in
    for a group never received. */
 static void note_received(body_sync_t *s, sync_authority_body_t *a, const sync_received_t *in, const sync_record_t *r, uint8_t hold,
-                          uint8_t flags, bool motion, body_sync_traffic_t *t) {
+                          uint8_t flags, bool motion, uint32_t sample, body_sync_traffic_t *t) {
     bool named = (in->known & SYNC_RARE_HOLDER) && in->rare.holder_slot < BODY_SYNC_BODIES_MAX;
     body_sync_id_t holder = named ? sync_authority_holder_id(&s->authority, in->rare.holder_slot, in->rare.holder_generation_low, SYNC_GEN_BITS)
                                   : BODY_SYNC_ID_NONE;
     /* A holder not bound here, or one that loops in this view, reads as none: counted stale, once,
-       with the state that named it (the receiver keeps the group for the states after). */
+       with the state that named it (the receiver keeps the group for the states after). A record
+       older than the stored group did not merge its own, so it names nothing to count. */
     bool read = sync_authority_received(&s->authority, a, (in->known & SYNC_RARE_AUTHORITY) ? in->rare.hold : hold, holder,
                                         (in->known & SYNC_RARE_FLAGS) ? in->rare.flags : flags);
-    t->stale += (r->rare.groups & SYNC_RARE_HOLDER) && ((named && holder == BODY_SYNC_ID_NONE) || !read) ? 1u : 0u;
+    t->stale += (r->rare.groups & SYNC_RARE_HOLDER) && in->rare_tick == sample && ((named && holder == BODY_SYNC_ID_NONE) || !read) ? 1u : 0u;
     if (in->known & SYNC_RARE_MOTION) {
         sync_authority_received_base(a, in->rare.base_kinematic);
     }
@@ -905,7 +906,7 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
                    until then (sync_authority_note_motion). */
                 if (sync_receiver_merge_rare(&s->receiver, seat, sample, r)) {
                     note_received(s, a, &s->receiver.bodies[r->slot], r, a->has_in ? a->in_hold : (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE,
-                                  a->has_in ? a->in_flags : a->flags, false, t);
+                                  a->has_in ? a->in_flags : a->flags, false, sample, t);
                 }
                 continue;
             }
@@ -920,7 +921,7 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
         sync_playback_file(&s->playback, timeline, sample, r);
         body_sync_authority_t now;
         sync_authority_describe(&s->authority, a, &now);
-        note_received(s, a, &s->receiver.bodies[r->slot], r, (uint8_t)now.hold, a->flags, true, t);
+        note_received(s, a, &s->receiver.bodies[r->slot], r, (uint8_t)now.hold, a->flags, true, sample, t);
         if (is_host(s)) {
             sync_authority_received_pose(&s->authority, a, seat, tick, s->playback.timelines[seat].delay,
                                          s->config.max_speed / (float)s->config.tick_hz, s->receiver.bodies[r->slot].newest.position);
