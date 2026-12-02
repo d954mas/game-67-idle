@@ -78,6 +78,16 @@ bool sync_authority_holder_ok(const sync_authority_t *a, body_sync_id_t id, body
 
 static body_sync_id_t id_of(const sync_authority_t *a, const sync_authority_body_t *b) { return body_sync_id_make(slot_of(a, b), b->generation); }
 
+/* A carrier named while a guest simulated the body was checked against the claim's holder, not
+   against the copy's own word, which names the body again as soon as it stops being local. When
+   that word closes a loop it is refused and counted once: no later state names it again. */
+static void leaving_local_revalidate(sync_authority_t *a, sync_authority_body_t *b) {
+    if (b->has_in && !sync_authority_holder_ok(a, id_of(a, b), b->in_holder)) {
+        b->in_holder = BODY_SYNC_ID_NONE;
+        a->holders_refused++;
+    }
+}
+
 /* Becoming local continues the last owner's body: its state bits and hold now, its motion type
    and velocities at the next apply. The carrier stays only where the header says (a seat that
    left); a claim or a move starts with no holder. */
@@ -254,10 +264,8 @@ static void guest_authority(sync_authority_t *a, sync_authority_body_t *b, const
     if (was_local && !now_local && owned) {
         b->in_base_kinematic = b->base_kinematic;
     }
-    /* A carrier named while this seat's claim stood was checked against the claim's holder; the
-       copy's own word may now close a loop with it. */
-    if (was_local && !now_local && b->has_in && !sync_authority_holder_ok(a, id_of(a, b), b->in_holder)) {
-        b->in_holder = BODY_SYNC_ID_NONE;
+    if (was_local && !now_local) {
+        leaving_local_revalidate(a, b);
     }
     if (!was_local && now_local) {
         take_local(b, false);
@@ -516,6 +524,7 @@ body_sync_result_t sync_authority_release(sync_authority_t *a, body_sync_id_t id
     rest_forget(b);
     b->hold = BODY_SYNC_HOLD_UNTIL_RELEASE;
     b->holder = BODY_SYNC_ID_NONE;
+    leaving_local_revalidate(a, b);
     return BODY_SYNC_OK;
 }
 
@@ -535,6 +544,7 @@ void sync_authority_expire_claims(sync_authority_t *a, uint32_t tick_hz) {
             a->claims_expired++;
         } else if (r != BODY_SYNC_FULL) {
             b->claim_pending = false; /* nothing to release: the claim ends here, once */
+            leaving_local_revalidate(a, b);
         }
     }
 }

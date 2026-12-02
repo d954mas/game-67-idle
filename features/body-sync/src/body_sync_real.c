@@ -3320,6 +3320,7 @@ bool body_sync_traffic(const body_sync_t *s, uint8_t seat, body_sync_traffic_t *
         out->takes = a->takes_sent;
         out->returns = a->returns_sent;
         out->claim_timeouts = a->claims_expired;
+        out->stale += a->holders_refused;
     }
     return true;
 }

@@ -1218,6 +1218,47 @@ static void test_a_refused_claim_leaves_no_holder_loop(void) {
     sync_authority_describe(&guest, ga, &of_a);
     sync_authority_describe(&guest, gd, &of_d);
     TEST_ASSERT_FALSE_MESSAGE(of_a.holder == D && of_d.holder == A, "two bodies name each other as holder");
+    TEST_ASSERT_TRUE_MESSAGE(guest.holders_refused >= 1, "the refused carrier was not counted");
+    uint32_t counted = guest.holders_refused;
+    deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(counted, guest.holders_refused, "a refused carrier counted again");
+}
+
+/* A claim taken while the copy names a carrier, and a carrier of its own naming the body back,
+   ends by release or by expiry with no loop, and the refused carrier is counted. */
+static void claimed_body_with_a_carrier_that_names_it_back(sync_authority_body_t **ga, sync_authority_body_t **gd) {
+    start();
+    *ga = sync_authority_body(&guest, A);
+    *gd = sync_authority_body(&guest, D);
+    TEST_ASSERT_TRUE(sync_authority_received(&guest, *ga, BODY_SYNC_HOLD_UNTIL_RELEASE, D, 0));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_TRUE(sync_authority_received(&guest, *gd, BODY_SYNC_HOLD_UNTIL_RELEASE, A, 0));
+}
+
+static void assert_no_loop_and_counted(sync_authority_body_t *ga, sync_authority_body_t *gd) {
+    body_sync_authority_t of_a, of_d;
+    sync_authority_describe(&guest, ga, &of_a);
+    sync_authority_describe(&guest, gd, &of_d);
+    TEST_ASSERT_FALSE_MESSAGE(of_a.holder == D && of_d.holder == A, "two bodies name each other as holder");
+    TEST_ASSERT_TRUE_MESSAGE(guest.holders_refused >= 1, "the refused carrier was not counted");
+}
+
+static void test_a_released_claim_leaves_no_holder_loop(void) {
+    sync_authority_body_t *ga, *gd;
+    claimed_body_with_a_carrier_that_names_it_back(&ga, &gd);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(&guest, A));
+    assert_no_loop_and_counted(ga, gd);
+}
+
+static void test_an_expired_claim_leaves_no_holder_loop(void) {
+    sync_authority_body_t *ga, *gd;
+    claimed_body_with_a_carrier_that_names_it_back(&ga, &gd);
+    uint32_t hz = 16;
+    uint32_t limit = (uint32_t)ceilf(SYNC_POLICY_CLAIM_ANSWER_MAX_S * (float)hz);
+    guest.now = guest.now + limit + 1u;
+    sync_authority_expire_claims(&guest, hz);
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_local(&guest, ga), "the claim did not expire");
+    assert_no_loop_and_counted(ga, gd);
 }
 
 int main(int argc, char **argv) {
@@ -1236,6 +1277,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_settled_hold_ends_where_it_should);
     RUN_TEST(test_a_holder_is_named_by_its_low_generation_bits);
     RUN_TEST(test_a_refused_claim_leaves_no_holder_loop);
+    RUN_TEST(test_a_released_claim_leaves_no_holder_loop);
+    RUN_TEST(test_an_expired_claim_leaves_no_holder_loop);
     RUN_TEST(test_a_take_continues_the_locks_and_the_hold_decides_the_type);
     RUN_TEST(test_records_carry_the_body_and_owners_keep_their_own);
     RUN_TEST(test_a_copied_claim_record_is_polled_once);

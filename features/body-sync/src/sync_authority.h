@@ -195,6 +195,7 @@ typedef struct sync_authority {
     sync_policy_mode_t mode;
     /* Counts for body_sync_traffic: a guest's takes sent and returns, the host's answers by seat. */
     uint32_t takes_sent, returns_sent;
+    uint32_t holders_refused; /* guest: carriers refused when a body stopped being local, counted as stale */
     uint32_t claims_expired; /* guest: claims released unanswered past SYNC_POLICY_CLAIM_ANSWER_MAX_S */
     uint32_t granted[BODY_SYNC_SEATS_MAX], refused_takes[BODY_SYNC_SEATS_MAX], reclaimed[BODY_SYNC_SEATS_MAX];
     /* Host: how the ownerships its granted takes gave each seat ended: all of them, by the seat's

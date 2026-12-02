@@ -997,6 +997,7 @@ bool body_sync_traffic(const body_sync_t *s, uint8_t seat, body_sync_traffic_t *
     *out = s->traffic[seat];
     if (!sync_authority_is_host(&s->authority) && seat == BODY_SYNC_SEAT_HOST) {
         out->claim_timeouts = s->authority.claims_expired;
+        out->stale += s->authority.holders_refused;
     }
     return true;
 }
