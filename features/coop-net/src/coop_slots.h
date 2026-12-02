@@ -4,9 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Who may take a path's next message slot: pure logic, one per path, no session, link or clock.
-   The caller asks before it tries the link and reports how the try ended; the order lives here
-   alone (coop_slots.c). Fairness is counted in turns, so it holds whatever the frame spacing. */
+/* Who may take a path's next message slot: pure logic, one per path, no session or link. The
+   caller asks before it tries the link and reports how the try ended; the order lives here alone
+   (coop_slots.c). Fairness is counted in turns, so it holds whatever the frame spacing; time only
+   bounds how long a claim the game left behind holds anyone back. */
 
 typedef enum coop_slot_class {
     COOP_SLOT_SESSION = 0, /* the session's own messages waiting in an outbox */
@@ -41,11 +42,11 @@ typedef struct coop_slots {
     uint32_t taken;                       /* slots taken on the path */
     uint32_t claim_turns;                 /* turns a claim had: a slot, spent, or dropped on its turn */
     coop_slot_class_t last_reliable;      /* RECORD or PIECE, whichever took a slot last */
-    uint32_t give_up_ticks;               /* a live claim not tried this many ticks in a row is given up */
+    double tried_s[COOP_SLOT_CLASSES];    /* RECORD, PIECE: the end of the last tick the class tried */
+    double give_up_s;                     /* a live claim not tried for this long, and two ticks, is given up */
 } coop_slots_t;
 
-/* give_up_ticks: at least 2, so a game that retries every second tick keeps its claim. */
-void coop_slots_reset(coop_slots_t *slots, uint32_t give_up_ticks);
+void coop_slots_reset(coop_slots_t *slots, double give_up_s);
 /* SESSION and HEARTBEAT wait while their condition holds (an outbox not empty, a heartbeat due);
    the caller restates it before asking. */
 void coop_slots_due(coop_slots_t *slots, coop_slot_class_t which, bool due);
@@ -62,8 +63,8 @@ void coop_slots_full(coop_slots_t *slots, coop_slot_class_t which);
 /* RECORD or PIECE ended without contending for a slot (the session's own byte reserve, the
    baseline's ceiling, an error): no claim. */
 void coop_slots_drop(coop_slots_t *slots, coop_slot_class_t which);
-/* The tick is over: a live claim not tried for give_up_ticks in a row is given up, since the game
-   stopped asking for it; until then it keeps the heartbeat and the state yielding. */
-void coop_slots_end_tick(coop_slots_t *slots);
+/* The tick is over: a live claim not tried for two ticks in a row and for give_up_s is given up,
+   since the game stopped asking for it; until then it keeps the heartbeat and the state yielding. */
+void coop_slots_end_tick(coop_slots_t *slots, double now_s);
 
 #endif

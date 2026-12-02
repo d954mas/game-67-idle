@@ -55,9 +55,9 @@ void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz) {
     coop_recv_window_reset(&seat->recv);
     coop_rtt_reset(&seat->rtt);
     coop_clock_reset(&seat->clock, tick_hz);
-    /* Two heartbeats of ticks: a game that sends a record now and then keeps its claim between
-       tries, and a claim nobody comes back for holds the heartbeat back no longer than that. */
-    coop_slots_reset(&seat->slots, (uint32_t)(2.0 * (double)COOP_HEARTBEAT_S * (double)tick_hz));
+    /* Two heartbeats: a game that sends a record now and then keeps its claim between tries, and
+       a claim nobody comes back for holds the heartbeat back no longer than that. */
+    coop_slots_reset(&seat->slots, 2.0 * (double)COOP_HEARTBEAT_S);
 }
 
 const char *coop_session_config_error(const coop_session_config_t *config, bool host) {
@@ -389,7 +389,7 @@ static void heartbeats_idle(coop_session_t *session) {
             }
         }
         path->state_this_tick = false;
-        coop_slots_end_tick(&path->slots);
+        coop_slots_end_tick(&path->slots, session->now_s);
     }
 }
 
@@ -848,7 +848,7 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
     if (msg->has_ack && newest_from_peer) {
         /* Progress: the acknowledgement names a packet this side sent, newer than the newest
            acknowledged so far. */
-        const bool sent_it = seat->send.sent > 0 && (int32_t)(seat->send.next - 1U - msg->ack) >= 0;
+        const bool sent_it = coop_send_window_sent(&seat->send, msg->ack);
         if (sent_it && (!seat->ack_known || (int32_t)(msg->ack - seat->ack_newest) > 0)) {
             seat->ack_known = true;
             seat->ack_newest = msg->ack;

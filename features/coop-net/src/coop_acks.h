@@ -18,6 +18,7 @@ enum {
 typedef struct coop_send_window {
     uint32_t next;        /* number of the next packet */
     uint32_t sent;        /* packets sent, saturating at the window */
+    bool lapped;          /* `next` wrapped: every number has been sent */
     bool has_newest_ack;
     uint32_t newest_ack;  /* the newest packet the peer named as its newest received */
     double send_time[COOP_FATE_WINDOW];
@@ -49,6 +50,9 @@ typedef enum coop_recv_verdict {
 void coop_send_window_reset(coop_send_window_t *window);
 /* Records a packet leaving at `now_s` and returns its number. */
 uint32_t coop_send_window_push(coop_send_window_t *window, double now_s);
+/* True when `number` names a packet this side sent: numbers start at 0, so the range is
+   [0, next - 1] until `next` wraps. */
+bool coop_send_window_sent(const coop_send_window_t *window, uint32_t number);
 coop_packet_fate_t coop_send_window_fate(const coop_send_window_t *window, uint32_t number);
 /* Applies one acknowledgement. Returns the round-trip sample it gives, in seconds, or a
    negative value: only the first word for `ack` itself, with a wait that fit, gives one. An

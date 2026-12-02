@@ -1258,6 +1258,99 @@ static void test_a_record_goes_with_frames_two_seconds_apart(void) {
     coop_world_close(&world);
 }
 
+/* One tick a second and the game's state every tick on a roomy link: a state packet is itself the
+   heartbeat, so every state goes and no empty one is sent beside it. */
+static uint32_t states_tried, states_sent;
+static void host_state_every_tick(void *context, coop_world_t *w, int side) {
+    (void)context;
+    static const uint8_t payload[8] = {5};
+    if (side == COOP_WORLD_HOST && coop_session_seated(w->host, 1)) {
+        states_tried++;
+        states_sent += coop_session_send_state(w->host, 1, payload, sizeof(payload), NULL) == COOP_SEND_OK ? 1U : 0U;
+    }
+}
+
+static void test_the_games_state_is_the_heartbeat_at_one_tick_a_second(void) {
+    coop_world_open(&world, 96, 1, NULL);
+    coop_side_config_t host = host_side();
+    host.tick_hz = 1;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    world.dt = 1.0;
+    coop_world_run(&world, 5.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    const uint32_t numbered = world.host->seat[1].send.next;
+    states_tried = states_sent = 0;
+    world.on_tick = host_state_every_tick;
+    coop_world_run(&world, 30.0);
+    TEST_ASSERT_TRUE(states_tried > 0);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(states_tried, states_sent, "a state was held back for a heartbeat");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(states_sent, world.host->seat[1].send.next - numbered, "an empty heartbeat went beside the state");
+    coop_world_close(&world);
+}
+
+/* Frames half a second apart at 60 ticks a second on one message slot: the state takes the slot,
+   a record meets FULL and the game drops it. The claim it left is given up within a bounded
+   time, so the heartbeat keeps the reading guest well inside its silence timeout. */
+static double beat_gap_max;
+static bool record_dropped;
+static void state_and_one_dropped_record(void *context, coop_world_t *w, int side) {
+    send_state(context, w, side);
+    if (side != COOP_WORLD_HOST || !coop_session_seated(w->host, 1)) {
+        return;
+    }
+    const coop_seat_t *path = &w->host->seat[1];
+    const double gap = w->host->now_s - path->state_sent_s;
+    beat_gap_max = gap > beat_gap_max ? gap : beat_gap_max;
+    if (!record_dropped) {
+        static const uint8_t record[8] = {8};
+        record_dropped = coop_session_send_record(w->host, 1, record, sizeof(record)) == COOP_SEND_FULL;
+    }
+}
+
+static void test_a_dropped_record_at_long_frames_holds_back_no_heartbeat(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 97, 1, &tiny);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    world.on_tick = send_state;
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    world.dt = 0.5;
+    beat_gap_max = 0.0;
+    record_dropped = false;
+    world.on_tick = state_and_one_dropped_record;
+    coop_world_run(&world, 2.0 * (double)COOP_SILENCE_TIMEOUT_DEFAULT_S);
+    TEST_ASSERT_TRUE_MESSAGE(record_dropped, "the record was never refused");
+    TEST_ASSERT_NULL_MESSAGE(host_left(1), "the guest was closed");
+    TEST_ASSERT_NULL_MESSAGE(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE), "the guest timed the host out");
+    TEST_ASSERT_TRUE_MESSAGE(beat_gap_max < (double)COOP_SILENCE_TIMEOUT_MIN_S, "the host went silent for a timeout");
+    coop_world_close(&world);
+}
+
+/* After only packet 0, an acknowledgement of a number never sent, however it compares, is no
+   progress. */
+static void test_an_acknowledgement_of_a_number_never_sent_is_no_progress(void) {
+    seat_one(98, NULL);
+    world.on_tick = NULL;
+    coop_seat_t *path = &world.host->seat[1];
+    path->state_credit = 1.0e9;
+    coop_send_window_reset(&path->send);
+    path->ack_known = false;
+    coop_send_window_push(&path->send, world.host->now_s);
+    const double acked = path->acked_s;
+    world.host->now_s += 1.0;
+    coop_wire_msg_t g = {.kind = COOP_WIRE_STATE, .tick = path->recv.newest_tick + 1U, .has_ack = true, .ack = 0x80000001U};
+    g.number = path->recv.newest + 1U;
+    coop_seat_take_state(world.host, path, &g, 1);
+    TEST_ASSERT_TRUE_MESSAGE(path->acked_s == acked, "a number never sent moved the acknowledgement clock");
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -1304,5 +1397,8 @@ int main(void) {
     RUN_TEST(test_one_slot_at_one_tick_a_second_shares_heartbeats_and_reliable_work);
     RUN_TEST(test_reliable_backpressure_holds_back_neither_state_nor_heartbeat);
     RUN_TEST(test_a_record_goes_with_frames_two_seconds_apart);
+    RUN_TEST(test_the_games_state_is_the_heartbeat_at_one_tick_a_second);
+    RUN_TEST(test_a_dropped_record_at_long_frames_holds_back_no_heartbeat);
+    RUN_TEST(test_an_acknowledgement_of_a_number_never_sent_is_no_progress);
     return UNITY_END();
 }

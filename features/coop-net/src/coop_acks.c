@@ -24,10 +24,15 @@ uint32_t coop_send_window_push(coop_send_window_t *window, double now_s) {
     window->fate[slot_of(number)] = COOP_PACKET_PENDING;
     window->send_time[slot_of(number)] = now_s;
     window->next = number + 1U;
+    window->lapped = window->lapped || window->next == 0U;
     if (window->sent < COOP_FATE_WINDOW) {
         window->sent++;
     }
     return number;
+}
+
+bool coop_send_window_sent(const coop_send_window_t *window, uint32_t number) {
+    return window->sent > 0 && (window->lapped || number <= window->next - 1U);
 }
 
 coop_packet_fate_t coop_send_window_fate(const coop_send_window_t *window, uint32_t number) {
