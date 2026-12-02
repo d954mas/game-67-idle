@@ -223,7 +223,8 @@ emptied the link, so its own stall never reads as the peer's silence:
 - **Stall.** A host closes with `STALLED` (the seat kept as for any end but a
   kick) a guest whose game acknowledged no newer state packet of the host's for
   `silence_timeout_s`, this tick's acknowledgements included, judged on the
-  newest acknowledged packet number however far behind the fate window it is.
+  newest acknowledged packet, counted over the whole path (64 bits) so neither
+  the fate window nor a wrap of the 16-bit numbers hides progress.
   A session acknowledges a packet only once its poll took it, so this is the game
   reading, whatever its transport acknowledged into a receive buffer (Steam
   does, while the game does not poll). The host sends a state packet at least
@@ -233,7 +234,9 @@ emptied the link, so its own stall never reads as the peer's silence:
 - **Full.** The session's own reliable messages (welcome and roster, seat
   notices, a baseline's cut) never close anyone on `FULL`: one the link cannot
   take waits in the path's outbox and goes, in order, before anything later on
-  that path, retried at every `end_tick`. The outbox holds `COOP_OUTBOX_MAX`
+  that path, state packets and heartbeats included (a state send answers
+  `DROPPED` meanwhile), retried at every `end_tick`. A guest's hello the link
+  refuses goes again each tick until the handshake deadline. The outbox holds `COOP_OUTBOX_MAX`
   messages (24 at 8 seats): a welcome and the roster, a cut, and a LEFT and a
   JOINED for several changes of other seats while the guest cannot take them;
   only a guest that stopped reading fills it, and then it is closed `STALLED`.

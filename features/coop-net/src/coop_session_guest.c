@@ -238,6 +238,20 @@ static void message(coop_session_t *session, const net_link_event_t *event) {
     }
 }
 
+/* False when the link refused it: it goes again each tick until the handshake deadline. */
+static bool send_hello(coop_session_t *session) {
+    coop_wire_msg_t hello = {
+        .kind = COOP_WIRE_HELLO,
+        .protocol = COOP_SESSION_PROTOCOL,
+        .build_key = session->build_key,
+        .player_key = session->player_key,
+        .baseline_max = session->baseline_max,
+        .bytes = session->world_key,
+        .size = session->world_key_size,
+    };
+    return coop_session_send_wire(session, session->host_peer, &hello);
+}
+
 void coop_guest_handle(coop_session_t *session, const net_link_event_t *event) {
     switch (event->type) {
     case NET_LINK_EVENT_CONNECTED:
@@ -247,18 +261,7 @@ void coop_guest_handle(coop_session_t *session, const net_link_event_t *event) {
         session->host_peer = event->peer;
         session->phase = COOP_GUEST_GREETING;
         session->greet_s = session->now_s;
-        coop_wire_msg_t hello = {
-            .kind = COOP_WIRE_HELLO,
-            .protocol = COOP_SESSION_PROTOCOL,
-            .build_key = session->build_key,
-            .player_key = session->player_key,
-            .baseline_max = session->baseline_max,
-            .bytes = session->world_key,
-            .size = session->world_key_size,
-        };
-        if (!coop_session_send_wire(session, session->host_peer, &hello)) {
-            fatal(session, COOP_CLOSE_STALLED);
-        }
+        session->hello_waiting = !send_hello(session);
         return;
     case NET_LINK_EVENT_DISCONNECTED:
         if (session->phase == COOP_GUEST_CONNECTING || event->peer == session->host_peer) {
@@ -284,6 +287,9 @@ void coop_guest_set_time(coop_session_t *session) {
 }
 
 void coop_guest_end_tick(coop_session_t *session, bool judge) {
+    if (session->phase == COOP_GUEST_GREETING && session->hello_waiting) {
+        session->hello_waiting = !send_hello(session);
+    }
     if (session->phase == COOP_GUEST_SEATED && judge && coop_seat_silent(session, &session->seat[COOP_SEAT_HOST])) {
         fatal(session, COOP_CLOSE_TIMEOUT);
     }

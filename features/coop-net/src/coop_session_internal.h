@@ -35,7 +35,8 @@ enum {
    a guest that stopped reading fills it; past it, that guest is closed STALLED. */
 enum {
     COOP_OUTBOX_MAX = 2 * COOP_SEATS_MAX + 16,
-    COOP_OUTBOX_ENTRY_MAX = COOP_WIRE_WELCOME_BYTES + COOP_WORLD_KEY_MAX, /* the largest: a welcome */
+    /* The largest session message: a hello or a welcome with the largest world key. */
+    COOP_OUTBOX_ENTRY_MAX = (COOP_WIRE_HELLO_BYTES > COOP_WIRE_WELCOME_BYTES ? COOP_WIRE_HELLO_BYTES : COOP_WIRE_WELCOME_BYTES) + COOP_WORLD_KEY_MAX,
 };
 typedef struct coop_outbox_entry {
     uint8_t lane;
@@ -82,7 +83,8 @@ typedef struct coop_seat {
     /* The newest state packet of this side's the peer acknowledged, by its 16-bit number,
        whatever the fate window still remembers. */
     bool ack_known;
-    uint16_t ack_newest;
+    uint64_t ack_newest;  /* extended: counted like sent_count */
+    uint64_t sent_count;  /* state packets numbered on this path, empty and DROPPED ones too */
     coop_outbox_entry_t outbox[COOP_OUTBOX_MAX];
     uint8_t outbox_head;
     uint8_t outbox_count;
@@ -145,6 +147,7 @@ struct coop_session {
     net_link_peer_t host_peer;
     double greet_s;         /* when the hello left, and when the handshake timer started */
     double handshake_rtt_s; /* hello to welcome; negative until then */
+    bool hello_waiting;     /* the link refused the hello: it is sent again each tick until the handshake deadline */
     uint8_t *baseline_in;
     bool baseline_open; /* a first piece came and the last has not */
     uint32_t baseline_total;

@@ -340,6 +340,10 @@ static void keep_acks_flowing(coop_session_t *session) {
         if (path->state_this_tick) {
             path->state_sent_s = session->now_s;
         }
+        if (path->outbox_count > 0) {
+            path->state_this_tick = false;
+            continue; /* the session's own messages go first: a heartbeat would take their room */
+        }
         if (path->idle >= coop_session_idle_limit(session) || session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S) {
             coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick};
             coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
@@ -347,6 +351,7 @@ static void keep_acks_flowing(coop_session_t *session) {
             net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, size);
             if (result == NET_LINK_SEND_OK || result == NET_LINK_SEND_DROPPED) {
                 coop_send_window_push(&path->send, session->now_s);
+                path->sent_count++;
                 path->idle = 0;
                 path->state_sent_s = session->now_s;
             }
@@ -410,8 +415,8 @@ void coop_session_end_tick(coop_session_t *session) {
     if (!session) {
         return;
     }
-    keep_acks_flowing(session);
     coop_session_flush_outboxes(session);
+    keep_acks_flowing(session);
     const bool judge = may_judge(session);
     if (session->host) {
         coop_host_end_tick(session, judge);
@@ -605,6 +610,10 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     if (size > coop_session_state_max(session)) {
         return COOP_SEND_TOO_LARGE;
     }
+    coop_session_flush_outboxes(session);
+    if (path->outbox_count > 0) {
+        return COOP_SEND_DROPPED; /* the session's own messages wait for the link's room first */
+    }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .bytes = data, .size = size};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
     uint32_t wire_size = coop_wire_write(&msg, session->scratch, session->scratch_size);
@@ -614,6 +623,7 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, wire_size);
     if (result == NET_LINK_SEND_OK || result == NET_LINK_SEND_DROPPED) {
         uint16_t sent = coop_send_window_push(&path->send, session->now_s);
+        path->sent_count++;
         path->state_sent++;
         path->state_this_tick = true;
         if (number) {
@@ -772,14 +782,18 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
     }
     seat->state_credit -= 1.0;
     if (msg->has_ack) {
-        /* Ages behind the newest packet sent: an acknowledgement of a packet never sent reads as
-           the oldest and moves nothing. */
-        const uint16_t newest_sent = (uint16_t)(seat->send.next - 1U);
-        const uint16_t age = (uint16_t)(newest_sent - msg->ack);
-        if (seat->send.sent > 0 && (!seat->ack_known || age < (uint16_t)(newest_sent - seat->ack_newest))) {
-            seat->ack_known = true;
-            seat->ack_newest = msg->ack;
-            seat->acked_s = session->now_s;
+        /* The newest packet a 16-bit acknowledgement can name at or below the newest sent, counted
+           over the whole path: progress past any wrap of the numbers. */
+        if (seat->sent_count > 0) {
+            const uint16_t age = (uint16_t)((uint16_t)(seat->send.next - 1U) - msg->ack);
+            if ((uint64_t)age < seat->sent_count) {
+                const uint64_t named = seat->sent_count - 1U - age;
+                if (!seat->ack_known || named > seat->ack_newest) {
+                    seat->ack_known = true;
+                    seat->ack_newest = named;
+                    seat->acked_s = session->now_s;
+                }
+            }
         }
         double sample = coop_send_window_ack(&seat->send, msg->ack, msg->ack_mask, msg->ack_wait, session->now_s);
         if (sample >= 0.0 && session->rtt_samples_ok) {

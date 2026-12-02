@@ -862,11 +862,16 @@ static void test_a_guest_that_stops_reading_is_closed_with_stalled(void) {
     net_link_sim_config_t tiny = {.queue_messages = 1};
     coop_world_open(&world, 32, 2, &tiny);
     coop_side_config_t keyed = host_side(4);
+    keyed.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
     coop_world_host(&world, &keyed);
     coop_side_config_t c = guest_side(3203, 1);
     coop_world_join(&world, 0, &c);
     coop_world_run(&world, 0.5);
     TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    /* The whole roster, ahead of every heartbeat, and the guest acknowledges past the deadline. */
+    TEST_ASSERT_NOT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_SEAT_JOINED, COOP_SEAT_HOST));
+    TEST_ASSERT_EQUAL_UINT8(0, world.host->seat[1].outbox_count);
+    coop_world_run(&world, 2.0 * (double)COOP_SILENCE_TIMEOUT_MIN_S);
     TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
     TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
     coop_world_close(&world);

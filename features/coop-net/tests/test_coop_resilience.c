@@ -639,6 +639,78 @@ static void test_notices_during_a_freeze_wait_in_the_outbox(void) {
     coop_world_close(&world);
 }
 
+/* The host's numbers run a whole 16-bit turn ahead of the last acknowledgement in one burst,
+   then slow to heartbeats behind a narrow path: the guest's acknowledgements of the burst's
+   packets still advance, and it is not closed. */
+static void test_acknowledgements_after_a_whole_wrap_still_count(void) {
+    net_link_sim_config_t config = {0};
+    coop_world_open(&world, 40, 2, &config);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    net_link_conditions_t narrow = {.delay_ms = 10.0F, .rate_bytes_per_s = 1000}, back = {.delay_ms = 10.0F};
+    coop_world_conditions(&world, 0, &back, &narrow);
+    coop_session_set_idle_ticks(world.host, COOP_IDLE_TICKS_MAX); /* the rate drops to heartbeats */
+    coop_world_step(&world);
+    const coop_seat_t *path = &world.host->seat[1];
+    uint16_t behind = (uint16_t)((uint16_t)(path->send.next - 1U) - (uint16_t)path->ack_newest);
+    uint32_t burst = 65536U + 5U - behind;
+    static const uint8_t payload[8] = {3};
+    for (uint32_t i = 0; i < burst; i++) {
+        (void)coop_session_send_state(world.host, 1, payload, sizeof(payload), NULL);
+    }
+    coop_world_run(&world, (double)COOP_SILENCE_TIMEOUT_DEFAULT_S + 15.0);
+    TEST_ASSERT_NULL(host_left(1));
+    coop_world_close(&world);
+}
+
+/* A link that refuses the guest's hello a few times: the hello goes again each tick and the
+   guest is seated, inside the handshake deadline. */
+typedef struct refusing_link {
+    net_link_t base;
+    net_link_t *inner;
+    uint32_t refusals;
+} refusing_link_t;
+static net_link_send_result_t refusing_send(net_link_t *link, net_link_peer_t peer, uint8_t lane, uint32_t flags, const void *data, uint32_t size) {
+    refusing_link_t *r = (refusing_link_t *)link;
+    if ((flags & NET_LINK_SEND_RELIABLE) && r->refusals > 0) {
+        r->refusals--;
+        return NET_LINK_SEND_FULL;
+    }
+    return net_link_send(r->inner, peer, lane, flags, data, size);
+}
+static uint32_t refusing_poll(net_link_t *link, net_link_event_t *events, uint32_t capacity) { return net_link_poll(((refusing_link_t *)link)->inner, events, capacity); }
+static void refusing_flush(net_link_t *link) { net_link_flush(((refusing_link_t *)link)->inner); }
+static void refusing_close(net_link_t *link, net_link_peer_t peer, uint32_t reason) { net_link_close(((refusing_link_t *)link)->inner, peer, reason); }
+static void refusing_destroy(net_link_t *link) { net_link_destroy(((refusing_link_t *)link)->inner); }
+static bool refusing_stats(const net_link_t *link, net_link_peer_t peer, net_link_stats_t *out) { return net_link_stats(((const refusing_link_t *)link)->inner, peer, out); }
+static uint64_t refusing_identity(const net_link_t *link, net_link_peer_t peer) { return net_link_identity(((const refusing_link_t *)link)->inner, peer); }
+static const net_link_ops_t REFUSING_OPS = {refusing_send, refusing_poll, refusing_flush, refusing_close, refusing_destroy, refusing_stats, refusing_identity};
+
+static void test_a_refused_hello_is_sent_again(void) {
+    coop_world_open(&world, 41, 1, NULL);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    static refusing_link_t refusing;
+    refusing.inner = net_link_sim_guest(world.sim, GUEST_ID);
+    TEST_ASSERT_NOT_NULL(refusing.inner);
+    net_link_init(&refusing.base, &REFUSING_OPS, net_link_lane_count(refusing.inner), net_link_max_unreliable(refusing.inner), net_link_max_reliable(refusing.inner));
+    refusing.base.reliable_capacity = net_link_reliable_capacity(refusing.inner);
+    refusing.refusals = 3;
+    world.guest_link[0] = &refusing.base;
+    coop_session_config_t config = {.link = &refusing.base, .build_key = BUILD, .player_key = 1};
+    world.guest[0] = coop_session_join(&config);
+    TEST_ASSERT_NOT_NULL(world.guest[0]);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -665,5 +737,7 @@ int main(void) {
     RUN_TEST(test_a_cut_the_link_cannot_take_waits_in_the_outbox);
     RUN_TEST(test_notices_during_a_freeze_wait_in_the_outbox);
     RUN_TEST(test_a_deaf_guests_full_outbox_closes_it);
+    RUN_TEST(test_acknowledgements_after_a_whole_wrap_still_count);
+    RUN_TEST(test_a_refused_hello_is_sent_again);
     return UNITY_END();
 }
