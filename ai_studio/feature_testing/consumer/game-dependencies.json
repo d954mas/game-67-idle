@@ -80,7 +80,7 @@
     {
       "id": "net-link",
       "source": "features/net-link",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "compatibility": "validated by the transport contract suite on the simulator, simulator condition cases (pending unreliable bytes are what the rate holds back; the reliable capacity is the queue's) and capture round trips; a time read back keeps its microsecond when written again; the capture reader fuzzed (tests/fuzz)"
     },
     {

@@ -1086,6 +1086,33 @@ static void test_a_guest_that_destroys_its_link_frees_the_place_after_the_host_p
     world_close(&w);
 }
 
+/* A message sent at a slow rate, then the rate raised: what is pending never exceeds what was
+   submitted and not yet consumed. */
+static void test_a_rate_change_keeps_the_debt_of_what_left(void) {
+    world_t w;
+    const net_link_sim_config_t config = config_of(15, 1, 1);
+    world_open(&w, &config, 1);
+    net_link_sim_set_conditions(w.sim, w.guest[0], NET_LINK_SIM_TO_GUEST, &(net_link_conditions_t){.rate_bytes_per_s = 1000});
+    net_link_event_t events[BATCH];
+    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, NET_LINK_SEND_RELIABLE, 0, 0, 1000));
+    net_link_flush(w.host);
+    net_link_sim_advance(w.sim, 0.01);
+    while (net_link_poll(w.guest[0], events, BATCH) > 0) {
+    }
+    net_link_sim_set_conditions(w.sim, w.guest[0], NET_LINK_SIM_TO_GUEST, &(net_link_conditions_t){.rate_bytes_per_s = 100000});
+    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, NET_LINK_SEND_RELIABLE, 0, 1, 8));
+    for (int step = 0; step < 5; step++) {
+        net_link_flush(w.host);
+        net_link_sim_advance(w.sim, 0.005);
+        while (net_link_poll(w.guest[0], events, BATCH) > 0) {
+        }
+        net_link_stats_t stats;
+        TEST_ASSERT_TRUE(net_link_stats(w.host, w.at_host[0], &stats));
+        TEST_ASSERT_TRUE_MESSAGE(stats.pending_reliable_bytes <= 1008, "more pending than was ever submitted");
+    }
+    world_close(&w);
+}
+
 int main(void) {
     UNITY_BEGIN();
     sim_env_t clean = {0};
@@ -1142,6 +1169,7 @@ int main(void) {
     RUN_TEST(test_stats_follow_the_conditions_and_stay_finite);
     RUN_TEST(test_handles_are_never_handed_out_twice);
     RUN_TEST(test_unreliable_traffic_obeys_the_rate);
+    RUN_TEST(test_a_rate_change_keeps_the_debt_of_what_left);
     RUN_TEST(test_reliable_that_overtakes_the_accept_waits_for_connected);
     RUN_TEST(test_a_guest_that_closed_hears_nothing_more);
     RUN_TEST(test_guests_learn_the_host_left_after_the_path_delay);

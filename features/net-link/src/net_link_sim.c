@@ -86,7 +86,8 @@ typedef struct sim_dir {
     /* Under a rate a reliable message leaves whole and the rate's debt holds what follows; a
        fragmenting transport would still be sending it. Until then its bytes count as pending,
        falling at the rate, as that transport's acknowledgements would. */
-    int64_t reliable_wire_until_us;
+    double reliable_wire_bytes; /* as of reliable_wire_at_us, falling at reliable_wire_rate */
+    int64_t reliable_wire_at_us;
     uint32_t reliable_wire_rate;
     bool close_sent;
     bool close_arrived;
@@ -268,7 +269,7 @@ static void dir_drop(sim_dir_t *dir, bool keep_inbox) {
     }
     dir->backlog_len = 0;
     dir->unsent_unreliable_bytes = 0;
-    dir->reliable_wire_until_us = 0;
+    dir->reliable_wire_bytes = 0.0;
     while (dir->heap_len > 0) {
         record_free(dir, heap_pop(dir));
     }
@@ -302,7 +303,8 @@ static void dir_reset(net_link_sim_t *sim, sim_dir_t *dir, uint64_t stream) {
     dir->queued_messages = 0;
     dir->queued_bytes[0] = dir->queued_bytes[1] = 0;
     dir->unsent_unreliable_bytes = 0;
-    dir->reliable_wire_until_us = 0;
+    dir->reliable_wire_bytes = 0.0;
+    dir->reliable_wire_at_us = 0;
     dir->reliable_wire_rate = 0;
     dir->close_sent = dir->close_arrived = dir->receiver_gone = false;
     sim_rng_seed(&dir->rng, sim->config.seed, stream);
@@ -424,6 +426,17 @@ static int64_t backlog_ready_us(const net_link_sim_t *sim, const sim_dir_t *dir)
     return ready > sim->now_us ? ready : sim->now_us;
 }
 
+/* The reliable bytes still on the wire at `time_us`, at the rate they left under. */
+static double wire_left(const sim_dir_t *dir, int64_t time_us) {
+    const double gone = (double)(time_us - dir->reliable_wire_at_us) * (double)dir->reliable_wire_rate / 1.0e6;
+    return dir->reliable_wire_bytes > gone ? dir->reliable_wire_bytes - gone : 0.0;
+}
+
+static void wire_rebase(sim_dir_t *dir, int64_t time_us) {
+    dir->reliable_wire_bytes = wire_left(dir, time_us);
+    dir->reliable_wire_at_us = time_us;
+}
+
 /* Under the rate, a lower priority number leaves first and ties go in send order. */
 static void backlog_depart(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, int64_t time_us) {
     sim_dir_t *dir = &guest->dir[d];
@@ -449,8 +462,8 @@ static void backlog_depart(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, 
     }
     const uint32_t rate = dir->conditions.rate_bytes_per_s;
     if (dir->records[index].kind == KIND_RELIABLE && rate > 0) {
-        const int64_t from = dir->reliable_wire_until_us > time_us ? dir->reliable_wire_until_us : time_us;
-        dir->reliable_wire_until_us = from + (int64_t)((double)dir->records[index].size * 1.0e6 / (double)rate);
+        wire_rebase(dir, time_us);
+        dir->reliable_wire_bytes += (double)dir->records[index].size;
         dir->reliable_wire_rate = rate;
     }
     sim_bucket_take(&dir->bucket, dir->conditions.rate_bytes_per_s, time_us, dir->records[index].size);
@@ -1048,10 +1061,7 @@ static void path_stats(const net_link_sim_t *sim, const sim_guest_t *guest, uint
     out->quality = guest->cut ? 0.0F : (float)(1.0 - recv->conditions.loss);
     out->out_bytes_per_s = window_rate(&send->sent, sim->now_us);
     out->in_bytes_per_s = window_rate(&recv->received, sim->now_us);
-    uint64_t wire = 0;
-    if (send->reliable_wire_until_us > sim->now_us && send->reliable_wire_rate > 0) {
-        wire = (uint64_t)((double)(send->reliable_wire_until_us - sim->now_us) * (double)send->reliable_wire_rate / 1.0e6);
-    }
+    const uint64_t wire = (uint64_t)wire_left(send, sim->now_us);
     const uint64_t pending = (uint64_t)send->queued_bytes[KIND_RELIABLE] + wire;
     out->pending_reliable_bytes = pending > UINT32_MAX ? UINT32_MAX : (uint32_t)pending;
     out->pending_unreliable_bytes = send->unsent_unreliable_bytes;
@@ -1305,7 +1315,11 @@ void net_link_sim_set_conditions(net_link_sim_t *sim, const net_link_t *guest_li
     }
     sim_dir_t *dir = &guest->dir[direction];
     const uint32_t old_rate = dir->conditions.rate_bytes_per_s;
+    wire_rebase(dir, sim->now_us); /* what left keeps the debt it owed at its own rate */
     sim_conditions_set(&dir->conditions, conditions);
+    if (dir->conditions.rate_bytes_per_s == 0) {
+        dir->reliable_wire_bytes = 0.0;
+    }
     sim_bucket_set_rate(&dir->bucket, old_rate, dir->conditions.rate_bytes_per_s, sim->now_us);
 }
 

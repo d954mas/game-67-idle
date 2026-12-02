@@ -612,7 +612,16 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     }
     coop_session_flush_outboxes(session);
     if (path->outbox_count > 0) {
-        return COOP_SEND_DROPPED; /* the session's own messages wait for the link's room first */
+        /* The session's own messages wait for the link's room first: dropped, as if lost, with a
+           number of its own like any dropped packet. */
+        uint16_t dropped = coop_send_window_push(&path->send, session->now_s);
+        path->sent_count++;
+        path->state_sent++;
+        path->state_this_tick = true;
+        if (number) {
+            *number = dropped;
+        }
+        return COOP_SEND_DROPPED;
     }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .bytes = data, .size = size};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
@@ -782,17 +791,26 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
     }
     seat->state_credit -= 1.0;
     if (msg->has_ack) {
-        /* The newest packet a 16-bit acknowledgement can name at or below the newest sent, counted
-           over the whole path: progress past any wrap of the numbers. */
+        /* Read by continuity from the last one: the packet a step of 1..65535 numbers ahead of it,
+           if this side sent it; any other is old or doubled and moves nothing. The first is read
+           against the newest sent. Progress survives any wrap of the 16-bit numbers. */
         if (seat->sent_count > 0) {
-            const uint16_t age = (uint16_t)((uint16_t)(seat->send.next - 1U) - msg->ack);
-            if ((uint64_t)age < seat->sent_count) {
-                const uint64_t named = seat->sent_count - 1U - age;
-                if (!seat->ack_known || named > seat->ack_newest) {
-                    seat->ack_known = true;
-                    seat->ack_newest = named;
-                    seat->acked_s = session->now_s;
-                }
+            const uint64_t newest = seat->sent_count - 1U;
+            uint64_t named = 0;
+            bool ahead = false;
+            if (seat->ack_known) {
+                const uint16_t step = (uint16_t)(msg->ack - (uint16_t)seat->ack_newest);
+                named = seat->ack_newest + step;
+                ahead = step > 0 && named <= newest;
+            } else {
+                const uint16_t age = (uint16_t)((uint16_t)(seat->send.next - 1U) - msg->ack);
+                ahead = (uint64_t)age <= newest;
+                named = newest - age;
+            }
+            if (ahead) {
+                seat->ack_known = true;
+                seat->ack_newest = named;
+                seat->acked_s = session->now_s;
             }
         }
         double sample = coop_send_window_ack(&seat->send, msg->ack, msg->ack_mask, msg->ack_wait, session->now_s);

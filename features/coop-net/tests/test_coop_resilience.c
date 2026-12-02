@@ -711,6 +711,65 @@ static void test_a_refused_hello_is_sent_again(void) {
     coop_world_close(&world);
 }
 
+/* Acknowledgements read by continuity: after a whole wrap of the 16-bit numbers, a delayed
+   acknowledgement from before the wrap moves nothing, and the genuine ones that follow keep
+   advancing, each refreshing the guest's reading clock. */
+static void test_acknowledgements_after_a_wrap_follow_their_continuity(void) {
+    seat_one(50, NULL);
+    world.on_tick = NULL;
+    coop_seat_t *path = &world.host->seat[1];
+    path->state_credit = 1.0e9;
+    const uint64_t start = path->ack_newest;
+    for (uint32_t i = 0; i < 65546U; i++) {
+        coop_send_window_push(&path->send, world.host->now_s);
+        path->sent_count++;
+    }
+    coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = 30000, .tick = 900000, .has_ack = true};
+    msg.ack = (uint16_t)((uint16_t)start + 1U); /* delayed, from before the wrap */
+    double before = path->acked_s;
+    world.host->now_s += 1.0;
+    coop_seat_take_state(world.host, path, &msg, 1);
+    for (uint16_t k = 2; k < 40; k++) {
+        world.host->now_s += 1.0;
+        msg.number++;
+        msg.tick++;
+        msg.ack = (uint16_t)((uint16_t)start + k);
+        coop_seat_take_state(world.host, path, &msg, 1);
+        TEST_ASSERT_TRUE_MESSAGE(path->acked_s == world.host->now_s, "a genuine acknowledgement did not count");
+    }
+    TEST_ASSERT_TRUE(path->acked_s > before);
+    TEST_ASSERT_TRUE(path->ack_newest <= path->sent_count - 1U);
+    coop_world_close(&world);
+}
+
+/* A state send held back by the outbox takes a number of its own, whose fate never reads as an
+   earlier packet's ARRIVED. */
+static void test_a_state_held_back_by_the_outbox_has_its_own_number(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 51, 2, &tiny);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    static const uint8_t payload[4] = {1};
+    uint16_t first = 0;
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_state(world.host, 1, payload, sizeof(payload), &first));
+    coop_world_run(&world, 0.5);
+    TEST_ASSERT_EQUAL(COOP_PACKET_ARRIVED, coop_session_packet_fate(world.host, 1, first));
+    world.frozen = 1U;
+    coop_side_config_t other = guest_side(OTHER_ID);
+    coop_world_join(&world, 1, &other); /* its JOINED notice waits for guest 0's one slot */
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_TRUE(world.host->seat[1].outbox_count > 0);
+    uint16_t held = first;
+    TEST_ASSERT_EQUAL(COOP_SEND_DROPPED, coop_session_send_state(world.host, 1, payload, sizeof(payload), &held));
+    TEST_ASSERT_TRUE(held != first);
+    TEST_ASSERT_TRUE(coop_session_packet_fate(world.host, 1, held) != COOP_PACKET_ARRIVED);
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -739,5 +798,7 @@ int main(void) {
     RUN_TEST(test_a_deaf_guests_full_outbox_closes_it);
     RUN_TEST(test_acknowledgements_after_a_whole_wrap_still_count);
     RUN_TEST(test_a_refused_hello_is_sent_again);
+    RUN_TEST(test_acknowledgements_after_a_wrap_follow_their_continuity);
+    RUN_TEST(test_a_state_held_back_by_the_outbox_has_its_own_number);
     return UNITY_END();
 }
