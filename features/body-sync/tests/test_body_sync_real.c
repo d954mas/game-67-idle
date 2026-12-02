@@ -229,6 +229,12 @@ static float speed_of(b3BodyId body) {
     return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
 }
 
+/* Held by the rest hold or driven: kinematic, or pinned (every axis locked). */
+static bool held_still(b3BodyId body) {
+    b3MotionLocks l = b3Body_GetMotionLocks(body);
+    return b3Body_GetType(body) == b3_kinematicBody || (l.linearX && l.linearY && l.linearZ && l.angularX && l.angularY && l.angularZ);
+}
+
 static float apart(b3BodyId a, b3BodyId b) {
     b3Vec3 p = b3Body_GetPosition(a), q = b3Body_GetPosition(b);
     return sqrtf((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) + (p.z - q.z) * (p.z - q.z));
@@ -2293,7 +2299,7 @@ static void test_a_copy_resting_against_this_sides_body_stays_in_the_rest_hold(v
     char what[96];
     snprintf(what, sizeof(what), "the copy left the rest hold for %d ticks and was placed %d times", soft, placements);
     TEST_ASSERT_TRUE_MESSAGE(soft == 0 && placements == 0, what);
-    /* Held kinematic, the copy shows the depth Box3D sees: the case's. */
+    /* Held (kinematic or pinned), the copy shows the depth Box3D sees: the case's. */
     TEST_ASSERT_TRUE_MESSAGE(deepest > B3_LINEAR_SLOP / sqrtf(3.0f) && deepest <= B3_LINEAR_SLOP, "the copy never rested that deep in her body: the case is not met");
 }
 
@@ -2459,7 +2465,7 @@ static void test_a_held_copy_turned_soft_leaves_the_sweep_behind(void) {
             turned = true;
             spin_then = spin_of(guest.bodies[slip_copy]);
         }
-        if (!stepped && b3Body_GetType(guest.bodies[slip_copy]) == b3_kinematicBody && turned_from(guest.bodies[slip_copy], before) > SYNC_SOFT_HOLD_RAD) {
+        if (!stepped && held_still(guest.bodies[slip_copy]) && turned_from(guest.bodies[slip_copy], before) > SYNC_SOFT_HOLD_RAD) {
             stepped = true;
             b3Body_SetLinearVelocity(guest.bodies[slip_mine], (b3Vec3){1.0f, 0.0f, 0.0f});
         }
@@ -3168,20 +3174,25 @@ static void test_a_character_planted_to_press_keeps_the_box_awake(void) {
     TEST_ASSERT_TRUE_MESSAGE(pressed_box_awake(true) > 60, "the planted press let the box sleep: the check cannot see the press");
 }
 
-/* She returns box 2 at rest while box 3, still hers (its word dropped), lies on it. Turned kinematic
-   at once, box 2 dropped the contacts box 3 rested on and Box3D built them anew, a jolt that set a
-   leaning pile of hers sliding (the stand's rest breaks). Kept dynamic while a body of hers leans
-   on it, box 2 holds box 3 as it did. Returns box 2's type the tick after the return and box 3's
-   fastest speed over the next 60 ticks. */
+/* She returns box 2 at rest while box 3, still hers (its word dropped), lies on it. Box 2 stays
+   dynamic while her box leans on it; planted to enter the rest hold at once, it is pinned and keeps
+   the contacts box 3 rests on. Turned kinematic (planted), it dropped them and Box3D built them anew
+   without their impulses, a jolt that set a leaning pile of hers sliding (the stand's rest breaks).
+   Returns whether box 2 was held after the return, and box 3's fastest speed and largest move in a
+   tick over the next 60 ticks. */
 typedef struct lean_run {
-    bool kinematic_at_return;
+    bool held;
     float leaner_speed;
+    float leaner_step;
 } lean_run_t;
 
-static lean_run_t return_under_her_lean(bool planted) {
+static lean_run_t return_under_her_lean(bool hold_at_once, bool hold_kinematic) {
     settle_interaction();
-    if (planted) {
+    if (hold_at_once) {
         body_sync_plant_return_drops_lean(guest.sync);
+    }
+    if (hold_kinematic) {
+        body_sync_plant_hold_kinematic(guest.sync);
     }
     place_everywhere(3, 2.0f, 0.6f, 0.0f); /* on box 2 */
     for (int k = 0; k < 30; k++) {
@@ -3202,25 +3213,112 @@ static lean_run_t return_under_her_lean(bool planted) {
         returned = !body_sync_is_local(guest.sync, id_of(2));
     }
     TEST_ASSERT_TRUE_MESSAGE(returned && body_sync_is_local(guest.sync, id_of(3)), "box 2 never went back with box 3 still hers: the case is not met");
-    tick_all();
-    run.kinematic_at_return = b3Body_GetType(guest.bodies[2]) == b3_kinematicBody;
     for (int k = 0; k < 60; k++) {
+        b3Vec3 was = b3Body_GetPosition(guest.bodies[3]);
         tick_all();
+        run.held = run.held || held_still(guest.bodies[2]);
         run.leaner_speed = fmaxf(run.leaner_speed, speed_of(guest.bodies[3]));
+        run.leaner_step = fmaxf(run.leaner_step, apart_from(guest.bodies[3], was));
     }
     drop_rest_word[3] = false;
     return run;
 }
 
-static void test_a_body_she_leans_on_keeps_its_contacts_at_the_return(void) {
-    lean_run_t run = return_under_her_lean(false);
+static void test_a_body_she_leans_on_stays_dynamic_at_the_return(void) {
+    lean_run_t run = return_under_her_lean(false, false);
     char what[112];
-    snprintf(what, sizeof(what), "box 2 turned kinematic under her box: %d; box 3 then reached %.4f m/s", run.kinematic_at_return, (double)run.leaner_speed);
-    TEST_ASSERT_TRUE_MESSAGE(!run.kinematic_at_return && run.leaner_speed < 0.05f, what);
+    snprintf(what, sizeof(what), "box 2 held under her box: %d; box 3 then reached %.4f m/s", run.held, (double)run.leaner_speed);
+    TEST_ASSERT_TRUE_MESSAGE(!run.held && run.leaner_speed < 0.05f, what);
 }
 
-static void test_a_return_planted_to_drop_her_lean_turns_kinematic(void) {
-    TEST_ASSERT_TRUE_MESSAGE(return_under_her_lean(true).kinematic_at_return, "the planted return kept box 2 dynamic: the check cannot see it");
+static void test_a_box_on_a_copy_entering_the_hold_stays_at_rest(void) {
+    lean_run_t run = return_under_her_lean(true, false);
+    char what[112];
+    snprintf(what, sizeof(what), "held %d; box 3 reached %.4f m/s and moved %.5f m in a tick", run.held, (double)run.leaner_speed, (double)run.leaner_step);
+    TEST_ASSERT_TRUE_MESSAGE(run.held && run.leaner_speed < 0.05f && run.leaner_step < 1e-4f, what);
+}
+
+/* Box 3, hers, stands tilted against box 2's side: a lean held by friction at both contacts. She
+   releases box 2, which enters the rest hold under the lean. Pinned, it keeps the contact
+   box 3 leans on; turned kinematic (planted), it dropped it, and the contact Box3D built anew had no
+   impulse to hold the lean for a step: box 3 slid. A static slab backs box 2, so the lean cannot push
+   it away. Returns box 3's tilt before the release, whether box 2 was held, and box 3's fastest speed
+   and largest move in a tick over the next 60 ticks. */
+/* A lean that kept its contacts does not move: under the solver's noise, far below a slide. */
+#define LEAN_HELD_SPEED 1e-3f
+
+typedef struct lean_pile {
+    float tilt;
+    lean_run_t run;
+} lean_pile_t;
+
+static lean_pile_t release_under_a_leaning_box(bool hold_kinematic) {
+    settle_interaction();
+    if (hold_kinematic) {
+        body_sync_plant_hold_kinematic(guest.sync);
+    }
+    side_t *sides[] = {&host, &guest, &other};
+    b3BodyId slabs[3];
+    for (int k = 0; k < 3; k++) {
+        b3BodyDef d = b3DefaultBodyDef();
+        d.position = (b3Vec3){1.75f, 0.5f, 0.0f}; /* box 2's back face, so the lean cannot push it away */
+        slabs[k] = b3CreateBody(sides[k]->world, &d);
+        b3ShapeDef shape = b3DefaultShapeDef();
+        b3BoxHull slab = b3MakeBoxHull(0.05f, 0.5f, 0.5f);
+        b3CreateHullShape(slabs[k], &shape, &slab.base);
+    }
+    b3Quat tilted = b3MakeQuatFromAxisAngle((b3Vec3){0.0f, 0.0f, 1.0f}, -0.6f);
+    for (int k = 0; k < 3; k++) {
+        b3Body_SetTransform(sides[k]->bodies[3], (b3Vec3){2.48f, 0.279f, 0.0f}, tilted);
+        b3Body_SetAwake(sides[k]->bodies[3], true);
+    }
+    for (int k = 0; k < 120; k++) {
+        tick_all();
+    }
+    lean_pile_t pile = {0};
+    b3Quat q = b3Body_GetRotation(guest.bodies[3]);
+    pile.tilt = 2.0f * acosf(fminf(1.0f, fabsf(q.s)));
+    grant(&guest, id_of(3), BODY_SYNC_HOLD_UNTIL_RELEASE);
+    grant(&guest, id_of(2), BODY_SYNC_HOLD_UNTIL_RELEASE);
+    for (int k = 0; k < 30; k++) {
+        tick_all();
+    }
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, id_of(2)));
+    bool returned = false;
+    for (int k = 0; k < 120 && !returned; k++) {
+        tick_all();
+        returned = !body_sync_is_local(guest.sync, id_of(2));
+    }
+    TEST_ASSERT_TRUE_MESSAGE(returned && body_sync_is_local(guest.sync, id_of(3)), "box 2 never went back with box 3 still hers: the case is not met");
+    for (int k = 0; k < 60; k++) {
+        b3Vec3 was = b3Body_GetPosition(guest.bodies[3]);
+        tick_all();
+        pile.run.held = pile.run.held || held_still(guest.bodies[2]);
+        pile.run.leaner_speed = fmaxf(pile.run.leaner_speed, speed_of(guest.bodies[3]));
+        pile.run.leaner_step = fmaxf(pile.run.leaner_step, apart_from(guest.bodies[3], was));
+    }
+    for (int k = 0; k < 3; k++) {
+        b3DestroyBody(slabs[k]);
+    }
+    return pile;
+}
+
+static void test_a_box_leaning_on_a_copy_entering_the_hold_stays(void) {
+    lean_pile_t pile = release_under_a_leaning_box(false);
+    char what[128];
+    snprintf(what, sizeof(what), "tilt %.3f rad, held %d; box 3 reached %.4f m/s and moved %.5f m in a tick", (double)pile.tilt, pile.run.held,
+             (double)pile.run.leaner_speed, (double)pile.run.leaner_step);
+    TEST_ASSERT_TRUE_MESSAGE(pile.tilt > 0.1f && pile.run.held, what);
+    TEST_ASSERT_TRUE_MESSAGE(pile.run.leaner_speed < LEAN_HELD_SPEED, what);
+}
+
+static void test_a_hold_planted_kinematic_jolts_the_box_leaning_on_it(void) {
+    lean_pile_t pile = release_under_a_leaning_box(true);
+    char what[128];
+    snprintf(what, sizeof(what), "tilt %.3f rad, held %d; box 3 reached %.4f m/s and moved %.5f m in a tick", (double)pile.tilt, pile.run.held,
+             (double)pile.run.leaner_speed, (double)pile.run.leaner_step);
+    TEST_ASSERT_TRUE_MESSAGE(pile.tilt > 0.1f && pile.run.held, what);
+    TEST_ASSERT_TRUE_MESSAGE(pile.run.leaner_speed >= LEAN_HELD_SPEED, what);
 }
 
 /* A body the host's agent sets going is the host's until it rests: a guest's touch never takes it. */
@@ -3573,7 +3671,7 @@ static void test_the_host_takes_back_two_guests_touching_bodies(void) {
     TEST_ASSERT_TRUE_MESSAGE(both, "the host left two guests' touching bodies with them");
 }
 
-/* How deep a kinematic body lies inside `body` as its last step's contacts saw it, in metres. */
+/* How deep a held body (kinematic or pinned) lies inside `body` as its last step's contacts saw it, in metres. */
 static float kinematic_depth_in(b3BodyId body) {
     float deepest = 0.0f;
     b3ContactData contacts[16];
@@ -3581,7 +3679,7 @@ static float kinematic_depth_in(b3BodyId body) {
     for (int k = 0; k < n; k++) {
         b3BodyId a = b3Shape_GetBody(contacts[k].shapeIdA), b = b3Shape_GetBody(contacts[k].shapeIdB);
         b3BodyId them = B3_ID_EQUALS(a, body) ? b : a;
-        for (int m = 0; m < contacts[k].manifoldCount && b3Body_GetType(them) == b3_kinematicBody; m++) {
+        for (int m = 0; m < contacts[k].manifoldCount && held_still(them); m++) {
             for (int p = 0; p < contacts[k].manifolds[m].pointCount; p++) {
                 deepest = fmaxf(deepest, -contacts[k].manifolds[m].points[p].separation);
             }
@@ -4106,8 +4204,10 @@ int main(void) {
     RUN_TEST(test_a_copy_set_back_every_tick_is_seen);
     RUN_TEST(test_a_still_character_held_off_its_pose_is_not_pressed_on);
     RUN_TEST(test_a_character_planted_to_press_keeps_the_box_awake);
-    RUN_TEST(test_a_body_she_leans_on_keeps_its_contacts_at_the_return);
-    RUN_TEST(test_a_return_planted_to_drop_her_lean_turns_kinematic);
+    RUN_TEST(test_a_body_she_leans_on_stays_dynamic_at_the_return);
+    RUN_TEST(test_a_box_on_a_copy_entering_the_hold_stays_at_rest);
+    RUN_TEST(test_a_box_leaning_on_a_copy_entering_the_hold_stays);
+    RUN_TEST(test_a_hold_planted_kinematic_jolts_the_box_leaning_on_it);
     RUN_TEST(test_what_the_hosts_agent_sets_going_stays_the_hosts);
     RUN_TEST(test_an_owned_body_never_takes_a_moving_one);
     RUN_TEST(test_the_host_takes_back_two_guests_touching_bodies);

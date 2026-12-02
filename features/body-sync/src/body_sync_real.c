@@ -69,9 +69,12 @@ typedef struct entry {
     bool pushed;          /* a body of this side's pushed it in the last step */
     bool leaned;          /* ...or only leaned on it (a contact that acted, closing slower) */
     bool returned_leaned; /* returned while a body this side owns leaned on it: kept dynamic until none does */
+    bool pinned;          /* held by pin(): dynamic, every axis locked, no mass */
+    b3MassData pin_mass;  /* its mass data before the pin, given back by unpin() */
     float step_v[3], step_w[3]; /* its velocities as the last apply left them: the step's start */
     bool layer;           /* a layer copy now: it keeps the character bits */
     uint32_t marked;      /* tick + 1 a moving body of this side's last came within reach */
+    uint32_t met;         /* tick + 1 a moving body of this side's last came within a step of it */
     uint32_t marked_own;  /* ...and one this side simulates itself, not a copy nor the walk */
     sync_soft_t soft_state;
     /* Authority follows interaction: its stillness, the tick of its last agent contact, and a
@@ -167,9 +170,10 @@ struct body_sync {
     bool plant_rest_dead_zone;    /* body_sync_plant_rest_dead_zone */
     bool plant_rest_unquantized;  /* body_sync_plant_rest_unquantized */
     bool plant_hold_sweep;        /* body_sync_plant_hold_sweep */
+    bool plant_hold_kinematic;    /* body_sync_plant_hold_kinematic */
+    bool plant_return_drops_lean; /* body_sync_plant_return_drops_lean */
     bool plant_rest_replaced;     /* body_sync_plant_rest_replaced */
     bool plant_agent_pressed;     /* body_sync_plant_agent_pressed */
-    bool plant_return_drops_lean; /* body_sync_plant_return_drops_lean */
     bool plant_correction_takes;  /* body_sync_plant_correction_takes */
     bool plant_rest_out_of_box;   /* body_sync_plant_rest_out_of_box */
     bool plant_release_drifted;   /* body_sync_plant_release_drifted */
@@ -307,9 +311,10 @@ void body_sync_plant_rest_unconfirmed(body_sync_t *s) { s->plant_rest_unconfirme
 void body_sync_plant_rest_dead_zone(body_sync_t *s) { s->plant_rest_dead_zone = true; }
 void body_sync_plant_rest_unquantized(body_sync_t *s) { s->plant_rest_unquantized = true; }
 void body_sync_plant_hold_sweep(body_sync_t *s) { s->plant_hold_sweep = true; }
+void body_sync_plant_hold_kinematic(body_sync_t *s) { s->plant_hold_kinematic = true; }
+void body_sync_plant_return_drops_lean(body_sync_t *s) { s->plant_return_drops_lean = true; }
 void body_sync_plant_rest_replaced(body_sync_t *s) { s->plant_rest_replaced = true; }
 void body_sync_plant_agent_pressed(body_sync_t *s) { s->plant_agent_pressed = true; }
-void body_sync_plant_return_drops_lean(body_sync_t *s) { s->plant_return_drops_lean = true; }
 void body_sync_plant_correction_takes(body_sync_t *s) { s->plant_correction_takes = true; }
 void body_sync_plant_rest_out_of_box(body_sync_t *s) { s->plant_rest_out_of_box = true; }
 void body_sync_plant_release_drifted(body_sync_t *s) { s->plant_release_drifted = true; }
@@ -497,12 +502,15 @@ body_sync_result_t body_sync_bind(body_sync_t *s, body_sync_id_t id, const body_
     return BODY_SYNC_OK;
 }
 
+static void unpin(entry_t *e, b3MotionLocks locks);
+
 body_sync_result_t body_sync_unbind(body_sync_t *s, body_sync_id_t id) {
     sync_authority_body_t *a = sync_authority_body(&s->authority, id);
     if (a) {
         entry_t *e = &s->entries[body_sync_id_slot(id)];
         if (b3Body_IsValid(e->body)) {
             sync_masks_restore(&e->masks, e->body); /* the caller gets its body back as it bound it */
+            unpin(e, e->bound_locks);
         }
         if (b3Joint_IsValid(e->release_filter)) {
             b3DestroyJoint(e->release_filter, false);
@@ -942,6 +950,32 @@ static void stop(b3BodyId body) {
     b3Body_SetAngularVelocity(body, (b3Vec3){0.0f, 0.0f, 0.0f});
 }
 
+/* The rest hold keeps a copy dynamic and pins it: Box3D drops every contact of a body whose type
+   changes, and what rests on it loses its support for a step. Every axis is locked (Box3D zeroes a
+   locked axis's velocity after each solve) and the mass is taken away: the contact solver weighs a
+   linear lock by the body's mass, so locks alone would let what rests on it sink, where with no
+   mass it meets the copy as it meets a kinematic body. */
+static void pin(entry_t *e) {
+    if (e->pinned) {
+        return;
+    }
+    e->pin_mass = b3Body_GetMassData(e->body);
+    b3Body_SetMotionLocks(e->body, locks_of(63u));
+    b3Body_SetMassData(e->body, (b3MassData){.mass = 0.0f, .center = e->pin_mass.center, .inertia = b3Mat3_zero});
+    e->pinned = true;
+}
+
+/* Out of the pin onto `locks`; the mass data go back after them, since a lock change that turns
+   rotation free recomputes the mass from the shapes. */
+static void unpin(entry_t *e, b3MotionLocks locks) {
+    if (!e->pinned) {
+        return;
+    }
+    b3Body_SetMotionLocks(e->body, locks);
+    b3Body_SetMassData(e->body, e->pin_mass);
+    e->pinned = false;
+}
+
 /* How deep two shapes on these transforms overlap, as Box3D's contact manifold measures it: the
    depth its solver pushes out and contact data reports. 0 when apart; false for a pair without a
    convex manifold (a compound, a mesh). */
@@ -1361,7 +1395,14 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
     bool unheard_end = a->released && in->has && !in->newest.at_rest && (int32_t)(a->released_tick - in->tick) > 0 && play.known &&
                        (play.past || play.frozen) && !s->plant_resume_newest;
     a->released = false;
-    bool was_simulated = b3Body_GetType(e->body) == b3_dynamicBody;
+    bool was_simulated = b3Body_GetType(e->body) == b3_dynamicBody && !e->pinned;
+    /* Unpinned before the type: a kinematic body's mass is Box3D's to clear. Taken, it wakes as a
+       change of type would: pinned, it slept with its island, and asleep a flight taken from it
+       would read as settled at once. */
+    if (e->pinned) {
+        unpin(e, e->bound_locks);
+        b3Body_SetAwake(e->body, true);
+    }
     bool kinematic = s->plant_adopt_type && in->has && (in->known & SYNC_RARE_MOTION) ? in->rare.kinematic : sync_authority_resume_kinematic(a);
     b3Body_SetType(e->body, kinematic ? b3_kinematicBody : b3_dynamicBody);
     if (!in->has && !was_copy && !a->take_motion) {
@@ -1718,6 +1759,43 @@ static bool own_leans_on(const body_sync_t *s, b3BodyId body) {
     return false;
 }
 
+/* Whether the island `body` lies in (its touching contacts between dynamic bodies, followed) holds
+   a body this side simulates: one bound and local, or one the seam does not know. */
+static bool island_has_own(const body_sync_t *s, b3BodyId body) {
+    bool seen[BODY_SYNC_BODIES_MAX] = {0};
+    uint16_t queue[BODY_SYNC_BODIES_MAX];
+    uint32_t start = hash_get(s, body), count = 0;
+    if (start >= BODY_SYNC_BODIES_MAX) {
+        return true;
+    }
+    seen[start] = true;
+    queue[count++] = (uint16_t)start;
+    for (uint32_t k = 0; k < count; k++) {
+        b3BodyId at = s->entries[queue[k]].body;
+        b3ContactData contacts[16];
+        int n = b3Body_GetContactData(at, contacts, 16);
+        for (int i = 0; i < n; i++) {
+            if (!b3Shape_IsValid(contacts[i].shapeIdA) || !b3Shape_IsValid(contacts[i].shapeIdB)) {
+                continue;
+            }
+            b3BodyId a = b3Shape_GetBody(contacts[i].shapeIdA), b = b3Shape_GetBody(contacts[i].shapeIdB);
+            b3BodyId other = B3_ID_EQUALS(a, at) ? b : a;
+            if (b3Body_GetType(other) != b3_dynamicBody) {
+                continue;
+            }
+            uint32_t slot = hash_get(s, other);
+            if (slot >= BODY_SYNC_BODIES_MAX || sync_authority_local(&s->authority, &s->authority.bodies[slot])) {
+                return true;
+            }
+            if (!seen[slot]) {
+                seen[slot] = true;
+                queue[count++] = (uint16_t)slot;
+            }
+        }
+    }
+    return false;
+}
+
 /* A copy this tick: its hold, then a move to its playback pose within the seam's speeds. */
 /* A copy's current type as its owner last sent it; before the owner's motion is known, the rule
    on what it was bound with (a late joiner's table carries the host's): held or a kinematic base. */
@@ -1788,9 +1866,9 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     /* A driven copy never goes where this side's agent is: placed or swept onto a pose inside one
        it would fling it. It stays soft that step; the contact parts them, and it is driven again
        once its pose is clear. */
-    /* A body this side returned stays dynamic while a body it still owns leans on it: turned
-       kinematic, it drops the contacts that body rests on, and Box3D builds them anew without
-       their impulses, a jolt that sets a leaning pile sliding (README "The return"). */
+    /* A body this side returned stays dynamic while a body it still owns leans on it: the return
+       sets it on the host's pose under that body's press, and the contact carries the press's
+       impulse, which a pin would warm-start against the body's own mass once it turned soft. */
     e->returned_leaned = e->returned_leaned && own_leans_on(s, e->body);
     bool driven = flight_driven || (rest_hold && !e->returned_leaned);
     bool lands = e->light && driven && play.known && lands_inside_held(s, e, play.position, play.rotation);
@@ -1839,8 +1917,15 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     bool from_local = !e->copy_mode;
     /* A driven copy's velocity is its drive's sweep to the next pose (a whole step of the copy grid
        in one tick, in the rest hold): turned soft, it starts from its owner's motion instead. */
-    bool soft_from_driven = soft && e->copy_mode && b3Body_GetType(e->body) == b3_kinematicBody;
-    if (!e->copy_mode || (b3Body_GetType(e->body) == b3_dynamicBody) != dynamic) {
+    bool soft_from_driven = soft && e->copy_mode && (b3Body_GetType(e->body) == b3_kinematicBody || e->pinned);
+    /* The rest hold pins a copy (pin()); its owner's type is the replicated one, and a kinematic
+       copy stays kinematic. */
+    bool pinned = e->rest_held && !copy_kinematic(s, slot) && !s->plant_hold_kinematic && !s->plant_hold_sweep;
+    b3MotionLocks locks = pinned ? locks_of(63u) : dynamic && (in->known & SYNC_RARE_MOTION) ? locks_of(in->rare.locks) : (b3MotionLocks){0};
+    if (!pinned) {
+        unpin(e, locks);
+    }
+    if (!e->copy_mode || (b3Body_GetType(e->body) == b3_dynamicBody) != (dynamic || pinned)) {
         /* A copy starts with a placement at its playback pose; a body that was local has a
            drawn pose, so that placement goes to the render offset instead of jumping. */
         if (!e->copy_mode) {
@@ -1853,7 +1938,18 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
             }
         }
         e->copy_mode = true;
-        b3Body_SetType(e->body, dynamic ? b3_dynamicBody : b3_kinematicBody);
+        b3Body_SetType(e->body, dynamic || pinned ? b3_dynamicBody : b3_kinematicBody);
+    }
+    if (pinned) {
+        pin(e);
+    }
+    /* A soft copy asleep (pinned, it slept with the island it rests in) meets a body of this
+       side's late: a contact already touching wakes nothing. It is woken once one comes within a
+       step of it; woken sooner, it settles out of the overlaps its rounded pose left, a move of
+       its own before anything touched it. Box3D wakes a whole island, so only one that holds no
+       body of this side's at rest. */
+    if (soft && (e->met == s->now + 1u || e->pushed) && !b3Body_IsAwake(e->body) && !island_has_own(s, e->body)) {
+        b3Body_SetAwake(e->body, true);
     }
     if (soft_from_driven) {
         b3Vec3 v = play.known ? (b3Vec3){play.velocity[0], play.velocity[1], play.velocity[2]} : b3Vec3_zero;
@@ -1874,7 +1970,6 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     e->soft_paused = false; /* drive_soft says otherwise */
     /* A kinematic copy turns to its owner's rotation, which a lock would stop; a dynamic one
        keeps its owner's locks as they change (a character stays upright). */
-    b3MotionLocks locks = dynamic && (in->known & SYNC_RARE_MOTION) ? locks_of(in->rare.locks) : (b3MotionLocks){0};
     if (locks_bits(b3Body_GetMotionLocks(e->body)) != locks_bits(locks)) {
         b3Body_SetMotionLocks(e->body, locks);
     }
@@ -2037,6 +2132,15 @@ static void mark(marking_t *m, b3BodyId body) {
         e->marked = m->s->now + 1u;
         m->queue[m->count++] = (uint16_t)slot;
     }
+}
+
+static bool meet_near(b3ShapeId shape, void *context) {
+    body_sync_t *s = context;
+    uint32_t slot = hash_get(s, b3Shape_GetBody(shape));
+    if (slot < BODY_SYNC_BODIES_MAX) {
+        s->entries[slot].met = s->now + 1u;
+    }
+    return true;
 }
 
 static bool mark_near(b3ShapeId shape, void *context) {
@@ -2203,9 +2307,14 @@ static void mark_reached(body_sync_t *s) {
         }
         m->whole = m->whole || !(e->soft && e->copy_mode);
         m->own = own;
+        b3AABB step = box;
         box.lowerBound = (b3Vec3){box.lowerBound.x - reach, box.lowerBound.y - reach, box.lowerBound.z - reach};
         box.upperBound = (b3Vec3){box.upperBound.x + reach, box.upperBound.y + reach, box.upperBound.z + reach};
         b3World_OverlapAABB(s->config.world, box, b3DefaultQueryFilter(), mark_near, m);
+        float meet = (b3Length(v) + b3Length(w) * extent) * s->dt + SYNC_SOFT_TOUCH_M;
+        step.lowerBound = (b3Vec3){step.lowerBound.x - meet, step.lowerBound.y - meet, step.lowerBound.z - meet};
+        step.upperBound = (b3Vec3){step.upperBound.x + meet, step.upperBound.y + meet, step.upperBound.z + meet};
+        b3World_OverlapAABB(s->config.world, step, b3DefaultQueryFilter(), meet_near, s);
     }
     m->own = false;
     for (uint32_t k = 0; k < m->count; k++) {
@@ -2213,17 +2322,26 @@ static void mark_reached(body_sync_t *s) {
         b3BodyId body = s->entries[m->queue[k]].body;
         int n = b3Body_GetContactData(body, contacts, 16);
         for (int i = 0; i < n; i++) {
-            if (b3Shape_IsValid(contacts[i].shapeIdA) && b3Shape_IsValid(contacts[i].shapeIdB)) {
-                mark(m, b3Shape_GetBody(contacts[i].shapeIdA));
-                mark(m, b3Shape_GetBody(contacts[i].shapeIdB));
+            if (!b3Shape_IsValid(contacts[i].shapeIdA) || !b3Shape_IsValid(contacts[i].shapeIdB)) {
+                continue;
             }
+            /* Two pinned copies meet as two kinematic ones would not: a walk through their contact
+               would turn a resting heap soft whole from a soft copy's touch. */
+            b3BodyId a = b3Shape_GetBody(contacts[i].shapeIdA), b = b3Shape_GetBody(contacts[i].shapeIdB);
+            uint32_t sa = hash_get(s, a), sb = hash_get(s, b);
+            if (sa < BODY_SYNC_BODIES_MAX && sb < BODY_SYNC_BODIES_MAX && s->entries[sa].pinned && s->entries[sb].pinned) {
+                continue;
+            }
+            mark(m, a);
+            mark(m, b);
         }
-        /* Copies held kinematic share no contacts: their neighbours are found by touch distance,
+        /* Held copies share no walk (kinematic ones no contacts, pinned ones none passed between
+           them): their neighbours are found by touch distance,
            so the whole resting heap turns soft at once, as the host's island wakes whole. Only a
            walk a real mover started does so: a soft copy moves by the pull or by settling as it
            leaves the hold, and a heap it woke whole would settle the same way again, never at
            rest. */
-        if (m->whole && b3Body_GetType(body) == b3_kinematicBody) {
+        if (m->whole && (b3Body_GetType(body) == b3_kinematicBody || m->s->entries[m->queue[k]].pinned)) {
             b3AABB box = b3Body_ComputeAABB(body);
             box.lowerBound = (b3Vec3){box.lowerBound.x - SYNC_SOFT_TOUCH_M, box.lowerBound.y - SYNC_SOFT_TOUCH_M, box.lowerBound.z - SYNC_SOFT_TOUCH_M};
             box.upperBound = (b3Vec3){box.upperBound.x + SYNC_SOFT_TOUCH_M, box.upperBound.y + SYNC_SOFT_TOUCH_M, box.upperBound.z + SYNC_SOFT_TOUCH_M};

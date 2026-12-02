@@ -182,8 +182,8 @@ extern "C" {
      host body's path, at the owner ticks the copy showed over the last 30, left a copy-grid step
      within 8 ticks (the seam's own test of a move, which takes the copy out of the rest hold);
      creep_max (reported only) is the
-     fastest an awake host body moved while the world rested. A driven (kinematic) body rests by
-     its speed over 15 ticks: a copy of a still owner steps on the copy grid;
+     fastest an awake host body moved while the world rested. A driven body (kinematic, or a copy
+     the rest hold pins) rests by its speed over 15 ticks: a copy of a still owner steps on the copy grid;
      with no such body-tick both checks fail. rest_lag_ticks is the longest run of ticks a copy
      moved while its host body rested and nothing of the guest's touched it for 60 ticks (a copy
      that never comes to rest). soft_places counts, per predicted copy, the placements its render

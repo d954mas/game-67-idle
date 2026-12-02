@@ -15,10 +15,10 @@ net g1 rtt 100ms jitter 20ms loss 2%
 p1 grab ball as grab
 p1 wait 300ms
 p1 throw pile31 speed 12 as throw
-# The heroine leaves at 500 ms, while the guest still owns bodies of the pile: by 600 ms the
-# guest has returned all of them at rest (seed 61: 54 returns), and the reclaim rule needs bodies
-# still hers.
-at 500ms p0 walk 3.4 -0.2 speed 3 as host_push
+# The heroine leaves at 300 ms at 5 m/s, while the guest still owns bodies of the pile: at 3 m/s
+# she met none at 100 ms of round trip, however early she left (seed 61: 49 returns, 0 reclaims),
+# and the reclaim rule needs bodies still hers.
+at 300ms p0 walk 3.4 -0.2 speed 5 as host_push
 
 expect result grab granted
 expect result throw done

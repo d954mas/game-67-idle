@@ -516,9 +516,26 @@ holds on a guest (`src/sync_soft.h`):
   ticks or more, 27 mm/s, half the stillness so creep near the speed that lets it rest does
   not flap; a host body's own creep is not bounded, one slipping against a character reached
   48 mm/s, and a faster one is a move that takes its copy out of the hold, which the stand
-  counts as a host wake) and nothing of this side's moves at it: it is driven
-  kinematic on the owner's pose like any copy, exact at rest, outside every
-  island, and keeps the character bits. A copy of a still but awake owner
+  counts as a host wake) and nothing of this side's moves at it: it is pinned
+  on the owner's pose, exact at rest, and keeps the character bits. The pin
+  keeps the body dynamic, locks every axis and takes its mass away (both given
+  back exactly as the hold ends): Box3D weighs a linear lock by the body's mass
+  in its contact solver, so with no mass a body resting on the copy meets it as
+  it meets a kinematic one, and with no change of type every contact stays.
+  Box3D drops every contact of a body whose type changes, and what rests on it
+  loses its support for a step: a box of this side's on a copy that turned
+  kinematic as the hold began slid at up to 0.07 m/s. The copy's type is still
+  its owner's (the motion rule): a kinematic owner's copy stays kinematic.
+  A pinned copy taken by this side wakes, as a change of type woke it: asleep,
+  a flight taken from it read as settled at once and went back.
+  A pinned copy sleeps with the island it rests in, and a contact already
+  touching wakes nothing, so one that turned soft asleep met a hit 4 ticks late
+  (`response_ticks`, limit 2). A soft copy asleep is woken once a moving body
+  of this side's comes within its step plus 2 cm of it, or pushes it; woken as
+  it turned soft (at the mark, three steps out), it settled out of the overlaps
+  its rounded pose left before anything touched it, a rest wake. Box3D wakes a
+  whole island, so only an island that holds no body this side simulates is
+  woken (its touching contacts between dynamic bodies followed). A copy of a still but awake owner
   follows it only past that step, so it does not creep with the owner's
   rounded pose. A copy a body of this side's only leans on (a contact that
   acted, closing slower than a push) rests in the hold too: held on its
@@ -542,8 +559,10 @@ holds on a guest (`src/sync_soft.h`):
   copies a hit set going, a copy in flight; not a copy in the rest hold, whose step
   of the copy grid is its owner's creep) marks the light copies within its
   travel in three steps plus 5 cm, and through contacts every light copy
-  touching them. Copies held kinematic share no contacts, so the walk also
-  passes from a kinematic copy to every copy within 2 cm (Box3D's speculative
+  touching them. The walk never passes between two held copies (kinematic ones
+  share no contact, and a contact between two pinned ones is not walked: through
+  it a soft copy's touch would turn a resting heap soft whole), so it also
+  passes from a held copy to every copy within 2 cm (Box3D's speculative
   margin) of it, and so wakes a resting heap whole as the host's island wakes;
   only a walk this side's own body or a copy in flight started does so. A soft
   copy moves by the pull or by settling as it leaves the hold, and a heap it
@@ -561,7 +580,7 @@ holds on a guest (`src/sync_soft.h`):
   takes nothing: one touching that copy and moving no faster than the step would
   have swept in its tick (its move plus its turn times the copy's half-diagonal),
   however large the body. A copy that turns soft from
-  kinematic starts from its owner's motion, never from its drive's sweep.
+  the pin or from kinematic starts from its owner's motion, never from its drive's sweep.
 
 A soft copy is steered to the owner's playback pose:
 
@@ -848,15 +867,15 @@ ignores the mode.
   which its copy already holds, unless that pose now lies inside a body it simulates or
   static geometry: a word in flight cannot be taken back, and a knock after it may have
   moved the copy, so the host's copy is then the truth it goes on from and hers follows
-  the host's. The returned body takes the type
-  its hold gives (kinematic in the rest hold) once no body she still owns leans on it
-  (a contact that acted); until then it stays dynamic. Turned kinematic at once, it
-  dropped the contacts her body rested on, and Box3D built them anew without their
-  impulses: in `layer_nudge` nearly every rest break left was a body of hers leaning on
-  ones she had just returned, sliding at 0.03-0.07 m/s the tick after (a sag a lone box
-  on a returned one does not show: 0 mm either way). Kept dynamic while leaned on,
-  `layer_nudge` over 48 seeds went from 33 rest breaks to 24 at 200 ms and from 40 to
-  14 at 300 ms. A word that never comes keeps the body hers: it goes back
+  the host's. The returned body stays dynamic while a body she still owns leans on
+  it (a contact that acted), and enters the rest hold, pinned (Second layer, Rest
+  hold), once none does. Turned kinematic at once, it dropped the contacts her
+  bodies rested on, and Box3D built them anew without their impulses: in
+  `layer_nudge` nearly every rest break left was a body of hers leaning on ones she
+  had just returned, sliding at 0.03-0.07 m/s the tick after. Pinned at once under
+  her press, it was set on the host's pose and turned soft carrying her press's
+  impulse, which moved it (`layer_nudge` at 300 ms, 48 seeds: 28 failing against 6
+  kept dynamic). A word that never comes keeps the body hers: it goes back
   by the age bound (600 ticks), and no claim waits on the word (her own grab of a body
   she owns is hers at once, another's claim is answered as any). The cost is about a
   round trip more than an acknowledgement of her rest pose alone.
@@ -1568,7 +1587,7 @@ at the hold point the carry set within 1 mm and the render offset the seam glide
 out of a former copy. A punch shows its swing in the activity the character
 animates and sends. An input acts in its endpoint's tick before that tick's
 step, and a guest's character and what she claims are hers at once, so the bound
-is 0. The one tick a walk presses a copy the layer holds kinematic in its rest
+is 0. The one tick a walk presses a copy the layer holds in its rest (pinned or kinematic)
 (the wall for one step above) is that copy's response, bounded by
 `response_ticks`, and is not counted, once a walk. A walk done unmoved had nowhere
 to go and is not measured; one that failed unmoved (stalled against what never
@@ -1595,8 +1614,8 @@ tick a body turns local, against its pose once the tick's actions are done.
 ticks after the scenario's last action, stops resting. A rest that ends only
 because host bodies moved (a pile creeping against a character slips) is the
 host's physics: it counts in `host_wakes.count`, and `creep_max` reports the
-fastest an awake host body moved while the world rested. A driven (kinematic)
-body rests by its mean speed over 15 ticks, read from its moves (a placement carries no
+fastest an awake host body moved while the world rested. A driven body (kinematic, or a copy
+the rest hold pins) rests by its mean speed over 15 ticks, read from its moves (a placement carries no
 velocity), a tick's move past 6.8 mm counting
 whole: a copy of a still or creeping owner steps on the copy grid, 3.4 mm in a
 tick (`src/stand_logic.h`). Planted in `test_body_sync_checks`: copies

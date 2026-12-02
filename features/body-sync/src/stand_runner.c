@@ -2511,8 +2511,15 @@ static void own_before_step(body_sync_stand_t *st, endpoint_t *ep) {
     }
 }
 
-/* A copy the second layer holds kinematic in its rest pressed by the character this step: the one
-   step a resting copy is a wall (README "The second layer"), its contact response, not the input's. */
+/* A body that moves only as it is set: kinematic, or every axis locked (a copy the rest hold pins). */
+static bool moves_by_placement(b3BodyId body) {
+    b3MotionLocks l = b3Body_GetMotionLocks(body);
+    return b3Body_GetType(body) == b3_kinematicBody || (l.linearX && l.linearY && l.linearZ && l.angularX && l.angularY && l.angularZ);
+}
+
+/* A copy the second layer holds in its rest (kinematic or pinned) pressed by the character this
+   step: the one step a resting copy is a wall (README "The second layer"), its contact response,
+   not the input's. */
 static bool pressed_on_resting_copy(const endpoint_t *ep, b3BodyId character) {
     b3ContactData contacts[32];
     int n = b3Body_GetContactData(character, contacts, 32);
@@ -2523,7 +2530,7 @@ static bool pressed_on_resting_copy(const endpoint_t *ep, b3BodyId character) {
         for (int side = 0; side < 2; side++) {
             b3ShapeId shape = side ? contacts[i].shapeIdB : contacts[i].shapeIdA;
             b3BodyId other = b3Shape_IsValid(shape) ? b3Shape_GetBody(shape) : b3_nullBodyId;
-            if (B3_IS_NULL(other) || B3_ID_EQUALS(other, character) || b3Body_GetType(other) != b3_kinematicBody) {
+            if (B3_IS_NULL(other) || B3_ID_EQUALS(other, character) || !moves_by_placement(other)) {
                 continue;
             }
             for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
@@ -3136,7 +3143,7 @@ static void note_drives(body_sync_stand_t *st) {
                move since the last tick's note. */
             float at[7];
             pose_of(ep, slot, at, at + 3);
-            bool driven = b3Body_GetType(s->body) == b3_kinematicBody;
+            bool driven = moves_by_placement(s->body);
             float moved = 0.0f, turned = 0.0f;
             if (driven && ep->drive_seen[slot]) {
                 moved = stand_distance3(at, ep->drive_at[slot]) / STAND_DT;
@@ -3159,7 +3166,7 @@ static void rest_motion(const endpoint_t *ep, uint32_t slot, float *speed, float
     const stand_slot_t *s = &ep->world->slots[slot];
     if (!b3Body_IsAwake(s->body)) {
         *speed = *spin = 0.0f;
-    } else if (b3Body_GetType(s->body) == b3_kinematicBody) {
+    } else if (moves_by_placement(s->body)) {
         stand_drive_motion(&ep->drives[slot], STAND_DT, speed, spin);
     } else {
         b3Vec3 w = b3Body_GetAngularVelocity(s->body);
