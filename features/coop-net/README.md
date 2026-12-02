@@ -246,16 +246,22 @@ emptied the link, so its own stall never reads as the peer's silence:
   one class whether the game's state or an empty heartbeat: a state packet is
   a heartbeat, and a heartbeat due by the clock (`COOP_HEARTBEAT_S`) is demand
   of the state's, sent on its turn from `end_tick` or from a record's or a
-  piece's call. A class waits when it was held back or lost a slot to another
-  class (a state send held back answers `DROPPED`, a record `FULL`); of the
-  classes waiting, the one served longest ago goes, so none is passed over
-  twice in a row while it waits, whatever order the game calls them in.
-  Fairness counts turns, not seconds, so it holds at any frame spacing. A
-  refusal by the session's own byte reserve claims nothing; a class the link
-  refuses on two turns given to it in a row, with no slot taken by anyone
-  between, is backpressure and holds back no one until it loses a slot to
-  another class again; a claim the game does not retry for two ticks and two
-  heartbeats of time is given up, before the tick's heartbeat is decided. A guest's hello the link
+  piece's call. A class waits when it was held back or the link refused it (a
+  state send held back answers `DROPPED`, a record `FULL`). The three rank by
+  when they last transmitted: the first that waits holds the turn and keeps it
+  until it transmits, however long the link takes to free a slot, so none is
+  passed over twice in a row while it waits, whatever order the game calls them
+  in. Only a transmission moves the order; a refusal says nothing about whether
+  a slot was free, since the link frees one only once the peer has read what
+  came before. A holder that has not transmitted for two ticks and a heartbeat
+  of time passes its turn, keeping its claim, so a class the link keeps
+  refusing holds the others, and the heartbeat with them, back no longer than
+  that. A link that frees a message slot less often than once a heartbeat
+  cannot carry the heartbeat itself and is outside this contract: there the
+  turns can fall out of step with the link. A refusal by the session's own
+  byte reserve claims nothing; a claim
+  the game does not retry for two ticks and two heartbeats of time is given
+  up, before the tick's heartbeat is decided. A guest's hello the link
   refuses goes again each tick until the handshake deadline. The outbox holds `COOP_OUTBOX_MAX`
   messages (24 at 8 seats): a welcome and the roster, a cut, and a LEFT and a
   JOINED for several changes of other seats while the guest cannot take them;

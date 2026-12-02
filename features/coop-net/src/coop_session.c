@@ -55,9 +55,10 @@ void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz) {
     coop_recv_window_reset(&seat->recv);
     coop_rtt_reset(&seat->rtt);
     coop_clock_reset(&seat->clock, tick_hz);
-    /* Two heartbeats: a game that sends a record now and then keeps its claim between tries, and
-       a claim nobody comes back for holds the heartbeat back no longer than that. */
-    coop_slots_reset(&seat->slots, 2.0 * (double)COOP_HEARTBEAT_S);
+    /* Give-up after two heartbeats: a game that sends a record now and then keeps its claim
+       between tries. Hold limit of one: a class the link keeps refusing holds the state, and with
+       it the heartbeat, back no longer than a heartbeat after the state's turn would come. */
+    coop_slots_reset(&seat->slots, 2.0 * (double)COOP_HEARTBEAT_S, (double)COOP_HEARTBEAT_S);
 }
 
 const char *coop_session_config_error(const coop_session_config_t *config, bool host) {

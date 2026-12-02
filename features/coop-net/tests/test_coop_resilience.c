@@ -1427,6 +1427,61 @@ static void test_a_claim_left_at_two_second_host_ticks_ends_before_the_guest_tim
     coop_world_close(&world);
 }
 
+/* One message slot that the guest frees 30 ms after each packet, 60 ticks a second, and the game
+   sends its state and then retries a record every tick: the slot is often still busy when a
+   class's turn comes, yet records keep going at least once a heartbeat. */
+static uint32_t record_gap, record_gap_max;
+static void state_then_record_every_tick(void *context, coop_world_t *w, int side) {
+    (void)context;
+    static const uint8_t record[8] = {14};
+    static const uint8_t payload[8] = {15};
+    if (side != COOP_WORLD_HOST || !coop_session_seated(w->host, 1)) {
+        return;
+    }
+    (void)coop_session_send_state(w->host, 1, payload, sizeof(payload), NULL);
+    if (coop_session_send_record(w->host, 1, record, sizeof(record)) == COOP_SEND_OK) {
+        record_gap = 0;
+    } else if (++record_gap > record_gap_max) {
+        record_gap_max = record_gap;
+    }
+}
+
+static void open_slow_slot(uint64_t seed, uint32_t baseline_max) {
+    net_link_sim_config_t tiny = {.queue_messages = 1, .max_reliable_bytes = 2048, .reliable_queue_bytes = 8192};
+    coop_world_open(&world, seed, 1, &tiny);
+    coop_side_config_t host = host_side();
+    host.baseline_max = baseline_max;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.baseline_max = baseline_max;
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    net_link_conditions_t clean = {0}, slow = {.delay_ms = 30.0F};
+    coop_world_conditions(&world, 0, &clean, &slow);
+    coop_log_clear(&world.guest_log[0]);
+}
+
+static void test_records_behind_state_go_while_the_slot_drains_slowly(void) {
+    open_slow_slot(101, 0);
+    record_gap = record_gap_max = 0;
+    world.on_tick = state_then_record_every_tick;
+    coop_world_run(&world, 5.0);
+    TEST_ASSERT_TRUE_MESSAGE(coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD) > 0, "no record went");
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32_MESSAGE((uint32_t)((double)COOP_HEARTBEAT_S * 60.0), record_gap_max, "records starved behind the state");
+    coop_world_close(&world);
+}
+
+static void test_a_baseline_behind_state_completes_while_the_slot_drains_slowly(void) {
+    open_slow_slot(102, 1U << 15);
+    static uint8_t baseline[20000];
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(world.host, 1, baseline, sizeof(baseline)));
+    world.on_tick = state_every_tick;
+    coop_world_run(&world, 5.0);
+    TEST_ASSERT_NOT_NULL_MESSAGE(coop_log_find(&world.guest_log[0], COOP_EVENT_BASELINE, COOP_SEAT_NONE), "the baseline starved behind the state");
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -1478,5 +1533,7 @@ int main(void) {
     RUN_TEST(test_an_acknowledgement_of_a_number_never_sent_is_no_progress);
     RUN_TEST(test_records_sent_before_state_every_tick_leave_the_state_its_turn);
     RUN_TEST(test_a_claim_left_at_two_second_host_ticks_ends_before_the_guest_times_out);
+    RUN_TEST(test_records_behind_state_go_while_the_slot_drains_slowly);
+    RUN_TEST(test_a_baseline_behind_state_completes_while_the_slot_drains_slowly);
     return UNITY_END();
 }
