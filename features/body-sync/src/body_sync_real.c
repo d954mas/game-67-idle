@@ -1330,15 +1330,16 @@ static bool acted(const b3ContactData *contact) {
     return false;
 }
 
-/* Within what a solver settles a pose set at rest: no point of the body further than
-   REST_HOLD_DRIFT_M, a corner moving by the centre's move plus the turn times the half-diagonal. */
+/* Within what a solver settles a pose set at rest: the centre's move and the corners' move by the
+   turn (times the half-diagonal) each within REST_HOLD_DRIFT_M, so a corner may move up to twice it
+   (under 1 mm, drawn at once by a correction at rest). One summed allowance ended rests on a pile's
+   own settling and broke more of them. A shapeless body reads its turn on a 1 m arm. */
 static bool settled_near(b3BodyId body, const float p[3], const float q[4], const float position[3], const float rotation[4]) {
     float d[3] = {position[0] - p[0], position[1] - p[1], position[2] - p[2]};
     b3AABB box = b3Body_ComputeAABB(body);
     b3Vec3 half = {0.5f * (box.upperBound.x - box.lowerBound.x), 0.5f * (box.upperBound.y - box.lowerBound.y), 0.5f * (box.upperBound.z - box.lowerBound.z)};
-    /* A shapeless body has no corners: its turn is read on a 1 m arm. */
     float arm = b3Length(half) > 0.0f ? b3Length(half) : 1.0f;
-    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + turn_of(q, rotation) * arm <= REST_HOLD_DRIFT_M;
+    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) <= REST_HOLD_DRIFT_M && turn_of(q, rotation) * arm <= REST_HOLD_DRIFT_M;
 }
 
 /* Moves the physics pose and lets the render offset keep the drawn pose where it was. */
