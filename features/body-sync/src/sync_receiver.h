@@ -30,6 +30,7 @@ typedef struct sync_received {
     /* The sender's tick of the newest record whose groups are kept: ahead of `tick` after a
        merge without the pose (sync_receiver_merge_rare). */
     uint32_t rare_tick;
+    bool rare_merged; /* the last store or merge took its record's groups (an older record's are not) */
 } sync_received_t;
 
 /* Host: what each guest last declared about a body it sends, in its own tick order. */

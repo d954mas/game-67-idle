@@ -1219,8 +1219,12 @@ static void test_a_refused_claim_leaves_no_holder_loop(void) {
     sync_authority_describe(&guest, gd, &of_d);
     TEST_ASSERT_FALSE_MESSAGE(of_a.holder == D && of_d.holder == A, "two bodies name each other as holder");
     TEST_ASSERT_TRUE_MESSAGE(guest.holders_refused >= 1, "the refused carrier was not counted");
+    /* A later state keeps the carrier the receiver holds for the body: it is no new refusal. */
     uint32_t counted = guest.holders_refused;
-    deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
+    sync_authority_received(&guest, ga, BODY_SYNC_HOLD_UNTIL_RELEASE, D, 0);
+    sync_authority_describe(&guest, ga, &of_a);
+    sync_authority_describe(&guest, gd, &of_d);
+    TEST_ASSERT_FALSE_MESSAGE(of_a.holder == D && of_d.holder == A, "a later state closed the loop");
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(counted, guest.holders_refused, "a refused carrier counted again");
 }
 

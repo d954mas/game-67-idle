@@ -1345,8 +1345,9 @@ static void test_a_reordered_older_state_does_not_count_a_refused_holder_again(v
     TEST_ASSERT_TRUE(sync_codec_init(&codec, &LIMITS));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE));
     body_sync_traffic_t before, after;
-    const uint32_t ahead[2] = {tick_no + 6u, tick_no + 3u};
-    for (int round = 0; round < 2; round++) {
+    /* The third state repeats the first one's sample: its holder group is not merged again. */
+    const uint32_t ahead[3] = {tick_no + 6u, tick_no + 3u, tick_no + 6u};
+    for (int round = 0; round < 3; round++) {
         sync_record_t r;
         memset(&r, 0, sizeof(r));
         r.slot = 0;
@@ -1369,7 +1370,7 @@ static void test_a_reordered_older_state_does_not_count_a_refused_holder_again(v
             TEST_ASSERT_TRUE_MESSAGE(after.stale > before.stale, "the refused holder of a claimed body went uncounted");
             TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
         } else {
-            TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.stale, after.stale, "an older state counted the holder it did not merge");
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.stale, after.stale, "a state counted the holder it did not merge");
         }
     }
 }

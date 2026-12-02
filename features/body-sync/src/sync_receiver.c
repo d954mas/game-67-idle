@@ -122,6 +122,7 @@ bool sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const 
     b->from = from;
     b->tick = tick;
     b->ordered = true;
+    b->rare_merged = rare_newer;
     if (rare_newer) {
         b->rare_tick = tick;
         keep_rare(b, &rare);
@@ -139,6 +140,7 @@ bool sync_receiver_merge_rare(sync_receiver_t *r, uint8_t from, uint32_t tick, c
         return false;
     }
     b->rare_tick = tick;
+    b->rare_merged = true;
     keep_rare(b, &record->rare);
     b->newest.rare = b->rare;
     return true;
