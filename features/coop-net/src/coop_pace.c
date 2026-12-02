@@ -28,9 +28,9 @@ static void start(const coop_pace_t *pace, coop_pace_path_t *path, const coop_se
         .interval = 1,
         .budget = pace->config.budget_max,
         .changed_s = now_s,
+        .clear = true,
         .clear_since_s = now_s,
         .clear_s = COOP_PACE_CLEAR_MIN_S,
-        .probe_s = -1.0,
         .state_bytes = stats->sent_bytes[COOP_LANE_STATE],
         .seen_s = now_s,
     };
@@ -78,11 +78,11 @@ static void look(const coop_pace_t *pace, coop_pace_path_t *path, const coop_sea
     const bool at_full = path->interval == 1 && path->budget == pace->config.budget_max;
     const bool at_floor = path->interval == pace->config.interval_max && path->budget == pace->config.budget_min;
     if (queue_ticks > COOP_PACE_QUEUE_HIGH_TICKS) {
-        path->clear_since_s = -1.0;
-        if (path->probe_s >= 0.0 && now_s - path->probe_s < path->clear_s) {
+        path->clear = false;
+        if (path->probing) {
             path->clear_s = fmin(2.0 * path->clear_s, COOP_PACE_CLEAR_MAX_S);
+            path->probing = false;
         }
-        path->probe_s = -1.0;
         if (!at_floor && now_s - path->changed_s >= hold_s) {
             step_down(pace, path);
             path->changed_s = now_s;
@@ -90,18 +90,21 @@ static void look(const coop_pace_t *pace, coop_pace_path_t *path, const coop_sea
         return;
     }
     if (queue_ticks >= COOP_PACE_QUEUE_CLEAR_TICKS) {
-        path->clear_since_s = -1.0;
+        path->clear = false;
         return;
     }
-    if (path->clear_since_s < 0.0) {
+    if (!path->clear) {
+        path->clear = true;
         path->clear_since_s = now_s;
     }
-    if (path->probe_s >= 0.0 && now_s - path->probe_s >= path->clear_s) {
+    const bool held = now_s - path->clear_since_s >= path->clear_s;
+    if (path->probing && held && path->clear_since_s <= path->probe_s) {
         path->clear_s = fmax(path->clear_s / 2.0, COOP_PACE_CLEAR_MIN_S);
-        path->probe_s = -1.0;
+        path->probing = false;
     }
-    if (!at_full && now_s - path->clear_since_s >= path->clear_s && now_s - path->changed_s >= hold_s) {
+    if (!at_full && held && now_s - path->changed_s >= hold_s) {
         step_up(pace, path);
+        path->probing = true;
         path->changed_s = path->probe_s = path->clear_since_s = now_s;
     }
 }

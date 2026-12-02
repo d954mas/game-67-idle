@@ -20,10 +20,11 @@
    Steps down, each at least a hold (four ticks, or two round trips) after the last change:
    the interval grows from 1 tick to interval_max, then the budget falls by 0.7 a step to
    budget_min. Steps up, one at a time, after a clear queue for the clear time: the budget
-   back to budget_max, then the interval back to 1. A step up that the channel answers with
-   a full queue within the clear time doubles the clear time (to COOP_PACE_CLEAR_MAX_S), so a
-   channel at the edge is probed ever more rarely instead of every few seconds; one that holds
-   halves it again (to COOP_PACE_CLEAR_MIN_S). */
+   back to budget_max, then the interval back to 1. A step up is a probe until the queue has
+   stayed clear for a whole clear time after it: a probe the channel answers with a full queue,
+   however late, doubles the clear time (to COOP_PACE_CLEAR_MAX_S), so a channel at the edge is
+   probed ever more rarely instead of every few seconds; one that held halves it again (to
+   COOP_PACE_CLEAR_MIN_S). Time may start anywhere and must not go back. */
 
 #define COOP_PACE_QUEUE_HIGH_TICKS 3.0
 #define COOP_PACE_STEP 0.7
@@ -41,10 +42,12 @@ typedef struct coop_pace_path {
     bool live;
     uint32_t interval;
     uint32_t budget;
-    double changed_s;     /* the last step */
-    double clear_since_s; /* negative while the queue is full */
-    double clear_s;       /* how long the queue must stay clear before a step up */
-    double probe_s;       /* the last step up; negative once it held for the clear time */
+    double changed_s; /* the last step */
+    bool clear;       /* the queue has kept up since clear_since_s */
+    double clear_since_s;
+    double clear_s; /* how long the queue must stay clear before a step up */
+    bool probing;   /* a step up since probe_s that has not held for the clear time yet */
+    double probe_s;
     uint64_t state_bytes; /* the session's count at the last look */
     double seen_s;
     double bytes_per_s; /* state handed to the path, smoothed; 0 unknown */

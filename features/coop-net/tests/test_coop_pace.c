@@ -129,6 +129,42 @@ static void test_configs_out_of_range_are_refused(void) {
     TEST_ASSERT_TRUE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 60, .budget_max = 10, .budget_min = 1}));
 }
 
+/* A channel just under a step's rate fills the queue slowly after each probe, later than the
+   clear time: every probe that fails still doubles it, so the swings die out. */
+static void test_a_channel_just_under_a_step_is_probed_ever_more_rarely(void) {
+    static channel_t c;
+    open_channel(&c, 0.98 * BUDGET_MAX * HZ);
+    run(&c, 60.0);
+    c.ups = 0;
+    run(&c, 240.0);
+    TEST_ASSERT_TRUE_MESSAGE(c.ups <= (uint32_t)(240.0 / COOP_PACE_CLEAR_MAX_S) + 1U, "the pace swings just under a step");
+}
+
+/* Time may start anywhere, below zero too: the pace still steps down and back. */
+static void test_a_clock_below_zero_paces_as_any_other(void) {
+    static channel_t c;
+    open_channel(&c, 0.1 * BUDGET_MAX * HZ);
+    c.tick = 0;
+    for (uint32_t n = 0; n < 10U * HZ; n++, c.tick++) {
+        coop_pace_update(&c.pace, &c.stats, -1000.0 + (double)c.tick / HZ);
+        double sent = coop_pace_due(&c.pace, SEAT, c.tick) ? (double)coop_pace_budget(&c.pace, SEAT) : 0.0;
+        c.stats.seats[SEAT].sent_bytes[COOP_LANE_STATE] += (uint64_t)sent;
+        c.queue = c.queue + sent - c.capacity / HZ > 0.0 ? c.queue + sent - c.capacity / HZ : 0.0;
+        c.stats.seats[SEAT].unreliable_queued_bytes = (uint32_t)c.queue;
+    }
+    TEST_ASSERT_EQUAL_UINT32(2, coop_pace_interval(&c.pace, SEAT));
+    c.capacity = 4.0 * BUDGET_MAX * HZ;
+    for (uint32_t n = 0; n < 60U * HZ; n++, c.tick++) {
+        coop_pace_update(&c.pace, &c.stats, -1000.0 + (double)c.tick / HZ);
+        double sent = coop_pace_due(&c.pace, SEAT, c.tick) ? (double)coop_pace_budget(&c.pace, SEAT) : 0.0;
+        c.stats.seats[SEAT].sent_bytes[COOP_LANE_STATE] += (uint64_t)sent;
+        c.queue = c.queue + sent - c.capacity / HZ > 0.0 ? c.queue + sent - c.capacity / HZ : 0.0;
+        c.stats.seats[SEAT].unreliable_queued_bytes = (uint32_t)c.queue;
+    }
+    TEST_ASSERT_EQUAL_UINT32(1, coop_pace_interval(&c.pace, SEAT));
+    TEST_ASSERT_EQUAL_UINT32(BUDGET_MAX, coop_pace_budget(&c.pace, SEAT));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_channel_with_room_keeps_full_pace);
@@ -138,5 +174,7 @@ int main(void) {
     RUN_TEST(test_a_channel_at_the_edge_is_probed_ever_more_rarely);
     RUN_TEST(test_a_path_that_ends_starts_over_at_full_pace);
     RUN_TEST(test_configs_out_of_range_are_refused);
+    RUN_TEST(test_a_channel_just_under_a_step_is_probed_ever_more_rarely);
+    RUN_TEST(test_a_clock_below_zero_paces_as_any_other);
     return UNITY_END();
 }
