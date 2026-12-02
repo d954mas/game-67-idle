@@ -1,0 +1,13 @@
+{
+  "schema": "ai_studio.feature.v1",
+  "id": "startup-pack",
+  "version": "1.0.0",
+  "title": "Startup pack loading",
+  "status": "reusable",
+  "kind": "gameplay-infrastructure",
+  "copy_model": "in-place",
+  "layer": "L1",
+  "owners": ["features/startup-pack"],
+  "dependencies": ["nt_resource"],
+  "manuals": {"install": "features/startup-pack/INSTALL.md"}
+}

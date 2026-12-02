@@ -66,7 +66,7 @@ the cloth belongs. Self-contact and inter-garment contact are outside the featur
 
 ## Compatibility
 
-Version `9.0.0` (Blob v6) supports up to 512 proxy vertices and 1536 unique edges per piece, 64 spheres and 64 cones per
+Version `9.1.0` (Blob v6) supports up to 512 proxy vertices and 1536 unique edges per piece, 64 spheres and 64 cones per
 outfit, 16 correctives per outfit and convexes of up to 48 planes. A PATCH preserves public inputs and corrects
 implementation defects. A MINOR adds compatible input options or metrics. A MAJOR changes coordinate, ownership,
 material or data-layout contracts; recook every outfit and rebuild all linked targets on upgrade.
@@ -75,3 +75,13 @@ material or data-layout contracts; recook every outfit and rebuild all linked ta
 
 The game owns garment IDs, outfit scripts and their sidecars, fabrics, body files, collider sets, convexes, reset
 events and presentation. See the [install guide](INSTALL.md).
+
+## Secondary bone motion
+
+The independent bone-chain targets simulate caller-owned skeleton joints from a named preset.
+Bind model-space rest matrices once, call `lin_chains_step` after sampling the skeleton, then apply
+`lin_chains_pose` or read joint offsets. Keep the preset alive for the state lifetime. Joints
+use row-major 3-by-4 matrices, Y up, and meters. The caller owns rig data, animation ordering,
+and reset timing. Binding returns the count of missing or invalid entries.
+
+The joint-only target keeps two blend groups and the smaller state used by body and hair rigs. The extended targets add neighbor constraints and optional surface contacts. All profiles share joint transforms, animated targets, gravity frames and pose output.

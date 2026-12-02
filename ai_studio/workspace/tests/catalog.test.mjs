@@ -106,6 +106,7 @@ test("private worktree aliases may carry a different release version and web bud
   const aliasIdentity = JSON.parse(readFileSync(manifest, "utf8"));
   aliasIdentity.version = "1.1.0";
   aliasIdentity.webDownloadBudgetBytes = 12345678;
+  aliasIdentity.webReadinessAsset = "assets/game.ntpack";
   writeFileSync(manifest, `${JSON.stringify(aliasIdentity, null, 2)}\n`, "utf8");
 
   const [mount] = listWorkspaceMounts(root, { includePrivate: true });

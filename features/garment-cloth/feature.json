@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "garment-cloth",
-  "version": "9.0.0",
+  "version": "9.1.0",
   "title": "Garment cloth",
   "status": "opt-in",
   "kind": "gameplay-foundation",
@@ -12,7 +12,7 @@
   "dependencies": ["engine nt_core and nt_math", "engine nt_skeletal and nt_hash for skeletal actors", "Python with NumPy for authoring", "SciPy for surface projection", "Pillow for diagnostic cards", "ai_studio/assets/tools/blender/lib/glb.py for the poses garment.host reads"],
   "provides": [
     "garment_cloth",
-    "garment_cloth_debug",
+    "garment_cloth_debug", "garment_joint_chain", "garment_bone_chain", "garment_bone_chain_surface",
     "garment_actor_prepare",
     "garment_actor_update",
     "garment_set_corrective",
@@ -54,7 +54,7 @@
   "manuals": {"install": "features/garment-cloth/INSTALL.md"},
   "commands": {
     "owner": "node ai_studio/feature_testing/run.mjs",
-    "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_garment_(actor|asset|blob|cloth|cook|authoring|colliders|render|host|host_py|record_layout)$\" --output-on-failure"
+    "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_garment_(actor|asset|blob|bone_chain|cloth|cook|authoring|colliders|render|host|host_py|record_layout)$\" --output-on-failure"
   },
-  "registers": {"cmake_targets": ["garment_cloth", "garment_cloth_debug", "garment_geom", "garment_host"], "ctest_targets": ["test_garment_actor", "test_garment_asset", "test_garment_blob", "test_garment_cloth", "test_garment_cook", "test_garment_authoring", "test_garment_colliders", "test_garment_render", "test_garment_host", "test_garment_host_py", "test_garment_record_layout"]}
+  "registers": {"cmake_targets": ["garment_cloth", "garment_cloth_debug", "garment_joint_chain", "garment_bone_chain", "garment_bone_chain_surface", "garment_geom", "garment_host"], "ctest_targets": ["test_garment_bone_chain", "test_garment_actor", "test_garment_asset", "test_garment_blob", "test_garment_cloth", "test_garment_cook", "test_garment_authoring", "test_garment_colliders", "test_garment_render", "test_garment_host", "test_garment_host_py", "test_garment_record_layout"]}
 }

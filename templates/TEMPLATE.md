@@ -87,8 +87,8 @@ remove that module's test coverage.
 The starter's optional music delivery uses a separate `music.ntpack` only
 when the game supplies `assets/audio/music/*.mp3` tracks (including nested
 folders). The first complete presented frame releases its network gate.
-Music is never part of startup readiness. A zero-track starter has no music
-pack or resource/HTTP/FS runtime installation. Audio playback remains an
+The web starter waits for the required game pack and offers Reload after ten
+failed download attempts. Optional music streams after startup. Audio playback remains an
 explicit installation; see the template README and audio-core INSTALL.
 
 Release and portal behavior use the owning platform/package contracts and are

@@ -344,12 +344,12 @@
       if (runtimeOverlay) runtimeOverlay.hidden = true;
     }
 
-    function showRuntimeFatal() {
+    function showRuntimeFatal(title, message) {
       if (runtimeState === 'fatal' || runtimeState === 'unavailable') return;
       runtimeState = 'fatal';
       setRuntimeMessage(
-        'Game stopped',
-        'Something went wrong. Reload to try again.'
+        title || 'Game stopped',
+        message || 'Something went wrong. Reload to try again.'
       );
       setRuntimeSemantics('alertdialog', 'assertive', true);
       if (runtimeOverlay) runtimeOverlay.hidden = false;
@@ -414,6 +414,9 @@
       showRuntimeFatal();
     });
     window.__showRuntimeFatal = showRuntimeFatal;
+    window.__showAssetLoadFailure = function () {
+      showRuntimeFatal('Game assets could not load', 'Check your connection and reload to try again.');
+    };
     window.__clearRuntimeRecovery = clearRuntimeRecovery;
 
     // Presentation stays in the game UI; the shell only exposes browser state.

@@ -12,7 +12,7 @@ static game_input_frame_t s_input;
 
 // The phase order is the contract in shell/shell.h; nothing else runs here.
 static void frame(void) {
-    shell_platform_frame_begin(&s_input);
+    if (!shell_platform_frame_begin(&s_input)) { return; }
     shell_tick(&s_world, &s_input);
     shell_platform_frame_end(shell_present(&s_world, &s_input));
 }

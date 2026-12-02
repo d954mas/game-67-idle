@@ -17,6 +17,7 @@
 #include "window/nt_window.h"
 #if defined(NT_PLATFORM_WEB)
 #include "platform/web/nt_platform_web.h"
+#include "features/startup_pack.h"
 #include "runtime_build_marker.h"
 #include <emscripten.h>
 #endif
@@ -117,22 +118,25 @@ bool shell_platform_start(const shell_options_t *options) {
     }
 #if defined(NT_PLATFORM_WEB)
     runtime_build_marker_publish();
-    nt_platform_web_loading_complete();
 #endif
     return true;
 }
 
-void shell_platform_frame_begin(game_input_frame_t *input) {
+bool shell_platform_frame_begin(game_input_frame_t *input) {
     nt_window_poll();
     devapi_update();
-    nt_gfx_begin_frame();
     nt_input_poll();
+#ifdef NT_PLATFORM_WEB
+    if (!shell_boot_step_pack()) { return false; }
+#endif
+    nt_gfx_begin_frame();
     game_input_capture(input);
 #ifndef NT_PLATFORM_WEB
     if (nt_window_should_close() || input->escape_pressed) {
         nt_app_quit();
     }
 #endif
+    return true;
 }
 
 void shell_platform_frame_end(shell_shown_t shown) {
@@ -150,6 +154,8 @@ void shell_platform_frame_end(shell_shown_t shown) {
         game_clear_runtime_recovery();
     }
     if (shown.complete && !s_presented_first_frame) {
+        startup_pack_after_present();
+        nt_platform_web_loading_complete();
         runtime_build_marker_present_ready();
         s_presented_first_frame = true;
     }
