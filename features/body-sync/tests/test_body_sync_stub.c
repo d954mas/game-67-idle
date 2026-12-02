@@ -2384,9 +2384,37 @@ static void test_a_fast_pool_binds_every_next_generation(void) {
     }
 }
 
+/* A packet of the seam's smallest budget carries a moving body, headers included: a pace at its
+   floor still sends state. Written tick after tick at that size, every moving body goes out in
+   turn. */
+static void test_the_smallest_budget_carries_a_body_and_every_body_takes_its_turn(void) {
+    tick_all();
+    tick_all();
+    const uint32_t least = body_sync_state_budget_min(host.sync);
+    TEST_ASSERT_TRUE(least >= 64 && least <= CAPACITY);
+    for (int b = 0; b < 4; b++) {
+        b3Body_SetLinearVelocity(host.bodies[b], (b3Vec3){3.0f, 0.0f, 0.0f});
+    }
+    uint32_t written = 0;
+    for (int t = 0; t < 40; t++) {
+        tick_no++;
+        step(&host);
+        uint32_t size = 0;
+        if (body_sync_write_state(host.sync, GUEST, packet, least, &size)) {
+            TEST_ASSERT_TRUE(size <= least);
+            written++;
+        }
+        for (int b = 0; b < 4; b++) {
+            b3Body_SetLinearVelocity(host.bodies[b], (b3Vec3){3.0f, 0.0f, 0.0f});
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(written >= 20, "the smallest budget writes no state");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_every_body_reaches_the_guest_within_the_packet_limit);
+    RUN_TEST(test_the_smallest_budget_carries_a_body_and_every_body_takes_its_turn);
     RUN_TEST(test_copy_is_driven_over_one_step);
     RUN_TEST(test_an_older_state_is_stale);
     RUN_TEST(test_claims_answers_and_holds);

@@ -32,8 +32,8 @@ enum {
     CUE_HOLD_TICKS = 30,
     EFFECT_SPAWNS_MAX = STAND_BREAK_SPAWNS_MAX,
     PACKET_MAX = 2048,
-    CATCH_UP_MAX = 8,
-    FLOOD_PER_TICK = 100, /* state packets a flooding guest adds a tick: three times the host's cap */         /* ticks a stalled endpoint runs in one frame when it comes back */
+    CATCH_UP_MAX = 8,         /* ticks a stalled endpoint runs in one frame when it comes back */
+    FLOOD_PER_TICK = 100,     /* about three times the host session's default cap a tick */
     REST_TICKS = 30,          /* 0.5 s of stillness counts as rest */
     LAG_TICKS = 60,           /* the layer's longest pause: a copy touched within it may still move */
     STUCK_TICKS = 120,        /* 2 s */
@@ -2294,11 +2294,20 @@ static void send_all(body_sync_stand_t *st, endpoint_t *ep) {
         int direction = is_host_ep(ep) ? STAND_DIR_TO_GUEST : STAND_DIR_TO_HOST;
         uint32_t size = 0, flushed = 0;
         const bool due = !pacing || coop_pace_due(&ep->pace, seat, tick);
+        /* Below full pace the budget is the tick's bytes to the seat, all packets together; a
+           seam that writes several packets a tick (the stub) goes on from its cursor next due
+           tick, so every body takes its turn and the bytes a second fall with the budget. */
         const uint32_t budget = pacing ? coop_pace_budget(&ep->pace, seat) : cap_state;
+        const bool limited = budget < cap_state;
+        const uint32_t floor = body_sync_state_budget_min(ep->sync);
+        uint32_t left = limited ? budget : UINT32_MAX;
         bool sent_state = false;
-        while (due && body_sync_write_state(ep->sync, seat, st->packet, budget < cap_state ? budget : cap_state, &size)) {
+        while (due && left >= floor && body_sync_write_state(ep->sync, seat, st->packet, left < cap_state ? left : cap_state, &size)) {
             uint16_t number = 0;
             flushed += size;
+            if (limited) {
+                left -= size;
+            }
             if (coop_session_send_state(ep->session, seat, st->packet, size, &number) == COOP_SEND_OK) {
                 body_sync_state_sent(ep->sync, seat, number);
             }

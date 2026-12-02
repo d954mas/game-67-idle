@@ -411,9 +411,9 @@ void body_sync_collect(body_sync_t *sync, uint32_t tick);
    tick each and every changed rare field rides every packet (about 1 KB a tick for 200
    sleeping bodies, against nothing once acknowledged). */
 bool body_sync_write_state(body_sync_t *sync, uint8_t seat, uint8_t *buffer, uint32_t capacity, uint32_t *size);
-/* The smallest capacity a paced sender (coop_pace) may offer body_sync_write_state and keep the
-   staleness bound: the real seam's room for one widest record a seat and one more; the stub's
-   64, below which it writes nothing. */
+/* The smallest capacity a paced sender (coop_pace) may offer body_sync_write_state and still
+   carry state, headers included, never below 64: the real seam's room for one widest record a
+   seat and one more (its staleness bound); the stub's one body. */
 uint32_t body_sync_state_budget_min(const body_sync_t *sync);
 
 /* The packet last written for `seat` left with this session number (coop_session_send_state);

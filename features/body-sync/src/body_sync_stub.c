@@ -793,7 +793,10 @@ static bool eligible(const body_sync_t *s, uint32_t slot, uint8_t seat, stub_bod
     return true;
 }
 
-uint32_t body_sync_state_budget_min(const body_sync_t *s) { return s ? 64u : 0u; }
+uint32_t body_sync_state_budget_min(const body_sync_t *s) {
+    const uint32_t one = STUB_HEADER_BYTES + STUB_BODY_BYTES;
+    return s ? (one > 64u ? one : 64u) : 0u;
+}
 
 bool body_sync_write_state(body_sync_t *s, uint8_t seat, uint8_t *buffer, uint32_t capacity, uint32_t *size) {
     *size = 0;
