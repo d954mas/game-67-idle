@@ -264,6 +264,15 @@ static void test_no_stuck_fails_on_a_kinematic_body_nobody_holds(void) {
     body_sync_stand_destroy(stand);
 }
 
+static void test_no_stuck_fails_on_a_body_left_pinned(void) {
+    body_sync_stand_t *stand = run(walk_text);
+    b3BodyId body = stand_testing_world(stand, 0)->slots[1].body;
+    b3Body_SetMotionLocks(body, (b3MotionLocks){true, true, true, true, true, true});
+    b3Body_SetMassData(body, (b3MassData){.mass = 0.0f, .center = b3Body_GetLocalCenter(body), .inertia = b3Mat3_zero});
+    fails(stand, 7, "still pinned");
+    body_sync_stand_destroy(stand);
+}
+
 static void test_no_stuck_fails_on_a_holder_that_holds_nothing(void) {
     body_sync_stand_t *stand = run(walk_text);
     stand_world_t *h = stand_testing_world(stand, 0);
@@ -1322,6 +1331,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_agree_fails_on_a_moved_copy);
     RUN_TEST(test_no_stuck_fails_on_a_kinematic_body_nobody_holds);
     RUN_TEST(test_no_stuck_fails_on_a_holder_that_holds_nothing);
+    RUN_TEST(test_no_stuck_fails_on_a_body_left_pinned);
     RUN_TEST(test_no_stuck_fails_on_a_body_under_a_seat_that_left);
     RUN_TEST(test_no_stuck_fails_on_a_move_that_adopts_the_received_type);
     RUN_TEST(test_no_stuck_counts_a_timeout_from_before_a_rejoin);
