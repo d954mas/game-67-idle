@@ -105,5 +105,7 @@ void body_sync_plant_shove_forgotten(body_sync_t *sync);
 /* This side keeps a correction's shove on a character, or on a body one carries, for as long as it
    moves no faster than the shove: her walk slowed by a resting copy is taken for the shove's tail. */
 void body_sync_plant_shove_kept_on_agents(body_sync_t *sync);
+/* This side's rest hold takes a copy held until settled too: a flight at rest is pinned. */
+void body_sync_plant_rest_held_on_flights(body_sync_t *sync);
 
 #endif

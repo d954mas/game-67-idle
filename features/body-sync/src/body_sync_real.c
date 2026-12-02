@@ -181,6 +181,7 @@ struct body_sync {
     bool plant_return_placed;     /* body_sync_plant_return_placed */
     bool plant_shove_forgotten;   /* body_sync_plant_shove_forgotten */
     bool plant_shove_kept_on_agents; /* body_sync_plant_shove_kept_on_agents */
+    bool plant_rest_held_on_flights; /* body_sync_plant_rest_held_on_flights */
     marking_t marking;
     float dt;
     uint32_t now; /* the last apply's or collect's tick */
@@ -323,6 +324,7 @@ void body_sync_plant_release_drifted(body_sync_t *s) { s->plant_release_drifted 
 void body_sync_plant_return_placed(body_sync_t *s) { s->plant_return_placed = true; }
 void body_sync_plant_shove_forgotten(body_sync_t *s) { s->plant_shove_forgotten = true; }
 void body_sync_plant_shove_kept_on_agents(body_sync_t *s) { s->plant_shove_kept_on_agents = true; }
+void body_sync_plant_rest_held_on_flights(body_sync_t *s) { s->plant_rest_held_on_flights = true; }
 void body_sync_plant_place_in_agent(body_sync_t *s) { s->plant_place_in_agent = true; }
 void body_sync_plant_take_unbaked(body_sync_t *s) { s->plant_take_unbaked = true; }
 void body_sync_plant_recall_keeps_number(body_sync_t *s) { s->authority.plant_recall_keeps_number = true; }
@@ -1900,7 +1902,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     /* The rest hold is the layer's, for a free copy only: no holder, not held until settled, its
        owner not kinematic (README "The second layer"); any other copy keeps its drive. */
     body_sync_id_t holder_in = a->has_in ? a->in_holder : a->holder;
-    bool layer_free = holder_in == BODY_SYNC_ID_NONE && !settling && !copy_kinematic(s, slot);
+    bool layer_free = holder_in == BODY_SYNC_ID_NONE && (!settling || s->plant_rest_held_on_flights) && !copy_kinematic(s, slot);
     e->rest_held = layer_free && rest_hold && kind == SYNC_HOLD_DRIVEN;
     /* A layer copy keeps the character bits, soft, in the rest hold or in flight (a throw held
        until settled among them): this side's own character pushes it, meets it at rest or is

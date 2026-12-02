@@ -3284,6 +3284,40 @@ static bool pinned_copy(b3BodyId body) {
            l.angularY && l.angularZ;
 }
 
+/* A guest's flight (held until settled) is its owner's to drive: while the guest owns it and it
+   rests, the other guest's copy is driven, never pinned. Returns whether it was pinned, and the
+   ticks the case held (owned, at rest). */
+static bool flight_at_rest_pinned(bool planted, int *at_rest) {
+    settle_interaction();
+    if (planted) {
+        body_sync_plant_rest_held_on_flights(other.sync);
+    }
+    grant(&guest, id_of(2), BODY_SYNC_HOLD_UNTIL_SETTLED);
+    b3Body_SetLinearVelocity(guest.bodies[2], (b3Vec3){0.0f, 1.5f, 0.0f});
+    bool pinned = false;
+    *at_rest = 0;
+    for (int k = 0; k < 240; k++) {
+        tick_all();
+        if (seat_on_host(2) == GUEST && speed_of(guest.bodies[2]) < 1e-3f) {
+            (*at_rest)++;
+            pinned = pinned || pinned_copy(other.bodies[2]);
+        }
+    }
+    return pinned;
+}
+
+static void test_a_flight_at_rest_is_never_pinned(void) {
+    int at_rest = 0;
+    bool pinned = flight_at_rest_pinned(false, &at_rest);
+    TEST_ASSERT_TRUE_MESSAGE(at_rest > 0, "the flight was never at rest while the guest owned it: the case is not met");
+    TEST_ASSERT_FALSE_MESSAGE(pinned, "the other guest's copy of a flight at rest was pinned");
+}
+
+static void test_a_flight_pinned_by_a_planted_rest_hold_is_seen(void) {
+    int at_rest = 0;
+    TEST_ASSERT_TRUE_MESSAGE(flight_at_rest_pinned(true, &at_rest), "the planted rest hold never pinned the flight: the check cannot see the defect");
+}
+
 static void pin_box_2_with_owner_locks(b3MotionLocks locked) {
     settle_interaction();
     b3Body_SetMotionLocks(host.bodies[2], locked);
@@ -4293,6 +4327,8 @@ int main(void) {
     RUN_TEST(test_a_guest_without_the_hosts_word_keeps_the_body_and_no_grab_hangs);
     RUN_TEST(test_a_correction_at_rest_gives_her_box_no_speed);
     RUN_TEST(test_a_correction_at_rest_planted_as_a_sweep_drags_her_box);
+    RUN_TEST(test_a_flight_at_rest_is_never_pinned);
+    RUN_TEST(test_a_flight_pinned_by_a_planted_rest_hold_is_seen);
     RUN_TEST(test_a_body_moved_by_a_correction_takes_nothing);
     RUN_TEST(test_a_correction_planted_as_an_action_takes);
     RUN_TEST(test_a_return_waits_for_the_hosts_acknowledgement);
