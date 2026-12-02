@@ -430,13 +430,19 @@ FUZZ_SEED_DIR=corpus/fuzz_coop_wire ~/g67-fuzz/coop-net/fuzz_coop_wire
   read no further than its number).
 - `fuzz_coop_session`: a raw peer attacks a host (beside an honest guest) or a
   guest, with messages up to the link's size, mixed with honest ticks and
-  sends; a shadow of every seat holds the session to `coop_session.h`: seats and
-  sizes in range, WELCOME first with a seat in 1..seats-1, SEAT_JOINED before
-  anything from a seat and SEAT_LEFT its last, nothing after CLOSED, an honest
-  seat's records once and in order and its states never twice, each with the
-  bytes sent, an honest host's baseline after every record before its cut and
-  before every record after it, and no attack that closes the honest guest or
-  unseats it.
+  sends; the first byte also picks the honest guest's path (clean, or loss with
+  jitter, delay and reorder, which meets cuts and baselines in both orders and
+  replaces baselines) and the link's reliable limit (baselines in one piece or
+  several). A shadow of every seat holds the session to `coop_session.h`: seats
+  and sizes in range, WELCOME first with a seat in 1..seats-1, SEAT_JOINED
+  before anything from a seat and SEAT_LEFT its last, nothing after CLOSED, an
+  honest seat's records once and in order and its states never twice, each
+  with the bytes sent; each honest baseline once, in order, carrying its
+  number, with every record before the oldest cut not out yet and none after
+  it delivered before it (records skipped only between the cuts of a replaced
+  baseline and its replacement); and no attack that closes the honest guest or
+  unseats it. A planted drop of a record before a cut fails the shadow within
+  ten runs.
 
 ## Compatibility
 

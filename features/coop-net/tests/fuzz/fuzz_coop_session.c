@@ -18,12 +18,17 @@
 
 #include "features/coop_net/coop_session.h"
 #include "features/net_link/net_link_sim.h"
+#include "coop_hold.h"
 #include "coop_wire.h"
 #include "fuzz_common.h"
 
 enum { SEATS = 3, BUILD = 5, BASELINE_MAX = 4096, STEPS_MAX = 192, ATTACKER_ID = 900, HONEST_ID = 901, HOST_ID = 100 };
 /* An honest payload: a count, a mark, then bytes made from the count. */
 enum { MARK = 0xC5, HONEST_HEAD = 5, PAYLOAD_MAX = 64, SENDS_MAX = 4096 };
+/* Setup byte: bit 0 the attacker hosts; bits 1-2 the honest guest's path (clean, loss, loss with
+   jitter, loss with jitter and delay); bit 3 a small reliable limit, so baselines go in pieces. */
+enum { SETUP_ATTACKER_HOSTS = 1, SETUP_PATH_SHIFT = 1, SETUP_SMALL_LINK = 8, SMALL_RELIABLE = 600, BASELINES_MAX = 256,
+       HONEST_HOLD = 4 * STEPS_MAX * (PAYLOAD_MAX + 2 * COOP_HOLD_ENTRY_BYTES) };
 static const uint8_t WORLD_KEY[] = {'k', 'e', 'y', 1};
 
 typedef struct attacker {
@@ -39,6 +44,7 @@ typedef struct watch {
     bool joined[COOP_SEATS_MAX];
     bool honest[COOP_SEATS_MAX]; /* the seat speaks with honest_send's bytes */
     uint32_t next_record[COOP_SEATS_MAX];
+    uint32_t last_baseline; /* guest: the number of the honest host's last baseline it got */
     uint8_t states_seen[COOP_SEATS_MAX][SENDS_MAX / 8];
 } watch_t;
 
@@ -51,10 +57,13 @@ typedef struct run {
     watch_t watch[2];             /* of host, of guest */
     /* honest sends taken, per sender and seat: records and states counted apart */
     uint32_t records_sent[2][COOP_SEATS_MAX], states_sent[2][COOP_SEATS_MAX];
+    /* The honest host's baselines taken per seat, numbered from 1: the records sent before each. */
+    uint32_t baselines[COOP_SEATS_MAX];
+    uint32_t cut_of[COOP_SEATS_MAX][BASELINES_MAX + 1];
     double now;
 } run_t;
 
-/* An honest baseline: the count of records sent before its cut, four bytes, then this. */
+/* An honest baseline: its number, four bytes, then this. */
 static uint8_t baseline[BASELINE_MAX];
 static uint8_t baseline_out[BASELINE_MAX];
 
@@ -104,11 +113,14 @@ static void check_event(run_t *r, int which, const coop_session_t *session, cons
         FUZZ_CHECK(!host && w->welcomed && w->joined[COOP_SEAT_HOST] && e->size <= BASELINE_MAX);
         if (w->honest[COOP_SEAT_HOST]) {
             FUZZ_CHECK(e->size >= 4 && memcmp(e->data + 4, baseline + 4, e->size - 4) == 0);
-            uint32_t cut = (uint32_t)e->data[0] | ((uint32_t)e->data[1] << 8) | ((uint32_t)e->data[2] << 16) | ((uint32_t)e->data[3] << 24);
-            /* No record sent after the cut came before it; the next one is the first after the
-               cut (later than next_record only when a newer baseline replaced an older one). */
-            FUZZ_CHECK(cut >= w->next_record[COOP_SEAT_HOST]);
-            w->next_record[COOP_SEAT_HOST] = cut;
+            uint32_t number = (uint32_t)e->data[0] | ((uint32_t)e->data[1] << 8) | ((uint32_t)e->data[2] << 16) | ((uint32_t)e->data[3] << 24);
+            /* Each baseline at most once, in order; one skipped was replaced by this one. */
+            FUZZ_CHECK(number > w->last_baseline && number <= r->baselines[w->own]);
+            /* Every record before the oldest cut not out yet came, and none after it: the
+               records between that cut and this one's are inside this baseline. */
+            FUZZ_CHECK(w->next_record[COOP_SEAT_HOST] == r->cut_of[w->own][w->last_baseline + 1]);
+            w->next_record[COOP_SEAT_HOST] = r->cut_of[w->own][number];
+            w->last_baseline = number;
         }
         return;
     default:
@@ -205,14 +217,17 @@ static void honest_send(run_t *r, uint8_t what) {
             for (uint8_t seat = 1; seat < SEATS; seat++) {
                 if (coop_session_seated(session, seat)) {
                     honest_to(r, which, seat, what);
-                    if (what & 1u) {
-                        uint32_t cut = r->records_sent[which][seat];
+                    if ((what & 1u) && r->baselines[seat] < BASELINES_MAX) {
+                        uint32_t number = r->baselines[seat] + 1;
                         uint32_t size = 1 + (uint32_t)what * 13u % BASELINE_MAX; /* 14 or more: `what` is odd */
                         memcpy(baseline_out, baseline, size);
                         for (int i = 0; i < 4; i++) {
-                            baseline_out[i] = (uint8_t)(cut >> (8 * i));
+                            baseline_out[i] = (uint8_t)(number >> (8 * i));
                         }
-                        coop_session_send_baseline(session, seat, baseline_out, size);
+                        if (coop_session_send_baseline(session, seat, baseline_out, size) == COOP_SEND_OK) {
+                            r->baselines[seat] = number;
+                            r->cut_of[seat][number] = r->records_sent[which][seat];
+                        }
                     }
                 }
             }
@@ -240,10 +255,14 @@ static void tick(run_t *r) {
     }
 }
 
-static bool open_run(run_t *r, bool attacker_hosts) {
+static bool open_run(run_t *r, uint8_t setup) {
+    bool attacker_hosts = (setup & SETUP_ATTACKER_HOSTS) != 0;
     memset(r, 0, sizeof(*r));
     r->attacker_hosts = attacker_hosts;
-    net_link_sim_config_t config = {.seed = 7, .max_guests = 4, .lanes = coop_session_lanes()};
+    net_link_sim_config_t config = {.seed = 7u + setup, .max_guests = 4, .lanes = coop_session_lanes()};
+    if (setup & SETUP_SMALL_LINK) {
+        config.max_reliable_bytes = SMALL_RELIABLE;
+    }
     r->sim = net_link_sim_create(&config);
     FUZZ_CHECK(r->sim);
     if (attacker_hosts) {
@@ -261,10 +280,23 @@ static bool open_run(run_t *r, bool attacker_hosts) {
         coop_session_config_t h = {.link = r->host_link, .seats = SEATS, .build_key = BUILD, .world_key = WORLD_KEY, .world_key_size = sizeof(WORLD_KEY),
                                    .baseline_max = BASELINE_MAX, .tick_hz = 60};
         r->host = coop_session_host(&h);
-        coop_session_config_t g = {.link = r->guest_link, .build_key = BUILD, .player_key = 3, .baseline_max = BASELINE_MAX};
+        /* Room for every record an honest host sends in one run, so only a defect fills it. */
+        coop_session_config_t g = {.link = r->guest_link, .build_key = BUILD, .player_key = 3, .baseline_max = BASELINE_MAX,
+                                   .record_hold_max = HONEST_HOLD};
         r->guest = coop_session_join(&g);
         FUZZ_CHECK(r->host && r->guest);
     }
+    /* Loss reorders the reliable lanes against each other (a lost packet holds its own lane
+       only), so cuts and baselines meet in both orders and baselines get replaced. */
+    static const net_link_conditions_t paths[4] = {
+        {0},
+        {.loss = 0.2F},
+        {.loss = 0.2F, .jitter_ms = 40.0F},
+        {.loss = 0.3F, .jitter_ms = 60.0F, .delay_ms = 30.0F, .reorder = 0.3F, .reorder_ms = 50.0F},
+    };
+    const net_link_conditions_t *path = &paths[(setup >> SETUP_PATH_SHIFT) & 3u];
+    net_link_sim_set_conditions(r->sim, r->guest_link, NET_LINK_SIM_TO_HOST, path);
+    net_link_sim_set_conditions(r->sim, r->guest_link, NET_LINK_SIM_TO_GUEST, path);
     for (int step = 0; step < 30 && !r->attacker.connected; step++) {
         tick(r);
     }
@@ -314,6 +346,20 @@ static void seed_tick(uint32_t count) {
 static void write_seeds(void) {
     static const uint8_t payload[40] = {9, 8, 7, 6, 5, 4, 3, 2, 1};
     uint32_t index = 0;
+    /* An honest host sending records and baselines on each path setup, no attack. */
+    static const uint8_t setups[] = {0, 2, 4, 6, 8, 14};
+    for (uint32_t s = 0; s < sizeof(setups); s++) {
+        seed_size = 0;
+        seed_bytes[seed_size++] = setups[s];
+        seed_tick(20);
+        for (uint32_t k = 0; k < 40; k++) {
+            seed_bytes[seed_size++] = 3;
+            seed_bytes[seed_size++] = (uint8_t)(7 + 16 * (k % 4)); /* odd: a baseline too */
+            seed_tick(1 + k % 3);
+        }
+        seed_tick(30);
+        fuzz_seed_write("coop_session", index++, seed_bytes, seed_size);
+    }
     for (uint32_t s = 0; s < 6; s++) {
         seed_size = 0;
         seed_bytes[seed_size++] = 0;
@@ -377,7 +423,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         return 0;
     }
     static run_t r;
-    if (!open_run(&r, (data[0] & 1u) != 0)) {
+    if (!open_run(&r, data[0])) {
         close_run(&r);
         return 0;
     }
