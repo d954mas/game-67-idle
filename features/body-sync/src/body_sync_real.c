@@ -1331,12 +1331,14 @@ static bool acted(const b3ContactData *contact) {
 }
 
 /* Within what a solver settles a pose set at rest: no point of the body further than
-   REST_HOLD_DRIFT_M, its centre by the move and its corners by the turn times its half-diagonal. */
+   REST_HOLD_DRIFT_M, a corner moving by the centre's move plus the turn times the half-diagonal. */
 static bool settled_near(b3BodyId body, const float p[3], const float q[4], const float position[3], const float rotation[4]) {
     float d[3] = {position[0] - p[0], position[1] - p[1], position[2] - p[2]};
     b3AABB box = b3Body_ComputeAABB(body);
     b3Vec3 half = {0.5f * (box.upperBound.x - box.lowerBound.x), 0.5f * (box.upperBound.y - box.lowerBound.y), 0.5f * (box.upperBound.z - box.lowerBound.z)};
-    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) <= REST_HOLD_DRIFT_M && turn_of(q, rotation) * b3Length(half) <= REST_HOLD_DRIFT_M;
+    /* A shapeless body has no corners: its turn is read on a 1 m arm. */
+    float arm = b3Length(half) > 0.0f ? b3Length(half) : 1.0f;
+    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + turn_of(q, rotation) * arm <= REST_HOLD_DRIFT_M;
 }
 
 /* Moves the physics pose and lets the render offset keep the drawn pose where it was. */

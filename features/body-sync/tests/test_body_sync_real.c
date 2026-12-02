@@ -2863,6 +2863,45 @@ static void test_a_release_planted_on_the_last_collects_rest_sets_her_body_back(
     TEST_ASSERT_TRUE_MESSAGE(run.returned && run.set_back > 0.5e-3f, "the planted release set nothing back: the check cannot see the defect");
 }
 
+/* The drift bound is one allowance for the whole body: her box, asleep on its rest pose with the
+   word for that rest just in, is moved 0.3 mm and turned so its corners move 0.3 mm more, each under
+   the bound (REST_HOLD_DRIFT_M, 0.42 mm) but a corner 0.6 mm off in all. That rest has ended, and
+   its word lets nothing go: she releases only on a word for the rest that begins there, a round
+   trip later. Returns the ticks from the move to the release, -1 with none. */
+static int split_drift_release(void) {
+    settle_interaction();
+    hold_rest_word[2] = true;
+    hand(&guest, 1, 2.0f, 0.6f);
+    drive(&guest, 1, (b3Vec3){0.0f, 0.0f, -1.0f});
+    TEST_ASSERT_TRUE(tick_until_local(&guest, 2, 60));
+    put_away(&guest, 1);
+    for (int k = 0; k < 120; k++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)) && speed_of(guest.bodies[2]) < 1e-3f && held_word_size > 0,
+                             "her box is not hers at rest with the host's word on its way: the case is not met");
+    hold_rest_word[2] = false;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(guest.sync, held_word_from, tick_no, held_word, held_word_size));
+    const float half_diagonal = 0.2f * sqrtf(3.0f);
+    const b3Vec3 rest = b3Body_GetPosition(guest.bodies[2]);
+    b3Quat turned = b3MulQuat(b3MakeQuatFromAxisAngle((b3Vec3){0.0f, 1.0f, 0.0f}, 0.0003f / half_diagonal), b3Body_GetRotation(guest.bodies[2]));
+    b3Body_SetTransform(guest.bodies[2], (b3Vec3){rest.x + 0.0003f, rest.y, rest.z}, turned);
+    for (int k = 0; k < 400; k++) {
+        tick_all();
+        if (!body_sync_is_local(guest.sync, id_of(2))) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+static void test_a_release_counts_the_turn_with_the_move(void) {
+    int after = split_drift_release();
+    char what[96];
+    snprintf(what, sizeof(what), "she released %d ticks after the move", after);
+    TEST_ASSERT_TRUE_MESSAGE(after > 0 && after < 300, what);
+}
+
 /* A rest moved past its bound and set back on the very pose is a new episode all the same, with a
    new stamp sent and its own word: the box goes back within a few round trips, not by the age
    bound. The word for the first episode is lost here, so only a word for the new one lets her go. */
@@ -4299,6 +4338,7 @@ int main(void) {
     RUN_TEST(test_a_pinned_copy_freed_of_its_rotation_lock_turns_when_taken);
     RUN_TEST(test_a_destroyed_seam_leaves_no_copy_pinned);
     RUN_TEST(test_a_still_character_on_an_open_floor_closes_on_her_pose);
+    RUN_TEST(test_a_release_counts_the_turn_with_the_move);
     RUN_TEST(test_what_the_hosts_agent_sets_going_stays_the_hosts);
     RUN_TEST(test_an_owned_body_never_takes_a_moving_one);
     RUN_TEST(test_the_host_takes_back_two_guests_touching_bodies);
