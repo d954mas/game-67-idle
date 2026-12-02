@@ -2,7 +2,7 @@
 # rests around her in the hold, then walks out: the boxes she leaves through answer at once.
 scenario layer_leave
 scene pile60
-seed 53
+seed 3
 guests 1
 # A hard end well past rest, so the rest measures watch the world at rest for seconds.
 end 20s

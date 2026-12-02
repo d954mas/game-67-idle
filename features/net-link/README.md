@@ -29,7 +29,8 @@ Behaviour every transport keeps:
 
 - Reliable messages arrive once and in order inside their lane, or the peer
   disconnects; one lane never waits for another. Lanes with the same priority
-  number share the path.
+  number share the path by bytes in proportion to their weights (0 counts as
+  1), as Steam's lane weights do.
 - `net_link_poll` may return fewer events than asked while more wait: poll
   until it returns zero.
 - `net_link_close` sends what is queued for that peer. The reliable messages
@@ -63,8 +64,9 @@ What it models, per direction of each host-guest path:
 - reliable retransmission after `retransmit_ms` (repeatable, no backoff), with
   the receiver holding later messages of that lane only;
 - a token bucket per direction (20 ms of the rate as burst). Waiting packets
-  leave by lane priority; lanes of equal priority share it first in, first out
-  by send order;
+  leave by lane priority; lanes of equal priority share the rate by bytes in
+  proportion to their weights (a lane whose backlog begins joins at the least
+  weighted service of the others waiting), and one lane keeps its send order;
 - a cut: transmissions stop, unreliable packets are lost, reliable ones retry;
   a cut of `timeout_s` disconnects both ends with `TIMEOUT`;
 - back-pressure: queues count what was sent and not yet polled; past them an

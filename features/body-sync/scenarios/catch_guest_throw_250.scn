@@ -2,9 +2,7 @@
 # another guest. The host grants it on the seam's contact evidence (her character along the path
 # the host took of it, the box put back along its velocity to her grab's tick), the box rides her
 # hand on every endpoint, and the thrower's states of the flight sent before she heard of the catch
-# are dropped by their number. At this seed the record lane resends the catch, which reaches the
-# host 27 ticks after the grab instead of 8-10: past the ring's 12 states of her character, inside
-# the older ring an agent keeps for the claim's whole lag.
+# are dropped by their number.
 scenario catch_guest_throw_250
 scene four_chars_item
 seed 13

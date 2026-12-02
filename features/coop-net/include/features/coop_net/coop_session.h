@@ -52,14 +52,16 @@ enum {
 #define COOP_SILENCE_TIMEOUT_DEFAULT_S 45.0f
 /* The longest a seated side goes without sending a state packet on a path, whatever its idle
    ticks: one second, so a peer's silence judgement never depends on this side's own timeout
-   or tick rate, and at 60 Hz idle ticks up to 16 still apply. */
+   or tick rate, and at 60 Hz idle ticks up to 16 still apply. It holds on a link that frees at
+   least three message slots a heartbeat: the state takes turns with records and baseline
+   pieces (README, "Full"); a slower link is outside the contract. */
 #define COOP_HEARTBEAT_S 1.0f
 /* The shortest silence_timeout_s: five heartbeats, so a lost one or two never read as silence. */
 #define COOP_SILENCE_TIMEOUT_MIN_S 5.0f
 
 /* The lanes a session needs from its link, in this order: open the link with these. State is
    lane 0, the cheapest lane on Steam, since it is the common traffic. When the path is short
-   of room records go first, then state, then baselines. */
+   of room records and state share it by bytes, seven parts to one, and baselines wait. */
 enum {
     COOP_LANE_STATE = 0,    /* unreliable: state packets */
     COOP_LANE_RECORDS = 1,  /* reliable: handshake, notices, records */
@@ -382,7 +384,6 @@ typedef struct coop_seat_stats {
     uint32_t state_received; /* the game's state packets delivered */
     uint32_t state_stale;    /* any state packet received again or too old to place: dropped */
     uint32_t state_flooded;  /* state packets past config.state_per_tick_max: dropped unread */
-    uint32_t state_refused;  /* state packets claiming more reliable reads than this side sent, or fewer than a newer one did: dropped */
     /* Bytes this side handed to the link for the seat and took from it since the seat was
        taken, per lane (COOP_LANE_*), the session's own headers and empty packets included:
        what the path carries above the transport's framing. Counters start over when the seat

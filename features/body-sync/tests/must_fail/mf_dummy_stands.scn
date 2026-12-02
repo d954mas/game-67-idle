@@ -3,7 +3,7 @@
 # the check that it fell must fail.
 scenario mf_dummy_stands
 scene dummy_wall
-seed 23
+seed 1
 guests 1
 settle 6s
 net g1 rtt 100ms jitter 20ms loss 2%

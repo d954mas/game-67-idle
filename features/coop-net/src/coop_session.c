@@ -9,9 +9,15 @@
 
 net_link_lanes_t coop_session_lanes(void) {
     net_link_lanes_t lanes = {.count = COOP_LANE_COUNT};
+    /* Records and state share the wire: a burst of records ahead of it would hold every state
+       packet, and with it the acknowledgements, behind the burst. Records take most of it; the
+       state needs only a guaranteed trickle to carry acknowledgements and heartbeats. */
     lanes.priority[COOP_LANE_RECORDS] = 0;
-    lanes.priority[COOP_LANE_STATE] = 1;
-    lanes.priority[COOP_LANE_BASELINE] = 2;
+    lanes.priority[COOP_LANE_STATE] = 0;
+    lanes.priority[COOP_LANE_BASELINE] = 1;
+    lanes.weight[COOP_LANE_RECORDS] = 7;
+    lanes.weight[COOP_LANE_STATE] = 1;
+    lanes.weight[COOP_LANE_BASELINE] = 1;
     return lanes;
 }
 
@@ -341,7 +347,7 @@ void coop_seat_slots_look(const coop_session_t *session, coop_seat_t *path) {
 /* One empty state packet on `path`, on the state's turn: it takes a number only when the link
    takes it. */
 static void heartbeat(coop_session_t *session, coop_seat_t *path) {
-    coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .reads = path->reliable_read};
+    coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
     uint32_t size = coop_wire_write(&msg, session->scratch, session->scratch_size);
     const net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, size);
@@ -569,13 +575,8 @@ net_link_send_result_t coop_session_link_send(coop_session_t *session, net_link_
                                               uint32_t size) {
     net_link_send_result_t result = net_link_send(session->link, peer, lane, flags, data, size);
     coop_seat_t *path = path_of_peer(session, peer);
-    if (result == NET_LINK_SEND_OK && path) {
-        if (lane < COOP_LANE_COUNT) {
-            path->sent_bytes[lane] += size;
-        }
-        if ((flags & NET_LINK_SEND_RELIABLE) && path->reliable_sent < UINT32_MAX) {
-            path->reliable_sent++;
-        }
+    if (result == NET_LINK_SEND_OK && path && lane < COOP_LANE_COUNT) {
+        path->sent_bytes[lane] += size;
     }
     return result;
 }
@@ -591,9 +592,6 @@ void coop_session_count_in(coop_session_t *session, const net_link_event_t *even
     coop_seat_t *path = path_of_peer(session, event->peer);
     if (path && event->lane < COOP_LANE_COUNT) {
         path->received_bytes[event->lane] += event->size;
-    }
-    if (path && event->reliable && path->reliable_read < UINT32_MAX) {
-        path->reliable_read++;
     }
 }
 
@@ -671,7 +669,7 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     if (!coop_slots_ask(&path->slots, COOP_SLOT_STATE)) {
         return COOP_SEND_DROPPED; /* the slot order holds the state back: it is replaced every tick */
     }
-    coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .reads = path->reliable_read, .bytes = data, .size = size};
+    coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .bytes = data, .size = size};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
     uint32_t wire_size = coop_wire_write(&msg, session->scratch, session->scratch_size);
     if (wire_size == 0) {
@@ -807,7 +805,6 @@ bool coop_session_seat_stats(const coop_session_t *session, uint8_t seat, coop_s
         .state_received = path->state_received,
         .state_stale = path->state_stale,
         .state_flooded = path->state_flooded,
-        .state_refused = path->state_refused,
     };
     memcpy(out->sent_bytes, path->sent_bytes, sizeof(out->sent_bytes));
     memcpy(out->received_bytes, path->received_bytes, sizeof(out->received_bytes));
@@ -863,24 +860,9 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
        by its number and its tick, speaks for the peer's acknowledgements: a reordered one carries
        an older word. */
     const bool newest_from_peer = !seat->recv.any || (int32_t)(msg->number - seat->recv.newest) > 0;
-    /* The peer cannot have read more than the link took for it, and its count never falls with
-       its packet numbers. */
-    const bool reads_back = newest_from_peer ? msg->reads < seat->reads_newest : msg->reads > seat->reads_newest;
-    if (msg->reads > seat->reliable_sent || reads_back) {
-        if (seat->state_refused < UINT32_MAX) {
-            seat->state_refused++;
-        }
-        return;
-    }
     if (coop_recv_window_accept(&seat->recv, msg->number, msg->tick, session->now_s) != COOP_RECV_NEW) {
         seat->state_stale++;
         return;
-    }
-    if (newest_from_peer && msg->reads > seat->reads_newest) {
-        /* Progress: the peer read reliable work, which can keep this side's state behind it on
-           the wire for longer than the timeout. */
-        seat->reads_newest = msg->reads;
-        seat->acked_s = session->now_s;
     }
     if (msg->has_ack && newest_from_peer) {
         /* Progress: the acknowledgement names a packet this side sent, newer than the newest

@@ -71,7 +71,6 @@ typedef struct coop_seat {
     uint32_t state_received;
     uint32_t state_stale;
     uint32_t state_flooded;
-    uint32_t state_refused;
     /* State packets this path may still deliver: state_per_tick_max a tick of this side's time,
        kept up to COOP_STATE_BURST_TICKS ticks of it, or to what one gap between set_time calls
        brought. */
@@ -87,12 +86,6 @@ typedef struct coop_seat {
        still remembers. */
     bool ack_known;
     uint32_t ack_newest;
-    /* Reliable messages the link took for the peer and those read from it on this connection,
-       and the most the peer said it read: a peer reading reliable work is progress even while
-       that work holds this side's state behind it on the wire. Saturating. */
-    uint32_t reliable_sent;
-    uint32_t reliable_read;
-    uint32_t reads_newest;
     coop_outbox_entry_t outbox[COOP_OUTBOX_MAX];
     uint8_t outbox_head;
     uint8_t outbox_count;

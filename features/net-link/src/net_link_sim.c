@@ -57,7 +57,9 @@ typedef struct sim_window {
 } sim_window_t;
 
 typedef struct sim_dir {
-    sim_rng_t rng;
+    /* One stream per lane: the order lanes leave in, which priorities and weights decide, must
+       never move which message the link loses or how late it comes. */
+    sim_rng_t rng[NET_LINK_LANES_MAX];
     sim_conditions_t conditions;
     sim_bucket_t bucket;
     sim_record_t *records;
@@ -74,6 +76,9 @@ typedef struct sim_dir {
     uint32_t unflushed_head, unflushed_tail;
     uint32_t backlog_head[NET_LINK_LANES_MAX], backlog_tail[NET_LINK_LANES_MAX];
     uint32_t backlog_len;
+    /* Bytes each lane sent since its backlog began over its weight, in 1/65536 of a byte, counted
+       from the turn it joined at: lanes of one priority take turns by the least of it. */
+    uint64_t backlog_served[NET_LINK_LANES_MAX];
     uint32_t held_head[NET_LINK_LANES_MAX], held_tail[NET_LINK_LANES_MAX];
     uint32_t inbox_head, inbox_tail;
     uint32_t next_send_seq[NET_LINK_LANES_MAX];
@@ -295,6 +300,7 @@ static void dir_reset(net_link_sim_t *sim, sim_dir_t *dir, uint64_t stream) {
     dir->inbox_head = dir->inbox_tail = SIM_NONE;
     for (uint32_t lane = 0; lane < NET_LINK_LANES_MAX; lane++) {
         dir->backlog_head[lane] = dir->backlog_tail[lane] = SIM_NONE;
+        dir->backlog_served[lane] = 0;
         dir->held_head[lane] = dir->held_tail[lane] = SIM_NONE;
         dir->next_send_seq[lane] = dir->next_recv_seq[lane] = dir->close_barrier[lane] = 0;
     }
@@ -307,7 +313,9 @@ static void dir_reset(net_link_sim_t *sim, sim_dir_t *dir, uint64_t stream) {
     dir->reliable_wire_at_us = 0;
     dir->reliable_wire_rate = 0;
     dir->close_sent = dir->close_arrived = dir->receiver_gone = false;
-    sim_rng_seed(&dir->rng, sim->config.seed, stream);
+    for (uint32_t lane = 0; lane < NET_LINK_LANES_MAX; lane++) {
+        sim_rng_seed(&dir->rng[lane], sim->config.seed, stream * NET_LINK_LANES_MAX + lane);
+    }
     sim_conditions_set(&dir->conditions, NULL);
     sim_bucket_reset(&dir->bucket, 0, sim->now_us);
     for (uint32_t s = 0; s < SIM_WINDOW_SLOTS; s++) {
@@ -395,7 +403,7 @@ static void transmit(sim_guest_t *guest, uint32_t d, uint32_t index, int64_t tim
     window_add(&dir->sent, time_us, record->size);
     sim_fate_t fate = {.lost = true};
     if (!guest->cut) {
-        sim_fate_draw(&dir->rng, &dir->conditions, record->kind == KIND_RELIABLE, &fate);
+        sim_fate_draw(&dir->rng[record->lane], &dir->conditions, record->kind == KIND_RELIABLE, &fate);
     }
     if (fate.lost) {
         if (record->kind == KIND_RELIABLE) {
@@ -437,7 +445,23 @@ static void wire_rebase(sim_dir_t *dir, int64_t time_us) {
     dir->reliable_wire_at_us = time_us;
 }
 
-/* Under the rate, a lower priority number leaves first and ties go in send order. */
+/* A lane whose backlog begins joins at the least service of the waiting lanes it shares the
+   path with, so idle time earns it no credit and its earlier service no debt. */
+static void backlog_join(const net_link_sim_t *sim, const sim_guest_t *guest, sim_dir_t *dir, uint32_t lane) {
+    const uint8_t priority = sim->config.lanes.priority[lane];
+    uint64_t least = UINT64_MAX;
+    for (uint32_t other = 0; other < guest->link.lane_count; other++) {
+        if (other != lane && dir->backlog_head[other] != SIM_NONE && sim->config.lanes.priority[other] == priority &&
+            dir->backlog_served[other] < least) {
+            least = dir->backlog_served[other];
+        }
+    }
+    dir->backlog_served[lane] = least == UINT64_MAX ? 0 : least;
+}
+
+/* Under the rate, a lower priority number leaves first; lanes of one priority share the rate by
+   bytes in proportion to their weights, as Steam's lane weights do, and one lane keeps its send
+   order. */
 static void backlog_depart(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, int64_t time_us) {
     sim_dir_t *dir = &guest->dir[d];
     uint32_t best_lane = SIM_NONE;
@@ -451,12 +475,16 @@ static void backlog_depart(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, 
             continue;
         }
         const uint8_t priority = sim->config.lanes.priority[lane], best_priority = sim->config.lanes.priority[best_lane];
-        if (priority < best_priority || (priority == best_priority && dir->records[head].serial < dir->records[dir->backlog_head[best_lane]].serial)) {
+        const uint64_t served = dir->backlog_served[lane], best_served = dir->backlog_served[best_lane];
+        const bool earlier = dir->records[head].serial < dir->records[dir->backlog_head[best_lane]].serial;
+        if (priority < best_priority || (priority == best_priority && (served < best_served || (served == best_served && earlier)))) {
             best_lane = lane;
         }
     }
     const uint32_t index = list_pop(dir, &dir->backlog_head[best_lane], &dir->backlog_tail[best_lane]);
     dir->backlog_len--;
+    const uint16_t weight = sim->config.lanes.weight[best_lane];
+    dir->backlog_served[best_lane] += ((uint64_t)dir->records[index].size << 16) / (weight ? weight : 1U);
     if (dir->records[index].kind == KIND_UNRELIABLE) {
         dir->unsent_unreliable_bytes -= dir->records[index].size;
     }
@@ -672,6 +700,9 @@ static void dir_flush(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d) {
         }
         record->stage = STAGE_BACKLOG;
         record->time_us = sim->now_us;
+        if (dir->backlog_head[record->lane] == SIM_NONE) {
+            backlog_join(sim, guest, dir, record->lane);
+        }
         list_push(dir, &dir->backlog_head[record->lane], &dir->backlog_tail[record->lane], index);
         dir->backlog_len++;
     }

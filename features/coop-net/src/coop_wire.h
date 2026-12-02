@@ -32,7 +32,7 @@ enum {
     COOP_WIRE_JOINED_BYTES = 9,
     COOP_WIRE_LEFT_BYTES = 5,
     COOP_WIRE_RECORD_BYTES = 5,
-    COOP_WIRE_STATE_BYTES = 23,
+    COOP_WIRE_STATE_BYTES = 19,
     COOP_WIRE_BASELINE_FIRST_BYTES = 9,
     COOP_WIRE_BASELINE_PIECE_BYTES = 1,
     COOP_WIRE_CUT_BYTES = 1,
@@ -61,7 +61,6 @@ typedef struct coop_wire_msg {
     uint32_t ack;        /* STATE: the newest packet received */
     uint32_t ack_mask;   /* STATE: bit i set when packet ack - 1 - i was received */
     uint16_t ack_wait;   /* STATE: how long `ack` waited at the sender, COOP_WIRE_ACK_WAIT units */
-    uint32_t reads;      /* STATE: reliable messages the sender read from the receiver on this connection */
     const uint8_t *bytes; /* HELLO, WELCOME: world key; RECORD, STATE: payload (STATE: may be none); BASELINE_*: piece */
     uint32_t size;
 } coop_wire_msg_t;

@@ -74,6 +74,14 @@ static void test_zero_fields_take_the_defaults_and_ranges_hold(void) {
     TEST_ASSERT_FALSE(steam_net_link_settle(&config, true, &s));
 
     config = valid_config();
+    config.lanes.weight[1] = 7;
+    config.lanes.weight[3] = 5;
+    TEST_ASSERT_TRUE(steam_net_link_settle(&config, true, &s));
+    TEST_ASSERT_EQUAL_UINT16(1, s.lanes.weight[0]); /* Steam refuses a zero weight */
+    TEST_ASSERT_EQUAL_UINT16(7, s.lanes.weight[1]);
+    TEST_ASSERT_EQUAL_UINT16(0, s.lanes.weight[3]); /* past the lanes: never handed to Steam */
+
+    config = valid_config();
     config.lanes.count = 0;
     TEST_ASSERT_FALSE(steam_net_link_settle(&config, true, &s));
     config.lanes.count = NET_LINK_LANES_MAX + 1;

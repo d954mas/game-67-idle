@@ -60,8 +60,13 @@ bool steam_net_link_settle(const steam_net_link_config_t *config, bool host, ste
         return false;
     }
     steam_net_link_settings_t settled = {.lanes = config->lanes, .local_without_proof = config->local_without_proof};
-    for (uint8_t lane = config->lanes.count; lane < NET_LINK_LANES_MAX; lane++) {
-        settled.lanes.priority[lane] = 0;
+    for (uint8_t lane = 0; lane < NET_LINK_LANES_MAX; lane++) {
+        if (lane >= config->lanes.count) {
+            settled.lanes.priority[lane] = 0;
+            settled.lanes.weight[lane] = 0;
+        } else if (settled.lanes.weight[lane] == 0) {
+            settled.lanes.weight[lane] = 1; /* Steam refuses a zero weight */
+        }
     }
     settled.max_peers = host ? config->max_peers : 1;
     if (settled.max_peers < 1 || settled.max_peers > STEAM_NET_LINK_PEERS_MAX) {

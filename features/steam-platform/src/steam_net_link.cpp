@@ -97,11 +97,13 @@ void release_messages(link *l) {
 /* Lanes are this side's sending order, so each end configures its own on each connection. */
 bool configure_lanes(const link *l, HSteamNetConnection conn) {
     int priorities[NET_LINK_LANES_MAX];
+    uint16 weights[NET_LINK_LANES_MAX];
     for (uint8_t lane = 0; lane < l->settings.lanes.count; lane++) {
-        /* Steam also sends a lower number first. */
+        /* Steam also sends a lower number first, and shares one priority by weight. */
         priorities[lane] = l->settings.lanes.priority[lane];
+        weights[lane] = l->settings.lanes.weight[lane];
     }
-    return sockets()->ConfigureConnectionLanes(conn, l->settings.lanes.count, priorities, nullptr) == k_EResultOK;
+    return sockets()->ConfigureConnectionLanes(conn, l->settings.lanes.count, priorities, weights) == k_EResultOK;
 }
 
 void send_keepalive(const link *l, peer *p, SteamNetworkingMicroseconds now) {

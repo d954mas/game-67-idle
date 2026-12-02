@@ -3,7 +3,7 @@
 # no ping-pong. Every endpoint shows the box in the winner's hand, and the loser's copy goes to it.
 scenario catch_race
 scene four_chars_item
-seed 41
+seed 3
 guests 3
 settle 6s
 

@@ -20,7 +20,7 @@ static void write_seeds(void) {
         {.kind = COOP_WIRE_JOINED, .seat = 3, .identity = 0x1122334455667788ull},
         {.kind = COOP_WIRE_LEFT, .seat = 1, .reason = 2},
         {.kind = COOP_WIRE_RECORD, .tick = 99, .bytes = payload, .size = sizeof(payload)},
-        {.kind = COOP_WIRE_STATE, .number = 7, .tick = 100, .has_ack = true, .ack = 5, .ack_mask = 0x0000FFF0u, .ack_wait = 40, .reads = 9, .bytes = payload, .size = 4},
+        {.kind = COOP_WIRE_STATE, .number = 7, .tick = 100, .has_ack = true, .ack = 5, .ack_mask = 0x0000FFF0u, .ack_wait = 40, .bytes = payload, .size = 4},
         {.kind = COOP_WIRE_STATE, .number = 1, .tick = 3},
         {.kind = COOP_WIRE_BASELINE_FIRST, .tick = 50, .total = 20, .bytes = payload, .size = sizeof(payload)},
         {.kind = COOP_WIRE_CUT},

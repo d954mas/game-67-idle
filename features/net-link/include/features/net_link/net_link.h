@@ -29,10 +29,11 @@ enum { NET_LINK_LANES_MAX = 8 };
 
 /* Reliable messages keep their order inside a lane and never wait for another lane. When the
    path is short of room, a lane with a lower priority number goes first; lanes with the same
-   number share the path. */
+   number share the path by bytes in proportion to their weights, as Steam's lane weights do. */
 typedef struct net_link_lanes {
     uint8_t count; /* 1..NET_LINK_LANES_MAX */
     uint8_t priority[NET_LINK_LANES_MAX];
+    uint16_t weight[NET_LINK_LANES_MAX]; /* share among lanes of one priority; 0 means 1 */
 } net_link_lanes_t;
 
 enum {

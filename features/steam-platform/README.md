@@ -218,8 +218,9 @@ processes with a 2 s timeout in 2.6 s. A host's listen socket stays while a
 close on it is in hand, since closing it kills its connections without a word
 (proved: 0 of 20 messages and no reason arrived).
 
-The config: lanes and their priorities (Steam sends a lower number first, as
-net-link has it), `max_peers` (1..16), `max_reliable_bytes` (1..524288, 16384
+The config: lanes, their priorities (Steam sends a lower number first, as
+net-link has it) and weights (Steam shares one priority by them; 0 is settled
+to 1, since Steam refuses it), `max_peers` (1..16), `max_reliable_bytes` (1..524288, 16384
 by default; Steam's `RecvMaxMessageSize` is set from it, so a peer cannot make
 this side buffer a larger message), `send_buffer_bytes` (Steam's
 `SendBufferSize`), `timeout_s`, `connect_timeout_s` and `local_without_proof`

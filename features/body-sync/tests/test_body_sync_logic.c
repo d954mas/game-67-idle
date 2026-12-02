@@ -15,7 +15,7 @@ static const char *const shipped[] = {"two_walk",       "stack_punch", "pile_thr
                                       "breakables_break", "load_four",  "edge_throw_cut", "edge_stall", "edge_deaf",
                                       "throw_dummy",      "throw_glass_door", "throw_walker",
                                       "recall_flight",    "recall_carry",     "remove_owned",
-                                      "catch_guest_throw_100", "catch_guest_throw_250", "catch_race", "catch_miss",
+                                      "catch_guest_throw_100", "catch_guest_throw_250", "catch_guest_throw_250_resend", "catch_race", "catch_miss",
                                       "mug_table_100", "mug_table_250", "mug_table_jitter", "return_rest",
                                       "sleep_hit_take", "record_large", "seat_join_late", "seat_rejoin", "seat_host_leave",
                                       "edge_minimize_guest", "edge_minimize_host", "edge_deaf_long_guest", "edge_deaf_long_host"};
