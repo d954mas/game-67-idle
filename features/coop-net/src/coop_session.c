@@ -329,42 +329,57 @@ void coop_session_set_time(coop_session_t *session, double now_s) {
 
 uint32_t coop_session_tick(const coop_session_t *session) { return session ? session->tick : 0; }
 
-/* A record the link refused waits for the next message slot; the refusal speaks for a heartbeat at
-   most, since a game may give the record up. */
-static bool record_waits(const coop_session_t *session, const coop_seat_t *path) {
-    return path->record_refused && session->now_s - path->record_refused_s < (double)COOP_HEARTBEAT_S;
+/* A refused record or baseline piece takes the next message slot before the game's state; the
+   refusal speaks for a heartbeat at most, since a game may give its record up. */
+static bool reliable_waits(const coop_session_t *session, const coop_seat_t *path) {
+    return path->reliable_refused && session->now_s - path->reliable_refused_s < (double)COOP_HEARTBEAT_S;
 }
 
-/* An empty state packet on every path the game left without one this tick. */
-static void keep_acks_flowing(coop_session_t *session) {
+void coop_seat_reliable_result(coop_session_t *session, coop_seat_t *path, bool refused) {
+    path->reliable_refused = refused;
+    path->reliable_refused_s = session->now_s;
+}
+
+/* One empty state packet on `path`: it takes a number only when the link takes it. */
+static void heartbeat(coop_session_t *session, coop_seat_t *path) {
+    coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick};
+    coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
+    uint32_t size = coop_wire_write(&msg, session->scratch, session->scratch_size);
+    if (coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, size) == NET_LINK_SEND_OK) {
+        coop_send_window_push(&path->send, session->now_s);
+        path->sent_count++;
+        path->idle = 0;
+        path->state_sent_s = session->now_s;
+    }
+}
+
+/* Heartbeats in two passes around the baseline pieces: one due by the clock goes first, so a long
+   baseline never silences the path; an idle one goes last, and only while no reliable work
+   waits, since it would take the message slot the guest freed for that work. The session's own
+   messages waiting in an outbox go before both. */
+static void heartbeats_due(coop_session_t *session) {
+    for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
+        coop_seat_t *path = path_of(session, seat);
+        if (path && path->outbox_count == 0 && !path->state_this_tick && session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S) {
+            heartbeat(session, path);
+            path->state_this_tick = path->idle == 0;
+        }
+    }
+}
+
+static void heartbeats_idle(coop_session_t *session) {
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
         coop_seat_t *path = path_of(session, seat);
         if (!path) {
             continue;
         }
-        path->idle = path->state_this_tick ? 0 : path->idle + 1;
         if (path->state_this_tick) {
-            path->state_sent_s = session->now_s;
-        }
-        if (path->outbox_count > 0) {
-            path->state_this_tick = false;
-            continue; /* the session's own messages go first: a heartbeat would take their room */
-        }
-        /* While reliable work waits on the path (a baseline's pieces, records the link refused) a
-           heartbeat goes only when one is due by the clock: idle ticks would take every message
-           slot the guest frees. */
-        const bool beat_due = session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S;
-        const bool reliable_waits = path->baseline_busy || record_waits(session, path);
-        if (beat_due || (!reliable_waits && path->idle >= coop_session_idle_limit(session))) {
-            coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick};
-            coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
-            uint32_t size = coop_wire_write(&msg, session->scratch, session->scratch_size);
-            net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, size);
-            if (result == NET_LINK_SEND_OK || result == NET_LINK_SEND_DROPPED) {
-                coop_send_window_push_fate(&path->send, session->now_s, result == NET_LINK_SEND_OK ? COOP_PACKET_PENDING : COOP_PACKET_LOST);
-                path->sent_count++;
-                path->idle = 0;
-                path->state_sent_s = session->now_s;
+            path->idle = 0;
+        } else {
+            path->idle++;
+            const bool work_waits = path->baseline_busy || reliable_waits(session, path);
+            if (path->outbox_count == 0 && !work_waits && path->idle >= coop_session_idle_limit(session)) {
+                heartbeat(session, path);
             }
         }
         path->state_this_tick = false;
@@ -427,10 +442,11 @@ void coop_session_end_tick(coop_session_t *session) {
         return;
     }
     coop_session_flush_outboxes(session);
+    heartbeats_due(session);
     if (session->host) {
         coop_host_feed_baselines(session);
     }
-    keep_acks_flowing(session);
+    heartbeats_idle(session);
     const bool judge = may_judge(session);
     if (session->host) {
         coop_host_end_tick(session, judge);
@@ -625,17 +641,8 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
         return COOP_SEND_TOO_LARGE;
     }
     coop_session_flush_outboxes(session);
-    if (path->outbox_count > 0 || record_waits(session, path)) {
-        /* The session's own messages and a refused record take the link's next room first, so the
-           state is dropped, as if lost, with a number of its own like any dropped packet. */
-        uint16_t dropped = coop_send_window_push_fate(&path->send, session->now_s, COOP_PACKET_LOST);
-        path->sent_count++;
-        path->state_sent++;
-        path->state_this_tick = true;
-        if (number) {
-            *number = dropped;
-        }
-        return COOP_SEND_DROPPED;
+    if (path->outbox_count > 0 || reliable_waits(session, path)) {
+        return COOP_SEND_DROPPED; /* the session's messages and refused reliable work take the slot first */
     }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .bytes = data, .size = size};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
@@ -644,11 +651,14 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
         return COOP_SEND_TOO_LARGE;
     }
     net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, wire_size);
-    if (result == NET_LINK_SEND_OK || result == NET_LINK_SEND_DROPPED) {
-        uint16_t sent = coop_send_window_push_fate(&path->send, session->now_s, result == NET_LINK_SEND_OK ? COOP_PACKET_PENDING : COOP_PACKET_LOST);
+    if (result == NET_LINK_SEND_OK) {
+        /* Only a transmitted packet takes a number: consecutive ones are always one apart, so the
+           peer's acknowledgements read by continuity. */
+        uint16_t sent = coop_send_window_push(&path->send, session->now_s);
         path->sent_count++;
         path->state_sent++;
         path->state_this_tick = true;
+        path->state_sent_s = session->now_s;
         if (number) {
             *number = sent;
         }
@@ -673,13 +683,11 @@ coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t sea
         return COOP_SEND_TOO_LARGE;
     }
     if (path->outbox_count > 0 || !coop_session_room_for(session, path->peer, wire_size)) {
-        path->record_refused = true;
-        path->record_refused_s = session->now_s;
+        coop_seat_reliable_result(session, path, true);
         return COOP_SEND_FULL; /* behind the session's own messages, or into its reserve */
     }
     net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size);
-    path->record_refused = result == NET_LINK_SEND_FULL;
-    path->record_refused_s = session->now_s;
+    coop_seat_reliable_result(session, path, result == NET_LINK_SEND_FULL);
     return from_link(result);
 }
 
@@ -835,7 +843,8 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
                 seat->acked_s = session->now_s;
             }
         }
-        double sample = coop_send_window_ack(&seat->send, msg->ack, msg->ack_mask, msg->ack_wait, session->now_s);
+        /* Fates too: a stale packet's old word could name a newer packet with the same number. */
+        double sample = fresh ? coop_send_window_ack(&seat->send, msg->ack, msg->ack_mask, msg->ack_wait, session->now_s) : -1.0;
         if (sample >= 0.0 && session->rtt_samples_ok) {
             coop_rtt_sample(&seat->rtt, sample);
         }

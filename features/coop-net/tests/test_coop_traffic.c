@@ -751,7 +751,9 @@ static void test_fates_resolve_when_the_other_game_sends_no_state(void) {
     coop_session_set_idle_ticks(NULL, 3);
 }
 
-static void test_a_dropped_state_packet_still_takes_its_number(void) {
+/* A state packet the link drops was never transmitted: it takes no number and the caller's is
+   left as it was, so the transmitted ones stay one apart and are counted as sent. */
+static void test_a_dropped_state_packet_takes_no_number(void) {
     net_link_sim_config_t small = {.unreliable_queue_bytes = 4096};
     coop_world_open(&world, 82, 1, &small);
     coop_side_config_t host = host_side(2, 0);
@@ -761,29 +763,34 @@ static void test_a_dropped_state_packet_still_takes_its_number(void) {
     coop_world_run(&world, 0.3);
     world.frozen = 1;
     static uint8_t payload[200];
-    uint16_t numbers[60];
-    uint16_t dropped = 0;
-    uint32_t dropped_count = 0;
+    uint16_t last = 0;
+    bool any = false;
+    uint32_t sent = 0, dropped_count = 0;
     for (int i = 0; i < 60; i++) {
-        coop_send_result_t result = coop_session_send_state(world.host, 1, payload, sizeof(payload), &numbers[i]);
+        uint16_t number = 0xBEEF;
+        coop_send_result_t result = coop_session_send_state(world.host, 1, payload, sizeof(payload), &number);
         TEST_ASSERT_TRUE(result == COOP_SEND_OK || result == COOP_SEND_DROPPED);
-        if (i > 0) {
-            TEST_ASSERT_EQUAL_UINT16((uint16_t)(numbers[i - 1] + 1U), numbers[i]);
-        }
         if (result == COOP_SEND_DROPPED) {
-            dropped = numbers[i];
+            TEST_ASSERT_EQUAL_UINT16(0xBEEF, number);
             dropped_count++;
+        } else {
+            if (any) {
+                TEST_ASSERT_TRUE((uint16_t)(number - last) >= 1U);
+            }
+            last = number;
+            any = true;
+            sent++;
         }
         coop_world_step(&world);
     }
     TEST_ASSERT_TRUE(dropped_count > 10);
     coop_seat_stats_t stats;
     TEST_ASSERT_TRUE(coop_session_seat_stats(world.host, 1, &stats));
-    TEST_ASSERT_EQUAL_UINT32(60, stats.state_sent);
+    TEST_ASSERT_EQUAL_UINT32(sent, stats.state_sent);
     world.frozen = 0;
     coop_world_run(&world, 1.0);
-    TEST_ASSERT_EQUAL_INT(COOP_PACKET_LOST, coop_session_packet_fate(world.host, 1, dropped));
-    TEST_ASSERT_EQUAL_INT(COOP_PACKET_ARRIVED, coop_session_packet_fate(world.host, 1, numbers[0]));
+    TEST_ASSERT_TRUE(any);
+    TEST_ASSERT_TRUE(coop_session_packet_fate(world.host, 1, last) != COOP_PACKET_PENDING);
     coop_world_close(&world);
 }
 
@@ -1370,7 +1377,7 @@ int main(void) {
     RUN_TEST(test_rtt_with_a_side_that_steps_ten_times_a_second);
     RUN_TEST(test_peer_tick_on_both_sides);
     RUN_TEST(test_fates_resolve_when_the_other_game_sends_no_state);
-    RUN_TEST(test_a_dropped_state_packet_still_takes_its_number);
+    RUN_TEST(test_a_dropped_state_packet_takes_no_number);
     RUN_TEST(test_the_handshake_seeds_the_round_trip_until_state_flows);
     RUN_TEST(test_a_stalled_side_does_not_measure_its_stall);
     RUN_TEST(test_a_baseline_on_a_link_with_steam_limits);

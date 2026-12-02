@@ -53,8 +53,11 @@ Results a caller can rely on:
   or a guest not yet welcomed; `TOO_LARGE` past the limits (a record and a
   baseline piece never exceed `COOP_RELIABLE_CAP`, 16 KiB, whatever the link
   allows; a baseline never exceeds either side's `baseline_max`); `FULL` and
-  `DROPPED` as the link says. A `DROPPED` state packet still takes its number
-  and ends `LOST`.
+  `DROPPED` as the link says. Only a transmitted state packet takes a number
+  (written on `OK` only), so consecutive transmitted packets are one apart and
+  the peer's acknowledgements read by continuity. A state send also answers
+  `DROPPED` while the session's own messages, or a refused record or baseline
+  piece, wait for the path's next message slot.
 - Each side's tick is its own count from `config.tick`, never adjusted;
   `WELCOME` reports the host's tick only as information.
 
@@ -235,7 +238,12 @@ emptied the link, so its own stall never reads as the peer's silence:
   notices, a baseline's cut) never close anyone on `FULL`: one the link cannot
   take waits in the path's outbox and goes, in order, before anything later on
   that path, state packets and heartbeats included (a state send answers
-  `DROPPED` meanwhile), retried at every `end_tick`. A guest's hello the link
+  `DROPPED` meanwhile), retried at every `end_tick`. Each `end_tick` then gives
+  a path's message slots in this order: the outbox, a heartbeat due by the
+  clock (`COOP_HEARTBEAT_S`), baseline pieces, and an idle heartbeat only when
+  no reliable work waits. A record or baseline piece the link refused takes the
+  next slot before the game's state (for a heartbeat at most), so state and
+  pieces take turns on a link of one slot. A guest's hello the link
   refuses goes again each tick until the handshake deadline. The outbox holds `COOP_OUTBOX_MAX`
   messages (24 at 8 seats): a welcome and the roster, a cut, and a LEFT and a
   JOINED for several changes of other seats while the guest cannot take them;
@@ -317,8 +325,11 @@ Every state packet carries `has_ack`, `ack = R`, the mask, and the ack wait: how
 long `R` waited on this side before this packet left, in quarter milliseconds,
 `0xFFFF` when it does not fit (no round-trip sample then).
 
-The sender keeps the fate of its last `COOP_FATE_WINDOW` (256) packets. On an
-acknowledgement that names a packet it sent within that window:
+The sender keeps the fate of its last `COOP_FATE_WINDOW` (256) packets. Only a
+fresh packet of the peer's, newer by the peer's own number than every earlier
+one, carries acknowledgements that count; a duplicate delayed past 32768 of the
+peer's packets could still pass as fresh. On an acknowledgement that names a
+packet it sent within that window:
 
 - `ack` and every packet named in the mask become `ARRIVED`, if still
   `PENDING`;
@@ -493,7 +504,7 @@ All four suites run on `net_link_sim` in virtual time, label `core`:
   duplicates and reorder, three seats, both ways; 70 500 state packets across
   the 16-bit wrap where every `ARRIVED` was delivered, every delivered one ends
   `ARRIVED`, no fate flips; fates that resolve with a game that sends no state;
-  a `DROPPED` packet that keeps its number; no packet twice on a network with
+  a `DROPPED` packet that takes no number; no packet twice on a network with
   30% duplicates, reorder by 2.5 s and a host that pauses; a receiver frozen
   past the 16-bit wrap that takes fresh packets at once; idle ticks that leave
   the packet rate to the game; RTT within its band on six path

@@ -315,7 +315,7 @@ bool coop_session_poll(coop_session_t *session, coop_event_t *out);
 
 typedef enum coop_send_result {
     COOP_SEND_OK = 0,
-    COOP_SEND_DROPPED,   /* state, and the path had no room: gone, as if lost */
+    COOP_SEND_DROPPED,   /* state, and the path had no room: gone, never sent, no number */
     COOP_SEND_FULL,      /* reliable, and the path has no room now: not taken, nothing closes */
     COOP_SEND_TOO_LARGE, /* over coop_session_state_max, _record_max, or the baseline_max of either side */
     COOP_SEND_NO_SEAT,   /* nobody sits there, or a guest addressed a seat other than the host */
@@ -328,8 +328,10 @@ uint32_t coop_session_state_max(const coop_session_t *session);
 uint32_t coop_session_record_max(const coop_session_t *session);
 
 /* One state packet to `seat`, unreliable. The session prefixes its number, its tick and the
-   acknowledgements of the packets received from that seat. `number`, when not NULL, gets the
-   packet's number for coop_session_packet_fate. */
+   acknowledgements of the packets received from that seat. Only a transmitted packet takes a
+   number: on COOP_SEND_OK `number`, when not NULL, gets it for coop_session_packet_fate; on any
+   other result it is left as it was. DROPPED also when the session's own messages, or a record
+   or baseline piece the link refused, wait for the path's next message slot. */
 coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat, const void *data, uint32_t size, uint16_t *number);
 
 /* One reliable record to `seat`, stamped with this side's tick. FULL when the session's own

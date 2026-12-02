@@ -277,6 +277,7 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
             return;
         }
         if (!coop_session_room_for(session, path->peer, header + chunk)) {
+            coop_seat_reliable_result(session, path, true);
             return;
         }
         coop_wire_msg_t msg = {
@@ -287,8 +288,10 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
             .size = chunk,
         };
         if (!coop_session_send_wire(session, path->peer, &msg)) {
-            return; /* the link had no room after all: the next tick tries again */
+            coop_seat_reliable_result(session, path, true); /* the next tick tries again, ahead of the game's state */
+            return;
         }
+        coop_seat_reliable_result(session, path, false);
         path->baseline_sent += chunk;
         if (path->baseline_sent == path->baseline_size) {
             path->baseline_busy = false;

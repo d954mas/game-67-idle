@@ -62,11 +62,13 @@ typedef struct coop_seat {
     coop_recv_window_t recv;
     coop_rtt_t rtt;
     coop_clock_t clock;
-    bool state_this_tick; /* the game sent a state packet on this path this tick */
+    bool state_this_tick; /* a state packet of the game's went on this path this tick */
     uint32_t idle;        /* ticks since this side last sent a state packet on this path */
     double state_sent_s;  /* when it last did: a heartbeat goes at least every COOP_HEARTBEAT_S */
-    bool record_refused;     /* the link or the reserve refused a record on this path, last at record_refused_s */
-    double record_refused_s;
+    /* The link or the reserve refused a record or a baseline piece on this path (last at
+       reliable_refused_s), and no reliable send went since: the next message slot is theirs. */
+    bool reliable_refused;
+    double reliable_refused_s;
     uint32_t state_sent;
     uint32_t state_received;
     uint32_t state_stale;
@@ -86,7 +88,7 @@ typedef struct coop_seat {
        whatever the fate window still remembers. */
     bool ack_known;
     uint64_t ack_newest;  /* extended: counted like sent_count */
-    uint64_t sent_count;  /* state packets numbered on this path, empty and DROPPED ones too */
+    uint64_t sent_count;  /* state packets transmitted on this path, empty ones too: only those take a number */
     coop_outbox_entry_t outbox[COOP_OUTBOX_MAX];
     uint8_t outbox_head;
     uint8_t outbox_count;
@@ -203,8 +205,10 @@ void coop_host_set_time(coop_session_t *session);
    path to `peer`: true when the link names no capacity. */
 bool coop_session_room_for(const coop_session_t *session, net_link_peer_t peer, uint32_t size);
 void coop_host_end_tick(coop_session_t *session, bool judge);
-/* Hands baseline pieces to the links ahead of the tick's heartbeats. */
+/* Hands baseline pieces to the links, between the tick's due heartbeats and its idle ones. */
 void coop_host_feed_baselines(coop_session_t *session);
+/* A reliable send on `path` was refused (true) or went (false): see reliable_refused. */
+void coop_seat_reliable_result(coop_session_t *session, coop_seat_t *path, bool refused);
 /* A long gap between two set_time calls, or between two judged ticks: this side's own pause. */
 double coop_session_gap_max(const coop_session_t *session);
 /* Silence and stalls are judged only when this tick's polls emptied the link. */
