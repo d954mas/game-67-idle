@@ -124,7 +124,8 @@ uint32_t coop_session_stats_format(char *out, uint32_t capacity, const coop_sess
         put(&t, " queue rel %u B unrel %u B\n", s->reliable_queued_bytes, s->unreliable_queued_bytes);
         bytes_line(&t, label, "up", s->sent_bytes, b ? b->sent_bytes : NULL, dt_s);
         bytes_line(&t, label, "down", s->received_bytes, b ? b->received_bytes : NULL, dt_s);
-        put(&t, "%s packets sent %u recv %u stale %u flooded %u\n", label, s->state_sent, s->state_received, s->state_stale, s->state_flooded);
+        put(&t, "%s packets sent %u recv %u stale %u flooded %u refused %u\n", label, s->state_sent, s->state_received, s->state_stale, s->state_flooded,
+            s->state_refused);
         if (s->pace_interval > 0) {
             put(&t, "%s pace every %u ticks budget %u B\n", label, s->pace_interval, s->pace_budget);
         }

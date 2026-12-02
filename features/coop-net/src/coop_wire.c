@@ -134,6 +134,7 @@ uint32_t coop_wire_write(const coop_wire_msg_t *msg, uint8_t *out, uint32_t capa
         net_bits_write(&writer, msg->ack, 32);
         net_bits_write(&writer, msg->ack_mask, 32);
         net_bits_write(&writer, msg->ack_wait, 16);
+        net_bits_write(&writer, msg->reads, 32);
         break;
     case COOP_WIRE_BASELINE_FIRST:
         if (msg->total == 0 || msg->size > msg->total) {
@@ -230,6 +231,7 @@ bool coop_wire_parse(const uint8_t *data, uint32_t size, uint8_t lane, bool reli
         out->ack = net_bits_read(&reader, 32);
         out->ack_mask = net_bits_read(&reader, 32);
         out->ack_wait = (uint16_t)net_bits_read(&reader, 16);
+        out->reads = net_bits_read(&reader, 32);
         if (!out->has_ack && (out->ack != 0 || out->ack_mask != 0 || out->ack_wait != 0)) {
             return false;
         }

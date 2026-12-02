@@ -382,6 +382,7 @@ typedef struct coop_seat_stats {
     uint32_t state_received; /* the game's state packets delivered */
     uint32_t state_stale;    /* any state packet received again or too old to place: dropped */
     uint32_t state_flooded;  /* state packets past config.state_per_tick_max: dropped unread */
+    uint32_t state_refused;  /* state packets claiming more reliable reads than this side sent, or fewer than a newer one did: dropped */
     /* Bytes this side handed to the link for the seat and took from it since the seat was
        taken, per lane (COOP_LANE_*), the session's own headers and empty packets included:
        what the path carries above the transport's framing. Counters start over when the seat

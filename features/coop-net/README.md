@@ -115,7 +115,7 @@ values go as two 32-bit halves, low half first.
 | 3 JOINED | 1 | host | seat `int[0..7]` 3, identity 64 | 9 | nothing |
 | 4 LEFT | 1 | host | seat `int[0..7]` 3, reason 32 | 5 | nothing |
 | 5 RECORD | 1 | both | sender tick 32 | 5 | payload, 1 byte or more |
-| 6 STATE | 0 | both | number 32, sender tick 32, has_ack 1, ack 32, ack mask 32, ack wait 16 | 19 | payload; none in the session's empty packet |
+| 6 STATE | 0 | both | number 32, sender tick 32, has_ack 1, ack 32, ack mask 32, ack wait 16, reads 32 | 23 | payload; none in the session's empty packet |
 | 7 BASELINE_FIRST | 2 | host | total bytes 32, host tick 32 | 9 | first piece, 1..total bytes |
 | 8 BASELINE_PIECE | 2 | host | none | 1 | next piece, 1 byte or more |
 | 9 CUT | 1 | host | none | 1 | nothing |
@@ -229,7 +229,15 @@ emptied the link, so its own stall never reads as the peer's silence:
   `silence_timeout_s`, this tick's acknowledgements included, judged on the
   newest packet it acknowledged, whatever the fate window still remembers. An
   acknowledgement counts only if it names a number the host sent on that path
-  (from 0 to its newest, compared unsigned).
+  (from 0 to its newest, compared unsigned). Reading reliable work counts too:
+  every state packet carries `reads`, the reliable messages its sender's session
+  read from the other side on this connection, and a guest's newest packet with
+  more reads than the one before is progress. A burst of records can hold the
+  host's state behind it on the wire for longer than the timeout while the guest
+  reads every record. A packet whose `reads` is more than the reliable messages
+  the link took for that path, or less than a newer packet's (more than one
+  for an older packet), is dropped and counted in `state_refused`; it moves
+  nothing.
   A session acknowledges a packet only once its poll took it, so this is the game
   reading, whatever its transport acknowledged into a receive buffer (Steam
   does, while the game does not poll). The host sends a state packet at least

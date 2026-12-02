@@ -745,7 +745,7 @@ static void test_a_reordered_acknowledgement_moves_nothing(void) {
     world.on_tick = NULL;
     coop_seat_t *path = &world.host->seat[1];
     path->state_credit = 1.0e9;
-    coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = 40000, .tick = path->recv.newest_tick + 1000U, .has_ack = true};
+    coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = 40000, .tick = path->recv.newest_tick + 1000U, .has_ack = true, .reads = path->reads_newest};
     msg.ack = path->send.next - 1U;
     coop_seat_take_state(world.host, path, &msg, 1); /* a fresh acknowledgement of the newest */
     const uint32_t base = path->ack_newest;
@@ -806,7 +806,7 @@ static void test_a_stale_packet_marks_no_fate(void) {
     uint32_t pending = 0;
     TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_state(world.host, 1, payload, sizeof(payload), &pending));
     TEST_ASSERT_EQUAL(COOP_PACKET_PENDING, coop_session_packet_fate(world.host, 1, pending));
-    coop_wire_msg_t stale = {.kind = COOP_WIRE_STATE, .number = path->recv.newest - 3U, .tick = 1, .has_ack = true, .ack = pending};
+    coop_wire_msg_t stale = {.kind = COOP_WIRE_STATE, .number = path->recv.newest - 3U, .tick = 1, .has_ack = true, .ack = pending, .reads = path->reads_newest};
     coop_seat_take_state(world.host, path, &stale, 1);
     TEST_ASSERT_EQUAL(COOP_PACKET_PENDING, coop_session_packet_fate(world.host, 1, pending));
     coop_world_close(&world);
@@ -1003,11 +1003,11 @@ static void test_a_duplicate_with_an_old_tick_acknowledges_nothing(void) {
     uint32_t pending = 0;
     TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_state(world.host, 1, payload, sizeof(payload), &pending));
     const uint32_t old_tick = path->recv.newest_tick;
-    coop_wire_msg_t newer = {.kind = COOP_WIRE_STATE, .number = 40000, .tick = old_tick + 1000U};
+    coop_wire_msg_t newer = {.kind = COOP_WIRE_STATE, .number = 40000, .tick = old_tick + 1000U, .reads = path->reads_newest};
     coop_seat_take_state(world.host, path, &newer, 1);
     const double acked = path->acked_s;
     world.host->now_s += 1.0;
-    coop_wire_msg_t stale = {.kind = COOP_WIRE_STATE, .number = 1, .tick = old_tick, .has_ack = true, .ack = pending};
+    coop_wire_msg_t stale = {.kind = COOP_WIRE_STATE, .number = 1, .tick = old_tick, .has_ack = true, .ack = pending, .reads = path->reads_newest};
     coop_seat_take_state(world.host, path, &stale, 1);
     TEST_ASSERT_EQUAL(COOP_PACKET_PENDING, coop_session_packet_fate(world.host, 1, pending));
     TEST_ASSERT_TRUE(path->acked_s == acked);
@@ -1126,7 +1126,7 @@ static void test_a_reordered_old_guest_packet_marks_nothing_after_65536_packets(
     coop_seat_t *path = &world.host->seat[1];
     path->state_credit = 1.0e9;
     const uint32_t tick = path->recv.newest_tick + 100U;
-    coop_wire_msg_t g = {.kind = COOP_WIRE_STATE, .tick = tick, .has_ack = true};
+    coop_wire_msg_t g = {.kind = COOP_WIRE_STATE, .tick = tick, .has_ack = true, .reads = path->reads_newest};
     for (uint32_t batch = 0; batch < 4; batch++) {
         for (uint32_t i = 0; i < 16384U; i++) {
             coop_send_window_push(&path->send, world.host->now_s);
@@ -1139,7 +1139,7 @@ static void test_a_reordered_old_guest_packet_marks_nothing_after_65536_packets(
     coop_send_window_push(&path->send, world.host->now_s); /* the host's newest, pending */
     const __typeof__(path->send.next) newest = AS_NUMBER(path->send.next, path->send.next - 1U);
     TEST_ASSERT_EQUAL(COOP_PACKET_PENDING, coop_session_packet_fate(world.host, 1, newest));
-    coop_wire_msg_t late = {.kind = COOP_WIRE_STATE, .tick = tick - 50U, .has_ack = true};
+    coop_wire_msg_t late = {.kind = COOP_WIRE_STATE, .tick = tick - 50U, .has_ack = true, .reads = path->reads_newest};
     late.number = AS_NUMBER(late.number, path->recv.newest - 1U);
     late.ack = AS_NUMBER(late.ack, newest - 65536U); /* the packet sent 65,536 before the newest */
     const double acked = path->acked_s;
@@ -1344,10 +1344,44 @@ static void test_an_acknowledgement_of_a_number_never_sent_is_no_progress(void) 
     coop_send_window_push(&path->send, world.host->now_s);
     const double acked = path->acked_s;
     world.host->now_s += 1.0;
-    coop_wire_msg_t g = {.kind = COOP_WIRE_STATE, .tick = path->recv.newest_tick + 1U, .has_ack = true, .ack = 0x80000001U};
+    coop_wire_msg_t g = {.kind = COOP_WIRE_STATE, .tick = path->recv.newest_tick + 1U, .has_ack = true, .ack = 0x80000001U, .reads = path->reads_newest};
     g.number = path->recv.newest + 1U;
     coop_seat_take_state(world.host, path, &g, 1);
     TEST_ASSERT_TRUE_MESSAGE(path->acked_s == acked, "a number never sent moved the acknowledgement clock");
+    coop_world_close(&world);
+}
+
+/* Reads the host never sent, or fewer than a newer packet already claimed, are refused: the
+   packet moves neither the progress clock nor the receive window. */
+static void test_reads_past_what_was_sent_or_going_back_move_nothing(void) {
+    seat_one(103, NULL);
+    world.on_tick = NULL;
+    coop_seat_t *path = &world.host->seat[1];
+    path->state_credit = 1.0e9;
+    static const uint8_t record[4] = {9};
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, sizeof(record)));
+    world.host->now_s += 1.0;
+    double acked = path->acked_s;
+    uint32_t newest = path->recv.newest;
+    uint32_t refused = path->state_refused;
+    coop_wire_msg_t g = {.kind = COOP_WIRE_STATE, .number = newest + 1U, .tick = path->recv.newest_tick + 1U, .reads = path->reliable_sent + 1U};
+    coop_seat_take_state(world.host, path, &g, 1);
+    TEST_ASSERT_TRUE_MESSAGE(path->acked_s == acked, "reads past what was sent moved the progress clock");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(newest, path->recv.newest, "a refused packet moved the receive window");
+    TEST_ASSERT_EQUAL_UINT32(refused + 1U, path->state_refused);
+    g.reads = path->reliable_sent;
+    coop_seat_take_state(world.host, path, &g, 1);
+    TEST_ASSERT_TRUE_MESSAGE(path->acked_s > acked, "reads that grew were no progress");
+    world.host->now_s += 1.0;
+    acked = path->acked_s;
+    newest = path->recv.newest;
+    g.number = newest + 1U;
+    g.tick++;
+    g.reads = path->reliable_sent - 1U;
+    coop_seat_take_state(world.host, path, &g, 1);
+    TEST_ASSERT_TRUE_MESSAGE(path->acked_s == acked, "reads going back moved the progress clock");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(newest, path->recv.newest, "a refused packet moved the receive window");
+    TEST_ASSERT_EQUAL_UINT32(refused + 2U, path->state_refused);
     coop_world_close(&world);
 }
 
@@ -1482,6 +1516,34 @@ static void test_a_baseline_behind_state_completes_while_the_slot_drains_slowly(
     coop_world_close(&world);
 }
 
+/* A burst of records longer on the wire than the timeout, sent right after a heartbeat to a guest
+   that reads them: the host's state waits behind it the whole time, yet each record the guest
+   reads is progress, and acknowledgements of state come again once it drained. */
+static void test_a_burst_longer_on_the_wire_than_the_timeout_is_no_stall(void) {
+    net_link_sim_config_t roomy = {.queue_messages = 4096, .reliable_queue_bytes = 131072};
+    seat_one(102, &roomy);
+    world.on_tick = NULL;
+    net_link_conditions_t open = {0};
+    net_link_conditions_t slow = {.rate_bytes_per_s = 2000};
+    coop_world_conditions(&world, 0, &open, &slow);
+    coop_seat_t *path = &world.host->seat[1];
+    const uint32_t sent_before = path->send.next;
+    while (path->send.next == sent_before) {
+        coop_world_step(&world);
+    }
+    static const uint8_t record[1000] = {7};
+    for (int i = 0; i < 100; i++) {
+        TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, sizeof(record)));
+    }
+    TEST_ASSERT_TRUE(path->ack_known);
+    const uint32_t acked_before = path->ack_newest;
+    coop_world_run(&world, (double)COOP_SILENCE_TIMEOUT_DEFAULT_S + 20.0);
+    TEST_ASSERT_NULL_MESSAGE(host_left(1), "the host closed a guest that read every record");
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    TEST_ASSERT_TRUE_MESSAGE(path->ack_newest != acked_before, "no state acknowledged after the burst drained");
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -1531,9 +1593,11 @@ int main(void) {
     RUN_TEST(test_the_games_state_is_the_heartbeat_at_one_tick_a_second);
     RUN_TEST(test_a_dropped_record_at_long_frames_holds_back_no_heartbeat);
     RUN_TEST(test_an_acknowledgement_of_a_number_never_sent_is_no_progress);
+    RUN_TEST(test_reads_past_what_was_sent_or_going_back_move_nothing);
     RUN_TEST(test_records_sent_before_state_every_tick_leave_the_state_its_turn);
     RUN_TEST(test_a_claim_left_at_two_second_host_ticks_ends_before_the_guest_times_out);
     RUN_TEST(test_records_behind_state_go_while_the_slot_drains_slowly);
     RUN_TEST(test_a_baseline_behind_state_completes_while_the_slot_drains_slowly);
+    RUN_TEST(test_a_burst_longer_on_the_wire_than_the_timeout_is_no_stall);
     return UNITY_END();
 }

@@ -57,6 +57,7 @@ static coop_wire_msg_t sample(coop_wire_kind_t kind) {
         msg.ack = 12345;
         msg.ack_mask = 0x80000001U;
         msg.ack_wait = 321;
+        msg.reads = 0xFFFFFFFEU;
         msg.bytes = PAYLOAD;
         msg.size = sizeof(PAYLOAD);
         break;
@@ -138,6 +139,7 @@ static void test_every_kind_round_trips(void) {
         TEST_ASSERT_EQUAL_UINT16(msg.ack, back.ack);
         TEST_ASSERT_EQUAL_HEX32(msg.ack_mask, back.ack_mask);
         TEST_ASSERT_EQUAL_UINT16(msg.ack_wait, back.ack_wait);
+        TEST_ASSERT_EQUAL_UINT32(msg.reads, back.reads);
         TEST_ASSERT_EQUAL_UINT32(bytes, back.size);
         if (bytes > 0) {
             TEST_ASSERT_EQUAL_MEMORY(msg.bytes, back.bytes, bytes);
@@ -147,7 +149,7 @@ static void test_every_kind_round_trips(void) {
 
 static void test_header_sizes_match_the_bits(void) {
     /* Kind 4 bits plus each kind's fields, rounded up to bytes. */
-    const uint32_t bits[KINDS + 1] = {0, 4 + 32 + 16 + 64 + 64 + 32 + 9, 4 + 3 + 3 + 32 + 16 + 9, 4 + 3 + 64, 4 + 3 + 32, 4 + 32, 4 + 32 + 32 + 1 + 32 + 32 + 16, 4 + 32 + 32, 4, 4};
+    const uint32_t bits[KINDS + 1] = {0, 4 + 32 + 16 + 64 + 64 + 32 + 9, 4 + 3 + 3 + 32 + 16 + 9, 4 + 3 + 64, 4 + 3 + 32, 4 + 32, 4 + 32 + 32 + 1 + 32 + 32 + 16 + 32, 4 + 32 + 32, 4, 4};
     for (int k = 1; k <= KINDS; k++) {
         TEST_ASSERT_EQUAL_UINT32((bits[k] + 7) / 8, coop_wire_header_bytes((coop_wire_kind_t)k));
     }
