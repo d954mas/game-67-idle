@@ -19,7 +19,7 @@ int main(int argc, char *argv[]) {
     nt_builder_set_header_dir(ctx, argv[2]);
     nt_builder_add_shader(ctx, "assets/shaders/slug_text.vert", NT_BUILD_SHADER_VERTEX);
     nt_builder_add_shader(ctx, "assets/shaders/slug_text.frag", NT_BUILD_SHADER_FRAGMENT);
-    nt_builder_add_font(ctx, "assets/fonts/DejaVuSansMono.ttf", &(nt_font_opts_t){.charset = NT_CHARSET_ASCII, .resource_name = "stand_view/mono"});
+    nt_builder_add_font(ctx, "assets/fonts/DejaVuSansMono.ttf", &(nt_font_opts_t){.charset = NT_CHARSET_ASCII "\xE2\x80\xA6", .resource_name = "stand_view/mono"});
 
     /* The panel behind the text: one white pixel the sprite renderer stretches and tints. */
     nt_builder_add_shader(ctx, "assets/shaders/sprite.vert", NT_BUILD_SHADER_VERTEX);

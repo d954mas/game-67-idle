@@ -246,6 +246,22 @@ static void test_capture_report_refuses_a_lane_and_cuts_at_a_backward_time(void)
     remove(CAPTURE_FILE);
 }
 
+/* Windows fall on the stamps' whole microseconds: a millisecond apart is the next 1 ms window, a
+   record a microsecond short of a boundary stays in its window, one exactly on it opens the next. */
+static void test_capture_report_places_windows_on_whole_microseconds(void) {
+    static coop_capture_report_t report;
+    const raw_record_t apart[] = {{1000000, 100, 0, 0, 0}, {1001000, 100, 0, 0, 0}};
+    write_capture(apart, 2);
+    TEST_ASSERT_TRUE(coop_capture_report_read(CAPTURE_FILE, 0.001, &report));
+    TEST_ASSERT_EQUAL_UINT64(2, report.records);
+    TEST_ASSERT_TRUE_MESSAGE(report.up[0].worst_bytes_per_s == 100000.0, "two windows of 100 B each");
+    const raw_record_t edge[] = {{1000000, 100, 0, 0, 0}, {1000999, 100, 0, 0, 0}, {1001000, 100, 0, 0, 0}};
+    write_capture(edge, 3);
+    TEST_ASSERT_TRUE(coop_capture_report_read(CAPTURE_FILE, 0.001, &report));
+    TEST_ASSERT_TRUE_MESSAGE(report.up[0].worst_bytes_per_s == 200000.0, "the boundary's record opens the next window");
+    remove(CAPTURE_FILE);
+}
+
 /* Every lane prints its bytes and its mean beside its worst window. */
 static void test_capture_report_prints_each_lanes_bytes_and_mean(void) {
     const raw_record_t r[] = {{1000000, 300, 0, 0, 0}, {1500000, 200, 0, 0, 1}};
@@ -313,6 +329,7 @@ int main(void) {
     RUN_TEST(test_capture_report_refuses_what_it_cannot_trust);
     RUN_TEST(test_capture_report_bounds_its_window_arithmetic);
     RUN_TEST(test_capture_report_refuses_a_lane_and_cuts_at_a_backward_time);
+    RUN_TEST(test_capture_report_places_windows_on_whole_microseconds);
     RUN_TEST(test_capture_report_prints_each_lanes_bytes_and_mean);
     RUN_TEST(test_unknown_values_print_as_a_dash);
     RUN_TEST(test_rates_need_a_real_interval_and_totals_never_wrap);

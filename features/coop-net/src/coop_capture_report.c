@@ -7,14 +7,26 @@
 
 #include "features/net_link/net_link_capture.h"
 
-/* The largest window number a double holds exactly, with room for the floor's step. */
-#define WINDOW_INDEX_MAX 4503599627370496.0 /* 2^52 */
+/* A capture stamps whole microseconds and the reader hands them on as time_us * 1e-6, which
+   rounds back to the same integer below 2^51 us (about 71 years). Windows are placed on those
+   integers: a difference of doubles can put a record a microsecond into the next window back
+   into the last one. */
+#define STAMP_US_MAX 2251799813685248.0 /* 2^51 */
+
+static bool stamp_us(double time_s, uint64_t *us) {
+    double v = time_s * 1e6;
+    if (!(v >= 0.0 && v <= STAMP_US_MAX)) {
+        return false;
+    }
+    *us = (uint64_t)llround(v);
+    return true;
+}
 
 static uint64_t add_saturated(uint64_t a, uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
 
 /* The window being filled for one endpoint and direction. */
 typedef struct window {
-    int64_t index;
+    uint64_t index;
     uint64_t bytes;
     uint64_t lane[COOP_LANE_COUNT];
 } window_t;
@@ -41,30 +53,36 @@ bool coop_capture_report_read(const char *path, double window_s, coop_capture_re
     if (!reader) {
         return false;
     }
+    /* Whole microseconds; the window's rates divide by that length. */
+    uint64_t window_us = (uint64_t)llround(out->window_s * 1e6);
+    out->window_s = (double)window_us * 1e-6;
     window_t open[COOP_SEATS_MAX][2];
     memset(open, 0, sizeof(open));
-    double last = -1.0;
+    uint64_t first_us = 0, last_us = 0;
     net_link_capture_record_t r;
     while (net_link_capture_reader_next(reader, &r)) {
         bool sent = r.direction == NET_LINK_CAPTURE_OUT;
-        double index = out->has_first ? floor((r.time_s - out->first_s) / out->window_s) : 0.0;
-        if (r.tag >= COOP_SEATS_MAX || r.lane >= COOP_LANE_COUNT || r.direction > NET_LINK_CAPTURE_IN || !isfinite(r.time_s) || r.time_s < 0.0 ||
-            r.time_s < last || !(index >= 0.0 && index <= WINDOW_INDEX_MAX)) {
+        uint64_t us = 0;
+        if (r.tag >= COOP_SEATS_MAX || r.lane >= COOP_LANE_COUNT || r.direction > NET_LINK_CAPTURE_IN || !stamp_us(r.time_s, &us) ||
+            (out->has_first && us < last_us)) {
             out->refused = add_saturated(out->refused, 1);
             continue;
         }
         if (!out->has_first) {
             out->has_first = true;
-            out->first_s = r.time_s;
+            first_us = us;
+            out->first_s = (double)us * 1e-6;
         }
-        last = out->last_s = r.time_s;
+        last_us = us;
+        out->last_s = (double)us * 1e-6;
+        uint64_t index = (us - first_us) / window_us;
         out->records = add_saturated(out->records, 1);
         out->seen[r.tag] = true;
         coop_capture_flow_t *flow = sent ? &out->up[r.tag] : &out->down[r.tag];
         window_t *w = &open[r.tag][sent ? 0 : 1];
-        if ((int64_t)index != w->index) {
+        if (index != w->index) {
             close_window(flow, w, out->window_s);
-            *w = (window_t){.index = (int64_t)index};
+            *w = (window_t){.index = index};
         }
         w->bytes = add_saturated(w->bytes, r.size);
         w->lane[r.lane] = add_saturated(w->lane[r.lane], r.size);

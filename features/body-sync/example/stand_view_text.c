@@ -22,6 +22,8 @@
 /* 60 % black: the scene stays readable behind the panel, the text in front of it. */
 #define PANEL_COLOUR NT_RGBA8(0, 0, 0, 153)
 #define TEXT_COLOUR NT_RGBA8(240, 244, 250, 255)
+/* U+2026, packed with the font: one column, where "..." would take three. */
+#define ELLIPSIS "\xE2\x80\xA6"
 
 static struct {
     bool started;                                  /* everything below is up */
@@ -146,29 +148,54 @@ void stand_view_text_draw(const char *text, uint32_t width, uint32_t height) {
     /* The panel fits the widest line and the line count at the font's own line advance. */
     nt_font_metrics_t m = nt_font_get_metrics(s_text.font);
     float advance = m.units_per_em ? size * (float)m.line_height / (float)m.units_per_em : size * 1.2f;
-    /* Lines past the frame's bottom are not drawn off-screen: the last that fits says how many
-       more there are. */
+    /* Nothing is drawn off-screen. The face is monospaced, so a line fits in whole columns: one
+       too long ends in an ellipsis at the right edge, and past the bottom the last row that
+       fits says how many more lines there are. */
+    float column = nt_font_measure(s_text.font, "M", size, 0.0f).width;
+    float cols_room = column > 0.0f ? ((float)width - 2.0f * margin) / column : 1.0f;
+    uint32_t cols = cols_room >= 8.0f ? (uint32_t)cols_room : 8u;
+    float rows_room = ((float)height - 2.0f * margin) / advance;
+    uint32_t rows = rows_room >= 1.0f ? (uint32_t)rows_room : 1u;
     uint32_t lines = 0;
     for (const char *p = text; *p; p++) {
         lines += *p == '\n' || p[1] == '\0';
     }
-    float room = ((float)height - 2.0f * margin) / advance;
-    uint32_t fit = room >= 1.0f ? (uint32_t)room : 1u;
-    static char cut[4096];
-    if (lines > fit) {
-        size_t at = 0;
-        const char *p = text;
-        for (uint32_t k = 0; k + 1 < fit && *p; k++) {
+    static char fitted[8192];
+    size_t at = 0;
+    const char *p = text;
+    uint32_t shown = lines > rows ? rows - 1u : lines;
+    char more[32];
+    for (uint32_t k = 0; k <= shown && at + 64 < sizeof(fitted); k++) {
+        const char *line = p;
+        size_t n;
+        if (k == shown) {
+            if (lines <= rows) {
+                break;
+            }
+            int m_len = snprintf(more, sizeof(more), "%s %u more", ELLIPSIS, lines - shown);
+            line = more;
+            n = m_len > 0 ? (size_t)m_len : 0;
+        } else {
             const char *end = strchr(p, '\n');
-            size_t n = end ? (size_t)(end - p) + 1 : strlen(p);
-            n = n < sizeof(cut) - 64 - at ? n : sizeof(cut) - 64 - at;
-            memcpy(cut + at, p, n);
-            at += n;
-            p += n;
+            n = end ? (size_t)(end - p) : strlen(p);
+            p = end ? end + 1 : p + n;
         }
-        (void)snprintf(cut + at, sizeof(cut) - at, "... %u more\n", lines - (fit - 1u));
-        text = cut;
+        size_t room = sizeof(fitted) - at - 8;
+        if (n > cols) {
+            size_t keep = cols - 1u < room ? cols - 1u : room;
+            memcpy(fitted + at, line, keep);
+            at += keep;
+            memcpy(fitted + at, ELLIPSIS, sizeof(ELLIPSIS) - 1);
+            at += sizeof(ELLIPSIS) - 1;
+        } else {
+            size_t keep = n < room ? n : room;
+            memcpy(fitted + at, line, keep);
+            at += keep;
+        }
+        fitted[at++] = '\n';
     }
+    fitted[at] = '\0';
+    text = fitted;
     float text_w = 0.0f, text_h = 0.0f;
     for (const char *line = text; *line;) {
         const char *end = strchr(line, '\n');

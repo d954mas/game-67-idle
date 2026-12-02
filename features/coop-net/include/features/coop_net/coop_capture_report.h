@@ -14,8 +14,8 @@
    messages, its headers included and the transport's framing not.
 
    A capture is a file like any other, damaged in two ways. A record the link's own format
-   allows but the session does not (a tag past COOP_SEATS_MAX, a lane past the session's, a time
-   so far from the first that its window number is not exact in a double) is refused, counted,
+   allows but the session does not (a tag past COOP_SEATS_MAX, a lane past the session's, a stamp
+   past 2^51 microseconds) is refused, counted,
    and the read goes on. A record the link's reader refuses (cut short, a time going back, a lane
    past NET_LINK_LANES_MAX) ends the read with `cut` set: what came before it stands. */
 
@@ -45,7 +45,8 @@ typedef struct coop_capture_report {
     coop_capture_flow_t down[COOP_SEATS_MAX]; /* what endpoint N's link delivered to it */
 } coop_capture_report_t;
 
-/* Reads the capture at `path` with windows of `window_s` seconds (0: one second). False when the
+/* Reads the capture at `path` with windows of `window_s` seconds (0: one second), rounded to
+   whole microseconds as the stamps are; records fall into windows by their integer stamps. False when the
    window is outside [COOP_CAPTURE_WINDOW_MIN_S, COOP_CAPTURE_WINDOW_MAX_S] or not a number, or
    the file is not a readable capture; a damaged record later in it is reported through `cut`. */
 bool coop_capture_report_read(const char *path, double window_s, coop_capture_report_t *out);
