@@ -1203,7 +1203,8 @@ typedef struct baseline_run {
     bool records;
     uint32_t sent;
     uint32_t got;
-    uint32_t worst_latency; /* steps, of records sent while the baseline was on its way */
+    uint32_t worst_latency; /* steps, of state packets sent on its path while the baseline was on its way */
+    uint32_t latency_samples;
     uint32_t baseline_sent_step;
     uint32_t baseline_got_step;
     uint32_t baselines;
@@ -1226,6 +1227,9 @@ static void baseline_tick(void *context, coop_world_t *w, int side) {
     if (coop_session_send_record(w->host, 1, payload, sizeof(payload)) == COOP_SEND_OK) {
         run->sent++;
     }
+    /* Records after the cut wait behind the baseline by contract; state packets on the same
+       path do not, so they show whether the baseline starves the path. */
+    coop_session_send_state(w->host, 1, payload, sizeof(payload), NULL);
 }
 
 static void baseline_event(void *context, coop_world_t *w, int side, const coop_event_t *event) {
@@ -1236,10 +1240,12 @@ static void baseline_event(void *context, coop_world_t *w, int side, const coop_
     if (event->type == COOP_EVENT_RECORD) {
         TEST_ASSERT_EQUAL_UINT32(run->got, get_u32(event->data));
         run->got++;
+    } else if (event->type == COOP_EVENT_STATE) {
         uint32_t sent_step = get_u32(event->data + 4);
         if (run->baseline_sent_step > 0 && sent_step > run->baseline_sent_step && run->baselines == 0) {
             uint32_t latency = run->step - sent_step;
             run->worst_latency = latency > run->worst_latency ? latency : run->worst_latency;
+            run->latency_samples++;
         }
     } else if (event->type == COOP_EVENT_BASELINE) {
         run->baselines++;
@@ -1297,9 +1303,10 @@ static void test_a_large_baseline_arrives_whole_behind_records(void) {
     TEST_ASSERT_EQUAL_UINT32(BASELINE_BYTES, run.baseline_size);
     TEST_ASSERT_TRUE(run.baseline_equal);
     TEST_ASSERT_EQUAL_UINT32(host_tick, run.baseline_tick);
-    /* The baseline took a while at this rate, and records never waited for it. */
+    /* The baseline took a while at this rate, and the path's other traffic never waited for it. */
     TEST_ASSERT_TRUE(run.baseline_got_step - run.baseline_sent_step > 60);
-    TEST_ASSERT_TRUE_MESSAGE(run.worst_latency < 30, "records waited behind the baseline");
+    TEST_ASSERT_TRUE_MESSAGE(run.latency_samples > 0, "no traffic measured while the baseline travelled");
+    TEST_ASSERT_TRUE_MESSAGE(run.worst_latency < 30, "the path waited behind the baseline");
     TEST_ASSERT_EQUAL_UINT32(run.sent, run.got);
     coop_world_close(&world);
 }
