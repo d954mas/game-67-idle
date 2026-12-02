@@ -1,5 +1,6 @@
 #include "features/coop_net/coop_session.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -28,34 +29,58 @@ static void put(text_t *t, const char *format, ...) {
 
 static const char *const LANE_LABEL[COOP_LANE_COUNT] = {"state", "rec", "base"};
 
-/* Rates only for a seat whose counters kept counting: a seat taken again starts at zero. */
-static bool comparable(const coop_seat_stats_t *now, const coop_seat_stats_t *before) {
+/* Unknown values are negative; a value that is not a number is no better. */
+static bool known(float v) { return isfinite(v) && v >= 0.0F; }
+
+static uint64_t add_saturated(uint64_t a, uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
+
+/* All lanes, or their change since `before` (NULL: the totals); never wraps. */
+static uint64_t lanes(const uint64_t *now, const uint64_t *before) {
+    uint64_t all = 0;
     for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
-        if (now->sent_bytes[lane] < before->sent_bytes[lane] || now->received_bytes[lane] < before->received_bytes[lane]) {
-            return false;
-        }
+        all = add_saturated(all, now[lane] - (before ? before[lane] : 0));
     }
-    return true;
+    return all;
 }
 
-static void bytes_line(text_t *t, const char *label, const char *dir, const uint64_t *now, const uint64_t *before, double dt_s) {
-    uint64_t all = 0, all_before = 0;
-    for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
-        all += now[lane];
-        all_before += before ? before[lane] : 0;
+/* Rates only for a seat whose counters kept counting (a seat taken again starts at zero), over
+   an interval that is a positive number of seconds. */
+static const coop_seat_stats_t *earlier(const coop_seat_stats_t *now, const coop_session_stats_t *before, uint8_t seat, double dt_s) {
+    if (!before || !before->path[seat] || !isfinite(dt_s) || !(dt_s > 0.0)) {
+        return NULL;
     }
+    const coop_seat_stats_t *b = &before->seats[seat];
+    for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
+        if (now->sent_bytes[lane] < b->sent_bytes[lane] || now->received_bytes[lane] < b->received_bytes[lane]) {
+            return NULL;
+        }
+    }
+    return b;
+}
+
+static double kb_per_s(uint64_t bytes, double dt_s) { return (double)bytes / dt_s / 1000.0; }
+
+static void bytes_line(text_t *t, const char *label, const char *dir, const uint64_t *now, const uint64_t *before, double dt_s) {
     if (before) {
-        put(t, "%s %s %.1f KB/s", label, dir, (double)(all - all_before) / dt_s / 1000.0);
+        put(t, "%s %s %.1f KB/s", label, dir, kb_per_s(lanes(now, before), dt_s));
         for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
-            put(t, " %s %.1f", LANE_LABEL[lane], (double)(now[lane] - before[lane]) / dt_s / 1000.0);
+            put(t, " %s %.1f", LANE_LABEL[lane], kb_per_s(now[lane] - before[lane], dt_s));
         }
     } else {
-        put(t, "%s %s total %llu B", label, dir, (unsigned long long)all);
+        put(t, "%s %s total %llu B", label, dir, (unsigned long long)lanes(now, NULL));
         for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
             put(t, " %s %llu", LANE_LABEL[lane], (unsigned long long)now[lane]);
         }
     }
     put(t, "\n");
+}
+
+static void percent(text_t *t, float share) {
+    if (known(share)) {
+        put(t, "%.1f%%", (double)(share * 100.0F));
+    } else {
+        put(t, "-");
+    }
 }
 
 uint32_t coop_session_stats_format(char *out, uint32_t capacity, const coop_session_stats_t *now, const coop_session_stats_t *before,
@@ -77,33 +102,26 @@ uint32_t coop_session_stats_format(char *out, uint32_t capacity, const coop_sess
             continue;
         }
         const coop_seat_stats_t *s = &now->seats[seat];
-        const coop_seat_stats_t *b = before && dt_s > 0.0 && before->path[seat] && comparable(s, &before->seats[seat]) ? &before->seats[seat] : NULL;
+        const coop_seat_stats_t *b = earlier(s, before, seat, dt_s);
         char label[8];
         (void)snprintf(label, sizeof(label), seat == COOP_SEAT_HOST ? "h" : "g%u", seat);
         put(&t, "%s rtt ", label);
-        if (s->rtt_ms >= 0.0F) {
+        if (known(s->rtt_ms)) {
             put(&t, "%.1f", (double)s->rtt_ms);
         } else {
             put(&t, "-");
         }
-        if (s->rtt_jitter_ms >= 0.0F) {
+        if (known(s->rtt_jitter_ms)) {
             put(&t, " +-%.1f", (double)s->rtt_jitter_ms);
         }
-        put(&t, " ms");
-        put(&t, " loss %.1f%% queue rel %u B unrel %u B\n", (double)(s->loss * 100.0F), s->reliable_queued_bytes, s->unreliable_queued_bytes);
+        put(&t, " ms loss ");
+        percent(&t, s->loss);
+        put(&t, " queue rel %u B unrel %u B\n", s->reliable_queued_bytes, s->unreliable_queued_bytes);
         bytes_line(&t, label, "up", s->sent_bytes, b ? b->sent_bytes : NULL, dt_s);
         bytes_line(&t, label, "down", s->received_bytes, b ? b->received_bytes : NULL, dt_s);
         put(&t, "%s packets sent %u recv %u stale %u\n", label, s->state_sent, s->state_received, s->state_stale);
     }
     return t.length;
-}
-
-static uint64_t all_lanes(const uint64_t *bytes) {
-    uint64_t all = 0;
-    for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
-        all += bytes[lane];
-    }
-    return all;
 }
 
 uint32_t coop_session_stats_format_compact(char *out, uint32_t capacity, const coop_session_stats_t *now, const coop_session_stats_t *before,
@@ -120,24 +138,22 @@ uint32_t coop_session_stats_format_compact(char *out, uint32_t capacity, const c
             continue;
         }
         const coop_seat_stats_t *s = &now->seats[seat];
-        const coop_seat_stats_t *b = before && dt_s > 0.0 && before->path[seat] && comparable(s, &before->seats[seat]) ? &before->seats[seat] : NULL;
+        const coop_seat_stats_t *b = earlier(s, before, seat, dt_s);
         if (seat == COOP_SEAT_HOST) {
             put(&t, "h ");
         } else {
             put(&t, "g%u ", seat);
         }
-        if (s->rtt_ms >= 0.0F) {
-            put(&t, "%.0f ms", (double)s->rtt_ms);
+        if (known(s->rtt_ms)) {
+            put(&t, "%.0f ms  ", (double)s->rtt_ms);
         } else {
-            put(&t, "- ms");
+            put(&t, "- ms  ");
         }
-        put(&t, "  %.1f%%  ", (double)(s->loss * 100.0F));
-        uint64_t down = all_lanes(s->received_bytes), up = all_lanes(s->sent_bytes);
+        percent(&t, s->loss);
         if (b) {
-            put(&t, "dn %.1f up %.1f KB/s", (double)(down - all_lanes(b->received_bytes)) / dt_s / 1000.0,
-                (double)(up - all_lanes(b->sent_bytes)) / dt_s / 1000.0);
+            put(&t, "  dn %.1f up %.1f KB/s", kb_per_s(lanes(s->received_bytes, b->received_bytes), dt_s), kb_per_s(lanes(s->sent_bytes, b->sent_bytes), dt_s));
         } else {
-            put(&t, "dn %llu up %llu B", (unsigned long long)down, (unsigned long long)up);
+            put(&t, "  dn %llu up %llu B", (unsigned long long)lanes(s->received_bytes, NULL), (unsigned long long)lanes(s->sent_bytes, NULL));
         }
         put(&t, "  q %u B\n", s->reliable_queued_bytes);
     }

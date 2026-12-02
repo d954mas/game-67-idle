@@ -1,5 +1,6 @@
 #include "stand_view_text.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "atlas/nt_atlas.h"
@@ -23,7 +24,8 @@
 #define TEXT_COLOUR NT_RGBA8(240, 244, 250, 255)
 
 static struct {
-    bool started;
+    bool started;                                  /* everything below is up */
+    bool fs, hash, resource, material, font_module; /* the modules started so far */
     nt_hash32_t pack;
     nt_program_ref_t text_program, panel_program;
     nt_material_t text_material, panel_material;
@@ -39,19 +41,25 @@ static nt_material_t blended(const char *label) {
 
 bool stand_view_text_init(const char *pack_path) {
     memset(&s_text, 0, sizeof(s_text));
-    if (nt_fs_init() != NT_OK || nt_hash_init(&(nt_hash_desc_t){0}) != NT_OK || nt_resource_init(&(nt_resource_desc_t){0}) != NT_OK) {
+    /* Each module is marked as it starts, so a failure part way unwinds only what started. */
+    if (!(s_text.fs = nt_fs_init() == NT_OK) || !(s_text.hash = nt_hash_init(&(nt_hash_desc_t){0}) == NT_OK) ||
+        !(s_text.resource = nt_resource_init(&(nt_resource_desc_t){0}) == NT_OK)) {
+        stand_view_text_shutdown();
         return false;
     }
-    s_text.started = true;
     nt_resource_register_type(NT_ASSET_SHADER_CODE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_shader, .deactivate = nt_gfx_deactivate_shader});
     nt_resource_register_type(NT_ASSET_TEXTURE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_texture, .deactivate = nt_gfx_deactivate_texture});
     if (nt_atlas_init() != NT_OK) {
+        stand_view_text_shutdown();
         return false;
     }
     nt_material_init(&(nt_material_desc_t){.max_materials = 2});
+    s_text.material = true;
     nt_font_init(&(nt_font_desc_t){.max_fonts = 1});
+    s_text.font_module = true;
     s_text.pack = nt_hash32_str("body_sync_stand_view");
     if (nt_resource_mount(s_text.pack, 100) != NT_OK || nt_resource_load_file(s_text.pack, pack_path) != NT_OK) {
+        stand_view_text_shutdown();
         return false;
     }
     s_text.text_program.vs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_VERT, NT_ASSET_SHADER_CODE);
@@ -67,27 +75,39 @@ bool stand_view_text_init(const char *pack_path) {
     nt_font_add(s_text.font, s_text.font_resource);
     s_text.panel_atlas = nt_resource_request(ASSET_ATLAS_STAND_VIEW_PANEL, NT_ASSET_ATLAS);
     nt_resource_set_activate_time_budget(0);
+    s_text.started = true;
     return true;
 }
 
+/* The engine's teardown order (as ui-kit's example): renderers, then the handles, then the
+   modules; a resource step between releases the pins the destroys queued. */
 void stand_view_text_shutdown(void) {
-    if (!s_text.started) {
-        return;
+    if (s_text.started) {
+        nt_sprite_renderer_shutdown();
+        nt_text_renderer_shutdown();
+        nt_font_destroy(s_text.font);
+        nt_material_destroy(s_text.text_material);
+        nt_material_destroy(s_text.panel_material);
+        nt_program_ref_drop(&s_text.text_program);
+        nt_program_ref_drop(&s_text.panel_program);
     }
-    nt_sprite_renderer_shutdown();
-    nt_text_renderer_shutdown();
-    nt_font_shutdown();
-    nt_material_shutdown();
-    if (s_text.text_program.program.id != 0) {
-        nt_gfx_destroy_program(s_text.text_program.program);
+    if (s_text.font_module) {
+        nt_font_shutdown();
     }
-    if (s_text.panel_program.program.id != 0) {
-        nt_gfx_destroy_program(s_text.panel_program.program);
+    if (s_text.material) {
+        nt_material_shutdown();
     }
-    nt_resource_shutdown();
-    nt_hash_shutdown();
-    nt_fs_shutdown();
-    s_text.started = false;
+    if (s_text.resource) {
+        nt_resource_step();
+        nt_resource_shutdown();
+    }
+    if (s_text.hash) {
+        nt_hash_shutdown();
+    }
+    if (s_text.fs) {
+        nt_fs_shutdown();
+    }
+    memset(&s_text, 0, sizeof(s_text));
 }
 
 static bool material_ready(nt_material_t material) {
@@ -126,6 +146,29 @@ void stand_view_text_draw(const char *text, uint32_t width, uint32_t height) {
     /* The panel fits the widest line and the line count at the font's own line advance. */
     nt_font_metrics_t m = nt_font_get_metrics(s_text.font);
     float advance = m.units_per_em ? size * (float)m.line_height / (float)m.units_per_em : size * 1.2f;
+    /* Lines past the frame's bottom are not drawn off-screen: the last that fits says how many
+       more there are. */
+    uint32_t lines = 0;
+    for (const char *p = text; *p; p++) {
+        lines += *p == '\n' || p[1] == '\0';
+    }
+    float room = ((float)height - 2.0f * margin) / advance;
+    uint32_t fit = room >= 1.0f ? (uint32_t)room : 1u;
+    static char cut[4096];
+    if (lines > fit) {
+        size_t at = 0;
+        const char *p = text;
+        for (uint32_t k = 0; k + 1 < fit && *p; k++) {
+            const char *end = strchr(p, '\n');
+            size_t n = end ? (size_t)(end - p) + 1 : strlen(p);
+            n = n < sizeof(cut) - 64 - at ? n : sizeof(cut) - 64 - at;
+            memcpy(cut + at, p, n);
+            at += n;
+            p += n;
+        }
+        (void)snprintf(cut + at, sizeof(cut) - at, "... %u more\n", lines - (fit - 1u));
+        text = cut;
+    }
     float text_w = 0.0f, text_h = 0.0f;
     for (const char *line = text; *line;) {
         const char *end = strchr(line, '\n');

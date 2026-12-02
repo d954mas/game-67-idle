@@ -133,6 +133,9 @@ static bool create_stand(view_t *v, body_sync_error_t *error) {
     v->stand = body_sync_stand_create(&config, error);
     v->ticks = 0;
     v->framed = false;
+    /* A new stand's counters start over: no rate across two runs. */
+    v->net_base_set = false;
+    v->net_older_set = false;
     return v->stand != NULL;
 }
 

@@ -484,6 +484,30 @@ static bool shows_negative(const char *text) {
     return false;
 }
 
+/* A seam replaced between two samples can pass the old correction count with a smaller sum: no
+   negative mean. An interval that is not a positive finite number gives totals, and totals of
+   kinds near the top of the counter never wrap. */
+static void test_seam_stats_format_guards_its_arithmetic(void) {
+    static body_sync_stats_t before, now;
+    before.census.jumps = 1;
+    before.census.jump_sum_m = 100.0;
+    now.census.jumps = 2;
+    now.census.jump_sum_m = 2.0;
+    char text[2048];
+    body_sync_stats_format(text, sizeof(text), &now, &before, 1.0);
+    TEST_ASSERT_FALSE_MESSAGE(shows_negative(text), text);
+    body_sync_stats_format_compact(text, sizeof(text), &now, &before, 1.0);
+    TEST_ASSERT_FALSE_MESSAGE(shows_negative(text), text);
+    now.path[1] = before.path[1] = true;
+    now.traffic[1].sent_bytes[0] = 5000;
+    body_sync_stats_format(text, sizeof(text), &now, &before, (double)INFINITY);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "KB/s"), text);
+    now.traffic[1].sent_bytes[0] = UINT64_MAX;
+    now.traffic[1].sent_bytes[1] = 1;
+    body_sync_stats_format(text, sizeof(text), &now, NULL, 0.0);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "seam out total 18446744073709551615 B"), text);
+}
+
 /* Rates come from the change between two samples: never negative, and a counter that started
    over (a seat taken again) shows totals rather than a negative rate. */
 static void test_net_stats_rates_never_go_negative(void) {
@@ -546,5 +570,6 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_grabbable_body_without_its_mass_is_refused);
     RUN_TEST(test_net_stats_add_up_and_format_every_field);
     RUN_TEST(test_net_stats_rates_never_go_negative);
+    RUN_TEST(test_seam_stats_format_guards_its_arithmetic);
     return UNITY_END();
 }

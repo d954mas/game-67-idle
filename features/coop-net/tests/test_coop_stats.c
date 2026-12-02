@@ -175,10 +175,146 @@ static void test_capture_report_refuses_what_it_cannot_trust(void) {
     remove(CAPTURE_FILE);
 }
 
+/* A capture written by hand, as a foreign machine might: header, then records of time (us),
+   identity, size, tag, direction, lane, reliable. */
+typedef struct raw_record {
+    uint64_t time_us;
+    uint32_t size;
+    uint8_t tag, direction, lane;
+} raw_record_t;
+
+static void write_le(FILE *f, uint64_t v, int bytes) {
+    for (int i = 0; i < bytes; i++) {
+        fputc((int)((v >> (8 * i)) & 0xFFu), f);
+    }
+}
+
+static void write_capture(const raw_record_t *records, int count) {
+    FILE *f = fopen(CAPTURE_FILE, "wb");
+    TEST_ASSERT_NOT_NULL(f);
+    fwrite("NLCP", 1, 4, f);
+    write_le(f, NET_LINK_CAPTURE_VERSION, 2);
+    write_le(f, 0, 2);
+    for (int i = 0; i < count; i++) {
+        write_le(f, records[i].time_us, 8);
+        write_le(f, 7, 8);
+        write_le(f, records[i].size, 4);
+        fputc(records[i].tag, f);
+        fputc(records[i].direction, f);
+        fputc(records[i].lane, f);
+        fputc(0, f);
+    }
+    fclose(f);
+}
+
+/* Windows outside the documented range are refused whole, and a record whose window number a
+   double cannot hold exactly is refused and counted: no undefined conversion, no infinite rate. */
+static void test_capture_report_bounds_its_window_arithmetic(void) {
+    const raw_record_t near[] = {{1000000, 100, 0, 0, 0}, {2000000, 100, 0, 0, 0}};
+    write_capture(near, 2);
+    static coop_capture_report_t report;
+    TEST_ASSERT_FALSE(coop_capture_report_read(CAPTURE_FILE, 1e-20, &report));
+    TEST_ASSERT_FALSE(coop_capture_report_read(CAPTURE_FILE, 1e5, &report));
+    TEST_ASSERT_FALSE(coop_capture_report_read(CAPTURE_FILE, (double)NAN, &report));
+    const raw_record_t far[] = {{1000000, 100, 0, 0, 0}, {UINT64_MAX / 2, 100, 0, 0, 0}};
+    write_capture(far, 2);
+    TEST_ASSERT_TRUE(coop_capture_report_read(CAPTURE_FILE, 0.001, &report));
+    TEST_ASSERT_EQUAL_UINT64(1, report.records);
+    TEST_ASSERT_EQUAL_UINT64(1, report.refused);
+    TEST_ASSERT_TRUE(isfinite(report.up[0].worst_bytes_per_s) && isfinite(report.up[0].mean_bytes_per_s));
+    TEST_ASSERT_EQUAL(8, sizeof(report.records)); /* counters a long capture cannot wrap */
+    TEST_ASSERT_EQUAL(8, sizeof(report.refused));
+    remove(CAPTURE_FILE);
+}
+
+/* The two kinds of foreign damage: a lane the link knows but the session does not is refused,
+   counted, and the read goes on; a time going back breaks the link's own format and cuts it. */
+static void test_capture_report_refuses_a_lane_and_cuts_at_a_backward_time(void) {
+    const raw_record_t lane[] = {{1000000, 100, 0, 0, 0}, {1100000, 100, 0, 0, 5}, {1200000, 100, 1, 1, 1}};
+    write_capture(lane, 3);
+    static coop_capture_report_t report;
+    TEST_ASSERT_TRUE(coop_capture_report_read(CAPTURE_FILE, 1.0, &report));
+    TEST_ASSERT_FALSE(report.cut);
+    TEST_ASSERT_EQUAL_UINT64(1, report.refused);
+    TEST_ASSERT_EQUAL_UINT64(2, report.records);
+    TEST_ASSERT_TRUE(report.seen[1]);
+    const raw_record_t back[] = {{2000000, 100, 0, 0, 0}, {1000000, 100, 0, 0, 0}, {3000000, 100, 0, 0, 0}};
+    write_capture(back, 3);
+    TEST_ASSERT_TRUE(coop_capture_report_read(CAPTURE_FILE, 1.0, &report));
+    TEST_ASSERT_TRUE(report.cut);
+    TEST_ASSERT_EQUAL_UINT64(1, report.records);
+    remove(CAPTURE_FILE);
+}
+
+/* Every lane prints its bytes and its mean beside its worst window. */
+static void test_capture_report_prints_each_lanes_bytes_and_mean(void) {
+    const raw_record_t r[] = {{1000000, 300, 0, 0, 0}, {1500000, 200, 0, 0, 1}};
+    write_capture(r, 2);
+    static coop_capture_report_t report;
+    TEST_ASSERT_TRUE(coop_capture_report_read(CAPTURE_FILE, 1.0, &report));
+    char text[4096];
+    coop_capture_report_format(text, sizeof(text), &report);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "state 300 B mean"), text);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "rec 200 B mean"), text);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "KB/s"), text);
+    remove(CAPTURE_FILE);
+}
+
+static coop_session_stats_t one_path(float loss, float rtt_ms) {
+    coop_session_stats_t s = {0};
+    s.host = true;
+    s.path[1] = true;
+    s.seats[1].loss = loss;
+    s.seats[1].rtt_ms = rtt_ms;
+    s.seats[1].rtt_jitter_ms = -1.0F;
+    return s;
+}
+
+/* Unknown values are negative (and a broken one may not be a number): they print as "-", never
+   as -100 % or a negative round trip. */
+static void test_unknown_values_print_as_a_dash(void) {
+    char text[1024];
+    coop_session_stats_t s = one_path(-1.0F, -1.0F);
+    coop_session_stats_format(text, sizeof(text), &s, NULL, 0.0);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "-100"), text);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "loss -"), text);
+    coop_session_stats_format_compact(text, sizeof(text), &s, NULL, 0.0);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "-100"), text);
+    s = one_path(NAN, INFINITY);
+    coop_session_stats_format(text, sizeof(text), &s, NULL, 0.0);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "nan"), text);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "inf"), text);
+    coop_session_stats_format_compact(text, sizeof(text), &s, NULL, 0.0);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "nan"), text);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "inf"), text);
+}
+
+/* No rate over an interval that is not a positive finite number, and no total that wraps. */
+static void test_rates_need_a_real_interval_and_totals_never_wrap(void) {
+    char text[1024];
+    coop_session_stats_t before = one_path(0.0F, 10.0F), now = before;
+    now.seats[1].sent_bytes[0] = 1000;
+    coop_session_stats_format(text, sizeof(text), &now, &before, (double)INFINITY);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "KB/s"), text);
+    coop_session_stats_format_compact(text, sizeof(text), &now, &before, (double)NAN);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "KB/s"), text);
+    now.seats[1].sent_bytes[0] = UINT64_MAX;
+    now.seats[1].sent_bytes[1] = 1;
+    coop_session_stats_format(text, sizeof(text), &now, NULL, 0.0);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "up total 18446744073709551615 B"), text);
+    coop_session_stats_format_compact(text, sizeof(text), &now, NULL, 0.0);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "up 18446744073709551615 B"), text);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_path_bytes_agree_between_the_two_ends);
     RUN_TEST(test_capture_report_matches_the_sessions);
     RUN_TEST(test_capture_report_refuses_what_it_cannot_trust);
+    RUN_TEST(test_capture_report_bounds_its_window_arithmetic);
+    RUN_TEST(test_capture_report_refuses_a_lane_and_cuts_at_a_backward_time);
+    RUN_TEST(test_capture_report_prints_each_lanes_bytes_and_mean);
+    RUN_TEST(test_unknown_values_print_as_a_dash);
+    RUN_TEST(test_rates_need_a_real_interval_and_totals_never_wrap);
     return UNITY_END();
 }

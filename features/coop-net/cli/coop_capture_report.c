@@ -10,7 +10,16 @@ int main(int argc, char **argv) {
         (void)fprintf(stderr, "usage: coop_capture_report <capture.nlcp> [window_s]\n");
         return 2;
     }
-    double window_s = argc == 3 ? strtod(argv[2], NULL) : 1.0;
+    double window_s = 1.0;
+    if (argc == 3) {
+        char *end = NULL;
+        window_s = strtod(argv[2], &end);
+        if (end == argv[2] || *end != '\0' || !(window_s >= COOP_CAPTURE_WINDOW_MIN_S && window_s <= COOP_CAPTURE_WINDOW_MAX_S)) {
+            (void)fprintf(stderr, "coop_capture_report: window_s must be a number of seconds in [%g, %g], not '%s'\n", COOP_CAPTURE_WINDOW_MIN_S,
+                          COOP_CAPTURE_WINDOW_MAX_S, argv[2]);
+            return 2;
+        }
+    }
     static coop_capture_report_t report;
     if (!coop_capture_report_read(argv[1], window_s, &report)) {
         (void)fprintf(stderr, "coop_capture_report: %s is not a readable capture\n", argv[1]);

@@ -13,35 +13,45 @@
    tag (the host 0, guest N as N), so one file holds a whole session. Sizes are the session's
    messages, its headers included and the transport's framing not.
 
-   A capture is a file like any other: a record with a tag past COOP_SEATS_MAX, a lane the
-   session does not have, or a time that is not a number or goes back is refused and counted,
-   never trusted, and a record the reader cannot parse ends the read with `cut` set. */
+   A capture is a file like any other, damaged in two ways. A record the link's own format
+   allows but the session does not (a tag past COOP_SEATS_MAX, a lane past the session's, a time
+   so far from the first that its window number is not exact in a double) is refused, counted,
+   and the read goes on. A record the link's reader refuses (cut short, a time going back, a lane
+   past NET_LINK_LANES_MAX) ends the read with `cut` set: what came before it stands. */
+
+/* The window's range in seconds: below the minimum a rate's division leaves the doubles' range
+   for nothing a capture's microsecond stamps can show; above it the worst window says nothing. */
+#define COOP_CAPTURE_WINDOW_MIN_S 0.001
+#define COOP_CAPTURE_WINDOW_MAX_S 3600.0
 
 typedef struct coop_capture_flow {
-    uint64_t bytes[COOP_LANE_COUNT];
-    uint32_t messages;
+    uint64_t bytes[COOP_LANE_COUNT]; /* saturate at UINT64_MAX */
+    uint64_t messages;
     double mean_bytes_per_s;  /* all lanes over the recording's span */
     double worst_bytes_per_s; /* all lanes, the fullest window */
+    double mean_lane_bytes_per_s[COOP_LANE_COUNT];
     double worst_lane_bytes_per_s[COOP_LANE_COUNT]; /* each lane's own fullest window */
 } coop_capture_flow_t;
 
 typedef struct coop_capture_report {
     double window_s;
+    bool has_first;         /* a record was taken: first_s and last_s hold */
     double first_s, last_s; /* the recording's span: rates divide by last - first + window_s */
-    uint32_t records;       /* taken */
-    uint32_t refused;       /* out of range: not counted */
-    bool cut;               /* the read stopped on a damaged record */
+    uint64_t records;       /* taken */
+    uint64_t refused;       /* outside the session's ranges: not counted */
+    bool cut;               /* the read stopped on a record the link's reader refused */
     bool seen[COOP_SEATS_MAX];
     coop_capture_flow_t up[COOP_SEATS_MAX];   /* what endpoint N's link sent */
     coop_capture_flow_t down[COOP_SEATS_MAX]; /* what endpoint N's link delivered to it */
 } coop_capture_report_t;
 
 /* Reads the capture at `path` with windows of `window_s` seconds (0: one second). False when the
-   file is not a readable capture; a damaged record later in it is reported through `cut`. */
+   window is outside [COOP_CAPTURE_WINDOW_MIN_S, COOP_CAPTURE_WINDOW_MAX_S] or not a number, or
+   the file is not a readable capture; a damaged record later in it is reported through `cut`. */
 bool coop_capture_report_read(const char *path, double window_s, coop_capture_report_t *out);
 
-/* The report as labelled lines: per endpoint, up and down, mean and worst bytes per second and
-   the lanes' worst. Same rules as coop_session_stats_format for the buffer. */
+/* The report as labelled lines: per endpoint, up and down, mean and worst kilobytes per second
+   and each lane's bytes, mean and worst. Same rules as coop_session_stats_format for the buffer. */
 uint32_t coop_capture_report_format(char *out, uint32_t capacity, const coop_capture_report_t *report);
 
 #endif
