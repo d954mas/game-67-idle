@@ -324,10 +324,40 @@ typedef struct coop_seat_stats {
     uint32_t state_sent;     /* the game's state packets; the session's empty ones are not counted */
     uint32_t state_received; /* the game's state packets delivered */
     uint32_t state_stale;    /* any state packet received again or too old to place: dropped */
+    /* Bytes this side handed to the link for the seat and took from it since the seat was
+       taken, per lane (COOP_LANE_*), the session's own headers and empty packets included:
+       what the path carries above the transport's framing. Counters start over when the seat
+       is taken again. */
+    uint64_t sent_bytes[COOP_LANE_COUNT];
+    uint64_t received_bytes[COOP_LANE_COUNT];
+    /* The link's queue to the seat (net_link_stats): reliable bytes taken and not yet
+       acknowledged, unreliable ones not yet sent. Zero when the link cannot tell. */
+    uint32_t reliable_queued_bytes;
+    uint32_t unreliable_queued_bytes;
 } coop_seat_stats_t;
 
 /* False when nobody sits in `seat`. A guest asks about COOP_SEAT_HOST. */
 bool coop_session_seat_stats(const coop_session_t *session, uint8_t seat, coop_seat_stats_t *out);
+
+/* Every path's stats at one moment: what an overlay or a debug command shows. Plain data, so a
+   game samples it once a frame or once a second and keeps an earlier copy for rates. */
+typedef struct coop_session_stats {
+    bool host;
+    uint8_t seat; /* this side's; COOP_SEAT_NONE on a guest not yet welcomed */
+    uint32_t tick;
+    bool path[COOP_SEATS_MAX]; /* a path to that seat: each seated guest on the host, the host on a guest */
+    coop_seat_stats_t seats[COOP_SEATS_MAX];
+} coop_session_stats_t;
+void coop_session_stats(const coop_session_t *session, coop_session_stats_t *out);
+
+/* The stats as labelled text lines, one path per group, for an overlay or a debug command:
+   round trip and its deviation, loss, the link's queues, bytes per second up and down by lane,
+   state packet counts. Rates are the change from `before` over `dt_s` seconds; without
+   `before`, or for a seat whose counters started over since, the line shows totals instead.
+   Pure: no session needed. Writes at most `capacity` bytes, NUL included, and returns the
+   length written, as snprintf truncates. */
+uint32_t coop_session_stats_format(char *out, uint32_t capacity, const coop_session_stats_t *now, const coop_session_stats_t *before,
+                                   double dt_s);
 
 /* The link peer behind a seat, for net_link_stats; NET_LINK_PEER_NONE when nobody sits there. */
 net_link_peer_t coop_session_peer(const coop_session_t *session, uint8_t seat);

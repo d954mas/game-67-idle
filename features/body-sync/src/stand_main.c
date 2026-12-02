@@ -6,7 +6,7 @@
 #include "stand_logic.h"
 
 static int usage(void) {
-    fprintf(stderr, "usage: body_sync_stand <scenario.scn> [--seed N] [--light-mass KG] [--authority host|interaction] [--out metrics.json] [--no-series] [--quiet]\n"
+    fprintf(stderr, "usage: body_sync_stand <scenario.scn> [--seed N] [--light-mass KG] [--authority host|interaction] [--out metrics.json] [--capture packets.nlcp] [--no-series] [--quiet]\n"
                     "       body_sync_stand --list-scenes\n");
     return 2;
 }
@@ -67,6 +67,8 @@ void body_sync_stand_print_report(const body_sync_report_t *report, bool failure
 int body_sync_stand_main(int argc, char **argv, const body_sync_scene_entry_t *extra, uint32_t extra_count) {
     const char *scenario_path = NULL;
     const char *out_path = NULL;
+    const char *capture_path = NULL;
+    net_link_capture_t *capture = NULL;
     bool quiet = false, series = true, override_seed = false, override_light = false, override_authority = false;
     uint8_t authority = BODY_SYNC_AUTHORITY_HOST;
     uint64_t seed = 0;
@@ -107,6 +109,8 @@ int body_sync_stand_main(int argc, char **argv, const body_sync_scene_entry_t *e
             override_authority = true;
         } else if (strcmp(arg, "--out") == 0 && i + 1 < argc) {
             out_path = argv[++i];
+        } else if (strcmp(arg, "--capture") == 0 && i + 1 < argc) {
+            capture_path = argv[++i];
         } else if (strcmp(arg, "--no-series") == 0) {
             series = false;
         } else if (strcmp(arg, "--quiet") == 0) {
@@ -139,9 +143,13 @@ int body_sync_stand_main(int argc, char **argv, const body_sync_scene_entry_t *e
         goto done;
     }
     entry->build(scene);
+    if (capture_path && !(capture = net_link_capture_open(capture_path, 0))) {
+        fprintf(stderr, "%s: cannot create the capture\n", capture_path);
+        goto done;
+    }
     body_sync_stand_config_t config = {.scene = scene, .scenario = scenario, .override_seed = override_seed, .seed = seed, .series = series,
                                        .override_light_mass = override_light, .light_mass_max = light,
-                                       .override_authority = override_authority, .authority = authority};
+                                       .override_authority = override_authority, .authority = authority, .capture = capture};
     stand = body_sync_stand_create(&config, &error);
     if (!stand) {
         /* Line 0 is a refusal of the scene, which is C data, not of a scenario line. */
@@ -166,6 +174,11 @@ int body_sync_stand_main(int argc, char **argv, const body_sync_scene_entry_t *e
     status = report->passed ? 0 : 1;
 done:
     body_sync_stand_destroy(stand);
+    if (capture && !net_link_capture_ok(capture)) {
+        fprintf(stderr, "%s: a write failed; the capture is short\n", capture_path);
+        status = 2;
+    }
+    net_link_capture_close(capture);
     free(scene);
     free(scenario);
     return status;

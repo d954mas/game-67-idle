@@ -502,6 +502,12 @@ float body_sync_round_trip(const body_sync_t *sync, uint8_t seat);
 
 bool body_sync_traffic(const body_sync_t *sync, uint8_t seat, body_sync_traffic_t *out);
 
+/* Measurement: bodies bound, local and by owner, and the jumps hidden so far. */
+void body_sync_census(const body_sync_t *sync, body_sync_census_t *out);
+
+/* Measurement: the census and every path's traffic at once (body_sync_stats_format prints it). */
+void body_sync_stats(const body_sync_t *sync, body_sync_stats_t *out);
+
 /* Measurement: what this side dropped of `seat`'s bytes naming `id` (its states and its records)
    because they speak for an ownership this side does not hold for that seat: a number the seat
    no longer holds (the body was recalled or moved on), a seat that never owned it, the id

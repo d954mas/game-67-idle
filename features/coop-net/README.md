@@ -21,12 +21,13 @@ Depends on `net-link` (public) and `net-bits` (private) only.
 
 ## Public surface
 
-One header, `features/coop_net/coop_session.h`; its comments are the
-contract.
+`features/coop_net/coop_session.h` and, for recordings,
+`features/coop_net/coop_capture_report.h`; their comments are the contract.
 
 | Group | Calls |
 |---|---|
 | Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy` |
+| Measurements | `coop_session_seat_stats`, `coop_session_stats`, `coop_session_stats_format`, `coop_session_peer`; `coop_capture_report_read` and `_format` in `coop_capture_report.h` |
 | Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_set_world_key` (host) |
 | Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks`, `_peer_tick` |
 | Events | `coop_session_poll`: `WELCOME`, `SEAT_JOINED`, `SEAT_LEFT`, `CLOSED`, `STATE`, `RECORD`, `BASELINE` (records keep their side of its cut) |
@@ -339,6 +340,31 @@ own lane, so records overtake them; the guest puts the order back:
 Seat notices are not held: `SEAT_JOINED` and `SEAT_LEFT` reach the game when
 they arrive. Between WELCOME and BASELINE, state packets describe a world the
 guest does not hold yet.
+
+## Measurements for an overlay
+
+`coop_session_stats` reads every path at once into plain data: round trip and
+its deviation, loss, the link's reliable and unreliable queues
+(`net_link_stats`), the state packet counts, and the bytes the session handed
+to the link and took from it per lane (`sent_bytes`, `received_bytes`, its own
+headers and empty packets included, counting from the moment the seat is
+taken). `coop_session_stats_format` turns one snapshot into labelled lines;
+given an earlier snapshot and the seconds between them it prints bytes per
+second instead of totals, and a seat whose counters started over prints totals
+rather than a negative rate. It is pure, so a game's overlay and a DevAPI
+command print the same text: the command samples twice (or keeps the overlay's
+earlier sample) and prints the formatter's output.
+
+## Traffic from a recording
+
+A net-link capture (`net_link_capture.h`) attached to every endpoint's link,
+tagged with the endpoint's seat (host 0, guest N as N), records one session.
+`coop_capture_report_read` (`coop_capture_report.h`) turns it into each
+endpoint's bytes per second up and down, mean over the recording and worst
+over a window, per lane; `coop_capture_report_format` prints it, and the
+`coop_capture_report <capture> [window_s]` tool does both. The capture is
+untrusted input: a tag past the seats, an unknown lane or a time that goes
+back is refused and counted, and a damaged record ends the read with `cut`.
 
 ## Memory
 

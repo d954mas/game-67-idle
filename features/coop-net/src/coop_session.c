@@ -295,7 +295,7 @@ static void keep_acks_flowing(coop_session_t *session) {
             coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick};
             coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
             uint32_t size = coop_wire_write(&msg, session->scratch, session->scratch_size);
-            net_link_send_result_t result = net_link_send(session->link, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, size);
+            net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, size);
             if (result == NET_LINK_SEND_OK || result == NET_LINK_SEND_DROPPED) {
                 coop_send_window_push(&path->send, session->now_s);
                 path->idle = 0;
@@ -392,6 +392,38 @@ static coop_send_result_t from_link(net_link_send_result_t result) {
     return COOP_SEND_INVALID;
 }
 
+static coop_seat_t *path_of_peer(coop_session_t *session, net_link_peer_t peer) {
+    if (peer == NET_LINK_PEER_NONE) {
+        return NULL;
+    }
+    if (!session->host) {
+        return peer == session->host_peer ? &session->seat[COOP_SEAT_HOST] : NULL;
+    }
+    for (uint8_t seat = 1; seat < session->seats; seat++) {
+        if (session->seat[seat].seated && session->seat[seat].peer == peer) {
+            return &session->seat[seat];
+        }
+    }
+    return NULL;
+}
+
+net_link_send_result_t coop_session_link_send(coop_session_t *session, net_link_peer_t peer, uint8_t lane, uint32_t flags, const void *data,
+                                              uint32_t size) {
+    net_link_send_result_t result = net_link_send(session->link, peer, lane, flags, data, size);
+    coop_seat_t *path = path_of_peer(session, peer);
+    if (result == NET_LINK_SEND_OK && path && lane < COOP_LANE_COUNT) {
+        path->sent_bytes[lane] += size;
+    }
+    return result;
+}
+
+void coop_session_count_in(coop_session_t *session, const net_link_event_t *event) {
+    coop_seat_t *path = path_of_peer(session, event->peer);
+    if (path && event->lane < COOP_LANE_COUNT) {
+        path->received_bytes[event->lane] += event->size;
+    }
+}
+
 bool coop_session_send_wire(coop_session_t *session, net_link_peer_t peer, const coop_wire_msg_t *msg) {
     uint8_t lane = 0;
     bool reliable = false;
@@ -399,7 +431,7 @@ bool coop_session_send_wire(coop_session_t *session, net_link_peer_t peer, const
     if (size == 0 || !coop_wire_route(msg->kind, &lane, &reliable)) {
         return false;
     }
-    return net_link_send(session->link, peer, lane, reliable ? NET_LINK_SEND_RELIABLE : NET_LINK_SEND_UNRELIABLE, session->scratch, size) == NET_LINK_SEND_OK;
+    return coop_session_link_send(session, peer, lane, reliable ? NET_LINK_SEND_RELIABLE : NET_LINK_SEND_UNRELIABLE, session->scratch, size) == NET_LINK_SEND_OK;
 }
 
 uint32_t coop_session_state_max(const coop_session_t *session) { return session ? net_link_max_unreliable(session->link) - COOP_WIRE_STATE_BYTES : 0; }
@@ -423,7 +455,7 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     if (wire_size == 0) {
         return COOP_SEND_TOO_LARGE;
     }
-    net_link_send_result_t result = net_link_send(session->link, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, wire_size);
+    net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, wire_size);
     if (result == NET_LINK_SEND_OK || result == NET_LINK_SEND_DROPPED) {
         uint16_t sent = coop_send_window_push(&path->send, session->now_s);
         path->state_sent++;
@@ -451,7 +483,7 @@ coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t sea
     if (wire_size == 0) {
         return COOP_SEND_TOO_LARGE;
     }
-    return from_link(net_link_send(session->link, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size));
+    return from_link(coop_session_link_send(session, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size));
 }
 
 coop_send_result_t coop_session_send_baseline(coop_session_t *session, uint8_t seat, const void *data, uint32_t size) {
@@ -528,7 +560,31 @@ bool coop_session_seat_stats(const coop_session_t *session, uint8_t seat, coop_s
         .state_received = path->state_received,
         .state_stale = path->state_stale,
     };
+    memcpy(out->sent_bytes, path->sent_bytes, sizeof(out->sent_bytes));
+    memcpy(out->received_bytes, path->received_bytes, sizeof(out->received_bytes));
+    net_link_stats_t link;
+    if (net_link_stats(session->link, path->peer, &link)) {
+        out->reliable_queued_bytes = link.pending_reliable_bytes;
+        out->unreliable_queued_bytes = link.pending_unreliable_bytes;
+    }
     return true;
+}
+
+void coop_session_stats(const coop_session_t *session, coop_session_stats_t *out) {
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    out->seat = COOP_SEAT_NONE;
+    if (!session) {
+        return;
+    }
+    out->host = session->host;
+    out->seat = coop_session_seat(session);
+    out->tick = session->tick;
+    for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
+        out->path[seat] = coop_session_seat_stats(session, seat, &out->seats[seat]);
+    }
 }
 
 net_link_peer_t coop_session_peer(const coop_session_t *session, uint8_t seat) {

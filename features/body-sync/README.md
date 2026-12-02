@@ -1711,6 +1711,23 @@ body is the second layer's (`layer_push`, `layer_stand`). Not yet covered: a
 table larger than one baseline a seat may hold (a scene past about a thousand
 bodies).
 
+### Overlay numbers and the packet recording
+
+`body_sync_stats` reads one seam's census (bodies bound, local, by owner) and
+its jumps (a shown copy's physics pose moved onto a received pose: count,
+summed and largest distance; the render offset hides each one) with every
+path's `body_sync_traffic`. `body_sync_stats_format` prints it as labelled
+lines, bytes per second by kind when given an earlier sample. With
+`coop_session_stats_format` it is the whole overlay text, and a game's DevAPI
+command prints the same two formatters. The stand serves both snapshots per
+endpoint through `body_sync_stand_net_stats`.
+
+`body_sync_stand <scenario> --capture packets.nlcp` (config `capture`) records
+every message of every endpoint's link, tagged with the endpoint; the
+coop-net tool `coop_capture_report` turns it into each endpoint's mean and
+worst bytes per second per lane. The seam's own kinds are in the metrics JSON
+(`bytes_per_s`, mean and peak per kind).
+
 ## Validation
 
 `test_body_sync_cues` (core) runs the cue window alone: ids counted and the

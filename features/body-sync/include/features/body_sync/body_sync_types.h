@@ -179,6 +179,37 @@ typedef struct body_sync_traffic {
     uint32_t claim_timeouts;
 } body_sync_traffic_t;
 
+/* Who simulates what on this side, and the jumps the seam hid, at one moment
+   (body_sync_census). */
+typedef struct body_sync_census {
+    uint32_t bound; /* bodies bound here */
+    uint32_t local; /* of them, those this side simulates: under its authority, or claimed and waiting */
+    /* Bound bodies by the seat whose authority this side knows for them. */
+    uint32_t owned[BODY_SYNC_SEATS_MAX];
+    /* Jumps since create: a copy's physics pose moved onto a received pose (a correction), the
+       render offset keeping the drawn pose and gliding it out. Count, summed and largest
+       distance moved, metres. Zero for the stub, which draws every jump. */
+    uint64_t jumps;
+    double jump_sum_m;
+    float jump_max_m;
+} body_sync_census_t;
+
+/* What an overlay or a debug command shows of one seam: its census and its traffic on each path.
+   Plain data, so a game samples it and keeps an earlier copy for rates. */
+typedef struct body_sync_stats {
+    uint8_t seat; /* this side's */
+    bool path[BODY_SYNC_SEATS_MAX]; /* traffic read for that seat: each guest on the host, the host on a guest */
+    body_sync_traffic_t traffic[BODY_SYNC_SEATS_MAX];
+    body_sync_census_t census;
+} body_sync_stats_t;
+
+/* The stats as labelled text lines: bodies bound, local and by owner; jumps (count, rate, mean
+   and largest size); per path, bytes per second sent and received by kind (header, copy, sim,
+   held, authority), authority moves and drops. Rates are the change from `before` over `dt_s`
+   seconds; without `before` the lines show totals. Pure; writes at most `capacity` bytes, NUL
+   included, and returns the length written, as snprintf truncates. */
+uint32_t body_sync_stats_format(char *out, uint32_t capacity, const body_sync_stats_t *now, const body_sync_stats_t *before, double dt_s);
+
 #ifdef __cplusplus
 }
 #endif

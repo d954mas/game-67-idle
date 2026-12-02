@@ -194,6 +194,10 @@ struct body_sync {
     entry_t entries[BODY_SYNC_BODIES_MAX];
     bool joined[BODY_SYNC_SEATS_MAX];
     body_sync_traffic_t traffic[BODY_SYNC_SEATS_MAX];
+    /* Placements of a shown copy: the census's jumps. */
+    uint64_t jumps;
+    double jump_sum_m;
+    float jump_max_m;
     sync_body_input_t inputs[BODY_SYNC_BODIES_MAX];
     uint8_t send_to[BODY_SYNC_BODIES_MAX];
     sync_record_t scratch[BODY_SYNC_BODIES_MAX];
@@ -1350,9 +1354,16 @@ static bool settled_near(b3BodyId body, const float p[3], const float q[4], cons
 }
 
 /* Moves the physics pose and lets the render offset keep the drawn pose where it was. */
-static void place(entry_t *e, const float position[3], const float rotation[4]) {
+static void place(body_sync_t *s, entry_t *e, const float position[3], const float rotation[4]) {
     float p0[3], q0[4];
     pose_now(e->body, p0, q0);
+    if (e->shown) {
+        float d[3] = {position[0] - p0[0], position[1] - p0[1], position[2] - p0[2]};
+        float moved = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        s->jumps++;
+        s->jump_sum_m += (double)moved;
+        s->jump_max_m = moved > s->jump_max_m ? moved : s->jump_max_m;
+    }
     b3Body_SetTransform(e->body, (b3Vec3){position[0], position[1], position[2]}, quat_of(rotation));
     if (e->shown) {
         sync_offset_absorb(&e->offset, p0, q0, position, rotation);
@@ -1484,14 +1495,14 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
         float p[3], q[4];
         pose_now(e->body, p, q);
         if (s->plant_return_placed || within_rest_drift(e, p, q) || !lands_inside(s, e->body, in->newest.position, in->newest.rotation, true)) {
-            place(e, in->newest.position, in->newest.rotation);
+            place(s, e, in->newest.position, in->newest.rotation);
         }
         stop(e->body); /* her rest's velocities, nil */
         return;
     }
     if (in->has && was_copy && !was_soft && !keep_own) {
         if (!keep_pose) {
-            place(e, in->newest.position, in->newest.rotation);
+            place(s, e, in->newest.position, in->newest.rotation);
         }
         b3Body_SetLinearVelocity(e->body, (b3Vec3){in->velocity[0], in->velocity[1], in->velocity[2]});
         b3Body_SetAngularVelocity(e->body, (b3Vec3){in->angular[0], in->angular[1], in->angular[2]});
@@ -1594,7 +1605,7 @@ static void drive_soft(body_sync_t *s, uint32_t slot, const float p[3], const fl
         if (e->owner_rests) {
             settle_at(s, e, p, q, play->position, play->rotation);
         } else {
-            place(e, play->position, play->rotation);
+            place(s, e, play->position, play->rotation);
         }
         /* fall through: the owner's velocities go with the placement */
     case SYNC_SOFT_VELOCITY:
@@ -1698,7 +1709,7 @@ static void settle_at(body_sync_t *s, entry_t *e, const float p[3], const float 
         e->place_wait = 0;
         return;
     }
-    place(e, position, rotation);
+    place(s, e, position, rotation);
 }
 
 /* A copy in the rest hold placed by its owner's step. */
@@ -2090,7 +2101,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
         if (!play.jumped && reachable && !handed && (play.at_rest || rest_hold)) {
             settle_at(s, e, p, q, play.position, play.rotation);
         } else {
-            place(e, play.position, play.rotation);
+            place(s, e, play.position, play.rotation);
         }
         e->rest_set = play.at_rest;
         e->handover = e->handover && !handed;
@@ -3325,6 +3336,35 @@ bool body_sync_traffic(const body_sync_t *s, uint8_t seat, body_sync_traffic_t *
         out->stale += a->holders_refused;
     }
     return true;
+}
+
+void body_sync_census(const body_sync_t *s, body_sync_census_t *out) {
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!s) {
+        return;
+    }
+    sync_authority_census(&s->authority, out);
+    out->jumps = s->jumps;
+    out->jump_sum_m = s->jump_sum_m;
+    out->jump_max_m = s->jump_max_m;
+}
+
+void body_sync_stats(const body_sync_t *s, body_sync_stats_t *out) {
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!s) {
+        return;
+    }
+    out->seat = s->config.seat;
+    for (uint8_t seat = 0; seat < BODY_SYNC_SEATS_MAX; seat++) {
+        out->path[seat] = seat != s->config.seat && body_sync_traffic(s, seat, &out->traffic[seat]);
+    }
+    body_sync_census(s, &out->census);
 }
 
 const sync_authority_t *body_sync_core_authority(const body_sync_t *s) { return &s->authority; }

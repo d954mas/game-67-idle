@@ -6,6 +6,7 @@
 
 #include "box3d/box3d.h"
 #include "features/body_sync/body_sync_stand.h"
+#include "features/coop_net/coop_session.h"
 #include "stand_testing.h"
 #include "stand_world.h"
 #include "unity.h"
@@ -400,6 +401,95 @@ static void test_a_grabbable_body_without_its_mass_is_refused(void) {
     TEST_ASSERT_FALSE(body_sync_scene_validate(&scene, &error));
 }
 
+static uint64_t seam_sent(const body_sync_traffic_t *t) {
+    uint64_t all = 0;
+    for (int k = 0; k < BODY_SYNC_TRAFFIC_COUNT; k++) {
+        all += t->sent_bytes[k];
+    }
+    return all;
+}
+
+/* The overlay's numbers agree with each other: every body has one owner, the seam's bytes ride
+   inside the session's, counters only grow, and the text names every field. */
+static void test_net_stats_add_up_and_format_every_field(void) {
+    body_sync_stand_t *stand = stand_for("two_chars_item", 3);
+    for (int t = 0; t < 10; t++) {
+        body_sync_stand_tick(stand);
+    }
+    static coop_session_stats_t before[4];
+    static body_sync_stats_t seam_before[4];
+    double t0[4];
+    for (uint32_t e = 0; e < 4; e++) {
+        TEST_ASSERT_TRUE(body_sync_stand_net_stats(stand, e, &before[e], &seam_before[e], &t0[e]));
+    }
+    body_sync_stand_destroy(stand);
+    char text[4096];
+    for (uint32_t e = 0; e < 4; e++) {
+        const coop_session_stats_t *c = &before[e];
+        const body_sync_census_t *census = &seam_before[e].census;
+        uint32_t owned = 0;
+        for (int seat = 0; seat < BODY_SYNC_SEATS_MAX; seat++) {
+            owned += census->owned[seat];
+        }
+        TEST_ASSERT_EQUAL_UINT32(census->bound, owned);
+        TEST_ASSERT_TRUE(census->bound > 0 && census->local <= census->bound);
+        TEST_ASSERT_TRUE(census->jumps > 0 ? (double)census->jump_max_m <= census->jump_sum_m + 1e-6 : census->jump_sum_m == 0.0);
+        for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
+            TEST_ASSERT_EQUAL(e == 0 ? (seat >= 1 && seat <= 3) : seat == 0, c->path[seat]);
+            if (!c->path[seat]) {
+                continue;
+            }
+            TEST_ASSERT_TRUE(seam_before[e].path[seat]);
+            uint64_t session_sent = c->seats[seat].sent_bytes[COOP_LANE_STATE] + c->seats[seat].sent_bytes[COOP_LANE_RECORDS];
+            TEST_ASSERT_TRUE_MESSAGE(seam_sent(&seam_before[e].traffic[seat]) <= session_sent, "the seam's bytes ride inside the session's");
+        }
+        coop_session_stats_format(text, sizeof(text), c, NULL, 0.0);
+        static const char *const coop_fields[] = {"net ", "rtt", "loss", "queue rel", "unrel", " up ", " down ", "state", "rec", "base", "packets sent", "recv", "stale"};
+        for (size_t i = 0; i < sizeof(coop_fields) / sizeof(coop_fields[0]); i++) {
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, coop_fields[i]), coop_fields[i]);
+        }
+        body_sync_stats_format(text, sizeof(text), &seam_before[e], NULL, 0.0);
+        static const char *const seam_fields[] = {"bodies", "local", "owned", " h ", "g1", "jumps", "mean", "max", "seam out", "seam in", "hdr", "copy", "sim",
+                                                  "held", "auth", "takes", "refused", "reclaims", "returns", "stale", "rejected", "bad", "deferred"};
+        for (size_t i = 0; i < sizeof(seam_fields) / sizeof(seam_fields[0]); i++) {
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, seam_fields[i]), seam_fields[i]);
+        }
+    }
+}
+
+/* Rates come from the change between two samples: never negative, and a counter that started
+   over (a seat taken again) shows totals rather than a negative rate. */
+static void test_net_stats_rates_never_go_negative(void) {
+    body_sync_stand_t *stand = stand_for("two_chars_item", 1);
+    static coop_session_stats_t a, b;
+    static body_sync_stats_t sa, sb;
+    double ta, tb;
+    TEST_ASSERT_TRUE(body_sync_stand_net_stats(stand, 0, &a, &sa, &ta));
+    for (int t = 0; t < 10; t++) {
+        body_sync_stand_tick(stand);
+    }
+    TEST_ASSERT_TRUE(body_sync_stand_net_stats(stand, 0, &b, &sb, &tb));
+    body_sync_stand_destroy(stand);
+    TEST_ASSERT_TRUE(tb > ta);
+    for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
+        TEST_ASSERT_TRUE(b.seats[1].sent_bytes[lane] >= a.seats[1].sent_bytes[lane]);
+    }
+    char text[4096];
+    coop_session_stats_format(text, sizeof(text), &b, &a, tb - ta);
+    TEST_ASSERT_NOT_NULL(strstr(text, "B/s"));
+    TEST_ASSERT_NULL(strstr(text, "B/s -"));
+    coop_session_stats_format(text, sizeof(text), &a, &b, tb - ta); /* counters that went back: totals */
+    TEST_ASSERT_NOT_NULL(strstr(text, "total"));
+    body_sync_stats_format(text, sizeof(text), &sb, &sa, tb - ta);
+    TEST_ASSERT_NOT_NULL(strstr(text, "B/s"));
+    TEST_ASSERT_NULL(strstr(text, "B/s -"));
+    /* Truncation keeps the text terminated and reports what was written. */
+    char small[16];
+    uint32_t n = body_sync_stats_format(small, sizeof(small), &sb, &sa, tb - ta);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)strlen(small), n);
+    TEST_ASSERT_TRUE(n < sizeof(small));
+}
+
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         plant_hold_fixed = plant_hold_fixed || strcmp(argv[i], "--plant-hold-fixed") == 0;
@@ -417,5 +507,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_heavy_throw_flies_at_the_games_heavy_speed);
     RUN_TEST(test_a_heavy_throw_at_a_speed_outside_the_range_fails);
     RUN_TEST(test_a_grabbable_body_without_its_mass_is_refused);
+    RUN_TEST(test_net_stats_add_up_and_format_every_field);
+    RUN_TEST(test_net_stats_rates_never_go_negative);
     return UNITY_END();
 }

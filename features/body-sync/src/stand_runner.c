@@ -303,6 +303,7 @@ typedef struct action_track {
 } action_track_t;
 
 struct body_sync_stand {
+    net_link_capture_t *capture;
     body_sync_scene_t scene;
     body_sync_scenario_t scenario;
     uint32_t move_offenders; /* check_moves: no_stuck fails on each */
@@ -2804,6 +2805,9 @@ static void try_join(body_sync_stand_t *st, uint8_t g) {
     if (!link) {
         return;
     }
+    if (st->capture) {
+        net_link_capture_attach(link, st->capture, g);
+    }
     uint32_t join_tick = ep->join_tick;
     body_sync_traffic_t before;
     if (ep->sync && body_sync_traffic(ep->sync, BODY_SYNC_SEAT_HOST, &before)) {
@@ -4301,6 +4305,7 @@ bool body_sync_stand_tick(body_sync_stand_t *st) {
         }
     }
     net_link_sim_advance(st->sim, 1.0 / (double)BODY_SYNC_TICK_HZ);
+    net_link_capture_set_time(st->capture, net_link_sim_time(st->sim));
     for (uint32_t g = 1; g < st->endpoints; g++) {
         endpoint_t *ep = &st->ep[g];
         if (ep->joining) {
@@ -5218,6 +5223,7 @@ static void evaluate(body_sync_stand_t *st) {
 
 static void connect_tick(body_sync_stand_t *st) {
     net_link_sim_advance(st->sim, 1.0 / (double)BODY_SYNC_TICK_HZ);
+    net_link_capture_set_time(st->capture, net_link_sim_time(st->sim));
     for (uint32_t i = 0; i < st->endpoints; i++) {
         endpoint_t *ep = &st->ep[i];
         if (ep->session && ep->active) {
@@ -5276,6 +5282,24 @@ static bool check_scenario(const body_sync_stand_t *st, body_sync_error_t *error
             error_text(error, x->line, text);
             return false;
         }
+    }
+    return true;
+}
+
+bool body_sync_stand_net_stats(const body_sync_stand_t *st, uint32_t endpoint, struct coop_session_stats *session, body_sync_stats_t *sync,
+                               double *time_s) {
+    if (!st || endpoint >= st->endpoints || !st->ep[endpoint].session || !st->ep[endpoint].active) {
+        return false;
+    }
+    const endpoint_t *ep = &st->ep[endpoint];
+    if (session) {
+        coop_session_stats(ep->session, session);
+    }
+    if (sync) {
+        body_sync_stats(ep->sync, sync);
+    }
+    if (time_s) {
+        *time_s = net_link_sim_time(st->sim);
     }
     return true;
 }
@@ -5405,6 +5429,7 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
     st->series = config->series;
     st->plant_seats_dropped = config->plant_seats_dropped;
     st->plant_seat_freed_at_end = config->plant_seat_freed_at_end;
+    st->capture = config->capture;
     st->seed = config->override_seed ? config->seed : st->scenario.seed;
     st->light_mass = config->override_light_mass ? config->light_mass_max : st->scenario.light_mass_max;
     st->authority = config->override_authority ? config->authority : st->scenario.authority;
@@ -5455,6 +5480,10 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
     }
     endpoint_t *host = &st->ep[0];
     host->link = net_link_sim_host(st->sim, 1, places);
+    if (host->link && st->capture) {
+        net_link_capture_attach(host->link, st->capture, 0);
+        net_link_capture_set_time(st->capture, net_link_sim_time(st->sim));
+    }
     coop_session_config_t hc = {.link = host->link, .seats = st->endpoints, .build_key = STAND_BUILD_KEY, .world_key = st->scene.name,
                                 .world_key_size = (uint32_t)strlen(st->scene.name), .tick_hz = BODY_SYNC_TICK_HZ,
                                 .tick = st->start_tick[0], .baseline_max = BODY_SYNC_TABLE_MAX,
@@ -5475,6 +5504,9 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
             continue;
         }
         ep->link = net_link_sim_guest(st->sim, 100u + g);
+        if (ep->link && st->capture) {
+            net_link_capture_attach(ep->link, st->capture, (uint8_t)g);
+        }
         ep->session = guest_session(st, ep, st->start_tick[g]);
         st->sessions[g] = 1;
         if (!ep->session) {

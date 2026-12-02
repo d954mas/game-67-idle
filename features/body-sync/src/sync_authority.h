@@ -305,6 +305,8 @@ bool sync_authority_set_agent(sync_authority_t *a, body_sync_id_t id, bool agent
 sync_authority_body_t *sync_authority_body(sync_authority_t *a, body_sync_id_t id);
 const sync_authority_body_t *sync_authority_body_const(const sync_authority_t *a, body_sync_id_t id);
 bool sync_authority_local(const sync_authority_t *a, const sync_authority_body_t *b);
+/* Fills bound, local and owned of a census; the jumps are the implementation's. */
+void sync_authority_census(const sync_authority_t *a, body_sync_census_t *out);
 /* Hold and holder are the owner's: the received ones for a copy. */
 void sync_authority_describe(const sync_authority_t *a, const sync_authority_body_t *b, body_sync_authority_t *out);
 /* Whether `holder` may hold `id`: BODY_SYNC_ID_NONE, or a bound body other than `id` whose own

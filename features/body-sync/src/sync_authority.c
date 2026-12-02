@@ -48,6 +48,20 @@ bool sync_authority_local(const sync_authority_t *a, const sync_authority_body_t
     return b->seat == a->self || (!sync_authority_is_host(a) && b->claim_pending);
 }
 
+void sync_authority_census(const sync_authority_t *a, body_sync_census_t *out) {
+    for (uint32_t k = 0; k < BODY_SYNC_BODIES_MAX; k++) {
+        const sync_authority_body_t *b = &a->bodies[k];
+        if (!b->bound) {
+            continue;
+        }
+        out->bound++;
+        out->local += sync_authority_local(a, b) ? 1u : 0u;
+        if (b->seat < BODY_SYNC_SEATS_MAX) {
+            out->owned[b->seat]++;
+        }
+    }
+}
+
 static body_sync_id_t named_holder(const sync_authority_t *a, const sync_authority_body_t *b) {
     return sync_authority_local(a, b) || !b->has_in ? b->holder : b->in_holder;
 }

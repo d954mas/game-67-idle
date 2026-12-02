@@ -1002,5 +1002,31 @@ bool body_sync_traffic(const body_sync_t *s, uint8_t seat, body_sync_traffic_t *
     return true;
 }
 
+void body_sync_census(const body_sync_t *s, body_sync_census_t *out) {
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!s) {
+        return;
+    }
+    sync_authority_census(&s->authority, out);
+}
+
+void body_sync_stats(const body_sync_t *s, body_sync_stats_t *out) {
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(*out));
+    if (!s) {
+        return;
+    }
+    out->seat = s->config.seat;
+    for (uint8_t seat = 0; seat < BODY_SYNC_SEATS_MAX; seat++) {
+        out->path[seat] = seat != s->config.seat && body_sync_traffic(s, seat, &out->traffic[seat]);
+    }
+    body_sync_census(s, &out->census);
+}
+
 const sync_authority_t *body_sync_core_authority(const body_sync_t *s) { return &s->authority; }
 const body_sync_config_t *body_sync_core_config(const body_sync_t *s) { return &s->config; }

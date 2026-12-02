@@ -47,6 +47,9 @@ typedef struct coop_seat {
     uint32_t state_sent;
     uint32_t state_received;
     uint32_t state_stale;
+    /* Bytes handed to the link for this path and taken from it, per lane, session headers in. */
+    uint64_t sent_bytes[COOP_LANE_COUNT];
+    uint64_t received_bytes[COOP_LANE_COUNT];
     /* Host: what this guest accepts and the baseline cut for it. */
     uint32_t accept_baseline;
     uint8_t *baseline;
@@ -125,6 +128,11 @@ struct coop_session {
 };
 
 void coop_session_push(coop_session_t *session, const coop_event_t *event);
+/* net_link_send that counts what the link took on the path of `peer`. */
+net_link_send_result_t coop_session_link_send(coop_session_t *session, net_link_peer_t peer, uint8_t lane, uint32_t flags, const void *data,
+                                              uint32_t size);
+/* Counts a message the link delivered from `peer`. */
+void coop_session_count_in(coop_session_t *session, const net_link_event_t *event);
 /* Sends one session message; false when the link did not take it. */
 bool coop_session_send_wire(coop_session_t *session, net_link_peer_t peer, const coop_wire_msg_t *msg);
 void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz);

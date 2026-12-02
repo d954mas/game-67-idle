@@ -5,9 +5,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "features/body_sync/body_sync_types.h"
 #include "features/body_sync/body_sync_metrics.h"
 #include "features/body_sync/body_sync_scenario.h"
 #include "features/body_sync/body_sync_scene.h"
+#include "features/net_link/net_link_capture.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -80,6 +82,10 @@ typedef struct body_sync_stand_config {
     /* A planted defect: the host reports a seat's end as kept and frees the seat in the same
        moment, so another guest takes it and the returning one is seated elsewhere. */
     bool plant_seat_freed_at_end;
+    /* Every message each endpoint's link sends and polls goes here, tagged with the endpoint
+       (host 0, gN N) and timed by the simulated network's clock: the run's packet recording
+       (coop_capture_report reads it). The caller's: it outlives the stand. NULL: none. */
+    net_link_capture_t *capture;
 } body_sync_stand_config_t;
 
 /* Builds every endpoint's world, seam, session and the network, and connects the guests. NULL
@@ -108,6 +114,13 @@ void body_sync_stand_print_report(const body_sync_report_t *report, bool failure
 /* The scenario tick about to run: 0 before the first body_sync_stand_tick. */
 uint32_t body_sync_stand_now(const body_sync_stand_t *stand);
 uint32_t body_sync_stand_endpoint_count(const body_sync_stand_t *stand);
+
+/* What an overlay shows of one endpoint: its session's and its seam's stats now (format them
+   with coop_session_stats_format and body_sync_stats_format) and the simulated clock, for rates.
+   False for an endpoint out of range or without a session now (one that has left). */
+struct coop_session_stats; /* features/coop_net/coop_session.h */
+bool body_sync_stand_net_stats(const body_sync_stand_t *stand, uint32_t endpoint, struct coop_session_stats *session, body_sync_stats_t *sync,
+                               double *time_s);
 
 /* A hash of one endpoint's world: for every live slot in order, its slot, generation, motion
    type, motion locks, the filter of its shape (a carried body's differs), shape, size, mass,

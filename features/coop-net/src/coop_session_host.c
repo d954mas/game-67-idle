@@ -222,6 +222,7 @@ void coop_host_handle(coop_session_t *session, const net_link_event_t *event) {
         return;
     case NET_LINK_EVENT_MESSAGE:
         if (seat != COOP_SEAT_NONE) {
+            coop_session_count_in(session, event);
             seated_message(session, seat, event);
         } else if (slot >= 0) {
             coop_wire_msg_t msg;

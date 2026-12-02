@@ -262,7 +262,10 @@ void coop_guest_handle(coop_session_t *session, const net_link_event_t *event) {
         return;
     case NET_LINK_EVENT_MESSAGE:
         if (event->peer == session->host_peer) {
+            /* After the message: the welcome resets the host's path, and it counts on it as the
+               host counts it on its side. */
             message(session, event);
+            coop_session_count_in(session, event);
         }
         return;
     }

@@ -235,7 +235,7 @@ possibility, not a feature.
   added first. Builds without the Steamworks SDK (`STEAMWORKS_SDK_DIR`, never
   in git) and runs without a Steam client, both as silent solo.
   [Install](steam-platform/INSTALL.md).
-- [Coop net](coop-net/README.md) (`L1`, `0.4.0`, opt-in, depends on
+- [Coop net](coop-net/README.md) (`L1`, `0.5.0`, opt-in, depends on
   `net-link` and `net-bits`): a co-op session on any link: seats and a
   handshake that refuses another protocol, build or world with a reason, seats
   kept for a returning player at the game's choice,
@@ -244,7 +244,7 @@ possibility, not a feature.
   with the host's records kept on their side of its cut,
   RTT and per-peer tick estimates. The game owns the loop; peer bytes are
   untrusted. [Install](coop-net/INSTALL.md).
-- [Body sync](body-sync/README.md) (`L2`, `0.13.0`, opt-in, depends on `box3d`,
+- [Body sync](body-sync/README.md) (`L2`, `0.14.0`, opt-in, depends on `box3d`,
   `net-bits` and `coop-net`): the seam through which one endpoint's Box3D bodies become
   bytes and back (ids with generations, optimistic claims answered by the
   host, holders, settled holds, cue ids that play each one-shot event once per
