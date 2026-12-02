@@ -1315,6 +1315,24 @@ static void test_a_received_holder_is_checked(void) {
             TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, a.holder);
         }
     }
+    /* The refused holder was counted with the state that named it; a later state of the body that
+       names no holder does not count it again. */
+    sync_record_t r;
+    memset(&r, 0, sizeof(r));
+    r.slot = 3;
+    r.generation_low = 1;
+    r.position[0] = 3.1f;
+    r.position[1] = 0.2f;
+    r.rotation[3] = 1.0f;
+    TEST_ASSERT_TRUE(sync_codec_limit(&codec, &r));
+    sync_packet_writer_t w;
+    sync_packet_begin(&w, packet, sizeof(packet));
+    TEST_ASSERT_TRUE(sync_packet_add(&w, &codec, &r));
+    uint32_t size = sync_packet_finish(&w);
+    TEST_ASSERT_TRUE(body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &before));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 5u, packet, size));
+    TEST_ASSERT_TRUE(body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &after));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.stale, after.stale, "a refused holder was counted again by a state that did not name it");
 }
 
 /* What the host relays of a guest's body carries its motion as the guest sent it: an honest relay
