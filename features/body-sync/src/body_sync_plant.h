@@ -102,5 +102,8 @@ void body_sync_plant_release_drifted(body_sync_t *sync);
 void body_sync_plant_return_placed(body_sync_t *sync);
 /* This side forgets a correction's shove once the step that made it is over. */
 void body_sync_plant_shove_forgotten(body_sync_t *sync);
+/* This side keeps a correction's shove on a character, or on a body one carries, for as long as it
+   moves no faster than the shove: her walk slowed by a resting copy is taken for the shove's tail. */
+void body_sync_plant_shove_kept_on_agents(body_sync_t *sync);
 
 #endif

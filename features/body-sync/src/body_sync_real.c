@@ -180,6 +180,7 @@ struct body_sync {
     bool plant_release_drifted;   /* body_sync_plant_release_drifted */
     bool plant_return_placed;     /* body_sync_plant_return_placed */
     bool plant_shove_forgotten;   /* body_sync_plant_shove_forgotten */
+    bool plant_shove_kept_on_agents; /* body_sync_plant_shove_kept_on_agents */
     marking_t marking;
     float dt;
     uint32_t now; /* the last apply's or collect's tick */
@@ -321,6 +322,7 @@ void body_sync_plant_rest_out_of_box(body_sync_t *s) { s->plant_rest_out_of_box 
 void body_sync_plant_release_drifted(body_sync_t *s) { s->plant_release_drifted = true; }
 void body_sync_plant_return_placed(body_sync_t *s) { s->plant_return_placed = true; }
 void body_sync_plant_shove_forgotten(body_sync_t *s) { s->plant_shove_forgotten = true; }
+void body_sync_plant_shove_kept_on_agents(body_sync_t *s) { s->plant_shove_kept_on_agents = true; }
 void body_sync_plant_place_in_agent(body_sync_t *s) { s->plant_place_in_agent = true; }
 void body_sync_plant_take_unbaked(body_sync_t *s) { s->plant_take_unbaked = true; }
 void body_sync_plant_recall_keeps_number(body_sync_t *s) { s->authority.plant_recall_keeps_number = true; }
@@ -2208,7 +2210,7 @@ static void note_shoves(body_sync_t *s, uint32_t step) {
             continue;
         }
         const sync_authority_body_t *a = &s->authority.bodies[slot];
-        bool agent_driven = e->body_class == BODY_SYNC_CLASS_CHARACTER || a->holder != BODY_SYNC_ID_NONE;
+        bool agent_driven = !s->plant_shove_kept_on_agents && (e->body_class == BODY_SYNC_CLASS_CHARACTER || a->holder != BODY_SYNC_ID_NONE);
         if (e->shoved && (s->plant_shove_forgotten || agent_driven || !b3Body_IsAwake(e->body) || !sync_authority_local(&s->authority, a) ||
                           motion_speed(e->body, NULL) > e->shove_speed)) {
             e->shoved = false;

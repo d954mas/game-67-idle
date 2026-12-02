@@ -1294,6 +1294,54 @@ static void test_own_ticks_fails_on_a_guests_throw_acting_a_tick_late(void) { ow
 static void test_own_ticks_fails_on_a_throw_along_a_carry_a_tick_late(void) { own_late_fails(own_carry_throw_text, 2, "own_ticks.max: toss on line 7"); }
 
 /* --mug-table runs the mug_table cases alone: twenty stand runs, a slow test of their own. */
+/* A shipped scenario at 200 ms, with every endpoint's shove latch on characters planted back. */
+static body_sync_stand_t *run_shipped_at_200ms(const char *name, bool latch_kept) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s.scn", BODY_SYNC_SCENARIOS_DIR, name);
+    FILE *f = fopen(path, "rb");
+    TEST_ASSERT_NOT_NULL(f);
+    static char text[8192];
+    size_t n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = 0;
+    char *rtt = strstr(text, "rtt 100ms");
+    TEST_ASSERT_NOT_NULL_MESSAGE(rtt, "the scenario names no 100 ms round trip");
+    rtt[4] = '2';
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_parse(text, n, &scenario, &error), error.text);
+    scene_named(scenario.scene)->build(&scene);
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
+    body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
+    TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    for (uint32_t e = 0; latch_kept && e <= scenario.guests; e++) {
+        body_sync_plant_shove_kept_on_agents(stand_testing_sync(stand, e));
+    }
+    body_sync_stand_run(stand);
+    return stand;
+}
+
+/* Her walk out of the pile is her own action at once whatever shove the resting copies gave her
+   character: a latch that outlived its step held the walk out for ticks (own_ticks). */
+static void test_own_ticks_fails_on_a_shove_kept_on_her_character(void) {
+    body_sync_stand_t *clean = run_shipped_at_200ms("layer_leave", false);
+    const body_sync_report_t *r = body_sync_stand_report(clean);
+    for (uint32_t i = 0; i < r->check_count; i++) {
+        if (r->checks[i].kind == BODY_SYNC_EXPECT_METRIC_AT_MOST && strncmp(r->checks[i].detail, "own_ticks.max", 13) == 0) {
+            TEST_ASSERT_TRUE_MESSAGE(r->checks[i].passed, r->checks[i].detail);
+        }
+    }
+    body_sync_stand_t *kept = run_shipped_at_200ms("layer_leave", true);
+    const body_sync_report_t *k = body_sync_stand_report(kept);
+    bool seen = false;
+    for (uint32_t i = 0; i < k->check_count; i++) {
+        if (k->checks[i].kind == BODY_SYNC_EXPECT_METRIC_AT_MOST && strncmp(k->checks[i].detail, "own_ticks.max", 13) == 0) {
+            seen = true;
+            TEST_ASSERT_FALSE_MESSAGE(k->checks[i].passed, "own_ticks passed with the shove kept on her character: the check cannot see the defect");
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(seen, "no own_ticks check");
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--mug-table") == 0) {
         UNITY_BEGIN();
@@ -1349,5 +1397,6 @@ int main(int argc, char **argv) {
     RUN_TEST(test_catchup_fails_on_an_offset_that_never_closes);
     RUN_TEST(test_cues_once_fails_on_an_own_cue_played_again);
     RUN_TEST(test_cues_once_fails_on_dedup_off_under_a_doubling_path);
+    RUN_TEST(test_own_ticks_fails_on_a_shove_kept_on_her_character);
     return UNITY_END();
 }
