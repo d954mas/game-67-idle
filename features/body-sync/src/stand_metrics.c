@@ -1071,6 +1071,7 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "returns");
         putf(&j, "%u", gm->returns);
+        put(&j, ",");
         key(&j, "takes_unended");
         putf(&j, "%u", gm->takes_unended);
         put(&j, ",");
