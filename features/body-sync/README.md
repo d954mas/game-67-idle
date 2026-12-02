@@ -1338,11 +1338,10 @@ hand at the join is bound held and kinematic, one in flight flies under its
 owner, and neither falls before its owner's first state (`seat_join_held`: its
 holder cut off around the join, `join_drift.max` measures how far the joiner
 draws it from the table pose until its holder's states play).
-States before the table are dropped; records are held in their order (64 at
-most, room for that many of the session's largest, else it leaves) and follow
-the table, the first `records_before` of them dropped as inside it (coop-net
-hands the table out only once all of those have come, so the count never names a
-record still to come). A join that holds no table in 10 s ends and the guest stays away. An
+States before the table are dropped. Records before the table are dropped as
+inside it: coop-net delivers the records sent before the host cut the table,
+then the table, then the records after the cut, so the order alone tells them
+apart. A join that holds no table in 10 s ends and the guest stays away. An
 action due while its player is away starts once her world holds the table.
 `expect left` takes the host too, and a reason: `left` (its own), `host_left`,
 `timeout`, `stalled`, `kicked` (a kick or a protocol break).
