@@ -47,6 +47,18 @@ typedef struct coop_seat {
     uint32_t state_sent;
     uint32_t state_received;
     uint32_t state_stale;
+    uint32_t state_flooded;
+    /* State packets this path may still deliver: state_per_tick_max a tick of this side's time,
+       kept up to COOP_STATE_BURST_TICKS ticks of it, or to what one gap between set_time calls
+       brought. */
+    float state_credit;
+    /* Watching the peer since the seat was taken: when it was last heard, and when the link's
+       reliable queue to it last moved (empty, or less of it left than was handed over). */
+    bool watched;
+    double heard_s;
+    double reliable_moved_s;
+    uint32_t reliable_pending_seen;
+    uint64_t reliable_sent_seen;
     /* Bytes handed to the link for this path and taken from it, per lane, session headers in. */
     uint64_t sent_bytes[COOP_LANE_COUNT];
     uint64_t received_bytes[COOP_LANE_COUNT];
@@ -83,6 +95,8 @@ struct coop_session {
     double drained_s;    /* when the last poll did */
     bool rtt_samples_ok; /* false right after a long gap since that poll */
     uint32_t idle_ticks; /* an empty state packet goes on a path idle this many ticks */
+    double silence_timeout_s;
+    uint32_t state_per_tick_max;
     bool open;
     bool keep_seats;
     uint8_t *scratch;
@@ -144,6 +158,10 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
 void coop_host_handle(coop_session_t *session, const net_link_event_t *event);
 void coop_host_set_time(coop_session_t *session);
 void coop_host_end_tick(coop_session_t *session);
+/* Silence and stalls are judged only when this tick's polls emptied the link. */
+bool coop_session_heard_all(const coop_session_t *session);
+/* A path's silence, from when it was first watched; true when it passed the timeout. */
+bool coop_seat_silent(coop_session_t *session, coop_seat_t *path);
 /* `reason` reaches the host's game, `told` the other guests. A kick never keeps the seat. */
 void coop_host_leave(coop_session_t *session, uint8_t seat, uint32_t reason, uint32_t told, bool close_link, bool kick);
 bool coop_host_free_seat(coop_session_t *session, uint8_t seat);
@@ -153,6 +171,7 @@ void coop_guest_handle(coop_session_t *session, const net_link_event_t *event);
 /* The next record held behind a baseline that is out; false when none is due. */
 bool coop_guest_release(coop_session_t *session, coop_event_t *out);
 void coop_guest_set_time(coop_session_t *session);
+void coop_guest_end_tick(coop_session_t *session);
 void coop_guest_destroy(coop_session_t *session);
 
 #endif

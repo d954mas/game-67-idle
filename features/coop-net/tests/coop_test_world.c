@@ -51,6 +51,8 @@ static coop_session_config_t session_config(net_link_t *link, const coop_side_co
         .tick = 1000,
         .keep_seats = side->keep_seats,
         .record_hold_max = side->record_hold_max,
+        .silence_timeout_s = side->silence_timeout_s,
+        .state_per_tick_max = side->state_per_tick_max,
     };
 }
 
@@ -99,7 +101,8 @@ static void log_event(coop_log_t *log, const coop_event_t *event) {
 static void step_side(coop_world_t *world, coop_session_t *session, int side, double now) {
     coop_session_set_time(session, now);
     coop_event_t event;
-    while (coop_session_poll(session, &event)) {
+    bool deaf = side != COOP_WORLD_HOST && (world->deaf & (1U << side));
+    while (!deaf && coop_session_poll(session, &event)) {
         log_event(coop_world_log(world, side), &event);
         if (world->on_event) {
             world->on_event(world->context, world, side, &event);

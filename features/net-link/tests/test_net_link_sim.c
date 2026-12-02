@@ -635,7 +635,10 @@ static void test_a_receiver_that_does_not_poll_pushes_back(void) {
     net_link_stats_t stats;
     TEST_ASSERT_TRUE(net_link_stats(w.host, w.at_host[0], &stats));
     TEST_ASSERT_EQUAL_UINT32(20000, stats.pending_reliable_bytes);
-    TEST_ASSERT_EQUAL_UINT32(4000, stats.pending_unreliable_bytes);
+    /* Unreliable bytes count only until they go on the wire: no rate holds them here. */
+    TEST_ASSERT_EQUAL_UINT32(0, stats.pending_unreliable_bytes);
+    TEST_ASSERT_EQUAL_UINT32(config.reliable_queue_bytes, net_link_reliable_capacity(w.host));
+    TEST_ASSERT_EQUAL_UINT32(config.reliable_queue_bytes, net_link_reliable_capacity(w.guest[0]));
     TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_FULL, send_tagged(w.host, w.at_host[0], 0, NET_LINK_SEND_RELIABLE, 0, 0, 100));
     net_link_event_t events[BATCH];
     uint32_t received = 0, n;
@@ -835,6 +838,16 @@ static void test_unreliable_traffic_obeys_the_rate(void) {
         }
     }
     TEST_ASSERT_TRUE(window_bytes > 36000 && window_bytes < 44000);
+    /* Offered past the rate, the bytes the rate holds back show as pending; a path that keeps
+       up shows none. */
+    net_link_stats_t stats;
+    TEST_ASSERT_TRUE(net_link_stats(w.host, w.at_host[0], &stats));
+    TEST_ASSERT_TRUE(stats.pending_unreliable_bytes >= 1000);
+    net_link_sim_set_conditions(w.sim, w.guest[0], NET_LINK_SIM_TO_GUEST, &(net_link_conditions_t){0});
+    net_link_flush(w.host);
+    net_link_sim_advance(w.sim, 0.01);
+    TEST_ASSERT_TRUE(net_link_stats(w.host, w.at_host[0], &stats));
+    TEST_ASSERT_EQUAL_UINT32(0, stats.pending_unreliable_bytes);
     world_close(&w);
 }
 

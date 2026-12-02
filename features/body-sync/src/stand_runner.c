@@ -1669,6 +1669,7 @@ static uint8_t left_reason_of(uint32_t code) {
     case COOP_CLOSE_HOST_LEFT:
         return BODY_SYNC_LEFT_HOST_LEFT;
     case NET_LINK_REASON_TIMEOUT:
+    case COOP_CLOSE_TIMEOUT:
         return BODY_SYNC_LEFT_TIMEOUT;
     case COOP_CLOSE_STALLED:
         return BODY_SYNC_LEFT_STALLED;

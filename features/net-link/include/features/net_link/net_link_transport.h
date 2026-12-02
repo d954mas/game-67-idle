@@ -32,6 +32,9 @@ struct net_link {
     uint32_t max_unreliable;
     uint32_t max_reliable;
     uint8_t lane_count;
+    /* net_link_reliable_capacity: zero after net_link_init; a transport that knows its
+       per-peer reliable queue sets it. */
+    uint32_t reliable_capacity;
     /* Set through net_link_capture_attach; a transport never touches these. */
     struct net_link_capture *capture;
     uint8_t capture_tag;

@@ -195,6 +195,38 @@ Rules of the session on top of a well-formed packet, also `FORMAT`:
    guest's reliable queue, that guest is closed with `STALLED`: its view of the
    seats would differ from the host's from then on.
 
+## Silence, stalls and floods
+
+Each side judges its paths at `end_tick`, and only when that tick's polls
+emptied the link, so its own stall never reads as the peer's silence:
+
+- **Silence.** A seated peer heard from for none of `silence_timeout_s`
+  (default 45 s) is closed with `TIMEOUT` (1014); a host keeps the seat as for
+  any end but a kick, and a guest gets `CLOSED`. Every seated side sends a
+  state packet at least every idle ticks, so silence is a stopped process or a
+  dead path. 45 s: a stall of 30 s (a minimised window, a debugger, a hung
+  driver; the stand's edge_minimize scenarios) resumes in its seat with its
+  catch-up to spare, one of a minute does not hold the others' world. A link with a timeout of its own (Steam's `timeout_s`, 10 s by
+  default) must be opened with a longer one when the session's reason should
+  be the one both sides read; a link that gives up first ends the seat with
+  the link's `TIMEOUT`, kept all the same. Steam notices silence only while
+  reliable data waits, and its networking thread may answer for a process
+  whose game loop stopped, so the session's own judgement is the one that
+  holds on every transport.
+- **Stall.** A host closes with `STALLED` a guest whose reliable queue on the
+  link came within two largest messages of `net_link_reliable_capacity` (where
+  the link names one and it holds three), so the close and the game's own
+  records never meet `FULL` first; and one that took nothing of the queue for
+  `silence_timeout_s` (it moved when it emptied or when less of it was left
+  than was handed over since). A guest that stops reading but still sends is
+  heard, so only this catches it on a transport that never times it out.
+- **Flood.** A path delivers at most `state_per_tick_max` state packets a tick
+  (default 33, all an acknowledgement can name) on this side's clock, empty
+  ones included; unused allowance carries over for `COOP_STATE_BURST_TICKS`
+  ticks, or for one whole gap between `set_time` calls, so the packets that
+  waited out this side's own stall all arrive. The rest is dropped unread and
+  counted in `state_flooded`; nobody is closed for it.
+
 ## Kept seats
 
 A host created with `keep_seats` keeps a guest's seat for its player when the

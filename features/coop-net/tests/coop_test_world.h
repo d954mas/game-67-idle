@@ -40,6 +40,7 @@ struct coop_world {
     coop_log_t guest_log[COOP_WORLD_GUESTS];
     uint32_t max_guests;
     uint32_t frozen; /* bit per guest that is not stepped: it neither reads nor sends */
+    uint32_t deaf;   /* bit per guest that steps and sends but never polls */
     double dt;
     coop_world_event_fn on_event;
     coop_world_tick_fn on_tick;
@@ -58,6 +59,8 @@ typedef struct coop_side_config {
     uint32_t tick_hz; /* zero: 60 */
     bool keep_seats;
     uint32_t record_hold_max;
+    float silence_timeout_s;
+    uint32_t state_per_tick_max;
 } coop_side_config_t;
 
 /* `config` may be NULL for defaults; its lanes are always the session's. */

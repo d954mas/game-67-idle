@@ -1083,6 +1083,7 @@ static void test_a_receiver_frozen_past_the_wrap_takes_fresh_packets(void) {
     net_link_sim_config_t small = {.unreliable_queue_bytes = 4096};
     coop_world_open(&world, 93, 1, &small);
     coop_side_config_t host = host_side(2, 0);
+    host.silence_timeout_s = 3600.0F; /* the freeze lasts minutes: the seat must outlive it */
     coop_world_host(&world, &host);
     coop_side_config_t side = guest_side(902, 0);
     coop_world_join(&world, 0, &side);

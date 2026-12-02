@@ -68,6 +68,8 @@ uint32_t net_link_max_reliable(const net_link_t *link) { return link ? link->max
 
 uint8_t net_link_lane_count(const net_link_t *link) { return link ? link->lane_count : 0; }
 
+uint32_t net_link_reliable_capacity(const net_link_t *link) { return link ? link->reliable_capacity : 0; }
+
 bool net_link_stats(const net_link_t *link, net_link_peer_t peer, net_link_stats_t *out) {
     if (!link || !out) {
         return false;

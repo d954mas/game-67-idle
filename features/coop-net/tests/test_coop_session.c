@@ -1173,7 +1173,8 @@ static void test_close_names(void) {
     TEST_ASSERT_EQUAL_STRING("game", coop_close_name(COOP_CLOSE_GAME_LAST));
     TEST_ASSERT_EQUAL_STRING("unknown", coop_close_name(COOP_CLOSE_GAME_LAST + 1));
     TEST_ASSERT_EQUAL_STRING("unknown", coop_close_name(1000));
-    TEST_ASSERT_EQUAL_STRING("unknown", coop_close_name(1014));
+    TEST_ASSERT_EQUAL_STRING("timeout", coop_close_name(COOP_CLOSE_TIMEOUT));
+    TEST_ASSERT_EQUAL_STRING("unknown", coop_close_name(1015));
 }
 
 int main(void) {

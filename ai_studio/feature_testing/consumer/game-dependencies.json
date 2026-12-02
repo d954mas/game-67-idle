@@ -80,8 +80,8 @@
     {
       "id": "net-link",
       "source": "features/net-link",
-      "version": "0.2.1",
-      "compatibility": "validated by the transport contract suite on the simulator, simulator condition cases and capture round trips; a time read back keeps its microsecond when written again; the capture reader fuzzed (tests/fuzz)"
+      "version": "0.3.0",
+      "compatibility": "validated by the transport contract suite on the simulator, simulator condition cases (pending unreliable bytes are what the rate holds back; the reliable capacity is the queue's) and capture round trips; a time read back keeps its microsecond when written again; the capture reader fuzzed (tests/fuzz)"
     },
     {
       "id": "steam-platform",
@@ -92,8 +92,8 @@
     {
       "id": "coop-net",
       "source": "features/coop-net",
-      "version": "0.5.0",
-      "compatibility": "validated on the simulator: seats and refusals, exactly-once records and packet fates under loss, reorder and the 16-bit wrap, RTT and per-peer tick bands, empty state packets with a silent game, baselines under a rate limit and on Steam-sized limits, and hostile peers on every lane; nothing of the host's reaches a guest before the host's SEAT_JOINED (a record or a cut ahead of it closes, state is dropped, a baseline waits for its cut); a baseline cut on the records lane keeps every record before the cut before it and every later one after it, though they overtake it, with back-to-back cuts, a baseline ahead of its cut, a newer baseline replacing a waiting one, and a bounded hold that closes with BACKLOG; kept seats (a timeout keeps the seat for its player, a stranger gets FULL, a shut host still seats it, free releases it, a kick and identity zero keep nothing); the session fuzzed against a seat-order and cut-order shadow (tests/fuzz); per-lane path bytes equal on both ends of a clean reliable path, and a capture report that agrees with the sessions and refuses a foreign tag and a damaged tail"
+      "version": "0.6.0",
+      "compatibility": "validated on the simulator: seats and refusals, a guest stalled 10 s keeps its seat and one stalled past silence_timeout_s is closed with TIMEOUT, keeps its seat and returns, a guest closes a silent host with TIMEOUT, a guest that stops reading is closed with STALLED before its queue fills and once nothing was taken for the timeout, a flooding guest reaches the game at a bounded rate while an honest one loses nothing, exactly-once records and packet fates under loss, reorder and the 16-bit wrap, RTT and per-peer tick bands, empty state packets with a silent game, baselines under a rate limit and on Steam-sized limits, and hostile peers on every lane; nothing of the host's reaches a guest before the host's SEAT_JOINED (a record or a cut ahead of it closes, state is dropped, a baseline waits for its cut); a baseline cut on the records lane keeps every record before the cut before it and every later one after it, though they overtake it, with back-to-back cuts, a baseline ahead of its cut, a newer baseline replacing a waiting one, and a bounded hold that closes with BACKLOG; kept seats (a timeout keeps the seat for its player, a stranger gets FULL, a shut host still seats it, free releases it, a kick and identity zero keep nothing); the session fuzzed against a seat-order and cut-order shadow (tests/fuzz); per-lane path bytes equal on both ends of a clean reliable path, and a capture report that agrees with the sessions and refuses a foreign tag and a damaged tail"
     },
     {
       "id": "body-sync",

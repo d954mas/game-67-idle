@@ -98,6 +98,9 @@ typedef struct net_link_stats {
     float out_bytes_per_s;
     float in_bytes_per_s;
     uint32_t pending_reliable_bytes; /* taken by send, not yet acknowledged or consumed by the peer */
+    /* Taken by send and not yet on the wire: what the path's rate holds back. It grows only
+       while this side sends faster than the path carries, so it is the earliest sign of a
+       saturated channel. */
     uint32_t pending_unreliable_bytes;
 } net_link_stats_t;
 
@@ -127,6 +130,9 @@ void net_link_destroy(net_link_t *link);
 uint32_t net_link_max_unreliable(const net_link_t *link);
 uint32_t net_link_max_reliable(const net_link_t *link);
 uint8_t net_link_lane_count(const net_link_t *link);
+/* Reliable bytes one peer may have pending (net_link_stats) before a reliable send is FULL;
+   zero when the transport does not say. */
+uint32_t net_link_reliable_capacity(const net_link_t *link);
 
 /* False when `peer` is not connected. */
 bool net_link_stats(const net_link_t *link, net_link_peer_t peer, net_link_stats_t *out);

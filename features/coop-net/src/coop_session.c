@@ -36,6 +36,7 @@ const char *coop_close_name(uint32_t reason) {
     case COOP_CLOSE_REPLACED: return "replaced";
     case COOP_CLOSE_STALLED: return "stalled";
     case COOP_CLOSE_BACKLOG: return "backlog";
+    case COOP_CLOSE_TIMEOUT: return "timeout";
     default: break;
     }
     if (reason >= COOP_CLOSE_GAME_FIRST && reason <= COOP_CLOSE_GAME_LAST) {
@@ -69,6 +70,9 @@ static bool config_valid(const coop_session_config_t *config, bool host) {
     if (!isfinite(config->handshake_timeout_s) || config->handshake_timeout_s < 0.0F) {
         return false;
     }
+    if (!(config->silence_timeout_s == 0.0F || (config->silence_timeout_s >= 1.0F && config->silence_timeout_s <= 3600.0F))) {
+        return false;
+    }
     /* A hello with the largest world key and an empty state packet must fit. */
     return net_link_max_reliable(config->link) >= COOP_WIRE_HELLO_BYTES + COOP_WORLD_KEY_MAX && net_link_max_unreliable(config->link) > COOP_WIRE_STATE_BYTES;
 }
@@ -95,6 +99,8 @@ static coop_session_t *create(const coop_session_config_t *config, bool host, ui
     session->tick = config->tick;
     session->rtt_samples_ok = true;
     session->idle_ticks = 1;
+    session->silence_timeout_s = config->silence_timeout_s > 0.0F ? (double)config->silence_timeout_s : (double)COOP_SILENCE_TIMEOUT_DEFAULT_S;
+    session->state_per_tick_max = config->state_per_tick_max > 0 ? config->state_per_tick_max : (uint32_t)COOP_STATE_PER_TICK_DEFAULT;
     session->open = true;
     session->own_seat = COOP_SEAT_NONE;
     session->handshake_rtt_s = -1.0;
@@ -273,6 +279,16 @@ void coop_session_set_time(coop_session_t *session, double now_s) {
     /* Measured from the last poll that emptied the queue: a loop that keeps its clock and its
        sends going but stops reading would otherwise take its own wait for a round trip. */
     session->rtt_samples_ok = !session->drained || now_s - session->drained_s <= gap_max;
+    /* The allowance of state packets grows with this side's own time: after its own stall the
+       link holds that stall's packets, all of them honest, and the newest of them come last. */
+    double ticks = (now_s - session->now_s) * (double)(session->tick_hz > 0 ? session->tick_hz : 1U);
+    float refill = (float)fmin(ticks * (double)session->state_per_tick_max, 1.0e9);
+    float burst = (float)session->state_per_tick_max * (float)COOP_STATE_BURST_TICKS;
+    for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
+        coop_seat_t *path = &session->seat[seat];
+        float most = refill > burst ? refill : burst;
+        path->state_credit = path->state_credit + refill < most ? path->state_credit + refill : most;
+    }
     session->now_s = now_s;
     if (session->host) {
         coop_host_set_time(session);
@@ -305,6 +321,16 @@ static void keep_acks_flowing(coop_session_t *session) {
     }
 }
 
+bool coop_session_heard_all(const coop_session_t *session) { return session->drained && session->drained_s == session->now_s; }
+
+bool coop_seat_silent(coop_session_t *session, coop_seat_t *path) {
+    if (!path->watched) {
+        path->watched = true;
+        path->heard_s = path->reliable_moved_s = session->now_s;
+    }
+    return session->now_s - path->heard_s > session->silence_timeout_s;
+}
+
 void coop_session_end_tick(coop_session_t *session) {
     if (!session) {
         return;
@@ -312,6 +338,8 @@ void coop_session_end_tick(coop_session_t *session) {
     keep_acks_flowing(session);
     if (session->host) {
         coop_host_end_tick(session);
+    } else {
+        coop_guest_end_tick(session);
     }
     net_link_flush(session->link);
     session->tick++;
@@ -418,6 +446,11 @@ net_link_send_result_t coop_session_link_send(coop_session_t *session, net_link_
 }
 
 void coop_session_count_in(coop_session_t *session, const net_link_event_t *event) {
+    coop_seat_t *heard = path_of_peer(session, event->peer);
+    if (heard) {
+        heard->watched = true;
+        heard->heard_s = session->now_s;
+    }
     coop_seat_t *path = path_of_peer(session, event->peer);
     if (path && event->lane < COOP_LANE_COUNT) {
         path->received_bytes[event->lane] += event->size;
@@ -559,6 +592,7 @@ bool coop_session_seat_stats(const coop_session_t *session, uint8_t seat, coop_s
         .state_sent = path->state_sent,
         .state_received = path->state_received,
         .state_stale = path->state_stale,
+        .state_flooded = path->state_flooded,
     };
     memcpy(out->sent_bytes, path->sent_bytes, sizeof(out->sent_bytes));
     memcpy(out->received_bytes, path->received_bytes, sizeof(out->received_bytes));
@@ -603,6 +637,13 @@ net_link_peer_t coop_session_peer(const coop_session_t *session, uint8_t seat) {
 // #region state packets on one path
 
 void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop_wire_msg_t *msg, uint8_t seat_index) {
+    if (seat->state_credit < 1.0F) {
+        if (seat->state_flooded < UINT32_MAX) {
+            seat->state_flooded++;
+        }
+        return;
+    }
+    seat->state_credit -= 1.0F;
     if (msg->has_ack) {
         double sample = coop_send_window_ack(&seat->send, msg->ack, msg->ack_mask, msg->ack_wait, session->now_s);
         if (sample >= 0.0 && session->rtt_samples_ok) {

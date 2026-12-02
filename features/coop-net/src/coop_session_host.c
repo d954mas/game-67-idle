@@ -278,7 +278,50 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
     }
 }
 
+/* A guest that takes nothing more of the reliable queue. Judged by bytes where the link names
+   its capacity: closing while two largest messages still fit leaves room for the close and
+   keeps the game's own records from meeting FULL first. Judged by age everywhere: the queue
+   moved when it emptied or when less of it is left than was handed over since the last look. */
+static bool stalled(coop_session_t *session, coop_seat_t *path) {
+    net_link_stats_t stats;
+    if (!net_link_stats(session->link, path->peer, &stats)) {
+        return false;
+    }
+    const uint64_t sent = path->sent_bytes[COOP_LANE_RECORDS] + path->sent_bytes[COOP_LANE_BASELINE];
+    const uint64_t pending = stats.pending_reliable_bytes;
+    if (pending == 0 || (uint64_t)path->reliable_pending_seen + (sent - path->reliable_sent_seen) > pending) {
+        path->reliable_moved_s = session->now_s;
+    }
+    path->reliable_pending_seen = stats.pending_reliable_bytes;
+    path->reliable_sent_seen = sent;
+    const uint64_t capacity = net_link_reliable_capacity(session->link);
+    const uint64_t room = 2ULL * session->reliable_max;
+    if (capacity > room + session->reliable_max && pending > capacity - room) {
+        return true;
+    }
+    return session->now_s - path->reliable_moved_s > session->silence_timeout_s;
+}
+
+/* A guest closed here never comes back to this loop: its seat is vacated at once. */
+static void judge_guests(coop_session_t *session) {
+    if (!coop_session_heard_all(session)) {
+        return;
+    }
+    for (uint8_t seat = 1; seat < session->seats; seat++) {
+        coop_seat_t *path = &session->seat[seat];
+        if (!path->seated) {
+            continue;
+        }
+        if (coop_seat_silent(session, path)) {
+            coop_host_leave(session, seat, COOP_CLOSE_TIMEOUT, COOP_CLOSE_TIMEOUT, true, false);
+        } else if (stalled(session, path)) {
+            coop_host_leave(session, seat, COOP_CLOSE_STALLED, COOP_CLOSE_STALLED, true, false);
+        }
+    }
+}
+
 void coop_host_end_tick(coop_session_t *session) {
+    judge_guests(session);
     for (uint8_t seat = 1; seat < session->seats; seat++) {
         if (session->seat[seat].seated && session->seat[seat].baseline_busy) {
             feed_baseline(session, &session->seat[seat]);

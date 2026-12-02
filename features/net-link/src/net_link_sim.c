@@ -82,6 +82,7 @@ typedef struct sim_dir {
     uint32_t close_reason;
     uint32_t queued_messages; /* payloads taken by send and not yet polled */
     uint32_t queued_bytes[2];
+    uint32_t unsent_unreliable_bytes; /* taken by send, not yet transmitted */
     bool close_sent;
     bool close_arrived;
     bool receiver_gone;
@@ -261,6 +262,7 @@ static void dir_drop(sim_dir_t *dir, bool keep_inbox) {
         list_free(dir, &dir->held_head[lane], &dir->held_tail[lane]);
     }
     dir->backlog_len = 0;
+    dir->unsent_unreliable_bytes = 0;
     while (dir->heap_len > 0) {
         record_free(dir, heap_pop(dir));
     }
@@ -293,6 +295,7 @@ static void dir_reset(net_link_sim_t *sim, sim_dir_t *dir, uint64_t stream) {
     dir->close_reason = 0;
     dir->queued_messages = 0;
     dir->queued_bytes[0] = dir->queued_bytes[1] = 0;
+    dir->unsent_unreliable_bytes = 0;
     dir->close_sent = dir->close_arrived = dir->receiver_gone = false;
     sim_rng_seed(&dir->rng, sim->config.seed, stream);
     sim_conditions_set(&dir->conditions, NULL);
@@ -433,6 +436,9 @@ static void backlog_depart(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, 
     }
     const uint32_t index = list_pop(dir, &dir->backlog_head[best_lane], &dir->backlog_tail[best_lane]);
     dir->backlog_len--;
+    if (dir->records[index].kind == KIND_UNRELIABLE) {
+        dir->unsent_unreliable_bytes -= dir->records[index].size;
+    }
     sim_bucket_take(&dir->bucket, dir->conditions.rate_bytes_per_s, time_us, dir->records[index].size);
     transmit(guest, d, index, time_us);
 }
@@ -694,6 +700,9 @@ static net_link_send_result_t dir_send(net_link_sim_t *sim, sim_dir_t *dir, uint
     dir->payload_refs[record->payload] = 1;
     dir->queued_messages++;
     dir->queued_bytes[reliable] += size;
+    if (!reliable) {
+        dir->unsent_unreliable_bytes += size;
+    }
     record->kind = (uint8_t)(reliable ? KIND_RELIABLE : KIND_UNRELIABLE);
     record->lane = lane;
     record->size = size;
@@ -1026,7 +1035,7 @@ static void path_stats(const net_link_sim_t *sim, const sim_guest_t *guest, uint
     out->out_bytes_per_s = window_rate(&send->sent, sim->now_us);
     out->in_bytes_per_s = window_rate(&recv->received, sim->now_us);
     out->pending_reliable_bytes = send->queued_bytes[KIND_RELIABLE];
-    out->pending_unreliable_bytes = send->queued_bytes[KIND_UNRELIABLE];
+    out->pending_unreliable_bytes = send->unsent_unreliable_bytes;
 }
 
 static bool host_stats(const net_link_t *link, net_link_peer_t handle, net_link_stats_t *out) {
@@ -1148,6 +1157,7 @@ net_link_t *net_link_sim_host(net_link_sim_t *sim, uint64_t identity, uint32_t m
     }
     sim_host_t *host = &sim->host;
     net_link_init(&host->link, &host_ops, sim->config.lanes.count, sim->config.max_unreliable_bytes, sim->config.max_reliable_bytes);
+    host->link.reliable_capacity = sim->config.reliable_queue_bytes;
     host->sim = sim;
     host->open = true;
     host->identity = identity;
@@ -1170,6 +1180,7 @@ net_link_t *net_link_sim_guest(net_link_sim_t *sim, uint64_t identity) {
     }
     guest->opens++;
     net_link_init(&guest->link, &guest_ops, sim->config.lanes.count, sim->config.max_unreliable_bytes, sim->config.max_reliable_bytes);
+    guest->link.reliable_capacity = sim->config.reliable_queue_bytes;
     guest->state = END_CONNECTING;
     guest->cut = false;
     guest->timed_out = false;

@@ -39,7 +39,17 @@ enum {
     /* The longest a path may go without a state packet from this side; see
        coop_session_set_idle_ticks. */
     COOP_IDLE_TICKS_MAX = 16,
+    /* The default of config.state_per_tick_max: an acknowledgement names at most 33 packets,
+       so a peer that sends more a tick gains nothing but LOST fates. */
+    COOP_STATE_PER_TICK_DEFAULT = 33,
+    /* Ticks of config.state_per_tick_max a path may deliver at once, for packets that bunch on
+       a jittery path or wait out a frame of this side's. */
+    COOP_STATE_BURST_TICKS = 2,
 };
+/* The default of config.silence_timeout_s, seconds: a stalled process (a debugger, a hung
+   driver, a minimised window that stops the loop) of 30 s comes back to its seat with its
+   catch-up to spare, one of a minute does not hold the others' world hostage. */
+#define COOP_SILENCE_TIMEOUT_DEFAULT_S 45.0f
 
 /* The lanes a session needs from its link, in this order: open the link with these. State is
    lane 0, the cheapest lane on Steam, since it is the common traffic. When the path is short
@@ -66,8 +76,12 @@ enum {
     COOP_CLOSE_HANDSHAKE = 1009, /* connected, but no valid hello in time, or a newer connection took its place */
     COOP_CLOSE_KICKED = 1010,
     COOP_CLOSE_REPLACED = 1011, /* the same player connected again and took the seat over */
-    COOP_CLOSE_STALLED = 1012,  /* the peer stopped taking reliable messages: a session message did not fit */
+    /* The peer stopped taking reliable messages: a session message did not fit, its reliable
+       queue came within two largest messages of the link's capacity, or nothing of it was
+       taken for config.silence_timeout_s. */
+    COOP_CLOSE_STALLED = 1012,
     COOP_CLOSE_BACKLOG = 1013,  /* guest: the records held behind a baseline passed config.record_hold_max */
+    COOP_CLOSE_TIMEOUT = 1014,  /* nothing came from the peer for config.silence_timeout_s */
     COOP_CLOSE_GAME_FIRST = 1500,
     COOP_CLOSE_GAME_LAST = 1999,
 };
@@ -117,6 +131,24 @@ typedef struct coop_session_config {
        of the session; see coop_session_free_seat. False: a seat is free once its player left.
        Host only. */
     bool keep_seats;
+    /* A seated peer this side heard nothing from for this long is closed with TIMEOUT (a host
+       keeps the seat as for any end but a kick); a host also closes with STALLED a guest that
+       took none of its reliable messages for this long. Judged at end_tick, and only when this
+       tick's polls emptied the link, so this side's own stall never reads as the peer's
+       silence. Every seated side sends a state packet at least each idle ticks, so silence
+       means a stopped process or a dead path. Give the link a longer timeout of its own (a
+       Steam link's timeout_s) when the session's reason should be the one both sides read;
+       a link that gives up first ends the seat with its own TIMEOUT. Zero:
+       COOP_SILENCE_TIMEOUT_DEFAULT_S; 1..3600 otherwise. */
+    float silence_timeout_s;
+    /* State packets per tick a peer's path delivers to this side's game on average, empty ones
+       included, the ticks counted on this side's clock at tick_hz; unused, up to
+       COOP_STATE_BURST_TICKS ticks of it carry over, or all of one gap between set_time calls,
+       so this side's own stall drops none of what waited. The rest is dropped unread
+       and counted (coop_seat_stats_t.state_flooded), so a peer that sends as fast as its link
+       allows raises a bounded number of events and is never closed for it. Zero:
+       COOP_STATE_PER_TICK_DEFAULT. */
+    uint32_t state_per_tick_max;
 } coop_session_config_t;
 
 /* NULL when the config is out of range, the link lacks the lanes, or memory is short. */
@@ -324,6 +356,7 @@ typedef struct coop_seat_stats {
     uint32_t state_sent;     /* the game's state packets; the session's empty ones are not counted */
     uint32_t state_received; /* the game's state packets delivered */
     uint32_t state_stale;    /* any state packet received again or too old to place: dropped */
+    uint32_t state_flooded;  /* state packets past config.state_per_tick_max: dropped unread */
     /* Bytes this side handed to the link for the seat and took from it since the seat was
        taken, per lane (COOP_LANE_*), the session's own headers and empty packets included:
        what the path carries above the transport's framing. Counters start over when the seat

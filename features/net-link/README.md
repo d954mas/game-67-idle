@@ -68,7 +68,12 @@ What it models, per direction of each host-guest path:
 - a cut: transmissions stop, unreliable packets are lost, reliable ones retry;
   a cut of `timeout_s` disconnects both ends with `TIMEOUT`;
 - back-pressure: queues count what was sent and not yet polled; past them an
-  unreliable send is `DROPPED` and a reliable one `FULL`.
+  unreliable send is `DROPPED` and a reliable one `FULL`. The reliable queue's
+  size is the link's `net_link_reliable_capacity`;
+- stats: `pending_reliable_bytes` is what the receiver has not polled yet,
+  `pending_unreliable_bytes` what the rate still holds back (Steam's pending
+  unreliable bytes: not yet on the wire), so it grows only on a saturated
+  path.
 
 Guarantees: the same seed, calls and times give the same deliveries. Each
 direction of each guest place draws from its own stream, so one guest's
