@@ -26,7 +26,14 @@ uint32_t coop_session_stall_rate_min(const struct coop_pace *pace) {
     if (!pace || pace->config.interval_max == 0) {
         return 0;
     }
-    const double state_per_s = (double)(pace->config.budget_min + COOP_WIRE_STATE_BYTES) * (double)pace->config.tick_hz / (double)pace->config.interval_max;
+    /* One cycle of the slowest pace: one paced packet, plus the heartbeats the clock inserts when
+       the cycle is longer than a heartbeat, which go on whole ticks. */
+    const double tick_hz = (double)pace->config.tick_hz;
+    const double cycle_ticks = (double)pace->config.interval_max;
+    const double beat_ticks = ceil((double)COOP_HEARTBEAT_S * tick_hz);
+    const double beats = beat_ticks >= 1.0 ? floor((cycle_ticks - 1.0) / beat_ticks) : 0.0;
+    const double cycle_bytes = (double)pace->config.budget_min + (double)COOP_WIRE_STATE_BYTES + beats * (double)COOP_WIRE_STATE_BYTES;
+    const double state_per_s = cycle_bytes * tick_hz / cycle_ticks;
     const double path = ceil(state_per_s * (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) / (double)COOP_LANE_WEIGHT_STATE);
     return path >= (double)UINT32_MAX ? UINT32_MAX : (uint32_t)path;
 }

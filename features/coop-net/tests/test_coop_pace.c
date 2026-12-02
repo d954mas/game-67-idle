@@ -1,4 +1,5 @@
 #include "features/coop_net/coop_pace.h"
+#include "features/coop_net/coop_session.h"
 #include "unity.h"
 
 #include <string.h>
@@ -129,6 +130,26 @@ static void test_configs_out_of_range_are_refused(void) {
     TEST_ASSERT_TRUE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 60, .budget_max = 10, .budget_min = 1}));
 }
 
+/* The state lane at the slowest pace carries the paced packet and the heartbeats the clock adds
+   inside a long cycle; the path must cover that at the state's weighted share. */
+static void test_the_stall_rate_covers_the_heartbeats_inside_a_slow_pace(void) {
+    coop_pace_t pace;
+    TEST_ASSERT_TRUE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 1, .budget_max = 64, .budget_min = 64, .interval_max = 16}));
+    const uint32_t share = COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS;
+    const uint32_t beats_per_s = 15U * 19U / 16U; /* fifteen empty 19-byte states each 16 s cycle */
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32((64U + 19U) / 16U * share + beats_per_s * share, coop_session_stall_rate_min(&pace));
+    coop_pace_t fast;
+    TEST_ASSERT_TRUE(coop_pace_init(&fast, &(coop_pace_config_t){.tick_hz = 60, .budget_max = 980, .budget_min = 64}));
+    TEST_ASSERT_GREATER_THAN_UINT32(coop_session_stall_rate_min(&pace), coop_session_stall_rate_min(&fast));
+}
+
+static void test_the_stall_rate_saturates_instead_of_wrapping(void) {
+    coop_pace_t pace;
+    TEST_ASSERT_TRUE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 60, .budget_max = UINT32_MAX, .budget_min = UINT32_MAX, .interval_max = 2}));
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, coop_session_stall_rate_min(&pace));
+    TEST_ASSERT_EQUAL_UINT32(0, coop_session_stall_rate_min(NULL));
+}
+
 /* A channel just under a step's rate fills the queue slowly after each probe, later than the
    clear time: every probe that fails still doubles it, so the swings die out. */
 static void test_a_channel_just_under_a_step_is_probed_ever_more_rarely(void) {
@@ -224,5 +245,7 @@ int main(void) {
     RUN_TEST(test_a_probe_holds_after_a_brief_band);
     RUN_TEST(test_a_channel_a_hair_under_a_step_is_probed_ever_more_rarely);
     RUN_TEST(test_a_channel_at_99_8_percent_backs_off_further_each_cycle);
+    RUN_TEST(test_the_stall_rate_covers_the_heartbeats_inside_a_slow_pace);
+    RUN_TEST(test_the_stall_rate_saturates_instead_of_wrapping);
     return UNITY_END();
 }
