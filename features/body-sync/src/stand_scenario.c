@@ -743,10 +743,16 @@ static bool expect(parser_t *p, const line_words_t *w) {
     } else if (strcmp(what, "seat_kept") == 0 || strcmp(what, "orphans_taken") == 0) {
         bool kept = what[0] == 's';
         e.kind = kept ? BODY_SYNC_EXPECT_SEAT_KEPT : BODY_SYNC_EXPECT_ORPHANS_TAKEN;
-        if (w->count < 3 || w->count > (kept ? 4u : 3u) || !guest_word(w->word[2], &e.endpoint)) {
-            return refuse(p, kept ? "seat_kept needs one guest g1..g3 and at most a reason%s" : "orphans_taken needs one guest g1..g3%s", "");
+        if (w->count < 3 || w->count > 4 || !guest_word(w->word[2], &e.endpoint)) {
+            return refuse(p, kept ? "seat_kept needs one guest g1..g3 and at most a reason%s" : "orphans_taken needs one guest g1..g3 and at most a minimum count%s", "");
         }
-        if (w->count == 4 && !left_reason_word(w->word[3], &e.reason)) {
+        if (!kept && w->count == 4) {
+            double n;
+            if (!bare_number(w->word[3], &n) || n < 1.0 || n != floor(n) || n > 1.0e6) {
+                return refuse(p, "'%s' is not a minimum count of bodies", w->word[3]);
+            }
+            e.limit = n;
+        } else if (w->count == 4 && !left_reason_word(w->word[3], &e.reason)) {
             return refuse(p, "'%s' is not a reason: left host_left timeout stalled kicked", w->word[3]);
         }
     } else if (strcmp(what, "result") == 0) {

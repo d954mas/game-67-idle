@@ -1346,13 +1346,14 @@ static void test_own_ticks_fails_on_a_shove_kept_on_her_character(void) {
 
 /* seat_rejoin_pile.scn as it is, with the host not keeping a departed guest's seat, or with it
    leaving that seat's bodies under it. */
-static body_sync_stand_t *run_seat_rejoin_pile(bool seats_dropped, bool keeps_bodies) {
+static body_sync_stand_t *run_seat_rejoin_pile(bool seats_dropped, bool keeps_bodies, bool seat_freed) {
     char path[512];
     snprintf(path, sizeof(path), "%s/seat_rejoin_pile.scn", BODY_SYNC_SCENARIOS_DIR);
     body_sync_error_t error;
     TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_load(path, &scenario, &error), error.text);
     scene_named(scenario.scene)->build(&scene);
-    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario, .plant_seats_dropped = seats_dropped};
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario, .plant_seats_dropped = seats_dropped,
+                                         .plant_seat_freed_at_end = seat_freed};
     body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
     TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
     if (keeps_bodies) {
@@ -1374,23 +1375,39 @@ static uint32_t check_line_of(body_sync_stand_t *stand, body_sync_expect_kind_t 
 }
 
 static void test_seat_kept_fails_on_a_host_that_frees_a_gone_guests_seat(void) {
-    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false);
+    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false, false);
     const body_sync_report_t *r = body_sync_stand_report(clean);
     for (uint32_t i = 0; i < r->check_count; i++) {
         TEST_ASSERT_TRUE_MESSAGE(r->checks[i].passed, r->checks[i].detail);
     }
     uint32_t line = check_line_of(clean, BODY_SYNC_EXPECT_SEAT_KEPT);
     body_sync_stand_destroy(clean);
-    body_sync_stand_t *planted = run_seat_rejoin_pile(true, false);
+    body_sync_stand_t *planted = run_seat_rejoin_pile(true, false, false);
     fails(planted, line, "seat not kept at its end");
     body_sync_stand_destroy(planted);
 }
 
-static void test_orphans_taken_fails_on_a_host_that_leaves_a_gone_guests_bodies_hers(void) {
-    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false);
-    uint32_t line = check_line_of(clean, BODY_SYNC_EXPECT_ORPHANS_TAKEN);
+/* The seat is reported kept but freed at once: g2 sits in it, and the returning g1 is seated elsewhere. */
+static void test_seat_kept_fails_on_a_returner_seated_elsewhere(void) {
+    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false, false);
+    uint32_t line = check_line_of(clean, BODY_SYNC_EXPECT_SEAT_KEPT);
     body_sync_stand_destroy(clean);
-    body_sync_stand_t *planted = run_seat_rejoin_pile(false, true);
+    body_sync_stand_t *planted = run_seat_rejoin_pile(false, false, true);
+    fails(planted, line, "was seated in her seat 1");
+    body_sync_stand_destroy(planted);
+}
+
+static void test_orphans_taken_fails_on_a_host_that_leaves_a_gone_guests_bodies_hers(void) {
+    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false, false);
+    uint32_t line = check_line_of(clean, BODY_SYNC_EXPECT_ORPHANS_TAKEN);
+    const body_sync_report_t *r = body_sync_stand_report(clean);
+    for (uint32_t i = 0; i < r->check_count; i++) {
+        if (r->checks[i].line == line) {
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(r->checks[i].detail, "(1 in flight)"), r->checks[i].detail); /* a flight among them */
+        }
+    }
+    body_sync_stand_destroy(clean);
+    body_sync_stand_t *planted = run_seat_rejoin_pile(false, true, false);
     fails(planted, line, "ticks still hers after it");
     body_sync_stand_destroy(planted);
 }
@@ -1399,6 +1416,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--seat-rejoin") == 0) {
         UNITY_BEGIN();
         RUN_TEST(test_seat_kept_fails_on_a_host_that_frees_a_gone_guests_seat);
+        RUN_TEST(test_seat_kept_fails_on_a_returner_seated_elsewhere);
         RUN_TEST(test_orphans_taken_fails_on_a_host_that_leaves_a_gone_guests_bodies_hers);
         return UNITY_END();
     }

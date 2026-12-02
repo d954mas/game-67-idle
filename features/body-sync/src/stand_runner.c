@@ -345,11 +345,13 @@ struct body_sync_stand {
     uint8_t left_reason[BODY_SYNC_ENDPOINTS_MAX]; /* body_sync_left_reason_t of its last end */
     bool seated[BODY_SYNC_ENDPOINTS_MAX];         /* the host's view: the seat is taken */
     bool plant_seats_dropped;                     /* body_sync_stand_config_t.plant_seats_dropped */
+    bool plant_seat_freed_at_end;                 /* body_sync_stand_config_t.plant_seat_freed_at_end */
     /* The host's record of each guest's seat, by link identity: coop-net hands a seat out, so a
        kept one is the only reason a returning player finds hers where it was. */
     uint8_t seat_first[BODY_SYNC_ENDPOINTS_MAX]; /* the seat her first join took, +1 */
     uint32_t seat_returns[BODY_SYNC_ENDPOINTS_MAX];
     bool seat_moved[BODY_SYNC_ENDPOINTS_MAX]; /* a return took another seat */
+    uint8_t seat_taken_by[BODY_SYNC_ENDPOINTS_MAX]; /* a seat numbered like a guest, held by another guest's join: that guest */
     bool seat_kept_left[BODY_SYNC_ENDPOINTS_MAX]; /* her seat's end came flagged kept */
     bool seat_unkept_left[BODY_SYNC_ENDPOINTS_MAX];
     uint8_t seat_kept_reason[BODY_SYNC_ENDPOINTS_MAX];
@@ -357,6 +359,7 @@ struct body_sync_stand {
        the host still named that seat their owner. */
     bool orphan_gone[BODY_SYNC_ENDPOINTS_MAX];
     uint32_t orphan_owned[BODY_SYNC_ENDPOINTS_MAX];
+    uint32_t orphan_flying[BODY_SYNC_ENDPOINTS_MAX]; /* of them, owned with no holder: in flight */
     uint32_t orphan_ticks[BODY_SYNC_ENDPOINTS_MAX];
     bool orphan_slot[BODY_SYNC_ENDPOINTS_MAX][STAND_BODIES_MAX];
     uint32_t sessions[BODY_SYNC_ENDPOINTS_MAX];   /* sessions each endpoint has opened */
@@ -2103,6 +2106,9 @@ static void note_seat_joined(body_sync_stand_t *st, uint64_t identity, uint8_t s
     if (!guest_of_identity(identity, &g)) {
         return;
     }
+    if (seat < BODY_SYNC_ENDPOINTS_MAX && seat != g) {
+        st->seat_taken_by[seat] = g; /* the stand numbers a guest's seat and endpoint alike */
+    }
     if (st->seat_first[g] == 0) {
         st->seat_first[g] = (uint8_t)(seat + 1u);
     } else {
@@ -2122,6 +2128,7 @@ static void note_seat_left(body_sync_stand_t *st, endpoint_t *host, uint8_t seat
     }
     st->orphan_gone[seat] = true;
     st->orphan_owned[seat] = 0;
+    st->orphan_flying[seat] = 0;
     for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
         const stand_slot_t *s = &host->world->slots[slot];
         body_sync_authority_t a;
@@ -2130,6 +2137,7 @@ static void note_seat_left(body_sync_stand_t *st, endpoint_t *host, uint8_t seat
             body_sync_authority(host->sync, stand_world_id(host->world, slot), &a) && a.seat == seat) {
             st->orphan_slot[seat][slot] = true;
             st->orphan_owned[seat]++;
+            st->orphan_flying[seat] += a.holder == BODY_SYNC_ID_NONE;
         }
     }
 }
@@ -2168,6 +2176,9 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
                 st->seated[ev.seat] = false;
                 ep->queues[ev.seat].head = ep->queues[ev.seat].count = 0; /* the old session's, never the next one's */
                 note_seat_left(st, ep, ev.seat, ev.kept, ev.reason);
+                if (st->plant_seat_freed_at_end) {
+                    coop_session_free_seat(ep->session, ev.seat);
+                }
                 body_sync_seat_left(ep->sync, ev.seat);
                 drop_carried_of(st, ev.seat);
                 mark_left(st, ev.seat, ev.reason);
@@ -5098,12 +5109,16 @@ static void evaluate(body_sync_stand_t *st) {
         case BODY_SYNC_EXPECT_SEAT_KEPT: {
             uint8_t g = x->endpoint;
             bool why = x->reason == BODY_SYNC_LEFT_ANY || st->seat_kept_reason[g] == x->reason;
-            c->passed = st->seat_kept_left[g] && !st->seat_unkept_left[g] && st->seat_returns[g] > 0 && !st->seat_moved[g] && why;
+            c->passed = st->seat_kept_left[g] && !st->seat_unkept_left[g] && st->seat_returns[g] > 0 && !st->seat_moved[g] && st->seat_taken_by[g] == 0 && why;
             c->value = (double)st->seat_returns[g];
             c->limit = 1.0;
             snprintf(c->detail, sizeof(c->detail), "g%u: seat %s at its end (%s), %u return(s)%s%s", g,
                      st->seat_kept_left[g] ? "kept" : "not kept", body_sync_left_reason_name((body_sync_left_reason_t)st->seat_kept_reason[g]),
                      st->seat_returns[g], st->seat_moved[g] ? ", a return took another seat" : "", why ? "" : ", expected another reason");
+            if (st->seat_taken_by[g] != 0) {
+                size_t n = strlen(c->detail);
+                snprintf(c->detail + n, sizeof(c->detail) - n, ", g%u was seated in her seat %u", st->seat_taken_by[g], g);
+            }
             break;
         }
         case BODY_SYNC_EXPECT_ORPHANS_TAKEN: {
@@ -5119,11 +5134,11 @@ static void evaluate(body_sync_stand_t *st) {
             }
             /* Derived: the host hands a seat's bodies back inside the call that reports its end
                (body_sync_seat_left), so no tick may find one still hers: 0. */
-            c->passed = st->orphan_owned[g] > 0 && st->orphan_ticks[g] == 0 && moving == 0;
+            c->passed = (double)st->orphan_owned[g] >= (x->limit > 1.0 ? x->limit : 1.0) && st->orphan_ticks[g] == 0 && moving == 0;
             c->value = (double)st->orphan_ticks[g];
             c->limit = 0.0;
-            snprintf(c->detail, sizeof(c->detail), "g%u owned %u bodies at her seat's end: %u ticks still hers after it, %u not at rest at the end",
-                     g, st->orphan_owned[g], st->orphan_ticks[g], moving);
+            snprintf(c->detail, sizeof(c->detail), "g%u owned %u bodies at her seat's end (%u in flight): %u ticks still hers after it, %u not at rest at the end",
+                     g, st->orphan_owned[g], st->orphan_flying[g], st->orphan_ticks[g], moving);
             break;
         }
         case BODY_SYNC_EXPECT_LEFT: {
@@ -5337,6 +5352,7 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
     st->scenario = *config->scenario;
     st->series = config->series;
     st->plant_seats_dropped = config->plant_seats_dropped;
+    st->plant_seat_freed_at_end = config->plant_seat_freed_at_end;
     st->seed = config->override_seed ? config->seed : st->scenario.seed;
     st->light_mass = config->override_light_mass ? config->light_mass_max : st->scenario.light_mass_max;
     st->authority = config->override_authority ? config->authority : st->scenario.authority;

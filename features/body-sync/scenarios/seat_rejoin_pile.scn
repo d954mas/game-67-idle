@@ -12,6 +12,9 @@ light_mass 20kg
 net g1 rtt 100ms jitter 20ms loss 2%
 net g2 rtt 100ms jitter 20ms loss 2%
 
+p1 grab ball_s as grab_ball
+p1 walk 2 -1.2 as near
+p1 throw 3.5 1 -1.2 speed 6 as throw
 p1 walk pile8 as reach
 p1 grab pile8 as grab
 p1 walk 3.6 -0.2 speed 2.5 as push
@@ -22,13 +25,14 @@ at 18s leave g1
 at 19s join g1
 at 22s p1 walk -1 -2 as back
 
+expect result grab_ball granted
 expect result grab granted
 expect result g2_walk done
 expect result back done
 # Derived: the cut is 12 s, past the 10 s a link may stay silent, so her session ends by the
 # link's timeout, not by a leave, and the host keeps the seat for her.
 expect seat_kept g1 timeout
-expect orphans_taken g1
+expect orphans_taken g1 2
 expect agree_at_rest 1cm 2deg
 expect no_stuck
 expect effects_once

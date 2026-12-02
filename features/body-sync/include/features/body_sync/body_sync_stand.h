@@ -77,6 +77,9 @@ typedef struct body_sync_stand_config {
     /* A planted defect for tests that require a check to catch it: the host does not keep a
        departed guest's seat, so a newcomer or a returning player takes the first free one. */
     bool plant_seats_dropped;
+    /* A planted defect: the host reports a seat's end as kept and frees the seat in the same
+       moment, so another guest takes it and the returning one is seated elsewhere. */
+    bool plant_seat_freed_at_end;
 } body_sync_stand_config_t;
 
 /* Builds every endpoint's world, seam, session and the network, and connects the guests. NULL
