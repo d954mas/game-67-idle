@@ -28,7 +28,8 @@ enum {
     BODY_SYNC_TABLE_MAX = BODY_SYNC_TABLE_HEADER_BYTES + BODY_SYNC_BODIES_MAX * BODY_SYNC_TABLE_ENTRY_BYTES,
 };
 
-/* How far a rotation's length may be from 1 (the stub's wire allows as much). */
+/* How far a rotation's length may be from 1: tighter than the stub's wire, which allows 0.02 on the
+   squared length, about 0.01 on the length. */
 #define BODY_SYNC_TABLE_UNIT_TOLERANCE 1e-3f
 
 typedef struct body_sync_table_entry {
