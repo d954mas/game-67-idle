@@ -1195,6 +1195,31 @@ static void test_the_rest_word_speaks_for_one_episode(void) {
     TEST_ASSERT_FALSE(sync_authority_peek(&host, 1, record, sizeof(record), &size));
 }
 
+/* A holder is the carrier its owner names: a refused claim gives the body back to the copy it
+   was, and no pair of bodies may then name each other. */
+static void test_a_refused_claim_leaves_no_holder_loop(void) {
+    start();
+    sync_authority_body_t *ga = sync_authority_body(&guest, A);
+    sync_authority_body_t *gd = sync_authority_body(&guest, D);
+    TEST_ASSERT_TRUE(sync_authority_received(&guest, ga, BODY_SYNC_HOLD_UNTIL_RELEASE, D, 0));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_TRUE(sync_authority_received(&guest, gd, BODY_SYNC_HOLD_UNTIL_RELEASE, A, 0));
+    uint8_t record[STUB_RECORD_BYTES_MAX];
+    uint32_t size = 0, stale = 0;
+    TEST_ASSERT_TRUE(sync_authority_peek(&guest, BODY_SYNC_SEAT_HOST, record, sizeof(record), &size));
+    sync_authority_pop(&guest, BODY_SYNC_SEAT_HOST);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&host, 1, 1, record, size, &stale, error, sizeof(error)));
+    body_sync_claim_event_t c;
+    TEST_ASSERT_TRUE(sync_authority_poll(&host, &c));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_answer(&host, &c, false, SYNC_AUTHORITY_AS_CLAIMED));
+    deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_local(&guest, ga), "the refusal did not give the body back");
+    body_sync_authority_t of_a, of_d;
+    sync_authority_describe(&guest, ga, &of_a);
+    sync_authority_describe(&guest, gd, &of_d);
+    TEST_ASSERT_FALSE_MESSAGE(of_a.holder == D && of_d.holder == A, "two bodies name each other as holder");
+}
+
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         plant_revoked_as_arbitrated = plant_revoked_as_arbitrated || strcmp(argv[i], "--plant-revoked-as-arbitrated") == 0;
@@ -1210,6 +1235,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_routes_and_record_kinds);
     RUN_TEST(test_a_settled_hold_ends_where_it_should);
     RUN_TEST(test_a_holder_is_named_by_its_low_generation_bits);
+    RUN_TEST(test_a_refused_claim_leaves_no_holder_loop);
     RUN_TEST(test_a_take_continues_the_locks_and_the_hold_decides_the_type);
     RUN_TEST(test_records_carry_the_body_and_owners_keep_their_own);
     RUN_TEST(test_a_copied_claim_record_is_polled_once);

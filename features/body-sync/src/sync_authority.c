@@ -254,6 +254,11 @@ static void guest_authority(sync_authority_t *a, sync_authority_body_t *b, const
     if (was_local && !now_local && owned) {
         b->in_base_kinematic = b->base_kinematic;
     }
+    /* A carrier named while this seat's claim stood was checked against the claim's holder; the
+       copy's own word may now close a loop with it. */
+    if (was_local && !now_local && b->has_in && !sync_authority_holder_ok(a, id_of(a, b), b->in_holder)) {
+        b->in_holder = BODY_SYNC_ID_NONE;
+    }
     if (!was_local && now_local) {
         take_local(b, false);
         b->hold = r->hold;
