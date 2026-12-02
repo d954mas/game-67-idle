@@ -1346,7 +1346,7 @@ static void test_own_ticks_fails_on_a_shove_kept_on_her_character(void) {
 
 /* seat_rejoin_pile.scn as it is, with the host not keeping a departed guest's seat, or with it
    leaving that seat's bodies under it. */
-static body_sync_stand_t *run_seat_rejoin_pile(bool seats_dropped, bool keeps_bodies, bool seat_freed) {
+static body_sync_stand_t *run_seat_rejoin_pile(bool seats_dropped, bool keeps_bodies, bool seat_freed, bool freezes_bodies) {
     char path[512];
     snprintf(path, sizeof(path), "%s/seat_rejoin_pile.scn", BODY_SYNC_SCENARIOS_DIR);
     body_sync_error_t error;
@@ -1358,6 +1358,9 @@ static body_sync_stand_t *run_seat_rejoin_pile(bool seats_dropped, bool keeps_bo
     TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
     if (keeps_bodies) {
         body_sync_plant_seat_left_keeps_bodies(stand_testing_sync(stand, 0));
+    }
+    if (freezes_bodies) {
+        stand_testing_plant_orphans_frozen(stand);
     }
     body_sync_stand_run(stand);
     return stand;
@@ -1375,39 +1378,50 @@ static uint32_t check_line_of(body_sync_stand_t *stand, body_sync_expect_kind_t 
 }
 
 static void test_seat_kept_fails_on_a_host_that_frees_a_gone_guests_seat(void) {
-    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false, false);
+    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false, false, false);
     const body_sync_report_t *r = body_sync_stand_report(clean);
     for (uint32_t i = 0; i < r->check_count; i++) {
         TEST_ASSERT_TRUE_MESSAGE(r->checks[i].passed, r->checks[i].detail);
     }
     uint32_t line = check_line_of(clean, BODY_SYNC_EXPECT_SEAT_KEPT);
     body_sync_stand_destroy(clean);
-    body_sync_stand_t *planted = run_seat_rejoin_pile(true, false, false);
+    body_sync_stand_t *planted = run_seat_rejoin_pile(true, false, false, false);
     fails(planted, line, "seat not kept at its end");
     body_sync_stand_destroy(planted);
 }
 
 /* The seat is reported kept but freed at once: g2 sits in it, and the returning g1 is seated elsewhere. */
 static void test_seat_kept_fails_on_a_returner_seated_elsewhere(void) {
-    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false, false);
+    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false, false, false);
     uint32_t line = check_line_of(clean, BODY_SYNC_EXPECT_SEAT_KEPT);
     body_sync_stand_destroy(clean);
-    body_sync_stand_t *planted = run_seat_rejoin_pile(false, false, true);
+    body_sync_stand_t *planted = run_seat_rejoin_pile(false, false, true, false);
     fails(planted, line, "was seated in her seat 1");
     body_sync_stand_destroy(planted);
 }
 
+/* The host takes a gone seat's bodies over but leaves them frozen where her last state put them:
+   ownership passes, and only the resume check can tell. */
+static void test_orphans_taken_fails_on_bodies_taken_over_and_left_frozen(void) {
+    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false, false, false);
+    uint32_t line = check_line_of(clean, BODY_SYNC_EXPECT_ORPHANS_TAKEN);
+    body_sync_stand_destroy(clean);
+    body_sync_stand_t *planted = run_seat_rejoin_pile(false, false, false, true);
+    fails(planted, line, "0 resumed on the host");
+    body_sync_stand_destroy(planted);
+}
+
 static void test_orphans_taken_fails_on_a_host_that_leaves_a_gone_guests_bodies_hers(void) {
-    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false, false);
+    body_sync_stand_t *clean = run_seat_rejoin_pile(false, false, false, false);
     uint32_t line = check_line_of(clean, BODY_SYNC_EXPECT_ORPHANS_TAKEN);
     const body_sync_report_t *r = body_sync_stand_report(clean);
     for (uint32_t i = 0; i < r->check_count; i++) {
         if (r->checks[i].line == line) {
-            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(r->checks[i].detail, "(1 in flight)"), r->checks[i].detail); /* a flight among them */
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(r->checks[i].detail, "in flight at her cut (ball_s)"), r->checks[i].detail); /* the thrown ball among them */
         }
     }
     body_sync_stand_destroy(clean);
-    body_sync_stand_t *planted = run_seat_rejoin_pile(false, true, false);
+    body_sync_stand_t *planted = run_seat_rejoin_pile(false, true, false, false);
     fails(planted, line, "ticks still hers after it");
     body_sync_stand_destroy(planted);
 }
@@ -1418,6 +1432,7 @@ int main(int argc, char **argv) {
         RUN_TEST(test_seat_kept_fails_on_a_host_that_frees_a_gone_guests_seat);
         RUN_TEST(test_seat_kept_fails_on_a_returner_seated_elsewhere);
         RUN_TEST(test_orphans_taken_fails_on_a_host_that_leaves_a_gone_guests_bodies_hers);
+        RUN_TEST(test_orphans_taken_fails_on_bodies_taken_over_and_left_frozen);
         return UNITY_END();
     }
     if (argc > 1 && strcmp(argv[1], "--own-ticks") == 0) {

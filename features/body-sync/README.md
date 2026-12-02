@@ -1353,12 +1353,14 @@ A newcomer meanwhile takes another one. Two checks read it:
 `expect seat_kept gN [reason]` passes when the host reported that guest's seat
 end as kept (with the reason, when one is named: `timeout` for a cut past the
 link's silence limit) and every later join of her took the seat her first one
-did; it fails on a host that frees the seat. `expect orphans_taken gN` passes
-when the guest owned at least one body besides her character when her seat
+did; it fails on a host that frees the seat. `expect orphans_taken gN [n]` passes
+when the guest owned at least n bodies (default 1) besides her character when her seat
 ended, no host tick afterwards found one of them still named hers (the seam
-hands them back inside the call that reports the end), and every one of them is
-at rest on the host at the end, simulated there rather than hung where her
-last state left it. A guest who comes back is not away at the end, so
+hands them back inside the call that reports the end), at least one of them
+was moving, in no hand, in her own world at the tick the cut began (the stand
+names the first), that body ended on the host at least 5 cm from where the
+takeover found it (the host simulated it on, not left frozen at her last state),
+and every one of them is at rest on the host at the end. A guest who comes back is not away at the end, so
 `expect left` does not apply to her; these two checks do.
 
 `expect pace <label>` holds a walk to a point to what physics alone does with
@@ -1860,7 +1862,9 @@ the base at once.
 `test_body_sync_checks --seat-rejoin` (slow) runs `seat_rejoin_pile` with the
 host not keeping the seat (`plant_seats_dropped` of the stand's config:
 `seat_kept` fails) and with the seam leaving a gone seat's bodies under it
-(`body_sync_plant_seat_left_keeps_bodies`: `orphans_taken` fails).
+(`body_sync_plant_seat_left_keeps_bodies`: `orphans_taken` fails), and with the host
+pinning those bodies to their takeover pose (`stand_testing_plant_orphans_frozen`: `orphans_taken`
+fails on no body resumed), and with the freed seat taken by another guest (`plant_seat_freed_at_end`).
 `test_body_sync_checks` also runs `seat_join_held` with the host's table naming
 every body free (`body_sync_plant_table_drops_hold`): the box falls on the
 joiner, and `join_drift.max` fails.

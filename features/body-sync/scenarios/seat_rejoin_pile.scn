@@ -14,11 +14,11 @@ net g2 rtt 100ms jitter 20ms loss 2%
 
 p1 grab ball_s as grab_ball
 p1 walk 2 -1.2 as near
-p1 throw 3.5 1 -1.2 speed 6 as throw
+p1 throw 0.2 3 0 speed 6 as throw
 p1 walk pile8 as reach
 p1 grab pile8 as grab
 p1 walk 3.6 -0.2 speed 2.5 as push
-at 3s cut g1 for 12s
+at 1500ms cut g1 for 12s
 at 14s join g2
 at 15s p2 walk 0 -2.7 as g2_walk
 at 18s leave g1

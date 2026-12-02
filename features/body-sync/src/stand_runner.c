@@ -50,6 +50,8 @@ enum {
 _Static_assert(PAUSE_WINDOW <= RING_TICKS, "the pause window is read from the drawn ring");
 _Static_assert(BODY_SYNC_ACTIVITY_PUNCH <= 255, "a character's activity is one data byte");
 #define REST_SPEED 0.05f
+/* A host body that ends this far from where its takeover found it was simulated on. */
+#define RESUME_MOVE_M 0.05f
 #define REST_OFFSET_M 0.001f
 #define REST_OFFSET_RAD 0.002f /* about a tenth of a degree */
 #define REST_MOVE_M 1e-4 /* a tenth of a millimetre: no eye sees it, above a pose's float noise */
@@ -345,6 +347,7 @@ struct body_sync_stand {
     uint8_t left_reason[BODY_SYNC_ENDPOINTS_MAX]; /* body_sync_left_reason_t of its last end */
     bool seated[BODY_SYNC_ENDPOINTS_MAX];         /* the host's view: the seat is taken */
     bool plant_seats_dropped;                     /* body_sync_stand_config_t.plant_seats_dropped */
+    bool plant_orphans_frozen;                    /* stand_testing_plant_orphans_frozen */
     bool plant_seat_freed_at_end;                 /* body_sync_stand_config_t.plant_seat_freed_at_end */
     /* The host's record of each guest's seat, by link identity: coop-net hands a seat out, so a
        kept one is the only reason a returning player finds hers where it was. */
@@ -359,7 +362,10 @@ struct body_sync_stand {
        the host still named that seat their owner. */
     bool orphan_gone[BODY_SYNC_ENDPOINTS_MAX];
     uint32_t orphan_owned[BODY_SYNC_ENDPOINTS_MAX];
-    uint32_t orphan_flying[BODY_SYNC_ENDPOINTS_MAX]; /* of them, owned with no holder: in flight */
+    float orphan_pose[BODY_SYNC_ENDPOINTS_MAX][STAND_BODIES_MAX][3]; /* the host's copy where the takeover found it */
+    /* What the guest's own world had in flight when her link went silent: owned there, in no hand,
+       moving. Taken at the cut, since by the timeout everything has landed. */
+    bool cut_flight[BODY_SYNC_ENDPOINTS_MAX][STAND_BODIES_MAX];
     uint32_t orphan_ticks[BODY_SYNC_ENDPOINTS_MAX];
     bool orphan_slot[BODY_SYNC_ENDPOINTS_MAX][STAND_BODIES_MAX];
     uint32_t sessions[BODY_SYNC_ENDPOINTS_MAX];   /* sessions each endpoint has opened */
@@ -2092,6 +2098,24 @@ static void table_taken(body_sync_stand_t *st, endpoint_t *ep) {
     st->left[ep->index] = false;
 }
 
+static void rest_motion(const endpoint_t *ep, uint32_t slot, float *speed, float *spin);
+
+static void note_cut_flight(body_sync_stand_t *st, uint8_t g) {
+    endpoint_t *ep = &st->ep[g];
+    for (uint32_t slot = 0; slot < STAND_BODIES_MAX && ep->built; slot++) {
+        const stand_slot_t *s = &ep->world->slots[slot];
+        body_sync_id_t id = stand_world_id(ep->world, slot);
+        body_sync_authority_t a;
+        float speed = 0.0f, spin;
+        st->cut_flight[g][slot] = false;
+        if (s->live && !s->character && s->desc.motion != BODY_SYNC_MOTION_STATIC && body_sync_authority(ep->sync, id, &a) &&
+            body_sync_is_local(ep->sync, id) && a.holder == BODY_SYNC_ID_NONE) {
+            rest_motion(ep, slot, &speed, &spin);
+            st->cut_flight[g][slot] = speed >= REST_SPEED;
+        }
+    }
+}
+
 /* A guest's link identity in the stand is its sim place's: 100 + its index. */
 static bool guest_of_identity(uint64_t identity, uint8_t *g) {
     if (identity < 100u + 1u || identity >= 100u + BODY_SYNC_ENDPOINTS_MAX) {
@@ -2128,7 +2152,6 @@ static void note_seat_left(body_sync_stand_t *st, endpoint_t *host, uint8_t seat
     }
     st->orphan_gone[seat] = true;
     st->orphan_owned[seat] = 0;
-    st->orphan_flying[seat] = 0;
     for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
         const stand_slot_t *s = &host->world->slots[slot];
         body_sync_authority_t a;
@@ -2137,7 +2160,10 @@ static void note_seat_left(body_sync_stand_t *st, endpoint_t *host, uint8_t seat
             body_sync_authority(host->sync, stand_world_id(host->world, slot), &a) && a.seat == seat) {
             st->orphan_slot[seat][slot] = true;
             st->orphan_owned[seat]++;
-            st->orphan_flying[seat] += a.holder == BODY_SYNC_ID_NONE;
+            b3Vec3 at = b3Body_GetPosition(s->body);
+            st->orphan_pose[seat][slot][0] = at.x;
+            st->orphan_pose[seat][slot][1] = at.y;
+            st->orphan_pose[seat][slot][2] = at.z;
         }
     }
 }
@@ -2844,6 +2870,7 @@ static void fire_net(body_sync_stand_t *st, const body_sync_net_event_t *e) {
         if (st->ep[e->endpoint].link) {
             net_link_sim_set_cut(st->sim, st->ep[e->endpoint].link, true);
             st->cut_until[e->endpoint] = e->tick + e->duration_ticks;
+            note_cut_flight(st, e->endpoint);
         }
         break;
     case BODY_SYNC_NET_STALL:
@@ -4240,6 +4267,13 @@ static void watch_orphans(body_sync_stand_t *st) {
     for (uint32_t g = 1; g < st->endpoints && host->built; g++) {
         for (uint32_t slot = 0; st->orphan_gone[g] && slot < STAND_BODIES_MAX; slot++) {
             body_sync_authority_t a;
+            if (st->plant_orphans_frozen && st->orphan_slot[g][slot] && host->world->slots[slot].live) {
+                b3BodyId body = host->world->slots[slot].body;
+                const float *at = st->orphan_pose[g][slot];
+                b3Body_SetTransform(body, (b3Vec3){at[0], at[1], at[2]}, b3Body_GetRotation(body));
+                b3Body_SetLinearVelocity(body, (b3Vec3){0.0f, 0.0f, 0.0f});
+                b3Body_SetAngularVelocity(body, (b3Vec3){0.0f, 0.0f, 0.0f});
+            }
             if (st->orphan_slot[g][slot] && host->world->slots[slot].live &&
                 body_sync_authority(host->sync, stand_world_id(host->world, slot), &a) && a.seat == g) {
                 st->orphan_ticks[g]++;
@@ -5123,22 +5157,40 @@ static void evaluate(body_sync_stand_t *st) {
         }
         case BODY_SYNC_EXPECT_ORPHANS_TAKEN: {
             uint8_t g = x->endpoint;
-            uint32_t moving = 0;
+            uint32_t moving = 0, flights = 0, resumed = 0;
+            char first[BODY_SYNC_NAME_MAX + 8] = "";
             const endpoint_t *hostep = &st->ep[0];
             for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
                 float speed, spin;
-                if (st->orphan_slot[g][slot] && hostep->world->slots[slot].live) {
-                    rest_motion(hostep, slot, &speed, &spin);
-                    moving += speed >= REST_SPEED || spin >= 0.5f;
+                if (!st->orphan_slot[g][slot] || !hostep->world->slots[slot].live) {
+                    continue;
+                }
+                rest_motion(hostep, slot, &speed, &spin);
+                moving += speed >= REST_SPEED || spin >= 0.5f;
+                if (st->cut_flight[g][slot]) {
+                    b3Vec3 at = b3Body_GetPosition(hostep->world->slots[slot].body);
+                    const float from[3] = {st->orphan_pose[g][slot][0], st->orphan_pose[g][slot][1], st->orphan_pose[g][slot][2]};
+                    const float now[3] = {at.x, at.y, at.z};
+                    if (!first[0]) {
+                        char scratch[BODY_SYNC_NAME_MAX + 8];
+                        snprintf(first, sizeof(first), "%s", body_label(st, slot, scratch, sizeof(scratch)));
+                    }
+                    flights++;
+                    resumed += stand_distance3(from, now) >= RESUME_MOVE_M;
                 }
             }
             /* Derived: the host hands a seat's bodies back inside the call that reports its end
-               (body_sync_seat_left), so no tick may find one still hers: 0. */
-            c->passed = (double)st->orphan_owned[g] >= (x->limit > 1.0 ? x->limit : 1.0) && st->orphan_ticks[g] == 0 && moving == 0;
+               (body_sync_seat_left), so no tick may find one still hers: 0. A body that was in
+               flight when her link went silent stands where her last state left it, so the host
+               must simulate it on from there: it ends somewhere else (a fall is far more than the
+               margin) and at rest. */
+            c->passed = (double)st->orphan_owned[g] >= (x->limit > 1.0 ? x->limit : 1.0) && st->orphan_ticks[g] == 0 && moving == 0 && flights >= 1 &&
+                        resumed >= 1;
             c->value = (double)st->orphan_ticks[g];
             c->limit = 0.0;
-            snprintf(c->detail, sizeof(c->detail), "g%u owned %u bodies at her seat's end (%u in flight): %u ticks still hers after it, %u not at rest at the end",
-                     g, st->orphan_owned[g], st->orphan_flying[g], st->orphan_ticks[g], moving);
+            snprintf(c->detail, sizeof(c->detail),
+                     "g%u owned %u bodies at her seat's end, %u of them in flight at her cut (%s): %u ticks still hers after it, %u resumed on the host, %u not at rest at the end",
+                     g, st->orphan_owned[g], flights, first[0] ? first : "none", st->orphan_ticks[g], resumed, moving);
             break;
         }
         case BODY_SYNC_EXPECT_LEFT: {
@@ -5634,6 +5686,7 @@ uint32_t stand_testing_tick(body_sync_stand_t *st, uint32_t endpoint) {
 void stand_testing_plant_cue_dedup_off(body_sync_stand_t *st) { st->plant_cue_dedup_off = true; }
 
 void stand_testing_plant_cue_echo(body_sync_stand_t *st) { st->plant_cue_echo = true; }
+void stand_testing_plant_orphans_frozen(body_sync_stand_t *st) { st->plant_orphans_frozen = true; }
 
 void stand_testing_plant_cue_no_restamp(body_sync_stand_t *st) { st->plant_cue_no_restamp = true; }
 
