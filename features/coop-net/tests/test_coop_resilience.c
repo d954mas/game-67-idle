@@ -1351,6 +1351,82 @@ static void test_an_acknowledgement_of_a_number_never_sent_is_no_progress(void) 
     coop_world_close(&world);
 }
 
+/* One message slot, and the game sends a record and then its state every tick: records come
+   first in each tick, yet the state takes its turn with them and goes every few ticks. */
+/* Two classes take turns on a slot the peer frees only a tick after it was used. */
+enum { STATE_GAP_MAX = 4 };
+static uint32_t state_ticks_gap, state_ticks_gap_max;
+static void record_then_state_every_tick(void *context, coop_world_t *w, int side) {
+    (void)context;
+    static const uint8_t record[8] = {11};
+    static const uint8_t payload[8] = {12};
+    if (side != COOP_WORLD_HOST || !coop_session_seated(w->host, 1)) {
+        return;
+    }
+    (void)coop_session_send_record(w->host, 1, record, sizeof(record));
+    if (coop_session_send_state(w->host, 1, payload, sizeof(payload), NULL) == COOP_SEND_OK) {
+        state_ticks_gap = 0;
+    } else if (++state_ticks_gap > state_ticks_gap_max) {
+        state_ticks_gap_max = state_ticks_gap;
+    }
+}
+
+static void test_records_sent_before_state_every_tick_leave_the_state_its_turn(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 99, 1, &tiny);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.guest_log[0]);
+    state_ticks_gap = state_ticks_gap_max = 0;
+    world.on_tick = record_then_state_every_tick;
+    coop_world_run(&world, 5.0);
+    TEST_ASSERT_TRUE_MESSAGE(coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD) > 0, "the records starved");
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32_MESSAGE(STATE_GAP_MAX, state_ticks_gap_max, "the game's state starved behind the records");
+    coop_world_close(&world);
+}
+
+/* The host ticks every two seconds, the guest every frame with a five-second silence timeout, on
+   one message slot: at the first tick the state goes and a record meets FULL and is dropped. The
+   claim it left ends in the tick the heartbeat is decided, so the guest hears the host in time. */
+static void state_then_one_dropped_record(void *context, coop_world_t *w, int side) {
+    send_state(context, w, side);
+    if (side == COOP_WORLD_HOST && coop_session_seated(w->host, 1) && !record_dropped) {
+        static const uint8_t record[8] = {13};
+        record_dropped = coop_session_send_record(w->host, 1, record, sizeof(record)) == COOP_SEND_FULL;
+    }
+}
+
+static void test_a_claim_left_at_two_second_host_ticks_ends_before_the_guest_times_out(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 100, 1, &tiny);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
+    coop_world_join(&world, 0, &guest);
+    world.on_tick = send_state;
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.guest_log[0]);
+    record_dropped = false;
+    world.on_tick = state_then_one_dropped_record;
+    coop_session_t *host_session = world.host;
+    const int frames_per_host_tick = (int)(2.0 / world.dt + 0.5);
+    for (int frame = 0; frame < 6 * frames_per_host_tick; frame++) {
+        world.host = frame % frames_per_host_tick == 0 ? host_session : NULL;
+        coop_world_step(&world);
+    }
+    world.host = host_session;
+    TEST_ASSERT_TRUE_MESSAGE(record_dropped, "the record was never refused");
+    TEST_ASSERT_NULL_MESSAGE(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE), "the guest timed the host out");
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -1400,5 +1476,7 @@ int main(void) {
     RUN_TEST(test_the_games_state_is_the_heartbeat_at_one_tick_a_second);
     RUN_TEST(test_a_dropped_record_at_long_frames_holds_back_no_heartbeat);
     RUN_TEST(test_an_acknowledgement_of_a_number_never_sent_is_no_progress);
+    RUN_TEST(test_records_sent_before_state_every_tick_leave_the_state_its_turn);
+    RUN_TEST(test_a_claim_left_at_two_second_host_ticks_ends_before_the_guest_times_out);
     return UNITY_END();
 }

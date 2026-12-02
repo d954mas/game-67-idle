@@ -334,36 +334,39 @@ uint32_t coop_session_tick(const coop_session_t *session) { return session ? ses
 
 void coop_seat_slots_look(const coop_session_t *session, coop_seat_t *path) {
     coop_slots_due(&path->slots, COOP_SLOT_SESSION, path->outbox_count > 0);
-    coop_slots_due(&path->slots, COOP_SLOT_HEARTBEAT, session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S);
+    coop_slots_due(&path->slots, COOP_SLOT_STATE, session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S);
 }
 
-/* One empty state packet on `path`, for the slot class that asked: it takes a number only when
-   the link takes it. */
-static void heartbeat(coop_session_t *session, coop_seat_t *path, coop_slot_class_t as) {
+/* One empty state packet on `path`, on the state's turn: it takes a number only when the link
+   takes it. */
+static void heartbeat(coop_session_t *session, coop_seat_t *path) {
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
     uint32_t size = coop_wire_write(&msg, session->scratch, session->scratch_size);
-    if (coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, size) == NET_LINK_SEND_OK) {
+    const net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, size);
+    if (result == NET_LINK_SEND_OK) {
         coop_send_window_push(&path->send, session->now_s);
         path->idle = 0;
         path->state_sent_s = session->now_s;
         path->state_this_tick = true; /* whoever sent it, the tick has its packet */
-        coop_slots_took(&path->slots, as);
+        coop_slots_took(&path->slots, COOP_SLOT_STATE);
+    } else if (result == NET_LINK_SEND_DROPPED || result == NET_LINK_SEND_FULL) {
+        coop_slots_full(&path->slots, COOP_SLOT_STATE);
     }
     coop_seat_slots_look(session, path);
 }
 
 void coop_seat_beat_now(coop_session_t *session, coop_seat_t *path) {
     coop_seat_slots_look(session, path);
-    if (coop_slots_ask(&path->slots, COOP_SLOT_HEARTBEAT)) {
-        heartbeat(session, path, COOP_SLOT_HEARTBEAT);
+    if (path->slots.beat_due && coop_slots_ask(&path->slots, COOP_SLOT_STATE)) {
+        heartbeat(session, path);
     }
 }
 
-/* Heartbeats in two passes around the baseline pieces: one due by the clock goes first, so a long
-   baseline never silences the path; an idle one goes last, and only while no reliable work
-   waits, since it would take the message slot the guest freed for that work. The session's own
-   messages waiting in an outbox go before both. */
+/* Heartbeats in two passes around the baseline pieces: one due by the clock asks for the state's
+   turn first, so a long baseline never silences the path; an idle one goes last, and only when
+   it would hold back no one, since it would take the message slot freed for waiting work. The
+   session's own messages waiting in an outbox go before both. */
 static void heartbeats_due(coop_session_t *session) {
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
         coop_seat_t *path = path_of(session, seat);
@@ -384,12 +387,11 @@ static void heartbeats_idle(coop_session_t *session) {
         } else {
             path->idle++;
             coop_seat_slots_look(session, path);
-            if (!path->baseline_busy && path->idle >= coop_session_idle_limit(session) && coop_slots_ask(&path->slots, COOP_SLOT_STATE)) {
-                heartbeat(session, path, COOP_SLOT_STATE);
+            if (!path->baseline_busy && path->idle >= coop_session_idle_limit(session) && coop_slots_free(&path->slots, COOP_SLOT_STATE)) {
+                heartbeat(session, path);
             }
         }
         path->state_this_tick = false;
-        coop_slots_end_tick(&path->slots, session->now_s);
     }
 }
 
@@ -449,6 +451,14 @@ void coop_session_end_tick(coop_session_t *session) {
         return;
     }
     coop_session_flush_outboxes(session);
+    /* Claims left behind end before the heartbeat is decided, so it goes in the tick that ends
+       them rather than a frame later. */
+    for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
+        coop_seat_t *path = path_of(session, seat);
+        if (path) {
+            coop_slots_end_tick(&path->slots, session->now_s);
+        }
+    }
     heartbeats_due(session);
     if (session->host) {
         coop_host_feed_baselines(session);
@@ -670,6 +680,8 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
         if (number) {
             *number = sent;
         }
+    } else if (result == NET_LINK_SEND_DROPPED || result == NET_LINK_SEND_FULL) {
+        coop_slots_full(&path->slots, COOP_SLOT_STATE);
     }
     return from_link(result);
 }

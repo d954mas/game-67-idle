@@ -206,8 +206,8 @@ void coop_host_end_tick(coop_session_t *session, bool judge);
 void coop_host_feed_baselines(coop_session_t *session);
 /* States the path's outbox and heartbeat to its slot order before anyone asks it. */
 void coop_seat_slots_look(const coop_session_t *session, coop_seat_t *path);
-/* Sends the path's due heartbeat now when the slot order lets it: reliable work asks this first,
-   so a heartbeat never waits behind the work that would take its slot. */
+/* Sends the path's due heartbeat now when it is the state's turn: reliable work asks this first,
+   so a heartbeat whose turn it is goes before the work that would take its slot. */
 void coop_seat_beat_now(coop_session_t *session, coop_seat_t *path);
 /* A long gap between two set_time calls, or between two judged ticks: this side's own pause. */
 double coop_session_gap_max(const coop_session_t *session);

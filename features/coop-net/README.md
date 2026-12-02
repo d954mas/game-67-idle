@@ -56,8 +56,9 @@ Results a caller can rely on:
   `DROPPED` as the link says. Only a transmitted state packet takes a number
   (written on `OK` only), so consecutive transmitted packets are one apart and
   the peer's acknowledgements read by continuity. A state send also answers
-  `DROPPED` while the session's own messages, or a record or baseline piece
-  that holds a claim, wait for the path's next message slot.
+  `DROPPED` while the session's own messages wait, or while a record or a
+  baseline piece served before the state waits for the path's next message
+  slot; the held state then waits its turn in turn.
 - Each side's tick is its own count from `config.tick`, never adjusted;
   `WELCOME` reports the host's tick only as information.
 
@@ -239,20 +240,22 @@ emptied the link, so its own stall never reads as the peer's silence:
   notices, a baseline's cut) never close anyone on `FULL`: one the link cannot
   take waits in the path's outbox and goes, in order, before anything later on
   that path, state packets and heartbeats included (a state send answers
-  `DROPPED` meanwhile), retried at every `end_tick`. Each `end_tick` then gives
-  a path's message slots in this order: the outbox, a heartbeat due by the
-  clock (`COOP_HEARTBEAT_S`; a record or a baseline piece sends a due one
-  first, and is refused `FULL` only when it cannot go), baseline pieces, then
-  the game's state and idle heartbeats (`src/coop_slots.c`). A state packet is
-  a heartbeat: the game's state never waits for a due one, it answers it. A record or a
-  baseline piece that lost a slot to another class holds a claim: the heartbeat
-  and the state yield to it until a claim has had its turn, and records and
-  pieces take turns, so they share a link of one slot. Fairness counts turns,
-  not seconds, so it holds at any frame spacing. A refusal by the session's own
-  byte reserve claims nothing; a claim the link refuses on two turns yielded to
-  it in a row is backpressure and holds back no one until it loses a slot to
+  `DROPPED` meanwhile), retried at every `end_tick`. The session's own messages in an outbox take
+  a path's message slots first. Then three classes take turns
+  (`src/coop_slots.c`): the state, records and baseline pieces. The state is
+  one class whether the game's state or an empty heartbeat: a state packet is
+  a heartbeat, and a heartbeat due by the clock (`COOP_HEARTBEAT_S`) is demand
+  of the state's, sent on its turn from `end_tick` or from a record's or a
+  piece's call. A class waits when it was held back or lost a slot to another
+  class (a state send held back answers `DROPPED`, a record `FULL`); of the
+  classes waiting, the one served longest ago goes, so none is passed over
+  twice in a row while it waits, whatever order the game calls them in.
+  Fairness counts turns, not seconds, so it holds at any frame spacing. A
+  refusal by the session's own byte reserve claims nothing; a class the link
+  refuses on two turns given to it in a row, with no slot taken by anyone
+  between, is backpressure and holds back no one until it loses a slot to
   another class again; a claim the game does not retry for two ticks and two
-  heartbeats of time is given up. A guest's hello the link
+  heartbeats of time is given up, before the tick's heartbeat is decided. A guest's hello the link
   refuses goes again each tick until the handshake deadline. The outbox holds `COOP_OUTBOX_MAX`
   messages (24 at 8 seats): a welcome and the roster, a cut, and a LEFT and a
   JOINED for several changes of other seats while the guest cannot take them;
