@@ -71,6 +71,9 @@ What it models, per direction of each host-guest path:
   unreliable send is `DROPPED` and a reliable one `FULL`. The reliable queue's
   size is the link's `net_link_reliable_capacity`;
 - stats: `pending_reliable_bytes` is what the receiver has not polled yet,
+  plus, under a rate, the part of the reliable messages that left whole whose
+  time on the wire at that rate has not passed yet (falling at the rate, as a
+  fragmenting transport's acknowledgements would),
   `pending_unreliable_bytes` what the rate still holds back (Steam's pending
   unreliable bytes: not yet on the wire), so it grows only on a saturated
   path.

@@ -185,6 +185,18 @@ static void test_a_probe_holds_after_a_brief_band(void) {
     TEST_ASSERT_TRUE_MESSAGE(c.pace.path[SEAT].clear_s < 8.0, "the probe never held");
 }
 
+/* 99.5 % of a step's rate: the queue grows so slowly after a probe that it stays below one tick
+   for seconds. A growing queue is no hold, so the probe still fails when it fills, and the
+   swings die out. */
+static void test_a_channel_a_hair_under_a_step_is_probed_ever_more_rarely(void) {
+    static channel_t c;
+    open_channel(&c, 0.995 * BUDGET_MAX * HZ);
+    run(&c, 60.0);
+    c.ups = 0;
+    run(&c, 240.0);
+    TEST_ASSERT_TRUE_MESSAGE(c.ups <= (uint32_t)(240.0 / COOP_PACE_CLEAR_MAX_S) + 1U, "the pace swings a hair under a step");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_channel_with_room_keeps_full_pace);
@@ -197,5 +209,6 @@ int main(void) {
     RUN_TEST(test_a_channel_just_under_a_step_is_probed_ever_more_rarely);
     RUN_TEST(test_a_clock_below_zero_paces_as_any_other);
     RUN_TEST(test_a_probe_holds_after_a_brief_band);
+    RUN_TEST(test_a_channel_a_hair_under_a_step_is_probed_ever_more_rarely);
     return UNITY_END();
 }

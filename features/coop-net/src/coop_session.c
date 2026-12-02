@@ -88,6 +88,13 @@ const char *coop_session_config_error(const coop_session_config_t *config, bool 
     if (net_link_max_reliable(config->link) < COOP_WIRE_HELLO_BYTES + COOP_WORLD_KEY_MAX || net_link_max_unreliable(config->link) <= COOP_WIRE_STATE_BYTES) {
         return "the link's message limits are too small";
     }
+    /* A baseline piece in flight and a record beside it, with room to spare: a reliable send the
+       link answers FULL closes the guest, so an honest one must never meet it. */
+    const uint32_t largest = net_link_max_reliable(config->link) < COOP_RELIABLE_CAP ? net_link_max_reliable(config->link) : (uint32_t)COOP_RELIABLE_CAP;
+    const uint32_t capacity = net_link_reliable_capacity(config->link);
+    if (capacity > 0 && (uint64_t)capacity < 3ULL * largest) {
+        return "the link's reliable capacity holds fewer than three largest messages";
+    }
     return NULL;
 }
 
@@ -296,7 +303,7 @@ void coop_session_set_time(coop_session_t *session, double now_s) {
     /* The allowance of state packets grows with this side's own time: after its own stall the
        link holds that stall's packets, all of them honest, and the newest of them come last.
        The first call measures nothing: the clock's origin is any. */
-    const bool own_gap = session->time_set && now_s - session->now_s > gap_max;
+    const bool own_gap = session->time_set && now_s - session->now_s > (double)COOP_HEARTBEAT_S;
     if (session->time_set) {
         double ticks = (now_s - session->now_s) * (double)(session->tick_hz > 0 ? session->tick_hz : 1U);
         double refill = fmin(ticks * (double)session->state_per_tick_max, 1.0e12);
@@ -326,7 +333,10 @@ static void keep_acks_flowing(coop_session_t *session) {
             continue;
         }
         path->idle = path->state_this_tick ? 0 : path->idle + 1;
-        if (path->idle >= coop_session_idle_limit(session)) {
+        if (path->state_this_tick) {
+            path->state_sent_s = session->now_s;
+        }
+        if (path->idle >= coop_session_idle_limit(session) || session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S) {
             coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick};
             coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
             uint32_t size = coop_wire_write(&msg, session->scratch, session->scratch_size);
@@ -334,6 +344,7 @@ static void keep_acks_flowing(coop_session_t *session) {
             if (result == NET_LINK_SEND_OK || result == NET_LINK_SEND_DROPPED) {
                 coop_send_window_push(&path->send, session->now_s);
                 path->idle = 0;
+                path->state_sent_s = session->now_s;
             }
         }
         path->state_this_tick = false;
@@ -362,14 +373,15 @@ double coop_session_gap_max(const coop_session_t *session) {
     return session->tick_hz > 0 && 3.0 / (double)session->tick_hz > COOP_RTT_GAP_S ? 3.0 / (double)session->tick_hz : COOP_RTT_GAP_S;
 }
 
-/* Judging needs this tick's polls to have emptied the link. Back from a stretch this side did not
-   judge (its own pause, or polls that never emptied the link) the peers' clocks start over:
-   what they could not get through meanwhile is no silence and no stall of theirs. */
+/* Judging needs this tick's polls to have emptied the link. Back from a stretch longer than a
+   heartbeat this side did not judge (its own pause, or polls that never emptied the link) the
+   peers' clocks start over: what they could not get through meanwhile is no silence and no stall
+   of theirs. Slow frames shorter than a heartbeat are judged as usual. */
 static bool may_judge(coop_session_t *session) {
     if (!coop_session_heard_all(session)) {
         return false;
     }
-    bool resumed = session->judged && session->now_s - session->judged_s > coop_session_gap_max(session);
+    bool resumed = session->judged && session->now_s - session->judged_s > (double)COOP_HEARTBEAT_S;
     session->judged = true;
     session->judged_s = session->now_s;
     if (!resumed) {

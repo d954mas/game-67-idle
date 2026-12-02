@@ -247,7 +247,12 @@ static void sample_reliable(coop_session_t *session, coop_seat_t *path, bool own
     }
     const uint64_t sent = path->sent_bytes[COOP_LANE_RECORDS] + path->sent_bytes[COOP_LANE_BASELINE];
     const uint64_t pending = stats.pending_reliable_bytes;
-    const bool moved = pending == 0 || path->reliable_pending_seen == 0 || (uint64_t)path->reliable_pending_seen + (sent - path->reliable_sent_seen) > pending;
+    /* A guest that acknowledged a newer state packet is reading, even while a large message
+       still crawls over a slow path; a deaf one acknowledges nothing new. */
+    const bool acked = path->send.has_newest_ack && (!path->reliable_ack_seen_valid || path->send.newest_ack != path->reliable_ack_seen);
+    const bool moved = pending == 0 || path->reliable_pending_seen == 0 || (uint64_t)path->reliable_pending_seen + (sent - path->reliable_sent_seen) > pending || acked;
+    path->reliable_ack_seen_valid = path->send.has_newest_ack;
+    path->reliable_ack_seen = path->send.newest_ack;
     if (own_gap || !path->reliable_sampled || moved) {
         path->reliable_moved_s = session->now_s;
     }
@@ -274,8 +279,8 @@ void coop_host_set_time(coop_session_t *session, bool own_gap) {
    game's records still fit beside it and the baseline alone never meets FULL. */
 static uint64_t baseline_ceiling(const coop_session_t *session) {
     const uint64_t capacity = net_link_reliable_capacity(session->link);
-    if (capacity > 2ULL * session->reliable_max && capacity - session->reliable_max < COOP_BASELINE_IN_FLIGHT) {
-        return capacity - session->reliable_max;
+    if (capacity > 0 && capacity - session->reliable_max < COOP_BASELINE_IN_FLIGHT) {
+        return capacity - session->reliable_max; /* a session never opens below three largest */
     }
     return COOP_BASELINE_IN_FLIGHT;
 }

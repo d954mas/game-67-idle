@@ -44,6 +44,7 @@ typedef struct coop_seat {
     coop_clock_t clock;
     bool state_this_tick; /* the game sent a state packet on this path this tick */
     uint32_t idle;        /* ticks since this side last sent a state packet on this path */
+    double state_sent_s;  /* when it last did: a heartbeat goes at least every COOP_HEARTBEAT_S */
     uint32_t state_sent;
     uint32_t state_received;
     uint32_t state_stale;
@@ -62,6 +63,8 @@ typedef struct coop_seat {
     bool reliable_sampled;
     uint32_t reliable_pending_seen;
     uint64_t reliable_sent_seen;
+    bool reliable_ack_seen_valid; /* the newest state packet the guest acknowledged at the last look */
+    uint16_t reliable_ack_seen;
     /* Bytes handed to the link for this path and taken from it, per lane, session headers in. */
     uint64_t sent_bytes[COOP_LANE_COUNT];
     uint64_t received_bytes[COOP_LANE_COUNT];

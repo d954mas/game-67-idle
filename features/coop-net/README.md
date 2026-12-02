@@ -214,18 +214,21 @@ emptied the link, so its own stall never reads as the peer's silence:
   all the same. Steam notices silence only while reliable data waits, and its
   networking thread may answer for a process whose game loop stopped, so the
   session's own judgement is the one that holds on every transport. Every seated side
-  sends a state packet at least every `COOP_HEARTBEAT_S` (1 s) whatever its
-  idle ticks, so a peer's judgement never depends on this side's timeout and
+  sends a state packet at least every `COOP_HEARTBEAT_S` (1 s) of its clock,
+  whatever its idle ticks and frame rate, so a peer's judgement never depends on this side's timeout and
   none travels in the handshake; `silence_timeout_s` is at least
   `COOP_SILENCE_TIMEOUT_MIN_S` (5 s, five heartbeats). After this side's own
-  pause, or a stretch of polls that never emptied the link, its silence and
-  stall clocks start over.
+  pause, or a stretch of polls that never emptied the link, longer than a
+  heartbeat, its silence and stall clocks start over.
 - **Stall.** A host closes with `STALLED` (the seat kept as for any end but a
   kick) a guest whose reliable queue on the link did not move for
-  `silence_timeout_s`, judged on the queue as `set_time` saw it, when
-  everything handed over before was on the wire: it moved when it was empty at
-  either look or when less of it was left than was handed over in between. A
-  slow channel moves it, however slowly, and is never closed. Seating, this
+  `silence_timeout_s` and that acknowledged no newer state packet meanwhile,
+  judged on the queue as `set_time` saw it, when everything handed over before
+  was on the wire: it moved when it was empty at either look or when less of it
+  was left than was handed over in between. A slow channel moves it, however
+  slowly, and a reading guest acknowledges what reaches it: neither is closed.
+  A link whose reliable capacity is known and holds fewer than three largest
+  messages is refused at create, so an honest guest never meets `FULL`. Seating, this
   side's own pause and a stretch of polls that never emptied the link start
   the age over. Any reliable send the link answers `FULL` (a session message, a
   game record, a baseline piece) closes that guest with `STALLED` at once, and

@@ -139,11 +139,12 @@ typedef struct coop_session_config {
     bool keep_seats;
     /* A seated peer this side heard nothing from for this long is closed with TIMEOUT (a host
        keeps the seat as for any end but a kick); a host also closes with STALLED a guest that
-       took none of its reliable messages for this long (a slow channel takes some, however
-       slowly, and is never closed). Judged at end_tick, only when this tick's polls emptied the
-       link; after this side's own pause or a stretch of polls that never emptied it, both
-       clocks start over. Every seated side sends a state packet at least every
-       COOP_HEARTBEAT_S whatever its idle ticks, so silence means a stopped process or a dead
+       took none of its reliable messages for this long and acknowledged no newer state packet
+       (a slow channel takes some, however slowly, and a reading guest acknowledges what
+       reaches it: neither is closed). Judged at end_tick, only when this tick's polls emptied the
+       link; after this side's own pause or a stretch of polls that never emptied it, longer
+       than a heartbeat, both clocks start over. Every seated side sends a state packet at least
+       every COOP_HEARTBEAT_S of its clock whatever its idle ticks and frame rate, so silence means a stopped process or a dead
        path, and no timeout travels in the handshake. A link that names its own timeout
        (net_link_timeout_s: a Steam link's timeout_s, 10 s by default) must have a longer one,
        or the session is refused, since the link would end every seat first with its own
@@ -161,7 +162,10 @@ typedef struct coop_session_config {
 } coop_session_config_t;
 
 /* NULL when the config is valid for that role, else a short English reason: what
-   coop_session_host and coop_session_join refuse before they try for memory. */
+   coop_session_host and coop_session_join refuse before they try for memory. Among them: a link
+   whose reliable capacity (net_link_reliable_capacity) is known and holds fewer than three
+   largest messages, since a send the link answers FULL closes the guest, and a link timeout
+   (net_link_timeout_s) not longer than silence_timeout_s. */
 const char *coop_session_config_error(const coop_session_config_t *config, bool host);
 
 /* NULL when coop_session_config_error names a reason or memory is short. */

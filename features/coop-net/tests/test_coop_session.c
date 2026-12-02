@@ -827,7 +827,7 @@ static void fill_queue(uint8_t seat) {
 }
 
 static void test_a_guest_that_stops_reading_is_closed_with_stalled(void) {
-    net_link_sim_config_t small = {.max_reliable_bytes = 2048, .reliable_queue_bytes = 2100};
+    net_link_sim_config_t small = {.max_reliable_bytes = 700, .reliable_queue_bytes = 2100}; /* three largest messages */
     coop_world_open(&world, 31, 4, &small);
     coop_side_config_t host = host_side(4);
     coop_world_host(&world, &host);
@@ -905,7 +905,7 @@ static void test_the_event_queue_holds_its_worst_case(void) {
     coop_world_close(&world);
 
     /* A kick whose notice stalls three frozen guests: four seats end in one call. */
-    net_link_sim_config_t small = {.max_reliable_bytes = 2048, .reliable_queue_bytes = 2100};
+    net_link_sim_config_t small = {.max_reliable_bytes = 700, .reliable_queue_bytes = 2100}; /* three largest messages */
     coop_world_open(&world, 34, 4, &small);
     coop_side_config_t four = host_side(5);
     coop_world_host(&world, &four);
@@ -1078,7 +1078,7 @@ static void test_two_nameless_guests_in_one_tick_both_take_a_seat(void) {
 /* The worst the event queue holds: a takeover whose notices close six stalled guests, then a
    kick while those are being handed out. */
 static void test_a_takeover_stall_cascade_and_a_kick(void) {
-    net_link_sim_config_t small = {.max_reliable_bytes = 2048, .reliable_queue_bytes = 2100};
+    net_link_sim_config_t small = {.max_reliable_bytes = 700, .reliable_queue_bytes = 2100}; /* three largest messages */
     coop_world_open(&world, 41, 8, &small);
     coop_side_config_t host = host_side(8);
     coop_world_host(&world, &host);
@@ -1134,7 +1134,7 @@ static void test_a_takeover_stall_cascade_and_a_kick(void) {
 /* The cut goes on the records lane: when that lane has no room the baseline is refused and the
    guest closed with STALLED, its seat kept; what was taken before still reaches it, in order. */
 static void test_a_baseline_whose_cut_does_not_fit_closes_the_guest(void) {
-    net_link_sim_config_t small = {.max_reliable_bytes = 2048, .reliable_queue_bytes = 2100};
+    net_link_sim_config_t small = {.max_reliable_bytes = 700, .reliable_queue_bytes = 2100}; /* three largest messages */
     coop_world_open(&world, 42, 1, &small);
     coop_side_config_t host = host_side(2);
     host.keep_seats = true;

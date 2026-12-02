@@ -83,6 +83,11 @@ typedef struct sim_dir {
     uint32_t queued_messages; /* payloads taken by send and not yet polled */
     uint32_t queued_bytes[2];
     uint32_t unsent_unreliable_bytes; /* taken by send, not yet transmitted */
+    /* Under a rate a reliable message leaves whole and the rate's debt holds what follows; a
+       fragmenting transport would still be sending it. Until then its bytes count as pending,
+       falling at the rate, as that transport's acknowledgements would. */
+    int64_t reliable_wire_until_us;
+    uint32_t reliable_wire_rate;
     bool close_sent;
     bool close_arrived;
     bool receiver_gone;
@@ -263,6 +268,7 @@ static void dir_drop(sim_dir_t *dir, bool keep_inbox) {
     }
     dir->backlog_len = 0;
     dir->unsent_unreliable_bytes = 0;
+    dir->reliable_wire_until_us = 0;
     while (dir->heap_len > 0) {
         record_free(dir, heap_pop(dir));
     }
@@ -296,6 +302,8 @@ static void dir_reset(net_link_sim_t *sim, sim_dir_t *dir, uint64_t stream) {
     dir->queued_messages = 0;
     dir->queued_bytes[0] = dir->queued_bytes[1] = 0;
     dir->unsent_unreliable_bytes = 0;
+    dir->reliable_wire_until_us = 0;
+    dir->reliable_wire_rate = 0;
     dir->close_sent = dir->close_arrived = dir->receiver_gone = false;
     sim_rng_seed(&dir->rng, sim->config.seed, stream);
     sim_conditions_set(&dir->conditions, NULL);
@@ -438,6 +446,12 @@ static void backlog_depart(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, 
     dir->backlog_len--;
     if (dir->records[index].kind == KIND_UNRELIABLE) {
         dir->unsent_unreliable_bytes -= dir->records[index].size;
+    }
+    const uint32_t rate = dir->conditions.rate_bytes_per_s;
+    if (dir->records[index].kind == KIND_RELIABLE && rate > 0) {
+        const int64_t from = dir->reliable_wire_until_us > time_us ? dir->reliable_wire_until_us : time_us;
+        dir->reliable_wire_until_us = from + (int64_t)((double)dir->records[index].size * 1.0e6 / (double)rate);
+        dir->reliable_wire_rate = rate;
     }
     sim_bucket_take(&dir->bucket, dir->conditions.rate_bytes_per_s, time_us, dir->records[index].size);
     transmit(guest, d, index, time_us);
@@ -1034,7 +1048,12 @@ static void path_stats(const net_link_sim_t *sim, const sim_guest_t *guest, uint
     out->quality = guest->cut ? 0.0F : (float)(1.0 - recv->conditions.loss);
     out->out_bytes_per_s = window_rate(&send->sent, sim->now_us);
     out->in_bytes_per_s = window_rate(&recv->received, sim->now_us);
-    out->pending_reliable_bytes = send->queued_bytes[KIND_RELIABLE];
+    uint64_t wire = 0;
+    if (send->reliable_wire_until_us > sim->now_us && send->reliable_wire_rate > 0) {
+        wire = (uint64_t)((double)(send->reliable_wire_until_us - sim->now_us) * (double)send->reliable_wire_rate / 1.0e6);
+    }
+    const uint64_t pending = (uint64_t)send->queued_bytes[KIND_RELIABLE] + wire;
+    out->pending_reliable_bytes = pending > UINT32_MAX ? UINT32_MAX : (uint32_t)pending;
     out->pending_unreliable_bytes = send->unsent_unreliable_bytes;
 }
 

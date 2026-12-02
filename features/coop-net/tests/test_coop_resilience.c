@@ -432,6 +432,77 @@ static void test_a_sides_own_pause_restarts_its_silence_clock(void) {
     coop_world_close(&world);
 }
 
+/* A link whose reliable queue holds fewer than three largest messages is refused: a baseline
+   piece and a record beside it could not both fit, and FULL closes the guest. */
+static void test_a_link_too_small_for_three_largest_messages_is_refused(void) {
+    net_link_sim_config_t small = {.max_reliable_bytes = 16384, .reliable_queue_bytes = 32768};
+    coop_world_open(&world, 21, 1, &small);
+    net_link_t *link = net_link_sim_host(world.sim, 1, 1);
+    coop_session_config_t config = {.link = link, .seats = 2, .tick_hz = 60};
+    TEST_ASSERT_NOT_NULL(coop_session_config_error(&config, true));
+    TEST_ASSERT_NULL(coop_session_host(&config));
+    net_link_destroy(link);
+    coop_world_close(&world);
+}
+
+/* A guest that reads but whose path carries one largest record every 16 s: nothing of the queue
+   moves within the 5 s timeout, yet the guest acknowledges the host's newer state packets, so
+   it is no stall. A deaf one on the same timeout acknowledges nothing and is closed. */
+static void test_a_reading_guest_on_a_crawling_path_is_no_stall(void) {
+    net_link_sim_config_t config = {.reliable_queue_bytes = 3U * 16384U, .max_reliable_bytes = 16384};
+    coop_world_open(&world, 22, 2, &config);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    net_link_conditions_t slow = {.delay_ms = 10.0F, .rate_bytes_per_s = 1000}, back = {.delay_ms = 10.0F};
+    coop_world_conditions(&world, 0, &back, &slow);
+    world.on_tick = send_state;
+    static uint8_t record[16384];
+    uint32_t largest = coop_session_record_max(world.host);
+    for (int i = 0; i < 3; i++) {
+        TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, largest));
+    }
+    coop_world_run(&world, 40.0);
+    TEST_ASSERT_NULL(host_left(1));
+    coop_world_close(&world);
+
+    coop_world_open(&world, 23, 2, &config);
+    coop_world_host(&world, &host);
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    coop_log_clear(&world.host_log);
+    world.deaf = 1U;
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, 100));
+    coop_world_run(&world, 3.0 * (double)COOP_SILENCE_TIMEOUT_MIN_S);
+    const coop_logged_t *left = host_left(1);
+    TEST_ASSERT_NOT_NULL(left);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, left->event.reason);
+    coop_world_close(&world);
+}
+
+/* Frames of half a second with 16 idle ticks: the heartbeat follows the clock, not the ticks. */
+static void test_heartbeats_follow_the_clock_through_slow_frames(void) {
+    coop_world_open(&world, 24, 1, NULL);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_session_set_idle_ticks(world.host, COOP_IDLE_TICKS_MAX);
+    coop_session_set_idle_ticks(world.guest[0], COOP_IDLE_TICKS_MAX);
+    world.dt = 0.5;
+    coop_world_run(&world, 30.0);
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -451,5 +522,8 @@ int main(void) {
     RUN_TEST(test_the_flood_allowance_counts_exactly_after_a_long_gap);
     RUN_TEST(test_heartbeats_come_whatever_the_senders_timeout);
     RUN_TEST(test_a_sides_own_pause_restarts_its_silence_clock);
+    RUN_TEST(test_a_link_too_small_for_three_largest_messages_is_refused);
+    RUN_TEST(test_a_reading_guest_on_a_crawling_path_is_no_stall);
+    RUN_TEST(test_heartbeats_follow_the_clock_through_slow_frames);
     return UNITY_END();
 }
