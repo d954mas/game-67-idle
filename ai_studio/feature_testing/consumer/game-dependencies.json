@@ -92,8 +92,8 @@
     {
       "id": "coop-net",
       "source": "features/coop-net",
-      "version": "0.2.2",
-      "compatibility": "validated on the simulator: seats and refusals, exactly-once records and packet fates under loss, reorder and the 16-bit wrap, RTT and per-peer tick bands, empty state packets with a silent game, baselines under a rate limit and on Steam-sized limits, and hostile peers on every lane; nothing of the host's reaches a guest before the host's SEAT_JOINED (a record ahead of it closes, state is dropped, a baseline waits, and waits too for every record its records_before counts, a forged count never reaching the game); the session fuzzed against a seat-order shadow (tests/fuzz)"
+      "version": "0.3.0",
+      "compatibility": "validated on the simulator: seats and refusals, exactly-once records and packet fates under loss, reorder and the 16-bit wrap, RTT and per-peer tick bands, empty state packets with a silent game, baselines under a rate limit and on Steam-sized limits, and hostile peers on every lane; nothing of the host's reaches a guest before the host's SEAT_JOINED (a record ahead of it closes, state is dropped, a baseline waits, and waits too for every record its 64-bit records_before counts, past 2^32 too, a forged count never reaching the game); the session fuzzed against a seat-order shadow (tests/fuzz)"
     },
     {
       "id": "body-sync",
