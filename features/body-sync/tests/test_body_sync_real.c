@@ -3224,6 +3224,60 @@ static lean_run_t return_under_her_lean(bool hold_at_once, bool hold_kinematic) 
     return run;
 }
 
+/* Box 2 rests as a copy on the guest, pinned (all locks, no mass), its owner's locks `locked` when
+   the pin began; the owner then sets them free while the copy stays pinned. */
+static bool pinned_copy(b3BodyId body) {
+    b3MotionLocks l = b3Body_GetMotionLocks(body);
+    return b3Body_GetType(body) == b3_dynamicBody && b3Body_GetMass(body) == 0.0f && l.linearX && l.linearY && l.linearZ && l.angularX &&
+           l.angularY && l.angularZ;
+}
+
+static void pin_box_2_with_owner_locks(b3MotionLocks locked) {
+    settle_interaction();
+    b3Body_SetMotionLocks(host.bodies[2], locked);
+    /* Moved, so its copy leaves the hold, takes the owner's locks and is pinned anew with them. */
+    b3Body_SetLinearVelocity(host.bodies[2], (b3Vec3){0.0f, 0.0f, -0.8f});
+    for (int k = 0; k < 150; k++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE_MESSAGE(pinned_copy(guest.bodies[2]), "box 2 never rested pinned on the guest: the case is not met");
+    b3Body_SetMotionLocks(host.bodies[2], (b3MotionLocks){0});
+    b3Body_SetAwake(host.bodies[2], true);
+    for (int k = 0; k < 60; k++) {
+        tick_all();
+    }
+}
+
+static float spin_inertia(b3BodyId body) {
+    b3Matrix3 i = b3Body_GetLocalRotationalInertia(body);
+    return fminf(i.cx.x, fminf(i.cy.y, i.cz.z));
+}
+
+/* Pinned while its rotation was fixed (Box3D zeroes a fixed rotation's inertia), box 2 is taken
+   after its owner freed rotation: it turns with the shapes' inertia, never the zero of the pin. */
+static void test_a_pinned_copy_freed_of_its_rotation_lock_turns_when_taken(void) {
+    pin_box_2_with_owner_locks((b3MotionLocks){.angularX = true, .angularY = true, .angularZ = true});
+    grant(&guest, id_of(2), BODY_SYNC_HOLD_UNTIL_RELEASE);
+    tick_all();
+    b3MotionLocks l = b3Body_GetMotionLocks(guest.bodies[2]);
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, id_of(2)) && !l.angularX && !l.angularY && !l.angularZ,
+                             "box 2 was not taken with its rotation free: the case is not met");
+    char what[96];
+    snprintf(what, sizeof(what), "box 2 turns free with inertia %.5f kg m2", (double)spin_inertia(guest.bodies[2]));
+    TEST_ASSERT_TRUE_MESSAGE(spin_inertia(guest.bodies[2]) > 0.0f, what);
+}
+
+/* The world outlives the seam: a copy pinned when its seam is destroyed keeps its own mass and locks. */
+static void test_a_destroyed_seam_leaves_no_copy_pinned(void) {
+    pin_box_2_with_owner_locks((b3MotionLocks){0});
+    TEST_ASSERT_TRUE_MESSAGE(pinned_copy(guest.bodies[2]), "box 2 left the pin: the case is not met");
+    body_sync_destroy(guest.sync);
+    guest.sync = NULL;
+    char what[96];
+    snprintf(what, sizeof(what), "box 2 left with mass %.3f kg, pinned %d", (double)b3Body_GetMass(guest.bodies[2]), pinned_copy(guest.bodies[2]));
+    TEST_ASSERT_TRUE_MESSAGE(b3Body_GetMass(guest.bodies[2]) > 0.0f && !pinned_copy(guest.bodies[2]) && spin_inertia(guest.bodies[2]) > 0.0f, what);
+}
+
 static void test_a_body_she_leans_on_stays_dynamic_at_the_return(void) {
     lean_run_t run = return_under_her_lean(false, false);
     char what[112];
@@ -4208,6 +4262,8 @@ int main(void) {
     RUN_TEST(test_a_box_on_a_copy_entering_the_hold_stays_at_rest);
     RUN_TEST(test_a_box_leaning_on_a_copy_entering_the_hold_stays);
     RUN_TEST(test_a_hold_planted_kinematic_jolts_the_box_leaning_on_it);
+    RUN_TEST(test_a_pinned_copy_freed_of_its_rotation_lock_turns_when_taken);
+    RUN_TEST(test_a_destroyed_seam_leaves_no_copy_pinned);
     RUN_TEST(test_what_the_hosts_agent_sets_going_stays_the_hosts);
     RUN_TEST(test_an_owned_body_never_takes_a_moving_one);
     RUN_TEST(test_the_host_takes_back_two_guests_touching_bodies);

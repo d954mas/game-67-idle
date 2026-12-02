@@ -70,7 +70,8 @@ typedef struct entry {
     bool leaned;          /* ...or only leaned on it (a contact that acted, closing slower) */
     bool returned_leaned; /* returned while a body this side owns leaned on it: kept dynamic until none does */
     bool pinned;          /* held by pin(): dynamic, every axis locked, no mass */
-    b3MassData pin_mass;  /* its mass data before the pin, given back by unpin() */
+    b3MassData pin_mass;  /* its mass data before the pin, given back by unpin()... */
+    uint8_t pin_locks;    /* ...with the locks it had then, as one state */
     float step_v[3], step_w[3]; /* its velocities as the last apply left them: the step's start */
     bool layer;           /* a layer copy now: it keeps the character bits */
     uint32_t marked;      /* tick + 1 a moving body of this side's last came within reach */
@@ -369,6 +370,9 @@ body_sync_t *body_sync_create(const body_sync_config_t *config) {
     return s;
 }
 
+static b3MotionLocks locks_of(uint8_t bits);
+static void unpin(entry_t *e, b3MotionLocks locks);
+
 void body_sync_destroy(body_sync_t *sync) {
     if (!sync) {
         return;
@@ -380,6 +384,7 @@ void body_sync_destroy(body_sync_t *sync) {
         entry_t *e = &sync->entries[slot];
         if (sync->authority.bodies[slot].bound && b3Body_IsValid(e->body)) {
             sync_masks_restore(&e->masks, e->body);
+            unpin(e, locks_of(e->pin_locks)); /* its own mass and locks, not the hold's */
         }
         /* The world is the caller's and outlives the seam: its filters go with it. */
         if (b3Joint_IsValid(e->release_filter)) {
@@ -502,15 +507,13 @@ body_sync_result_t body_sync_bind(body_sync_t *s, body_sync_id_t id, const body_
     return BODY_SYNC_OK;
 }
 
-static void unpin(entry_t *e, b3MotionLocks locks);
-
 body_sync_result_t body_sync_unbind(body_sync_t *s, body_sync_id_t id) {
     sync_authority_body_t *a = sync_authority_body(&s->authority, id);
     if (a) {
         entry_t *e = &s->entries[body_sync_id_slot(id)];
         if (b3Body_IsValid(e->body)) {
             sync_masks_restore(&e->masks, e->body); /* the caller gets its body back as it bound it */
-            unpin(e, e->bound_locks);
+            unpin(e, locks_of(e->pin_locks));
         }
         if (b3Joint_IsValid(e->release_filter)) {
             b3DestroyJoint(e->release_filter, false);
@@ -960,19 +963,23 @@ static void pin(entry_t *e) {
         return;
     }
     e->pin_mass = b3Body_GetMassData(e->body);
+    e->pin_locks = locks_bits(b3Body_GetMotionLocks(e->body));
     b3Body_SetMotionLocks(e->body, locks_of(63u));
     b3Body_SetMassData(e->body, (b3MassData){.mass = 0.0f, .center = e->pin_mass.center, .inertia = b3Mat3_zero});
     e->pinned = true;
 }
 
-/* Out of the pin onto `locks`; the mass data go back after them, since a lock change that turns
-   rotation free recomputes the mass from the shapes. */
+/* Out of the pin onto `locks`: back to the state before it (its locks, then its mass data, which
+   a lock change that frees rotation would recompute from the shapes), then on to `locks` as Box3D
+   would have taken the body there unpinned: rotation freed meanwhile gets the shapes' inertia, never
+   the zero a fixed rotation saved. */
 static void unpin(entry_t *e, b3MotionLocks locks) {
     if (!e->pinned) {
         return;
     }
-    b3Body_SetMotionLocks(e->body, locks);
+    b3Body_SetMotionLocks(e->body, locks_of(e->pin_locks));
     b3Body_SetMassData(e->body, e->pin_mass);
+    b3Body_SetMotionLocks(e->body, locks);
     e->pinned = false;
 }
 
@@ -1396,11 +1403,14 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
                        (play.past || play.frozen) && !s->plant_resume_newest;
     a->released = false;
     bool was_simulated = b3Body_GetType(e->body) == b3_dynamicBody && !e->pinned;
-    /* Unpinned before the type: a kinematic body's mass is Box3D's to clear. Taken, it wakes as a
-       change of type would: pinned, it slept with its island, and asleep a flight taken from it
-       would read as settled at once. */
+    e->returned_leaned = false;
+    e->rest_set = false;
+    uint8_t locks = sync_authority_resume_locks(a, in->has && (in->known & SYNC_RARE_MOTION) != 0, in->rare.locks, locks_bits(e->bound_locks));
+    /* Unpinned onto the locks it resumes with, before the type: a kinematic body's mass is Box3D's
+       to clear. Taken, it wakes as a change of type would: pinned, it slept with its island, and
+       asleep a flight taken from it would read as settled at once. */
     if (e->pinned) {
-        unpin(e, e->bound_locks);
+        unpin(e, locks_of(locks));
         b3Body_SetAwake(e->body, true);
     }
     bool kinematic = s->plant_adopt_type && in->has && (in->known & SYNC_RARE_MOTION) ? in->rare.kinematic : sync_authority_resume_kinematic(a);
@@ -1409,7 +1419,6 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
         sync_authority_applied(a, kinematic, locks_bits(b3Body_GetMotionLocks(e->body)));
         return;
     }
-    uint8_t locks = sync_authority_resume_locks(a, in->has && (in->known & SYNC_RARE_MOTION) != 0, in->rare.locks, locks_bits(e->bound_locks));
     b3Body_SetMotionLocks(e->body, locks_of(locks));
     sync_authority_applied(a, kinematic, locks);
     /* A body already local keeps the velocities it simulated (a throw made since the grant);
