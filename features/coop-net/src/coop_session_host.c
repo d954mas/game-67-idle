@@ -270,7 +270,7 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
             return;
         }
         /* Waits for room, and behind the session's own messages (its cut first). */
-        if (path->outbox_count > 0) {
+        if (path->outbox_count > 0 || coop_seat_beat_due(session, path)) {
             return;
         }
         if (stats.pending_reliable_bytes > 0 && (uint64_t)stats.pending_reliable_bytes + header + chunk > baseline_ceiling(session)) {

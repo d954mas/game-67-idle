@@ -39,6 +39,10 @@ enum {
     /* The longest a path may go without a state packet from this side; see
        coop_session_set_idle_ticks. */
     COOP_IDLE_TICKS_MAX = 16,
+    /* State packets a path may have transmitted past the newest the peer acknowledged: a quarter
+       of the 16-bit numbers, so every genuine acknowledgement steps less than this past the last
+       and none is ever ambiguous across a wrap. Past it a path holds its state packets. */
+    COOP_UNACKED_MAX = 16384,
     /* The default of config.state_per_tick_max: an acknowledgement names at most 33 packets,
        so a peer that sends more a tick gains nothing but LOST fates. */
     COOP_STATE_PER_TICK_DEFAULT = 33,
@@ -335,7 +339,8 @@ uint32_t coop_session_record_max(const coop_session_t *session);
 coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat, const void *data, uint32_t size, uint16_t *number);
 
 /* One reliable record to `seat`, stamped with this side's tick. FULL when the session's own
-   messages wait for that path's link (they go first, in order), when the record would take the
+   messages wait for that path's link (they go first, in order), when a heartbeat is due on it
+   (end_tick sends that first), when the record would take the
    session's reserve (COOP_SESSION_RESERVE bytes), or when the link refused it: not sent, nothing
    closes, and the game decides (wait, merge, kick). */
 coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t seat, const void *data, uint32_t size);

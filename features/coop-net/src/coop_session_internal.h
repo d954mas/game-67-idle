@@ -207,6 +207,9 @@ bool coop_session_room_for(const coop_session_t *session, net_link_peer_t peer, 
 void coop_host_end_tick(coop_session_t *session, bool judge);
 /* Hands baseline pieces to the links, between the tick's due heartbeats and its idle ones. */
 void coop_host_feed_baselines(coop_session_t *session);
+/* A heartbeat is due on `path` by the clock and has not gone: it takes the next message slot,
+   before records and baseline pieces. */
+bool coop_seat_beat_due(const coop_session_t *session, const coop_seat_t *path);
 /* A reliable send on `path` was refused (true) or went (false): see reliable_refused. */
 void coop_seat_reliable_result(coop_session_t *session, coop_seat_t *path, bool refused);
 /* A long gap between two set_time calls, or between two judged ticks: this side's own pause. */

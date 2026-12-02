@@ -340,8 +340,22 @@ void coop_seat_reliable_result(coop_session_t *session, coop_seat_t *path, bool 
     path->reliable_refused_s = session->now_s;
 }
 
+bool coop_seat_beat_due(const coop_session_t *session, const coop_seat_t *path) {
+    return path->outbox_count == 0 && session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S;
+}
+
+/* Transmitted state packets past the newest the peer acknowledged; a fresh seat counts from its
+   first number. */
+static bool window_full(const coop_seat_t *path) {
+    const uint64_t unacked = path->ack_known ? path->sent_count - 1U - path->ack_newest : path->sent_count;
+    return unacked >= COOP_UNACKED_MAX;
+}
+
 /* One empty state packet on `path`: it takes a number only when the link takes it. */
 static void heartbeat(coop_session_t *session, coop_seat_t *path) {
+    if (window_full(path)) {
+        return;
+    }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
     uint32_t size = coop_wire_write(&msg, session->scratch, session->scratch_size);
@@ -360,7 +374,7 @@ static void heartbeat(coop_session_t *session, coop_seat_t *path) {
 static void heartbeats_due(coop_session_t *session) {
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
         coop_seat_t *path = path_of(session, seat);
-        if (path && path->outbox_count == 0 && !path->state_this_tick && session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S) {
+        if (path && !path->state_this_tick && coop_seat_beat_due(session, path)) {
             heartbeat(session, path);
             path->state_this_tick = path->idle == 0;
         }
@@ -641,8 +655,10 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
         return COOP_SEND_TOO_LARGE;
     }
     coop_session_flush_outboxes(session);
-    if (path->outbox_count > 0 || reliable_waits(session, path)) {
-        return COOP_SEND_DROPPED; /* the session's messages and refused reliable work take the slot first */
+    if (path->outbox_count > 0 || reliable_waits(session, path) || window_full(path)) {
+        /* The session's messages and refused reliable work take the slot first; past
+           COOP_UNACKED_MAX unacknowledged packets a new number could be ambiguous. */
+        return COOP_SEND_DROPPED;
     }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .bytes = data, .size = size};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
@@ -681,6 +697,9 @@ coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t sea
     uint32_t wire_size = coop_wire_write(&msg, session->scratch, session->scratch_size);
     if (wire_size == 0) {
         return COOP_SEND_TOO_LARGE;
+    }
+    if (coop_seat_beat_due(session, path)) {
+        return COOP_SEND_FULL; /* a due heartbeat takes the next message slot: end_tick sends it */
     }
     if (path->outbox_count > 0 || !coop_session_room_for(session, path->peer, wire_size)) {
         coop_seat_reliable_result(session, path, true);
@@ -817,24 +836,29 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
         return;
     }
     seat->state_credit -= 1.0;
-    /* Newer than every earlier packet of the peer's, by its own number: only such a packet
-       speaks for the peer's progress; a reordered or repeated one carries an older word. */
-    const bool fresh = !seat->recv.any || (int16_t)(uint16_t)(msg->number - seat->recv.newest) > 0;
+    /* The receive window judges the packet by its number and its tick before anything of it
+       counts: a stale or repeated packet carries an old word, which could name a newer packet
+       of this side's with the same number. */
+    if (coop_recv_window_accept(&seat->recv, msg->number, msg->tick, session->now_s) != COOP_RECV_NEW) {
+        seat->state_stale++;
+        return;
+    }
     if (msg->has_ack) {
-        /* Read by continuity from the last one: the packet a step of 1..32767 numbers ahead of it,
-           if this side sent it; any other is old or doubled and moves nothing. The first is read
-           against the newest sent. Progress survives any wrap of the 16-bit numbers. */
-        if (fresh && seat->sent_count > 0) {
+        /* Read by continuity from the last one: the packet a step of 1..COOP_UNACKED_MAX numbers
+           ahead of it, if this side sent it; any other is old and moves nothing. A path never has
+           more than COOP_UNACKED_MAX packets unacknowledged, so no genuine step is larger. The
+           first is read against the newest sent. */
+        if (seat->sent_count > 0) {
             const uint64_t newest = seat->sent_count - 1U;
             uint64_t named = 0;
             bool ahead = false;
             if (seat->ack_known) {
                 const uint16_t step = (uint16_t)(msg->ack - (uint16_t)seat->ack_newest);
                 named = seat->ack_newest + step;
-                ahead = step > 0 && step < 0x8000U && named <= newest;
+                ahead = step > 0 && step <= COOP_UNACKED_MAX && named <= newest;
             } else {
                 const uint16_t age = (uint16_t)((uint16_t)(seat->send.next - 1U) - msg->ack);
-                ahead = (uint64_t)age <= newest;
+                ahead = (uint64_t)age <= newest && age < COOP_UNACKED_MAX;
                 named = newest - age;
             }
             if (ahead) {
@@ -843,15 +867,10 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
                 seat->acked_s = session->now_s;
             }
         }
-        /* Fates too: a stale packet's old word could name a newer packet with the same number. */
-        double sample = fresh ? coop_send_window_ack(&seat->send, msg->ack, msg->ack_mask, msg->ack_wait, session->now_s) : -1.0;
+        double sample = coop_send_window_ack(&seat->send, msg->ack, msg->ack_mask, msg->ack_wait, session->now_s);
         if (sample >= 0.0 && session->rtt_samples_ok) {
             coop_rtt_sample(&seat->rtt, sample);
         }
-    }
-    if (coop_recv_window_accept(&seat->recv, msg->number, msg->tick, session->now_s) != COOP_RECV_NEW) {
-        seat->state_stale++;
-        return;
     }
     coop_clock_sample(&seat->clock, msg->tick, session->now_s);
     if (msg->size == 0) {

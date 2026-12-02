@@ -240,7 +240,8 @@ emptied the link, so its own stall never reads as the peer's silence:
   that path, state packets and heartbeats included (a state send answers
   `DROPPED` meanwhile), retried at every `end_tick`. Each `end_tick` then gives
   a path's message slots in this order: the outbox, a heartbeat due by the
-  clock (`COOP_HEARTBEAT_S`), baseline pieces, and an idle heartbeat only when
+  clock (`COOP_HEARTBEAT_S`; while it is due a record answers `FULL` and
+  baseline pieces wait, so it takes the next free slot), baseline pieces, and an idle heartbeat only when
   no reliable work waits. A record or baseline piece the link refused takes the
   next slot before the game's state (for a heartbeat at most), so state and
   pieces take turns on a link of one slot. A guest's hello the link
@@ -326,9 +327,11 @@ long `R` waited on this side before this packet left, in quarter milliseconds,
 `0xFFFF` when it does not fit (no round-trip sample then).
 
 The sender keeps the fate of its last `COOP_FATE_WINDOW` (256) packets. Only a
-fresh packet of the peer's, newer by the peer's own number than every earlier
-one, carries acknowledgements that count; a duplicate delayed past 32768 of the
-peer's packets could still pass as fresh. On an acknowledgement that names a
+packet of the peer's that the receive window takes as new, by its number and
+its tick, carries acknowledgements that count. A path never has more than
+`COOP_UNACKED_MAX` (16384, a quarter of the numbers) state packets transmitted
+past the newest acknowledged one; past it it holds them (`DROPPED`, no number),
+so every genuine acknowledgement steps less than that and none is ambiguous. On an acknowledgement that names a
 packet it sent within that window:
 
 - `ack` and every packet named in the mask become `ARRIVED`, if still

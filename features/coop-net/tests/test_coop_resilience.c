@@ -995,6 +995,91 @@ static void test_state_every_tick_leaves_room_for_a_baseline(void) {
     coop_world_close(&world);
 }
 
+/* One message slot and a record attempted every tick: a heartbeat that is due takes the slot
+   before the next record, so the reading guest keeps acknowledging and records keep arriving. */
+static void record_every_tick(void *context, coop_world_t *w, int side) {
+    (void)context;
+    static const uint8_t record[8] = {6};
+    if (side == COOP_WORLD_HOST && coop_session_seated(w->host, 1)) {
+        (void)coop_session_send_record(w->host, 1, record, sizeof(record));
+    }
+}
+
+static void test_a_due_heartbeat_goes_before_records(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 80, 2, &tiny);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    coop_log_clear(&world.guest_log[0]);
+    world.on_tick = record_every_tick;
+    coop_world_run(&world, 3.0 * (double)COOP_SILENCE_TIMEOUT_MIN_S);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_TRUE(coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD) >= 100);
+    coop_world_close(&world);
+}
+
+/* A delayed duplicate whose number reads half a range newer but whose tick is old: the receive
+   window rejects it, and so it changes no fate and no acknowledgement progress. */
+static void test_a_duplicate_with_an_old_tick_acknowledges_nothing(void) {
+    seat_one(81, NULL);
+    world.on_tick = NULL;
+    coop_seat_t *path = &world.host->seat[1];
+    path->state_credit = 1.0e9;
+    static const uint8_t payload[4] = {1};
+    uint16_t pending = 0;
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_state(world.host, 1, payload, sizeof(payload), &pending));
+    const uint32_t old_tick = path->recv.newest_tick;
+    coop_wire_msg_t newer = {.kind = COOP_WIRE_STATE, .number = 40000, .tick = old_tick + 1000U};
+    coop_seat_take_state(world.host, path, &newer, 1);
+    const double acked = path->acked_s;
+    world.host->now_s += 1.0;
+    coop_wire_msg_t stale = {.kind = COOP_WIRE_STATE, .number = 1, .tick = old_tick, .has_ack = true, .ack = pending};
+    coop_seat_take_state(world.host, path, &stale, 1);
+    TEST_ASSERT_EQUAL(COOP_PACKET_PENDING, coop_session_packet_fate(world.host, 1, pending));
+    TEST_ASSERT_TRUE(path->acked_s == acked);
+    coop_world_close(&world);
+}
+
+/* A guest frozen for 21 s while the host sends small states, up to 33 a tick: the host never has
+   more than COOP_UNACKED_MAX of them unacknowledged, so the guest's acknowledgement after it
+   resumes steps within range and it is not closed. */
+static void burst_33(void *context, coop_world_t *w, int side) {
+    (void)context;
+    static const uint8_t payload[2] = {7};
+    static uint32_t total;
+    if (side != COOP_WORLD_HOST || !coop_session_seated(w->host, 1)) {
+        return;
+    }
+    for (uint32_t i = 0; i < 33 && total < 40000U; i++, total++) {
+        (void)coop_session_send_state(w->host, 1, payload, sizeof(payload), NULL);
+    }
+}
+
+static void test_a_long_unacknowledged_burst_stays_inside_the_window(void) {
+    net_link_sim_config_t roomy = {.queue_messages = 65536, .unreliable_queue_bytes = 1U << 22};
+    coop_world_open(&world, 82, 2, &roomy);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    world.frozen = 1U;
+    world.on_tick = burst_33;
+    coop_world_run(&world, 21.0);
+    world.frozen = 0;
+    coop_world_run(&world, 40.0);
+    TEST_ASSERT_NULL(host_left(1));
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -1033,5 +1118,8 @@ int main(void) {
     RUN_TEST(test_refused_records_every_tick_leave_the_heartbeat);
     RUN_TEST(test_a_long_baseline_leaves_the_heartbeat);
     RUN_TEST(test_state_every_tick_leaves_room_for_a_baseline);
+    RUN_TEST(test_a_due_heartbeat_goes_before_records);
+    RUN_TEST(test_a_duplicate_with_an_old_tick_acknowledges_nothing);
+    RUN_TEST(test_a_long_unacknowledged_burst_stays_inside_the_window);
     return UNITY_END();
 }
