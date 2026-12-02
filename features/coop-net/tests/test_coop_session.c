@@ -332,6 +332,8 @@ static void test_a_kept_seat_waits_for_its_player(void) {
     TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_FULL, closed_reason(3));
     /* ...and its player comes back to it, the same identity with the same key. */
     coop_log_clear(&world.host_log);
+    coop_log_clear(&world.guest_log[1]);
+    TEST_ASSERT_FALSE(coop_session_seated(world.guest[1], 1));
     coop_side_config_t returning = guest_side(201, 1);
     coop_world_join(&world, 4, &returning);
     coop_world_run(&world, 0.3);
@@ -341,6 +343,7 @@ static void test_a_kept_seat_waits_for_its_player(void) {
     TEST_ASSERT_EQUAL_UINT8(1, world.host_log.items[0].event.seat);
     TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
     TEST_ASSERT_NOT_NULL(coop_log_find(&world.guest_log[1], COOP_EVENT_SEAT_JOINED, 1));
+    TEST_ASSERT_TRUE(coop_session_seated(world.guest[1], 1));
     coop_world_close(&world);
 }
 
@@ -409,6 +412,59 @@ static void test_a_kick_or_keeping_off_frees_the_seat(void) {
     coop_world_join(&world, 3, &stranger);
     coop_world_run(&world, 0.3);
     TEST_ASSERT_EQUAL_UINT8(2, welcomed_seat(3));
+    coop_world_close(&world);
+}
+
+static void test_a_takeover_on_a_keeping_host_keeps_the_seat_seated(void) {
+    seat_three_guests_kept(NULL);
+    coop_log_clear(&world.host_log);
+    coop_side_config_t again = guest_side(201, 1);
+    coop_world_join(&world, 3, &again);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_REPLACED, closed_reason(0));
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(3));
+    TEST_ASSERT_EQUAL_UINT32(2, world.host_log.count);
+    TEST_ASSERT_EQUAL_INT(COOP_EVENT_SEAT_LEFT, world.host_log.items[0].event.type);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_REPLACED, world.host_log.items[0].event.reason);
+    TEST_ASSERT_EQUAL_INT(COOP_EVENT_SEAT_JOINED, world.host_log.items[1].event.type);
+    TEST_ASSERT_EQUAL_UINT8(1, world.host_log.items[1].event.seat);
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    TEST_ASSERT_FALSE(coop_session_free_seat(world.host, 1)); /* seated, not kept */
+    /* The new connection's leave keeps the seat as the old one's would have. */
+    coop_world_drop(&world, 3);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_TRUE(last_of(&world.host_log, COOP_EVENT_SEAT_LEFT)->event.kept);
+    TEST_ASSERT_TRUE(coop_session_free_seat(world.host, 1));
+    coop_world_close(&world);
+}
+
+/* A returning player whose welcome does not fit its queue is closed with STALLED and keeps its
+   seat; the game never saw it come, so nothing is reported. */
+static void test_a_kept_seat_survives_a_stalled_return(void) {
+    net_link_sim_config_t tight = {.queue_messages = 2}; /* a welcome and the host's JOINED */
+    coop_world_open(&world, 25, 4, &tight);
+    coop_side_config_t host = host_side(4);
+    host.keep_seats = true;
+    coop_world_host(&world, &host);
+    coop_side_config_t player = guest_side(401, 1);
+    coop_world_join(&world, 0, &player);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_world_drop(&world, 0);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_TRUE(coop_log_find(&world.host_log, COOP_EVENT_SEAT_LEFT, 1)->event.kept);
+    coop_side_config_t other = guest_side(402, 1);
+    coop_world_join(&world, 1, &other);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT8(2, welcomed_seat(1));
+    /* Now the roster has one JOINED more than the queue takes. */
+    coop_log_clear(&world.host_log);
+    coop_world_join(&world, 2, &player);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, closed_reason(2));
+    TEST_ASSERT_EQUAL_UINT32(0, world.host_log.count);
+    TEST_ASSERT_FALSE(coop_session_seated(world.host, 1));
+    TEST_ASSERT_TRUE_MESSAGE(coop_session_free_seat(world.host, 1), "the stalled return lost the kept seat");
     coop_world_close(&world);
 }
 
@@ -1134,6 +1190,8 @@ int main(void) {
     RUN_TEST(test_freeing_a_kept_seat);
     RUN_TEST(test_a_kick_or_keeping_off_frees_the_seat);
     RUN_TEST(test_identity_zero_is_never_kept);
+    RUN_TEST(test_a_takeover_on_a_keeping_host_keeps_the_seat_seated);
+    RUN_TEST(test_a_kept_seat_survives_a_stalled_return);
     RUN_TEST(test_host_destroy_closes_every_guest_with_host_left);
     RUN_TEST(test_guest_destroy_is_a_left_seat);
     RUN_TEST(test_a_cut_path_times_out);
