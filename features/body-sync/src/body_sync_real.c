@@ -124,9 +124,7 @@ typedef struct entry {
        the rest episode it last confirmed to her: number, her stamp, the pose as she sent it. */
     uint16_t in_number;
     bool confirmed;
-    bool rest_set; /* set on its owner's rest pose since that rest began: */
-    float rest_set_at[7];     /* ...this pose (position, rotation) as played... */
-    uint16_t rest_set_number; /* ...under this ownership number */
+    bool rest_set; /* set on its owner's rest pose since that rest began */
     uint16_t confirmed_number;
     uint32_t confirmed_stamp;
     float confirmed_at[7];
@@ -2056,10 +2054,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
        says. No dead zone keeps a copy off it, so both worlds hold one pose. */
     /* Set on it once a rest: the solver then settles it within the drift bound. Set back there every
        tick, it pushed what it lies among out of the overlap again, and the island never slept. */
-    /* A rest is the pose played at rest under one ownership: another one, however near (a step of
-       the sim grid, its motion's states lost), is set on again. */
-    float played[7] = {play.position[0], play.position[1], play.position[2], play.rotation[0], play.rotation[1], play.rotation[2], play.rotation[3]};
-    e->rest_set = e->rest_set && play.at_rest && e->rest_set_number == a->number && memcmp(e->rest_set_at, played, sizeof(played)) == 0;
+    e->rest_set = e->rest_set && play.at_rest;
     bool settled = e->rest_set && !s->plant_rest_replaced && settled_near(e->body, p, q, play.position, play.rotation);
     bool rest_off = play.at_rest && !settled && !same_pose(p, q, play.position, play.rotation) && !(s->plant_rest_dead_zone && dynamic && grid_step);
     /* A word stands for the copy as it stood: once its owner moves, or its copy is found knocked off
@@ -2090,8 +2085,6 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
             place(e, play.position, play.rotation);
         }
         e->rest_set = play.at_rest;
-        memcpy(e->rest_set_at, played, sizeof(played));
-        e->rest_set_number = a->number;
         e->handover = e->handover && !handed;
         memset(e->carried_fix, 0, sizeof(e->carried_fix));
         if (dynamic && !play.at_rest) {
