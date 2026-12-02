@@ -749,6 +749,29 @@ static void test_resends_keep_to_the_rate_and_are_charged_to_their_lane(void) {
     world_close(&w);
 }
 
+/* One reliable message the path always loses, then one unreliable message on a lane of the same
+   priority and weight: the lost message's lane keeps what it was charged while it waits for each
+   resend, so the other lane's message gets its turn. */
+static void test_a_lane_waiting_on_a_resend_keeps_its_service(void) {
+    world_t w;
+    net_link_sim_config_t config = config_of(8, 1, 2);
+    config.lanes.priority[1] = 0;
+    world_open(&w, &config, 1);
+    const net_link_conditions_t lost = {.loss = 1.0F, .retransmit_ms = 50, .rate_bytes_per_s = 4000};
+    net_link_sim_set_conditions(w.sim, w.guest[0], NET_LINK_SIM_TO_GUEST, &lost);
+    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, NET_LINK_SEND_RELIABLE, 0, 0, 1000));
+    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 1, NET_LINK_SEND_UNRELIABLE, 1, 0, 1000));
+    net_link_flush(w.host);
+    net_link_stats_t stats;
+    for (int step = 0; step < 200; step++) {
+        net_link_sim_advance(w.sim, 0.01);
+        net_link_flush(w.host);
+    }
+    TEST_ASSERT_TRUE(net_link_stats(w.host, w.at_host[0], &stats));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stats.pending_unreliable_bytes, "a lone resend held the other lane's message back");
+    world_close(&w);
+}
+
 static void test_a_receiver_that_does_not_poll_pushes_back(void) {
     world_t w;
     net_link_sim_config_t config = config_of(2, 1, 1);
@@ -1309,6 +1332,7 @@ int main(void) {
     RUN_TEST(test_lanes_of_one_priority_share_the_rate);
     RUN_TEST(test_scheduling_never_moves_which_message_is_lost);
     RUN_TEST(test_resends_keep_to_the_rate_and_are_charged_to_their_lane);
+    RUN_TEST(test_a_lane_waiting_on_a_resend_keeps_its_service);
     RUN_TEST(test_a_receiver_that_does_not_poll_pushes_back);
     RUN_TEST(test_a_short_cut_holds_reliable_and_loses_unreliable);
     RUN_TEST(test_a_long_cut_times_out_both_ends);

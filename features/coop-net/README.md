@@ -249,7 +249,7 @@ emptied the link, so its own stall never reads as the peer's silence:
   that path, state packets and heartbeats included (a state send answers
   `DROPPED` meanwhile), retried at every `end_tick`. The session's own messages in an outbox take
   a path's message slots first, with one exception once the welcome and the roster are with the
-  link: a heartbeat late by a whole `COOP_HEARTBEAT_S` goes ahead of the next of them, once, on the
+  link, whatever notices still wait behind them: a heartbeat late by a whole `COOP_HEARTBEAT_S` goes ahead of the next of them, once, on the
   state's turn, so an outbox a slow link drains for longer than the timeout never silences the
   path. The outbox keeps its order, and records still wait behind it. Then three classes take turns
   (`src/coop_slots.c`): the state, records and baseline pieces. The state is
@@ -264,9 +264,11 @@ emptied the link, so its own stall never reads as the peer's silence:
   in. Only a transmission moves the order; a refusal says nothing about whether
   a slot was free, since the link frees one only once the peer has read what
   came before. A holder that has not transmitted for two ticks and a heartbeat
-  of time passes its turn, keeping its claim, so a class the link keeps
-  refusing holds the others, and the heartbeat with them, back no longer than
-  that. The three classes take turns, so a state packet may wait for two
+  of time passes its turn at the end of the next tick, keeping its claim,
+  whatever held it back (the link, the outbox or the order), so a class the
+  link keeps refusing or the outbox keeps waiting holds the others, and the
+  heartbeat with them, back no longer than that; the tick between gives a
+  holder that asks every tick the slot that frees as it reaches the limit. The three classes take turns, so a state packet may wait for two
   others: a link that frees fewer than three message slots a heartbeat
   (`COOP_HEARTBEAT_S`) cannot carry the heartbeat and is outside this
   contract; there the turns can also fall out of step with the link. A refusal by the session's own

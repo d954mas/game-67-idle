@@ -83,6 +83,9 @@ typedef struct sim_dir {
     /* Bytes each lane sent since its backlog began over its weight, in 1/65536 of a byte, counted
        from the turn it joined at: lanes of one priority take turns by the least of it. */
     uint64_t backlog_served[NET_LINK_LANES_MAX];
+    /* Reliable messages lost and waiting out the retransmit time, per lane: a lane with one is
+       still in the contest, so it keeps what it was charged. */
+    uint32_t resend_wait[NET_LINK_LANES_MAX];
     uint32_t held_head[NET_LINK_LANES_MAX], held_tail[NET_LINK_LANES_MAX];
     uint32_t inbox_head, inbox_tail;
     uint32_t next_send_seq[NET_LINK_LANES_MAX];
@@ -277,6 +280,7 @@ static void dir_drop(sim_dir_t *dir, bool keep_inbox) {
         list_free(dir, &dir->held_head[lane], &dir->held_tail[lane]);
     }
     dir->backlog_len = 0;
+    memset(dir->resend_wait, 0, sizeof(dir->resend_wait));
     dir->unsent_unreliable_bytes = 0;
     dir->reliable_wire_bytes = 0.0;
     while (dir->heap_len > 0) {
@@ -305,6 +309,7 @@ static void dir_reset(net_link_sim_t *sim, sim_dir_t *dir, uint64_t stream) {
     for (uint32_t lane = 0; lane < NET_LINK_LANES_MAX; lane++) {
         dir->backlog_head[lane] = dir->backlog_tail[lane] = SIM_NONE;
         dir->backlog_served[lane] = 0;
+        dir->resend_wait[lane] = 0;
         dir->held_head[lane] = dir->held_tail[lane] = SIM_NONE;
         dir->next_send_seq[lane] = dir->next_recv_seq[lane] = dir->close_barrier[lane] = 0;
     }
@@ -417,6 +422,7 @@ static void transmit(sim_guest_t *guest, uint32_t d, uint32_t index, int64_t tim
         if (record->kind == KIND_RELIABLE) {
             record->on_wire = false;
             record->time_us = time_us + dir->conditions.retransmit_us;
+            dir->resend_wait[record->lane]++;
             heap_push(dir, index);
         } else {
             record_free(dir, index);
@@ -453,13 +459,16 @@ static void wire_rebase(sim_dir_t *dir, int64_t time_us) {
     dir->reliable_wire_at_us = time_us;
 }
 
-/* A lane whose backlog begins joins at the least service of the waiting lanes it shares the
-   path with, so idle time earns it no credit and its earlier service no debt. */
+static bool lane_busy(const sim_dir_t *dir, uint32_t lane) { return dir->backlog_head[lane] != SIM_NONE || dir->resend_wait[lane] > 0; }
+
+/* A lane that was idle, nothing in its backlog and nothing waiting for a resend, joins at the
+   least service of the busy lanes it shares the path with, so idle time earns it no credit and
+   its earlier service no debt. */
 static void backlog_join(const net_link_sim_t *sim, const sim_guest_t *guest, sim_dir_t *dir, uint32_t lane) {
     const uint8_t priority = sim->config.lanes.priority[lane];
     uint64_t least = UINT64_MAX;
     for (uint32_t other = 0; other < guest->link.lane_count; other++) {
-        if (other != lane && dir->backlog_head[other] != SIM_NONE && sim->config.lanes.priority[other] == priority &&
+        if (other != lane && lane_busy(dir, other) && sim->config.lanes.priority[other] == priority &&
             dir->backlog_served[other] < least) {
             least = dir->backlog_served[other];
         }
@@ -508,12 +517,12 @@ static void backlog_depart(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, 
 
 /* A resend waits for the rate and its lane's share like a first send, and is charged for it; it
    goes ahead of its lane's newer messages, which the receiver holds behind it anyway. */
-static void backlog_retry(const net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, uint32_t index, int64_t time_us) {
+static void backlog_retry(sim_guest_t *guest, uint32_t d, uint32_t index, int64_t time_us) {
     sim_dir_t *dir = &guest->dir[d];
     sim_record_t *record = &dir->records[index];
     const uint32_t lane = record->lane;
+    dir->resend_wait[lane]--; /* it was waiting, so the lane stayed busy: no join */
     if (dir->backlog_head[lane] == SIM_NONE) {
-        backlog_join(sim, guest, dir, lane);
         dir->backlog_tail[lane] = index;
     }
     record->stage = STAGE_BACKLOG;
@@ -697,7 +706,7 @@ static void timed_event(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, int
     } else if (dir->records[index].kind == KIND_CONTROL) {
         control_send(guest, d, index, time_us);
     } else {
-        backlog_retry(sim, guest, d, index, time_us);
+        backlog_retry(guest, d, index, time_us);
     }
 }
 
@@ -725,7 +734,7 @@ static void dir_flush(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d) {
         }
         record->stage = STAGE_BACKLOG;
         record->time_us = sim->now_us;
-        if (dir->backlog_head[record->lane] == SIM_NONE) {
+        if (!lane_busy(dir, record->lane)) {
             backlog_join(sim, guest, dir, record->lane);
         }
         list_push(dir, &dir->backlog_head[record->lane], &dir->backlog_tail[record->lane], index);

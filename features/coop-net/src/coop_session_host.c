@@ -131,6 +131,9 @@ static bool welcome(coop_session_t *session, uint8_t seat) {
             return false;
         }
     }
+    /* A newcomer's outbox starts empty, so all it holds now is the handshake: notices queued
+       behind it later do not delay the end of the handshake. */
+    to->greeting = to->outbox_count;
     return true;
 }
 

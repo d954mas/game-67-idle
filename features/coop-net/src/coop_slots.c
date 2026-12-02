@@ -119,6 +119,7 @@ void coop_slots_took(coop_slots_t *slots, coop_slot_class_t which) {
     }
     if (slots->holder == which) {
         slots->holder = COOP_SLOT_CLASSES;
+        slots->holder_past = false;
     }
 }
 
@@ -127,14 +128,12 @@ static bool past_hold(const coop_slots_t *slots) { return slots->holder_ticks >=
 static void pass_turn(coop_slots_t *slots) {
     to_back(slots, slots->holder); /* its claim stays */
     slots->holder = COOP_SLOT_CLASSES;
+    slots->holder_past = false;
 }
 
 void coop_slots_full(coop_slots_t *slots, coop_slot_class_t which) {
     if (ranked(which)) {
         tried(slots, which, true);
-        if (which == slots->holder && past_hold(slots)) {
-            pass_turn(slots);
-        }
     }
 }
 
@@ -146,8 +145,6 @@ void coop_slots_drop(coop_slots_t *slots, coop_slot_class_t which) {
 
 void coop_slots_end_tick(coop_slots_t *slots, double now_s) {
     slots->now_s = now_s;
-    const coop_slot_class_t was_holding = slots->holder;
-    const bool holder_tried = was_holding != COOP_SLOT_CLASSES && slots->tried_tick[was_holding];
     for (coop_slot_class_t c = COOP_SLOT_STATE; c < COOP_SLOT_CLASSES; c++) {
         if (slots->tried_tick[c]) {
             slots->tried_s[c] = now_s;
@@ -165,10 +162,15 @@ void coop_slots_end_tick(coop_slots_t *slots, double now_s) {
         slots->holder = now_holding;
         slots->holder_s = now_s;
         slots->holder_ticks = 0;
+        slots->holder_past = false;
     } else if (now_holding != COOP_SLOT_CLASSES) {
         slots->holder_ticks++;
-        if (!holder_tried && past_hold(slots)) {
+        /* A holder passes a whole tick after it reached the limit, whatever held it back: one that
+           asks every tick still gets the slot that frees on the tick it reached it. */
+        if (slots->holder_past) {
             pass_turn(slots);
+        } else {
+            slots->holder_past = past_hold(slots);
         }
     }
 }

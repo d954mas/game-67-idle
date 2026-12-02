@@ -641,8 +641,9 @@ void coop_session_flush_outboxes(coop_session_t *session) {
             }
             path->outbox_head = (uint8_t)((path->outbox_head + 1U) % COOP_OUTBOX_MAX);
             path->outbox_count--;
+            path->greeting -= path->greeting > 0 ? 1U : 0U;
         }
-        if (path->seated && path->outbox_count == 0) {
+        if (path->seated && path->greeting == 0) {
             path->greeted = true;
         }
     }

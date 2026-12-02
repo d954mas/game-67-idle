@@ -81,6 +81,7 @@ typedef struct coop_seat {
        its transport acknowledged into a receive buffer. */
     bool watched;
     bool greeted; /* the welcome and the roster are with the link: the handshake no longer goes first */
+    uint8_t greeting; /* the welcome and roster entries still at the front of the outbox */
     double heard_s;
     double acked_s;
     /* The newest state packet of this side's the peer acknowledged, whatever the fate window

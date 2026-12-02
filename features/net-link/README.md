@@ -70,8 +70,10 @@ What it models, per direction of each host-guest path:
   messages, and is charged to that lane;
 - a token bucket per direction (20 ms of the rate as burst). Waiting packets
   leave by lane priority; lanes of equal priority share the rate by bytes in
-  proportion to their weights (a lane whose backlog begins joins at the least
-  weighted service of the others waiting), and one lane keeps its send order;
+  proportion to their weights (a lane that was idle, with nothing waiting and
+  no message waiting out a retransmit, joins at the least weighted service of
+  the others busy; a lane waiting on a resend keeps what it was charged), and
+  one lane keeps its send order;
 - a cut: transmissions stop, unreliable packets are lost, reliable ones retry;
   a cut of `timeout_s` disconnects both ends with `TIMEOUT`;
 - back-pressure: queues count what was sent and not yet polled; past them an

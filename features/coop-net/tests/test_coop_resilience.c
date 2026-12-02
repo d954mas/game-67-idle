@@ -1571,6 +1571,84 @@ static void test_a_long_outbox_on_a_slow_slot_leaves_the_heartbeat(void) {
     coop_world_close(&world);
 }
 
+/* The same outbox with the game retrying a record every tick: the record holds the turn ahead of
+   the state and the outbox refuses it, which is no transmission either, so it passes its turn at
+   the hold limit and the late heartbeat still goes ahead of the next notice. */
+static void test_a_record_retried_behind_a_long_outbox_leaves_the_heartbeat(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 106, 1, &tiny);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = 5.0F;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    net_link_conditions_t clean = {0}, slow = {.delay_ms = 250.0F};
+    coop_world_conditions(&world, 0, &clean, &slow);
+    coop_world_run(&world, 1.0);
+    coop_log_clear(&world.guest_log[0]);
+    coop_seat_t *path = &world.host->seat[1];
+    for (uint32_t i = 0; i < 12; i++) {
+        const coop_wire_msg_t joined = {.kind = COOP_WIRE_JOINED, .seat = 2, .identity = 7000U + i};
+        const coop_wire_msg_t left = {.kind = COOP_WIRE_LEFT, .seat = 2, .reason = COOP_CLOSE_LEFT};
+        TEST_ASSERT_TRUE(coop_session_send_session(world.host, path, &joined));
+        TEST_ASSERT_TRUE(coop_session_send_session(world.host, path, &left));
+    }
+    TEST_ASSERT_TRUE(path->outbox_count >= 20);
+    slow_records_sent = 0;
+    world.on_tick = slow_record_every_tick;
+    coop_world_run(&world, 12.0);
+    TEST_ASSERT_NULL_MESSAGE(host_left(1), "the host closed a guest behind its own outbox and a retried record");
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    TEST_ASSERT_EQUAL_UINT32(0, path->outbox_count);
+    TEST_ASSERT_EQUAL_UINT32(12, coop_log_count(&world.guest_log[0], COOP_EVENT_SEAT_JOINED));
+    TEST_ASSERT_EQUAL_UINT32(12, coop_log_count(&world.guest_log[0], COOP_EVENT_SEAT_LEFT));
+    TEST_ASSERT_TRUE_MESSAGE(coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD) > 0, "no record went after the outbox");
+    coop_world_close(&world);
+}
+
+/* A newcomer on a slow one-slot path gets the welcome and seven roster entries, with 16 seat
+   notices queued behind them: the handshake leaves in about two seconds, the notices take four
+   more, and past the handshake a late heartbeat goes ahead of them, so the reading newcomer is not
+   closed at a 5 s timeout. */
+static void test_notices_behind_a_newcomers_roster_leave_the_heartbeat(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 107, 7, &tiny);
+    coop_side_config_t host = host_side();
+    host.seats = 8;
+    host.silence_timeout_s = 5.0F;
+    coop_world_host(&world, &host);
+    for (int g = 0; g < 6; g++) {
+        coop_side_config_t other = guest_side(GUEST_ID + 1U + (uint64_t)g);
+        coop_world_join(&world, g, &other);
+        coop_world_run(&world, 0.5);
+    }
+    coop_world_run(&world, 1.0);
+    coop_side_config_t newcomer = guest_side(GUEST_ID);
+    coop_world_join(&world, 6, &newcomer);
+    net_link_conditions_t clean = {0}, slow = {.delay_ms = 250.0F};
+    coop_world_conditions(&world, 6, &clean, &slow);
+    coop_seat_t *path = &world.host->seat[7];
+    for (int step = 0; step < 600 && !coop_session_seated(world.host, 7); step++) {
+        coop_world_run(&world, world.dt);
+    }
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 7));
+    TEST_ASSERT_TRUE_MESSAGE(path->outbox_count >= 6, "the roster did not wait in the outbox");
+    for (uint32_t i = 0; i < 8; i++) {
+        const coop_wire_msg_t joined = {.kind = COOP_WIRE_JOINED, .seat = 6, .identity = 8000U + i};
+        const coop_wire_msg_t left = {.kind = COOP_WIRE_LEFT, .seat = 6, .reason = COOP_CLOSE_LEFT};
+        TEST_ASSERT_TRUE(coop_session_send_session(world.host, path, &left));
+        TEST_ASSERT_TRUE(coop_session_send_session(world.host, path, &joined));
+    }
+    coop_world_run(&world, 12.0);
+    TEST_ASSERT_NULL_MESSAGE(host_left(7), "the host closed a newcomer behind the notices after its roster");
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[6], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    TEST_ASSERT_EQUAL_UINT32(0, path->outbox_count);
+    TEST_ASSERT_EQUAL_UINT8(7, welcomed_seat(6));
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -1628,5 +1706,7 @@ int main(void) {
     RUN_TEST(test_a_guests_burst_longer_on_the_wire_than_the_timeout_is_no_stall);
     RUN_TEST(test_bursts_both_ways_longer_on_the_wire_than_the_timeout_close_nobody);
     RUN_TEST(test_a_long_outbox_on_a_slow_slot_leaves_the_heartbeat);
+    RUN_TEST(test_a_record_retried_behind_a_long_outbox_leaves_the_heartbeat);
+    RUN_TEST(test_notices_behind_a_newcomers_roster_leave_the_heartbeat);
     return UNITY_END();
 }
