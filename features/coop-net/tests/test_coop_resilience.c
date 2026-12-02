@@ -27,6 +27,8 @@ static uint8_t welcomed_seat(int guest) {
     return welcome->event.seat;
 }
 
+static coop_world_t *world_with(uint64_t seed, uint32_t capacity, uint32_t max_reliable, float delay_ms);
+
 static coop_seat_stats_t host_stats_of(uint8_t seat) {
     coop_seat_stats_t stats;
     memset(&stats, 0, sizeof(stats));
@@ -126,25 +128,35 @@ static void test_a_guest_whose_host_went_silent_closes_with_timeout(void) {
     coop_world_close(&world);
 }
 
-/* A record the link answers FULL closes the guest with STALLED at once and keeps its seat: the
-   game's send reports it, and nothing is dropped behind the guest's back. */
-static void test_a_record_the_link_answers_full_closes_the_guest_stalled(void) {
-    seat_one(4, NULL);
-    world.on_tick = NULL;
-    world.deaf = 1U;
-    static uint8_t record[1000];
-    bool full = false;
-    for (int step = 0; step < 60 * 30 && !full; step++) {
-        coop_world_step(&world);
-        full = coop_session_send_record(world.host, 1, record, sizeof(record)) == COOP_SEND_FULL;
+/* More largest records in one tick than a three-message link holds: the extra ones are refused
+   with FULL and not sent, the guest stays seated, and those taken arrive in order. */
+static void test_records_past_the_links_room_are_refused_not_fatal(void) {
+    world_with(4, 3U * 16384U, 16384, 20.0F);
+    static uint8_t record[16384];
+    uint32_t largest = coop_session_record_max(world.host);
+    uint32_t taken = 0, refused = 0;
+    for (uint8_t i = 0; i < 5; i++) {
+        record[0] = i;
+        coop_send_result_t result = coop_session_send_record(world.host, 1, record, largest);
+        taken += result == COOP_SEND_OK ? 1U : 0U;
+        refused += result == COOP_SEND_FULL ? 1U : 0U;
     }
-    TEST_ASSERT_TRUE_MESSAGE(full, "no record met FULL");
-    TEST_ASSERT_FALSE(coop_session_seated(world.host, 1));
-    coop_world_step(&world);
-    const coop_logged_t *left = host_left(1);
-    TEST_ASSERT_NOT_NULL(left);
-    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, left->event.reason);
-    TEST_ASSERT_TRUE(left->event.kept);
+    TEST_ASSERT_TRUE(taken >= 1 && refused >= 2 && taken + refused == 5);
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    coop_world_run(&world, 2.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_EQUAL_UINT32(taken, coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD));
+    for (uint32_t i = 0; i < taken; i++) {
+        const coop_logged_t *got = NULL;
+        uint32_t seen = 0;
+        for (uint32_t k = 0; k < world.guest_log[0].count && k < COOP_WORLD_LOG; k++) {
+            if (world.guest_log[0].items[k].event.type == COOP_EVENT_RECORD && seen++ == i) {
+                got = &world.guest_log[0].items[k];
+            }
+        }
+        TEST_ASSERT_NOT_NULL(got);
+        TEST_ASSERT_EQUAL_UINT8((uint8_t)i, got->data[0]);
+    }
     coop_world_close(&world);
 }
 
@@ -320,9 +332,9 @@ static void test_the_hosts_own_stall_is_no_guests_stall(void) {
     coop_world_close(&world);
 }
 
-/* A slow channel moves its queue, however slowly: three largest records on a link of three at
-   1000 B/s take a minute to arrive and the guest is never closed. A baseline on that link never
-   meets FULL either. */
+/* A slow channel with records crawling over it is no stall while the host's state packets still
+   come through within the timeout: two largest records on a link of three at 1000 B/s take half
+   a minute, inside the default timeout. A baseline on that link never meets FULL either. */
 static void test_a_slow_channel_is_never_a_stall(void) {
     world_with(15, 3U * 16384U, 16384, 10.0F);
     net_link_conditions_t slow = {.delay_ms = 10.0F, .rate_bytes_per_s = 1000};
@@ -330,12 +342,12 @@ static void test_a_slow_channel_is_never_a_stall(void) {
     coop_world_conditions(&world, 0, &back, &slow);
     static uint8_t record[16384];
     uint32_t largest = coop_session_record_max(world.host);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, largest));
     }
-    coop_world_run(&world, 70.0);
+    coop_world_run(&world, 40.0);
     TEST_ASSERT_NULL(host_left(1));
-    TEST_ASSERT_EQUAL_UINT32(3, coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD));
+    TEST_ASSERT_EQUAL_UINT32(2, coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD));
     coop_world_close(&world);
 
     world_with(16, 3U * 16384U, 16384, 50.0F);
@@ -445,11 +457,11 @@ static void test_a_link_too_small_for_three_largest_messages_is_refused(void) {
     coop_world_close(&world);
 }
 
-/* A guest that reads but whose path carries one largest record every 16 s: nothing of the queue
-   moves within the 5 s timeout, yet the guest acknowledges the host's newer state packets, so
-   it is no stall. A deaf one on the same timeout acknowledges nothing and is closed. */
-static void test_a_reading_guest_on_a_crawling_path_is_no_stall(void) {
-    net_link_sim_config_t config = {.reliable_queue_bytes = 3U * 16384U, .max_reliable_bytes = 16384};
+/* A reading guest on a slow path with records queued keeps acknowledging the host's state
+   packets as they come through; a deaf one that still sends acknowledges nothing new and is
+   closed STALLED, and so is one whose transport took everything but whose game never read it. */
+static void test_stalled_follows_what_the_guests_game_acknowledged(void) {
+    net_link_sim_config_t config = {0};
     coop_world_open(&world, 22, 2, &config);
     coop_side_config_t host = host_side();
     host.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
@@ -459,30 +471,39 @@ static void test_a_reading_guest_on_a_crawling_path_is_no_stall(void) {
     coop_world_run(&world, 1.0);
     TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
     coop_log_clear(&world.host_log);
-    net_link_conditions_t slow = {.delay_ms = 10.0F, .rate_bytes_per_s = 1000}, back = {.delay_ms = 10.0F};
+    /* Room for the state packets and a little more: the records crawl behind them. */
+    net_link_conditions_t slow = {.delay_ms = 10.0F, .rate_bytes_per_s = 4000}, back = {.delay_ms = 10.0F};
     coop_world_conditions(&world, 0, &back, &slow);
     world.on_tick = send_state;
-    static uint8_t record[16384];
-    uint32_t largest = coop_session_record_max(world.host);
-    for (int i = 0; i < 3; i++) {
-        TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, largest));
+    static uint8_t record[1000];
+    for (int round = 0; round < 6; round++) {
+        for (int i = 0; i < 3; i++) {
+            TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, sizeof(record)));
+        }
+        coop_world_run(&world, 4.0);
     }
-    coop_world_run(&world, 40.0);
     TEST_ASSERT_NULL(host_left(1));
     coop_world_close(&world);
 
-    coop_world_open(&world, 23, 2, &config);
-    coop_world_host(&world, &host);
-    coop_world_join(&world, 0, &guest);
-    coop_world_run(&world, 1.0);
-    coop_log_clear(&world.host_log);
-    world.deaf = 1U;
-    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, 100));
-    coop_world_run(&world, 3.0 * (double)COOP_SILENCE_TIMEOUT_MIN_S);
-    const coop_logged_t *left = host_left(1);
-    TEST_ASSERT_NOT_NULL(left);
-    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, left->event.reason);
-    coop_world_close(&world);
+    for (int swallow = 0; swallow < 2; swallow++) {
+        coop_world_open(&world, 23U + (uint32_t)swallow, 2, &config);
+        coop_world_host(&world, &host);
+        coop_world_join(&world, 0, &guest);
+        coop_world_run(&world, 1.0);
+        coop_log_clear(&world.host_log);
+        world.deaf = 1U;
+        world.swallow = swallow ? 1U : 0U;
+        for (int t = 0; t < 4; t++) {
+            TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, 100));
+            coop_world_run(&world, 1.0);
+        }
+        coop_world_run(&world, 2.0 * (double)COOP_SILENCE_TIMEOUT_MIN_S);
+        const coop_logged_t *left = host_left(1);
+        TEST_ASSERT_NOT_NULL_MESSAGE(left, swallow ? "a swallowing guest was not closed" : "a deaf guest was not closed");
+        TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, left->event.reason);
+        TEST_ASSERT_TRUE(left->event.kept);
+        coop_world_close(&world);
+    }
 }
 
 /* Frames of half a second with 16 idle ticks: the heartbeat follows the clock, not the ticks. */
@@ -509,7 +530,7 @@ int main(void) {
     RUN_TEST(test_a_stalled_side_offers_no_round_trip_sample_for_what_waited);
     RUN_TEST(test_a_guest_stalled_past_the_timeout_is_closed_with_timeout_and_returns_to_its_seat);
     RUN_TEST(test_a_guest_whose_host_went_silent_closes_with_timeout);
-    RUN_TEST(test_a_record_the_link_answers_full_closes_the_guest_stalled);
+    RUN_TEST(test_records_past_the_links_room_are_refused_not_fatal);
     RUN_TEST(test_a_deaf_guest_is_closed_with_stalled_once_nothing_was_taken_for_the_timeout);
     RUN_TEST(test_a_flooding_guest_reaches_the_game_at_a_bounded_rate);
     RUN_TEST(test_a_silence_timeout_out_of_range_is_refused);
@@ -523,7 +544,7 @@ int main(void) {
     RUN_TEST(test_heartbeats_come_whatever_the_senders_timeout);
     RUN_TEST(test_a_sides_own_pause_restarts_its_silence_clock);
     RUN_TEST(test_a_link_too_small_for_three_largest_messages_is_refused);
-    RUN_TEST(test_a_reading_guest_on_a_crawling_path_is_no_stall);
+    RUN_TEST(test_stalled_follows_what_the_guests_game_acknowledged);
     RUN_TEST(test_heartbeats_follow_the_clock_through_slow_frames);
     return UNITY_END();
 }

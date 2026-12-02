@@ -181,8 +181,8 @@ static void test_a_probe_holds_after_a_brief_band(void) {
     c.stats.seats[SEAT].unreliable_queued_bytes = (uint32_t)(2.0 * c.pace.path[SEAT].bytes_per_s / HZ);
     run(&c, 1.0 / HZ);
     run(&c, 8.5);
-    /* Held: the clear time halved (a new probe may have begun with the next step up). */
-    TEST_ASSERT_TRUE_MESSAGE(c.pace.path[SEAT].clear_s < 8.0, "the probe never held");
+    /* Held: the clear time neither doubled nor shrank. */
+    TEST_ASSERT_TRUE_MESSAGE(c.pace.path[SEAT].clear_s == 8.0, "a held probe changed the clear time");
 }
 
 /* 99.5 % of a step's rate: the queue grows so slowly after a probe that it stays below one tick
@@ -195,6 +195,19 @@ static void test_a_channel_a_hair_under_a_step_is_probed_ever_more_rarely(void) 
     c.ups = 0;
     run(&c, 240.0);
     TEST_ASSERT_TRUE_MESSAGE(c.ups <= (uint32_t)(240.0 / COOP_PACE_CLEAR_MAX_S) + 1U, "the pace swings a hair under a step");
+}
+
+/* 99.8 % of a step's rate: each probe fills the queue long after its clear time. That still
+   counts against it, so the clear time keeps growing over the cycles. */
+static void test_a_channel_at_99_8_percent_backs_off_further_each_cycle(void) {
+    static channel_t c;
+    open_channel(&c, 0.998 * BUDGET_MAX * HZ);
+    run(&c, 120.0);
+    double early = c.pace.path[SEAT].clear_s;
+    run(&c, 600.0);
+    double late = c.pace.path[SEAT].clear_s;
+    TEST_ASSERT_TRUE_MESSAGE(late > early || late == COOP_PACE_CLEAR_MAX_S, "the clear time did not grow");
+    TEST_ASSERT_TRUE(late >= 8.0);
 }
 
 int main(void) {
@@ -210,5 +223,6 @@ int main(void) {
     RUN_TEST(test_a_clock_below_zero_paces_as_any_other);
     RUN_TEST(test_a_probe_holds_after_a_brief_band);
     RUN_TEST(test_a_channel_a_hair_under_a_step_is_probed_ever_more_rarely);
+    RUN_TEST(test_a_channel_at_99_8_percent_backs_off_further_each_cycle);
     return UNITY_END();
 }

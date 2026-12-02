@@ -221,20 +221,23 @@ emptied the link, so its own stall never reads as the peer's silence:
   pause, or a stretch of polls that never emptied the link, longer than a
   heartbeat, its silence and stall clocks start over.
 - **Stall.** A host closes with `STALLED` (the seat kept as for any end but a
-  kick) a guest whose reliable queue on the link did not move for
-  `silence_timeout_s` and that acknowledged no newer state packet meanwhile,
-  judged on the queue as `set_time` saw it, when everything handed over before
-  was on the wire: it moved when it was empty at either look or when less of it
-  was left than was handed over in between. A slow channel moves it, however
-  slowly, and a reading guest acknowledges what reaches it: neither is closed.
-  A link whose reliable capacity is known and holds fewer than three largest
-  messages is refused at create, so an honest guest never meets `FULL`. Seating, this
-  side's own pause and a stretch of polls that never emptied the link start
-  the age over. Any reliable send the link answers `FULL` (a session message, a
-  game record, a baseline piece) closes that guest with `STALLED` at once, and
-  the game's send reports `FULL`: nothing is dropped behind the guest's back. A
-  baseline keeps its pieces a largest message short of
-  `net_link_reliable_capacity`, so it never meets `FULL` by itself.
+  kick) a guest whose game acknowledged no newer state packet of the host's for
+  `silence_timeout_s`, this tick's acknowledgements included. A session
+  acknowledges a packet only once its poll took it, so this is the game
+  reading, whatever its transport acknowledged into a receive buffer (Steam
+  does, while the game does not poll). The host sends a state packet at least
+  every heartbeat, so a reading guest acknowledges within about a second; a
+  path that delivers none for the timeout counts as stalled, unplayable all
+  the same.
+- **Full.** Every path keeps `COOP_SESSION_RESERVE` reliable bytes (a welcome
+  with the largest world key, a JOINED and a LEFT for every other seat, a cut,
+  twice over for framing) free of the game's sends. A record that would take
+  that reserve, or that the link refuses, is answered `COOP_SEND_FULL` and not
+  sent; nothing closes and the game decides. Baseline pieces wait for room the
+  same way. A session message that still does not fit, which only a guest that
+  stopped reading can cause, closes it `STALLED`. A link whose reliable
+  capacity is known and holds fewer than three largest messages, or no largest
+  message beside the reserve, is refused at create.
 - **Flood.** A path delivers at most `state_per_tick_max` state packets a tick
   (default 33, all an acknowledgement can name) on this side's clock, empty
   ones included; unused allowance carries over for `COOP_STATE_BURST_TICKS`
@@ -254,9 +257,10 @@ the path over the state rate handed to it: past three ticks to drain, the
 channel carries less than is sent. It steps down at most once per hold (four
 ticks or two round trips): the interval 1 -> `interval_max` (2: 30 packets a
 second at 60 Hz), then the budget x0.7 to `budget_min`. It steps up one step
-per clear time of an empty queue; a step up answered by a full queue within
-the clear time doubles it (2 s to 32 s), one that holds halves it, so a channel
-at the edge is probed ever more rarely. `coop_pace_annotate` writes each
+per clear time of a clear queue; each step up is a probe until the next, and a
+full queue before then, however late, doubles the clear time (2 s to 32 s), so
+a channel at the edge is probed ever more rarely. Only a queue empty for 32 s
+returns the clear time to 2 s. `coop_pace_annotate` writes each
 path's interval and budget into the stats, and the overlay prints them (the
 compact line only when the interval is not 1). Any sender may use it or
 replace it: the session never reads it.

@@ -8,8 +8,6 @@
 #define COOP_PACE_QUEUE_CLEAR_TICKS 1.0
 /* Smoothing of the state rate a tick: about ten ticks, so an interval of two reads as half. */
 #define COOP_PACE_RATE_KEEP 0.9
-/* How much a clear queue may grow over a clear time and still count as a hold: a quarter tick. */
-#define COOP_PACE_GROWTH_TICKS 0.25
 
 bool coop_pace_init(coop_pace_t *pace, const coop_pace_config_t *config) {
     if (!pace || !config || config->tick_hz < 1 || config->tick_hz > 65535 || config->budget_min < 1 || config->budget_max < config->budget_min ||
@@ -79,6 +77,15 @@ static void look(const coop_pace_t *pace, coop_pace_path_t *path, const coop_sea
     }
     const bool at_full = path->interval == 1 && path->budget == pace->config.budget_max;
     const bool at_floor = path->interval == pace->config.interval_max && path->budget == pace->config.budget_min;
+    if (queued > 0.0) {
+        path->empty = false;
+    } else if (!path->empty) {
+        path->empty = true;
+        path->empty_since_s = now_s;
+    }
+    if (path->empty && now_s - path->empty_since_s >= COOP_PACE_CLEAR_MAX_S) {
+        path->clear_s = COOP_PACE_CLEAR_MIN_S; /* a channel with room to spare for that long forgets */
+    }
     if (queue_ticks > COOP_PACE_QUEUE_HIGH_TICKS) {
         path->clear = false;
         if (path->probing) {
@@ -98,19 +105,11 @@ static void look(const coop_pace_t *pace, coop_pace_path_t *path, const coop_sea
     if (!path->clear) {
         path->clear = true;
         path->clear_since_s = now_s;
-        path->clear_queue_ticks = (float)queue_ticks;
     }
-    /* A queue below one tick that still grows is a channel a hair under the rate: it fills later. */
-    const bool held = now_s - path->clear_since_s >= path->clear_s && queue_ticks <= (double)path->clear_queue_ticks + COOP_PACE_GROWTH_TICKS;
-    if (path->probing && held) {
-        path->clear_s = fmax(path->clear_s / 2.0, COOP_PACE_CLEAR_MIN_S);
-        path->probing = false;
-    }
-    if (!at_full && held && now_s - path->changed_s >= hold_s) {
+    if (!at_full && now_s - path->clear_since_s >= path->clear_s && now_s - path->changed_s >= hold_s) {
         step_up(pace, path);
         path->probing = true;
         path->changed_s = path->probe_s = path->clear_since_s = now_s;
-        path->clear_queue_ticks = (float)queue_ticks;
     }
 }
 

@@ -237,40 +237,10 @@ void coop_host_handle(coop_session_t *session, const net_link_event_t *event) {
     }
 }
 
-/* One look at a guest's reliable queue, when all that was handed over before is on the wire:
-   it moved when it was empty at either look or when less of it is left than was handed over
-   in between. A queue the guest never had a chance to take from has no age. */
-static void sample_reliable(coop_session_t *session, coop_seat_t *path, bool own_gap) {
-    net_link_stats_t stats;
-    if (!net_link_stats(session->link, path->peer, &stats)) {
-        return;
-    }
-    const uint64_t sent = path->sent_bytes[COOP_LANE_RECORDS] + path->sent_bytes[COOP_LANE_BASELINE];
-    const uint64_t pending = stats.pending_reliable_bytes;
-    /* A guest that acknowledged a newer state packet is reading, even while a large message
-       still crawls over a slow path; a deaf one acknowledges nothing new. */
-    const bool acked = path->send.has_newest_ack && (!path->reliable_ack_seen_valid || path->send.newest_ack != path->reliable_ack_seen);
-    const bool moved = pending == 0 || path->reliable_pending_seen == 0 || (uint64_t)path->reliable_pending_seen + (sent - path->reliable_sent_seen) > pending || acked;
-    path->reliable_ack_seen_valid = path->send.has_newest_ack;
-    path->reliable_ack_seen = path->send.newest_ack;
-    if (own_gap || !path->reliable_sampled || moved) {
-        path->reliable_moved_s = session->now_s;
-    }
-    path->reliable_sampled = true;
-    path->reliable_pending_seen = stats.pending_reliable_bytes;
-    path->reliable_sent_seen = sent;
-}
-
-void coop_host_set_time(coop_session_t *session, bool own_gap) {
+void coop_host_set_time(coop_session_t *session) {
     for (int slot = 0; slot < COOP_PENDING_MAX; slot++) {
         if (session->pending[slot].peer != NET_LINK_PEER_NONE && session->now_s - session->pending[slot].since_s > session->handshake_timeout_s) {
             drop_pending(session, slot, COOP_CLOSE_HANDSHAKE);
-        }
-    }
-    for (uint8_t seat = 1; seat < session->seats; seat++) {
-        coop_seat_t *path = &session->seat[seat];
-        if (path->seated && path->watched) {
-            sample_reliable(session, path, own_gap);
         }
     }
 }
@@ -298,7 +268,11 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
         if (!net_link_stats(session->link, path->peer, &stats)) {
             return;
         }
+        /* Waits for room: a piece never takes the session's reserve or meets FULL. */
         if (stats.pending_reliable_bytes > 0 && (uint64_t)stats.pending_reliable_bytes + header + chunk > baseline_ceiling(session)) {
+            return;
+        }
+        if (!coop_session_room_for(session, path->peer, header + chunk)) {
             return;
         }
         coop_wire_msg_t msg = {
@@ -309,9 +283,7 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
             .size = chunk,
         };
         if (!coop_session_send_wire(session, path->peer, &msg)) {
-            uint8_t seat = (uint8_t)(path - session->seat);
-            coop_host_leave(session, seat, COOP_CLOSE_STALLED, COOP_CLOSE_STALLED, true, false);
-            return;
+            return; /* the link had no room after all: the next tick tries again */
         }
         path->baseline_sent += chunk;
         if (path->baseline_sent == path->baseline_size) {
@@ -320,11 +292,12 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
     }
 }
 
-/* A guest whose reliable queue, as set_time saw it with everything before on the wire, has not
-   moved for the silence timeout. A slow channel moves it, however slowly, and is never closed;
-   a full queue is judged where it shows, at the send the link answers FULL. */
+/* A guest whose game acknowledged no newer state packet of the host's for the silence timeout,
+   this tick's acknowledgements included. The host sends one at least every heartbeat, so a
+   reading guest acknowledges within about a second; a path that delivers none for the timeout
+   is unplayable all the same. */
 static bool stalled(const coop_session_t *session, const coop_seat_t *path) {
-    return path->reliable_sampled && session->now_s - path->reliable_moved_s > session->silence_timeout_s;
+    return session->now_s - path->acked_s > session->silence_timeout_s;
 }
 
 /* A guest closed here never comes back to this loop: its seat is vacated at once. */

@@ -1,3 +1,4 @@
+#include "coop_session_internal.h"
 #include "coop_test_world.h"
 #include "coop_pending.h"
 #include "coop_wire.h"
@@ -818,6 +819,7 @@ static void test_waiting_peers_never_turn_an_honest_guest_away(void) {
    guest): twenty 105-byte messages in a 2100-byte queue. */
 static void fill_queue(uint8_t seat) {
     static uint8_t record[100];
+    world.host->reserve_bytes = 0; /* records may take the session's reserve here: the notices must not fit */
     for (int i = 0; i < 20; i++) {
         TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, seat, record, sizeof(record)));
     }

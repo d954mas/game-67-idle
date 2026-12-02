@@ -82,9 +82,9 @@ enum {
     COOP_CLOSE_HANDSHAKE = 1009, /* connected, but no valid hello in time, or a newer connection took its place */
     COOP_CLOSE_KICKED = 1010,
     COOP_CLOSE_REPLACED = 1011, /* the same player connected again and took the seat over */
-    /* The peer stopped taking reliable messages: the link answered FULL to a reliable send to
-       it (a session message, a record, a baseline), or its queue on the link did not move for
-       config.silence_timeout_s. */
+    /* The peer's game stopped reading: it acknowledged no newer state packet for
+       config.silence_timeout_s, or a session message did not fit its queue (only a guest that
+       stopped reading fills the session's reserve). */
     COOP_CLOSE_STALLED = 1012,
     COOP_CLOSE_BACKLOG = 1013,  /* guest: the records held behind a baseline passed config.record_hold_max */
     COOP_CLOSE_TIMEOUT = 1014,  /* nothing came from the peer for config.silence_timeout_s */
@@ -139,9 +139,11 @@ typedef struct coop_session_config {
     bool keep_seats;
     /* A seated peer this side heard nothing from for this long is closed with TIMEOUT (a host
        keeps the seat as for any end but a kick); a host also closes with STALLED a guest that
-       took none of its reliable messages for this long and acknowledged no newer state packet
-       (a slow channel takes some, however slowly, and a reading guest acknowledges what
-       reaches it: neither is closed). Judged at end_tick, only when this tick's polls emptied the
+       acknowledged no newer state packet of the host's for this long: a session acknowledges a
+       packet only once its poll took it, so this is the guest's game reading, whatever its
+       transport acknowledged into a buffer. The host sends one at least every heartbeat, so a
+       reading guest acknowledges within about a second; a path that delivers none for the
+       timeout counts as stalled, unplayable all the same. Judged at end_tick, only when this tick's polls emptied the
        link; after this side's own pause or a stretch of polls that never emptied it, longer
        than a heartbeat, both clocks start over. Every seated side sends a state packet at least
        every COOP_HEARTBEAT_S of its clock whatever its idle ticks and frame rate, so silence means a stopped process or a dead
@@ -314,7 +316,7 @@ bool coop_session_poll(coop_session_t *session, coop_event_t *out);
 typedef enum coop_send_result {
     COOP_SEND_OK = 0,
     COOP_SEND_DROPPED,   /* state, and the path had no room: gone, as if lost */
-    COOP_SEND_FULL,      /* reliable, and the peer is not keeping up: not taken */
+    COOP_SEND_FULL,      /* reliable, and the path has no room now: not taken, nothing closes */
     COOP_SEND_TOO_LARGE, /* over coop_session_state_max, _record_max, or the baseline_max of either side */
     COOP_SEND_NO_SEAT,   /* nobody sits there, or a guest addressed a seat other than the host */
     COOP_SEND_INVALID,   /* no bytes, or a call the role does not have */
@@ -330,9 +332,9 @@ uint32_t coop_session_record_max(const coop_session_t *session);
    packet's number for coop_session_packet_fate. */
 coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat, const void *data, uint32_t size, uint16_t *number);
 
-/* One reliable record to `seat`, stamped with this side's tick. On the host, FULL also closes
-   that guest with STALLED (its seat kept as for any end but a kick): a record the guest cannot
-   take is never dropped behind its back. */
+/* One reliable record to `seat`, stamped with this side's tick. FULL when the record would take
+   the session's reserve on that path (COOP_SESSION_RESERVE bytes kept for its own messages) or
+   the link refused it: not sent, nothing closes, and the game decides (wait, merge, kick). */
 coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t seat, const void *data, uint32_t size);
 
 /* A baseline to one guest: the whole world as the game packs it, cut at this call. A small

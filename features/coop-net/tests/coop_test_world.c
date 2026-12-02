@@ -102,6 +102,11 @@ static void step_side(coop_world_t *world, coop_session_t *session, int side, do
     coop_session_set_time(session, now);
     coop_event_t event;
     bool deaf = side != COOP_WORLD_HOST && (world->deaf & (1U << side));
+    if (deaf && (world->swallow & (1U << side))) {
+        net_link_event_t raw[32];
+        while (net_link_poll(world->guest_link[side], raw, 32) > 0) {
+        }
+    }
     while (!deaf && coop_session_poll(session, &event)) {
         log_event(coop_world_log(world, side), &event);
         if (world->on_event) {

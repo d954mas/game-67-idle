@@ -20,12 +20,11 @@
    Steps down, each at least a hold (four ticks, or two round trips) after the last change:
    the interval grows from 1 tick to interval_max, then the budget falls by 0.7 a step to
    budget_min. Steps up, one at a time, after a clear queue for the clear time: the budget
-   back to budget_max, then the interval back to 1. A step up is a probe until the queue has
-   stayed clear and did not grow for a whole clear time, counted from the last time it came
-   clear: a probe the channel answers with a full queue,
-   however late, doubles the clear time (to COOP_PACE_CLEAR_MAX_S), so a channel at the edge is
-   probed ever more rarely instead of every few seconds; one that held halves it again (to
-   COOP_PACE_CLEAR_MIN_S). Time may start anywhere and must not go back. */
+   back to budget_max, then the interval back to 1. Each step up is a probe until the next one:
+   a full queue before then, however late, doubles the clear time (to COOP_PACE_CLEAR_MAX_S),
+   so a channel just under a step's rate is probed ever more rarely; nothing shrinks it but a
+   queue that stayed empty for COOP_PACE_CLEAR_MAX_S, which returns it to COOP_PACE_CLEAR_MIN_S.
+   Time may start anywhere and must not go back. */
 
 #define COOP_PACE_QUEUE_HIGH_TICKS 3.0
 #define COOP_PACE_STEP 0.7
@@ -46,9 +45,10 @@ typedef struct coop_pace_path {
     double changed_s; /* the last step */
     bool clear;       /* the queue has kept up since clear_since_s */
     double clear_since_s;
-    float clear_queue_ticks; /* its depth then: a queue that grew since is no hold */
     double clear_s; /* how long the queue must stay clear before a step up */
-    bool probing;   /* a step up since probe_s that has not held for the clear time yet */
+    bool probing;   /* the last step up (at probe_s): any saturation before the next counts against it */
+    bool empty;     /* the queue has been empty since empty_since_s */
+    double empty_since_s;
     double probe_s;
     uint64_t state_bytes; /* the session's count at the last look */
     double seen_s;

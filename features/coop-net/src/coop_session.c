@@ -95,6 +95,9 @@ const char *coop_session_config_error(const coop_session_config_t *config, bool 
     if (capacity > 0 && (uint64_t)capacity < 3ULL * largest) {
         return "the link's reliable capacity holds fewer than three largest messages";
     }
+    if (capacity > 0 && (uint64_t)capacity < (uint64_t)COOP_SESSION_RESERVE + largest) {
+        return "the link's reliable capacity holds no largest message beside the session's reserve";
+    }
     return NULL;
 }
 
@@ -127,6 +130,7 @@ static coop_session_t *create(const coop_session_config_t *config, bool host, ui
     session->handshake_rtt_s = -1.0;
     uint32_t reliable = net_link_max_reliable(config->link);
     session->reliable_max = reliable < COOP_RELIABLE_CAP ? reliable : COOP_RELIABLE_CAP;
+    session->reserve_bytes = COOP_SESSION_RESERVE;
     uint32_t unreliable = net_link_max_unreliable(config->link);
     session->scratch_size = unreliable > session->reliable_max ? unreliable : session->reliable_max;
     session->scratch = malloc(session->scratch_size);
@@ -303,7 +307,6 @@ void coop_session_set_time(coop_session_t *session, double now_s) {
     /* The allowance of state packets grows with this side's own time: after its own stall the
        link holds that stall's packets, all of them honest, and the newest of them come last.
        The first call measures nothing: the clock's origin is any. */
-    const bool own_gap = session->time_set && now_s - session->now_s > (double)COOP_HEARTBEAT_S;
     if (session->time_set) {
         double ticks = (now_s - session->now_s) * (double)(session->tick_hz > 0 ? session->tick_hz : 1U);
         double refill = fmin(ticks * (double)session->state_per_tick_max, 1.0e12);
@@ -317,7 +320,7 @@ void coop_session_set_time(coop_session_t *session, double now_s) {
     session->time_set = true;
     session->now_s = now_s;
     if (session->host) {
-        coop_host_set_time(session, own_gap);
+        coop_host_set_time(session);
     } else {
         coop_guest_set_time(session);
     }
@@ -355,8 +358,7 @@ bool coop_session_heard_all(const coop_session_t *session) { return session->dra
 
 void coop_seat_watch(coop_session_t *session, coop_seat_t *path) {
     path->watched = true;
-    path->heard_s = path->reliable_moved_s = session->now_s;
-    path->reliable_sampled = false;
+    path->heard_s = path->acked_s = session->now_s;
     path->state_credit = (double)session->state_per_tick_max * (double)COOP_STATE_BURST_TICKS;
 }
 
@@ -390,7 +392,7 @@ static bool may_judge(coop_session_t *session) {
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
         coop_seat_t *path = &session->seat[seat];
         if (path->watched) {
-            path->heard_s = path->reliable_moved_s = session->now_s;
+            path->heard_s = path->acked_s = session->now_s;
         }
     }
     return false;
@@ -532,6 +534,15 @@ void coop_session_count_in(coop_session_t *session, const net_link_event_t *even
     }
 }
 
+bool coop_session_room_for(const coop_session_t *session, net_link_peer_t peer, uint32_t size) {
+    const uint64_t capacity = net_link_reliable_capacity(session->link);
+    net_link_stats_t stats;
+    if (capacity == 0 || !net_link_stats(session->link, peer, &stats)) {
+        return true;
+    }
+    return (uint64_t)stats.pending_reliable_bytes + size + session->reserve_bytes <= capacity;
+}
+
 bool coop_session_send_wire(coop_session_t *session, net_link_peer_t peer, const coop_wire_msg_t *msg) {
     uint8_t lane = 0;
     bool reliable = false;
@@ -591,11 +602,10 @@ coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t sea
     if (wire_size == 0) {
         return COOP_SEND_TOO_LARGE;
     }
-    net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size);
-    if (result == NET_LINK_SEND_FULL && session->host) {
-        coop_host_leave(session, seat, COOP_CLOSE_STALLED, COOP_CLOSE_STALLED, true, false);
+    if (!coop_session_room_for(session, path->peer, wire_size)) {
+        return COOP_SEND_FULL;
     }
-    return from_link(result);
+    return from_link(coop_session_link_send(session, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size));
 }
 
 coop_send_result_t coop_session_send_baseline(coop_session_t *session, uint8_t seat, const void *data, uint32_t size) {
@@ -725,7 +735,12 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
     }
     seat->state_credit -= 1.0;
     if (msg->has_ack) {
+        const bool had = seat->send.has_newest_ack;
+        const uint16_t was = seat->send.newest_ack;
         double sample = coop_send_window_ack(&seat->send, msg->ack, msg->ack_mask, msg->ack_wait, session->now_s);
+        if (seat->send.has_newest_ack && (!had || seat->send.newest_ack != was)) {
+            seat->acked_s = session->now_s;
+        }
         if (sample >= 0.0 && session->rtt_samples_ok) {
             coop_rtt_sample(&seat->rtt, sample);
         }

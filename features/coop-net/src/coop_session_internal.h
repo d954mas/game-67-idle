@@ -25,6 +25,12 @@ enum {
     COOP_BASELINE_IN_FLIGHT = 65536,
 };
 #define COOP_HANDSHAKE_TIMEOUT_DEFAULT_S 5.0
+/* Reliable bytes a path keeps free of the game's records and baseline pieces, for the session's
+   own messages: a welcome with the largest world key, a JOINED and a LEFT notice for every other
+   seat (a takeover cascade), a baseline's cut, all twice for a transport's framing. Only a guest
+   that stopped reading ever fills it, and then a notice that does not fit closes it STALLED. */
+#define COOP_SESSION_RESERVE \
+    (2U * (COOP_WIRE_WELCOME_BYTES + COOP_WORLD_KEY_MAX + 2U * COOP_SEATS_MAX * COOP_WIRE_JOINED_BYTES + COOP_WIRE_CUT_BYTES))
 /* A side that went longer than this between two set_time calls measured its own stall:
    round-trip samples taken right after are skipped. A slow tick rate widens it to 3 ticks. */
 #define COOP_RTT_GAP_S 0.05
@@ -54,17 +60,12 @@ typedef struct coop_seat {
        brought. */
     double state_credit;
     /* Watching the peer since the seat was taken (coop_seat_watch): when it was last heard, and
-       when the link's reliable queue to it last moved. The queue is sampled at set_time, when
-       everything handed over before was flushed at the last end_tick: it moved when it was
-       empty at either look or less of it is left than was handed over in between. */
+       when its game last acknowledged a newer state packet of this side's. A session
+       acknowledges a packet only once its poll took it, so that is the game reading, whatever
+       its transport acknowledged into a receive buffer. */
     bool watched;
     double heard_s;
-    double reliable_moved_s;
-    bool reliable_sampled;
-    uint32_t reliable_pending_seen;
-    uint64_t reliable_sent_seen;
-    bool reliable_ack_seen_valid; /* the newest state packet the guest acknowledged at the last look */
-    uint16_t reliable_ack_seen;
+    double acked_s;
     /* Bytes handed to the link for this path and taken from it, per lane, session headers in. */
     uint64_t sent_bytes[COOP_LANE_COUNT];
     uint64_t received_bytes[COOP_LANE_COUNT];
@@ -111,6 +112,7 @@ struct coop_session {
     uint8_t *scratch;
     uint32_t scratch_size;
     uint32_t reliable_max; /* the link's reliable limit, capped at COOP_RELIABLE_CAP */
+    uint32_t reserve_bytes; /* COOP_SESSION_RESERVE: kept free of game sends on every path */
 
     coop_seat_t seat[COOP_SEATS_MAX];
     coop_pending_t pending[COOP_PENDING_MAX];
@@ -165,7 +167,10 @@ void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz);
 void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop_wire_msg_t *msg, uint8_t seat_index);
 
 void coop_host_handle(coop_session_t *session, const net_link_event_t *event);
-void coop_host_set_time(coop_session_t *session, bool own_gap);
+void coop_host_set_time(coop_session_t *session);
+/* Whether a record or a baseline piece of `size` bytes leaves the session's reserve free on the
+   path to `peer`: true when the link names no capacity. */
+bool coop_session_room_for(const coop_session_t *session, net_link_peer_t peer, uint32_t size);
 void coop_host_end_tick(coop_session_t *session, bool judge);
 /* A long gap between two set_time calls, or between two judged ticks: this side's own pause. */
 double coop_session_gap_max(const coop_session_t *session);
