@@ -62,6 +62,11 @@ typedef struct body_sync_view_drawer {
     void (*camera)(body_sync_view_camera_t *camera, const body_sync_body_view_t *own, uint32_t endpoint, float dt_s, void *ctx);
     void (*begin_frame)(const body_sync_view_frame_t *frame, void *ctx);
     void (*draw_body)(const body_sync_body_view_t *body, bool ghost, void *ctx);
+    /* The network overlay (--net, the N key): labelled lines of the viewed endpoint's session
+       and seam stats (coop_session_stats_format, body_sync_stats_format), drawn over the
+       picture in screen space after the last draw_body, inside the drawer's pass. NULL: the
+       drawer has no text, and the overlay is printed to the console once a second instead. */
+    void (*overlay)(const body_sync_view_frame_t *frame, const char *text, void *ctx);
     void (*end_frame)(const body_sync_view_frame_t *frame, void *ctx);
     void (*shutdown)(void *ctx); /* before the renderer goes down; runs whenever init was called, also after init answered false */
     void *ctx;
@@ -76,7 +81,7 @@ enum {
     BODY_SYNC_VIEW_EXIT_CUT = 4,   /* cut short (--frames, Esc, the window closed): no checks */
 };
 
-/* body_sync_stand_view <scenario> [--view host|g1|g2|g3] [--ghost] [--seed N] [--frames N]
+/* body_sync_stand_view <scenario> [--view host|g1|g2|g3] [--ghost] [--net] [--seed N] [--frames N]
                         [--size WxH] [--camera ex,ey,ez,tx,ty,tz[,fov]] [--record file.mp4] [--shot file.png]
                         [--shot-tick N] [--hash-every N]
    Scenes are the catalog's and then `extra`'s, as for body_sync_stand_main. */

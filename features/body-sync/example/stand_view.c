@@ -15,6 +15,7 @@
 #include "fpng/nt_fpng.h"
 #include "recorder/nt_recorder.h"
 #endif
+#include "features/coop_net/coop_session.h"
 #include "stand_view.h"
 
 /* The stand's clock is its own: a tick's pixels never depend on the wall. Recording runs one
@@ -46,6 +47,16 @@ typedef struct view {
     uint8_t authority;
     uint32_t endpoint;
     bool ghost;
+    bool net; /* the network overlay */
+    /* Its rates run from `older`, a sample 1 to 2 s old, to now; `base` starts the current
+       second and becomes `older` when it is a second old. Totals until the first second ends;
+       reset when the viewed endpoint changes. */
+    bool net_base_set, net_older_set;
+    uint32_t net_endpoint;
+    double net_base_s, net_older_s;
+    coop_session_stats_t net_base, net_older;
+    body_sync_stats_t net_seam_base, net_seam_older;
+    char net_text[4096];
     bool paused;
     uint32_t frames_max; /* 0: the scenario's own end */
     uint32_t ticks;
@@ -84,7 +95,7 @@ typedef struct view {
 static view_t s_view;
 
 static int usage(void) {
-    fprintf(stderr, "usage: body_sync_stand_view <scenario.scn> [--view host|g1|g2|g3] [--ghost] [--seed N] [--light-mass KG] [--authority host|interaction] [--frames N]\n"
+    fprintf(stderr, "usage: body_sync_stand_view <scenario.scn> [--view host|g1|g2|g3] [--ghost] [--net] [--seed N] [--light-mass KG] [--authority host|interaction] [--frames N]\n"
                     "                            [--size WxH] [--camera ex,ey,ez,tx,ty,tz[,fov]] [--record file.mp4] [--shot file.png]\n"
                     "                            [--shot-tick N] [--hash-every N]\n");
     return 2;
@@ -251,6 +262,45 @@ static void draw_endpoint(const view_t *v, uint32_t endpoint, bool ghost) {
     }
 }
 
+static const char *endpoint_name(uint32_t endpoint) { return endpoint == 0 ? "host" : (const char *[]){"", "g1", "g2", "g3"}[endpoint % 4u]; }
+
+/* The overlay's text for the viewed endpoint: rates over the last whole second of the stand's
+   clock, so a paused or fast-forwarded run reads what the network carried, not the wall. */
+static const char *net_text(view_t *v) {
+    static coop_session_stats_t now;
+    static body_sync_stats_t seam;
+    double now_s = 0.0;
+    int n = snprintf(v->net_text, sizeof(v->net_text), "view %s  tick %u  (N hides)\n", endpoint_name(v->endpoint), v->ticks);
+    size_t at = n > 0 ? (size_t)n : 0;
+    if (!body_sync_stand_net_stats(v->stand, v->endpoint, &now, &seam, &now_s)) {
+        (void)snprintf(v->net_text + at, sizeof(v->net_text) - at, "no session: the endpoint has left\n");
+        v->net_base_set = false;
+        return v->net_text;
+    }
+    if (!v->net_base_set || v->net_endpoint != v->endpoint || now_s < v->net_base_s) {
+        v->net_base_set = true;
+        v->net_older_set = false;
+        v->net_endpoint = v->endpoint;
+        v->net_base_s = now_s;
+        v->net_base = now;
+        v->net_seam_base = seam;
+    }
+    if (now_s - v->net_base_s >= 1.0) {
+        v->net_older_set = true;
+        v->net_older_s = v->net_base_s;
+        v->net_older = v->net_base;
+        v->net_seam_older = v->net_seam_base;
+        v->net_base_s = now_s;
+        v->net_base = now;
+        v->net_seam_base = seam;
+    }
+    bool rated = v->net_older_set;
+    double dt = now_s - v->net_older_s;
+    at += coop_session_stats_format(v->net_text + at, (uint32_t)(sizeof(v->net_text) - at), &now, rated ? &v->net_older : NULL, dt);
+    (void)body_sync_stats_format(v->net_text + at, (uint32_t)(sizeof(v->net_text) - at), &seam, rated ? &v->net_seam_older : NULL, dt);
+    return v->net_text;
+}
+
 static void clear_pass(void) { nt_gfx_begin_pass(&(nt_pass_desc_t){.clear_color = {0.06f, 0.06f, 0.08f, 1.0f}, .clear_depth = 1.0f}); }
 
 static uint64_t fnv(const uint8_t *p, size_t n) {
@@ -398,6 +448,10 @@ static void frame(void) {
             v->paused = !v->paused;
             repace(v, 0);
         }
+        if (nt_input_key_is_pressed(NT_KEY_N)) {
+            v->net = !v->net;
+            v->redraw = true;
+        }
         if (nt_input_key_is_pressed(NT_KEY_V)) {
             v->endpoint = (v->endpoint + 1) % body_sync_stand_endpoint_count(v->stand);
             v->redraw = true;
@@ -448,6 +502,14 @@ static void frame(void) {
     draw_endpoint(v, v->endpoint, false);
     if (f.ghost) {
         draw_endpoint(v, 0, true);
+    }
+    if (v->net) {
+        const char *text = net_text(v);
+        if (d->overlay) {
+            d->overlay(&f, text, d->ctx);
+        } else if (stepped && v->ticks % STATUS_EVERY == 0) {
+            fputs(text, stdout);
+        }
     }
     if (!d->begin_frame) {
         nt_gfx_end_pass();
@@ -620,6 +682,8 @@ int body_sync_view_main(int argc, char **argv, const body_sync_scene_entry_t *ex
             view_named = true;
         } else if (strcmp(arg, "--ghost") == 0) {
             v->ghost = true;
+        } else if (strcmp(arg, "--net") == 0) {
+            v->net = true;
         } else if (strcmp(arg, "--seed") == 0) {
             if (!value || !parse_u64(value, &v->seed)) {
                 return refuse(arg, value, value ? "must be a whole number" : "needs a value");

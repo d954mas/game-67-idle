@@ -77,7 +77,8 @@ uint32_t body_sync_stats_format(char *out, uint32_t capacity, const body_sync_st
         }
     }
     put(&t, "\n");
-    put(&t, "jumps %llu", (unsigned long long)c->jumps);
+    /* Placements the render offset hides: corrections of a copy's physics pose, not jumps drawn. */
+    put(&t, "offset corrections (hidden) %llu", (unsigned long long)c->jumps);
     if (rates && c->jumps >= before->census.jumps) {
         uint64_t n = c->jumps - before->census.jumps;
         double sum = c->jump_sum_m - before->census.jump_sum_m;

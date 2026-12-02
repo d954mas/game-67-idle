@@ -449,7 +449,7 @@ static void test_net_stats_add_up_and_format_every_field(void) {
             TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, coop_fields[i]), coop_fields[i]);
         }
         body_sync_stats_format(text, sizeof(text), &seam_before[e], NULL, 0.0);
-        static const char *const seam_fields[] = {"bodies", "local", "owned", " h ", "g1", "jumps", "mean", "max", "seam out", "seam in", "hdr", "copy", "sim",
+        static const char *const seam_fields[] = {"bodies", "local", "owned", " h ", "g1", "offset corrections (hidden)", "mean", "max", "seam out", "seam in", "hdr", "copy", "sim",
                                                   "held", "auth", "takes", "refused", "reclaims", "returns", "stale", "rejected", "bad", "deferred"};
         for (size_t i = 0; i < sizeof(seam_fields) / sizeof(seam_fields[0]); i++) {
             TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, seam_fields[i]), seam_fields[i]);

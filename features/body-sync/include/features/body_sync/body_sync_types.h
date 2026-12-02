@@ -203,7 +203,8 @@ typedef struct body_sync_stats {
     body_sync_census_t census;
 } body_sync_stats_t;
 
-/* The stats as labelled text lines: bodies bound, local and by owner; jumps (count, rate, mean
+/* The stats as labelled text lines: bodies bound, local and by owner; jumps as "offset corrections
+   (hidden)", corrections the render offset hides, not jerks drawn (count, rate, mean
    and largest size); per path, bytes per second sent and received by kind (header, copy, sim,
    held, authority), authority moves and drops. Rates are the change from `before` over `dt_s`
    seconds; without `before` the lines show totals. Pure; writes at most `capacity` bytes, NUL

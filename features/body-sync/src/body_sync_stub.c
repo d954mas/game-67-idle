@@ -1023,7 +1023,9 @@ void body_sync_stats(const body_sync_t *s, body_sync_stats_t *out) {
     }
     out->seat = s->config.seat;
     for (uint8_t seat = 0; seat < BODY_SYNC_SEATS_MAX; seat++) {
-        out->path[seat] = seat != s->config.seat && body_sync_traffic(s, seat, &out->traffic[seat]);
+        /* A guest has one path, to the host. */
+        bool path = seat != s->config.seat && (s->config.seat == BODY_SYNC_SEAT_HOST || seat == BODY_SYNC_SEAT_HOST);
+        out->path[seat] = path && body_sync_traffic(s, seat, &out->traffic[seat]);
     }
     body_sync_census(s, &out->census);
 }

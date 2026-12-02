@@ -1501,6 +1501,18 @@ and projection matrices and the camera's eye, target, vertical field of view,
 near and far. A character's view carries its facing in its rotation and its
 `activity` (idle, walk, carry, throw, punch) on every endpoint.
 
+### The network overlay
+
+`--net`, or the N key, overlays the viewed endpoint's network numbers: the lines of
+`coop_session_stats_format` and `body_sync_stats_format`, rates over the last one to two
+seconds of the stand's clock. The viewer builds the text; the drawer draws it through its
+`overlay` callback, in screen space inside its pass. The debug drawer writes it with the
+engine's text renderer in DejaVu Sans Mono on a dark panel; the font and the text shaders come
+from the engine's assets, packed at build time (`stand_view_pack.c`, target
+`body_sync_view_text`). A drawer without `overlay` gets the text on the console once a second.
+The jumps read "offset corrections (hidden)": placements the render offset hides, not jerks
+the eye sees (those are the stand's `jump` metrics).
+
 ## Metrics
 
 Per guest: divergence from the host's world per tick (max, p95, mean, the

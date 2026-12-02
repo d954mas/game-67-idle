@@ -5,6 +5,7 @@
 #include "math/nt_math.h"
 #include "renderers/nt_shape_renderer.h"
 #include "stand_view.h"
+#include "stand_view_text.h"
 
 /* Debug shapes: the colour says what a body is, so a glance tells copies from local bodies and
    shows a carry, a throw or a knockdown arriving. Characters get a white outline, items a dark
@@ -88,22 +89,51 @@ static void grid(const body_sync_body_view_t *b) {
 
 static void configure_debug(nt_gfx_desc_t *desc, void *ctx) {
     (void)ctx;
-    desc->frame_capacity[NT_GFX_FRAME_VERTEX] = 256U * 1024U; /* a few hundred wire shapes and the grid */
+    /* A few hundred wire shapes and the grid, and the overlay's text: 144 B of vertices and 24 B
+       of indices a glyph, room for 2500 glyphs. */
+    desc->frame_capacity[NT_GFX_FRAME_VERTEX] = 256U * 1024U + 2500U * 144U;
+    desc->frame_capacity[NT_GFX_FRAME_INDEX] = 2500U * 24U;
 }
 
 static bool init_debug(void *ctx) {
     (void)ctx;
     nt_shape_renderer_init();
-    return true;
+    return stand_view_text_init(BODY_SYNC_VIEW_TEXT_PACK);
+}
+
+static bool ready_debug(void *ctx) {
+    (void)ctx;
+    return stand_view_text_step();
 }
 
 static void shutdown_debug(void *ctx) {
     (void)ctx;
+    stand_view_text_shutdown();
     nt_shape_renderer_shutdown();
+}
+
+static void panel(float x, float y, float w, float h, void *ctx) {
+    (void)ctx;
+    const float centre[3] = {x + 0.5f * w, y + 0.5f * h, 0.0f}, size[2] = {w, h}, turn[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    nt_shape_renderer_rect(centre, size, turn, NT_RGBA8(8, 10, 14, 200));
+    nt_shape_renderer_flush(); /* under the text, which draws at once */
+}
+
+/* The bodies' shapes go out first under the scene's camera; the panel then needs a screen
+   projection and no depth, and the text lies on it. */
+static void overlay_debug(const body_sync_view_frame_t *frame, const char *text, void *ctx) {
+    (void)ctx;
+    nt_shape_renderer_flush();
+    mat4 screen;
+    glm_ortho(0.0f, (float)frame->width, 0.0f, (float)frame->height, -1.0f, 1.0f, screen);
+    nt_shape_renderer_set_vp((float *)screen);
+    nt_shape_renderer_set_depth(false);
+    stand_view_text_draw(text, frame->width, frame->height, panel, NULL);
 }
 
 static void begin_debug(const body_sync_view_frame_t *frame, void *ctx) {
     (void)ctx;
+    stand_view_text_step();
     mat4 view, projection, vp;
     glm_mat4_make(frame->view, view);
     glm_mat4_make(frame->projection, projection);
@@ -143,9 +173,10 @@ static void end_debug(const body_sync_view_frame_t *frame, void *ctx) {
 const body_sync_view_drawer_t body_sync_view_debug_drawer = {
     .configure_gfx = configure_debug,
     .init = init_debug,
-    .ready = NULL,
+    .ready = ready_debug,
     .begin_frame = begin_debug,
     .draw_body = draw_debug,
+    .overlay = overlay_debug,
     .end_frame = end_debug,
     .shutdown = shutdown_debug,
     .ctx = NULL,
