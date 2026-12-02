@@ -133,6 +133,7 @@ coop_session_t *coop_session_host(const coop_session_config_t *config) {
         return NULL;
     }
     session->seats = (uint8_t)config->seats;
+    session->keep_seats = config->keep_seats;
     session->seat[COOP_SEAT_HOST].seated = true;
     return session;
 }
@@ -221,7 +222,11 @@ void coop_session_kick(coop_session_t *session, uint8_t seat, uint32_t reason) {
     if (!session || !session->host || seat == COOP_SEAT_HOST || seat >= session->seats || !session->seat[seat].seated) {
         return;
     }
-    coop_host_leave(session, seat, reason, reason, true);
+    coop_host_leave(session, seat, reason, reason, true, true);
+}
+
+bool coop_session_free_seat(coop_session_t *session, uint8_t seat) {
+    return session && session->host && seat != COOP_SEAT_HOST && seat < session->seats && coop_host_free_seat(session, seat);
 }
 
 /* The path a send or a measurement of `seat` uses, or NULL. */

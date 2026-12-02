@@ -31,6 +31,8 @@ enum {
    the other seats hold only who sits there. */
 typedef struct coop_seat {
     bool seated;
+    /* Host: nobody sits here, but the seat waits for the player of `identity` and `player_key`. */
+    bool kept;
     net_link_peer_t peer;
     uint64_t identity;
     uint64_t player_key;
@@ -79,6 +81,7 @@ struct coop_session {
     bool rtt_samples_ok; /* false right after a long gap since that poll */
     uint32_t idle_ticks; /* an empty state packet goes on a path idle this many ticks */
     bool open;
+    bool keep_seats;
     uint8_t *scratch;
     uint32_t scratch_size;
     uint32_t reliable_max; /* the link's reliable limit, capped at COOP_RELIABLE_CAP */
@@ -125,7 +128,9 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
 void coop_host_handle(coop_session_t *session, const net_link_event_t *event);
 void coop_host_set_time(coop_session_t *session);
 void coop_host_end_tick(coop_session_t *session);
-void coop_host_leave(coop_session_t *session, uint8_t seat, uint32_t reason, uint32_t told, bool close_link);
+/* `reason` reaches the host's game, `told` the other guests. A kick never keeps the seat. */
+void coop_host_leave(coop_session_t *session, uint8_t seat, uint32_t reason, uint32_t told, bool close_link, bool kick);
+bool coop_host_free_seat(coop_session_t *session, uint8_t seat);
 void coop_host_destroy(coop_session_t *session);
 
 void coop_guest_handle(coop_session_t *session, const net_link_event_t *event);

@@ -27,7 +27,7 @@ contract.
 | Group | Calls |
 |---|---|
 | Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy` |
-| Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_set_world_key` (host) |
+| Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_set_world_key` (host) |
 | Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks`, `_peer_tick` |
 | Events | `coop_session_poll`: `WELCOME`, `SEAT_JOINED`, `SEAT_LEFT`, `CLOSED`, `STATE`, `RECORD`, `BASELINE` (with `records_before`) |
 | Sending | `coop_session_send_state` (unreliable, numbered), `_send_record` (reliable, ordered), `_send_baseline` (host), `_baseline_progress`, `_state_max`, `_record_max`, `_packet_fate` |
@@ -164,13 +164,14 @@ Rules of the session on top of a well-formed packet, also `FORMAT`:
 3. On the HELLO the host checks, in this order, and closes the peer with the
    first reason that applies: protocol (`VERSION`), build key (`BUILD`), open
    flag (`SHUT`, unless the hello's link identity and player key match a seated
-   player), world key when the guest sent one (`WORLD`, byte comparison with the
-   host's current key), a seat (`FULL`). The seat is the one of that same
-   non-zero identity and player key (a takeover: the old connection is closed
-   with `REPLACED`, the host reports `SEAT_LEFT` and the other guests get LEFT),
-   else the lowest free seat. Identity zero never takes a seat over. A takeover
-   trusts the link identity: safe where the transport authenticates it
-   (Steam), not where a client names its own.
+   player or a kept seat), world key when the guest sent one (`WORLD`, byte
+   comparison with the host's current key), a seat (`FULL`). The seat is the
+   one of that same non-zero identity and player key, seated (a takeover: the
+   old connection is closed with `REPLACED`, the host reports `SEAT_LEFT` and
+   the other guests get LEFT) or kept, else the lowest seat neither taken nor
+   kept. Identity zero never takes a seat over. A takeover and a kept seat
+   trust the link identity: safe where the transport authenticates it (Steam),
+   not where a client names its own (another client can claim the seat).
 4. Accepted: WELCOME to the newcomer, then one JOINED per other occupied seat,
    the host's included (its identity travels as zero; the guest reads the
    host's identity from its own link). Every other guest gets JOINED for the
@@ -188,6 +189,23 @@ Rules of the session on top of a well-formed packet, also `FORMAT`:
 7. When a session message (a welcome, the roster, a notice) does not fit a
    guest's reliable queue, that guest is closed with `STALLED`: its view of the
    seats would differ from the host's from then on.
+
+## Kept seats
+
+A host created with `keep_seats` keeps a guest's seat for its player when the
+guest's path ends for any reason but `coop_session_kick`: the end of the link
+(`TIMEOUT`, ...), the guest's own leave, `FORMAT`, `STALLED`, `REPLACED`. The
+player is the seat's non-zero link identity with its player key; identity zero
+is never kept. `SEAT_LEFT` is still reported (with `kept` set) and the other
+guests still get LEFT: the game drops the player's character and load. While
+kept, the seat reads not seated and sends to it answer `NO_SEAT`; nobody else
+is seated there (a newcomer finding only kept seats gets `FULL`); the player
+coming back is seated there with the usual WELCOME, roster and `SEAT_JOINED`,
+even while the host is shut. A seat stays kept, with no timer, until the game
+calls `coop_session_free_seat` (true when the seat was kept) or the session
+ends: how long a run waits for a player is the game's policy. Keeping off is a
+free seat once its player left. A kept seat trusts the link identity like a
+takeover.
 
 ## Acknowledgements and packet fates
 
@@ -325,6 +343,9 @@ All four suites run on `net_link_sim` in virtual time, label `core`:
   returning player; host and guest destroy, link timeout, handshake timeout on
   both sides, a guest that cannot connect; waiting peers, the table alone (full,
   a repeated identity, identity zero) and two nameless guests in one tick;
+  kept seats (a timeout keeps the seat, a stranger gets `FULL`, the player
+  returns to it, a shut host still seats it, free releases it, a kick, keeping
+  off and identity zero keep nothing);
   `STALLED` for a notice and for a welcome; the event queue at its worst case (a
   takeover whose notices stall six guests, then a kick while they are handed
   out; every seat kicked between two polls; a stall cascade; a full link batch);
@@ -402,7 +423,7 @@ different protocols refuse each other with `VERSION`.
 
 ## Extension points
 
-A game chooses the transport, the seats, its close codes
+A game chooses the transport, the seats, whether and how long seats are kept, its close codes
 (`COOP_CLOSE_GAME_FIRST..LAST`), the build key (content hash mixed with its
 net-bits table hashes and tick rate), the world key, the baseline size and the
 handshake timeout, and decides what to forward between guests, what to put in

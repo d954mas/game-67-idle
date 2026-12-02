@@ -107,6 +107,10 @@ typedef struct coop_session_config {
     uint32_t tick_hz;
     /* This side's tick when the session starts, so that it continues the game's own count. */
     uint32_t tick;
+    /* A seat whose player is gone stays that player's until coop_session_free_seat or the end
+       of the session; see coop_session_free_seat. False: a seat is free once its player left.
+       Host only. */
+    bool keep_seats;
 } coop_session_config_t;
 
 /* NULL when the config is out of range, the link lacks the lanes, or memory is short. */
@@ -139,8 +143,19 @@ bool coop_session_seated(const coop_session_t *session, uint8_t seat);
 void coop_session_set_open(coop_session_t *session, bool open);
 
 /* Closes one guest with `reason`: a COOP_CLOSE code or a game code. Host only. The host gets
-   SEAT_LEFT for it on a later poll. */
+   SEAT_LEFT for it on a later poll. A kicked player's seat is never kept. */
 void coop_session_kick(coop_session_t *session, uint8_t seat, uint32_t reason);
+
+/* With config.keep_seats, a guest's seat that ends for any reason but a kick stays kept for
+   that player: the same non-zero link identity with the same player key. SEAT_LEFT still
+   reports the end (with `kept` set), coop_session_seated reads false, and sends to it answer
+   NO_SEAT, but no one else is seated there (a newcomer finding only kept seats is refused with
+   FULL) and the player returning is seated there even while the host is shut, with SEAT_JOINED
+   as usual. Identity zero is never kept. The seat stays kept until this call or the end of the
+   session; the policy (how long, whether the run still has room for the player) is the game's.
+   Like a takeover, keeping trusts the link identity: where a client names its own (not Steam),
+   another client can claim a kept seat. True when `seat` was kept and is now free. Host only. */
+bool coop_session_free_seat(coop_session_t *session, uint8_t seat);
 
 /* ---- time ---- */
 
@@ -191,10 +206,11 @@ typedef enum coop_event_type {
        WELCOME and before any record, state or baseline of the host's. A seat is returned to the same
        link identity with the same player key: a player who is still seated and connects
        again takes its seat over (the host closes the old connection with REPLACED and reports
-       SEAT_LEFT, then SEAT_JOINED). That is safe where the transport authenticates identities
-       (Steam) and not where a client names its own, where a connection can also take over
-       another player's waiting connection (one waiting entry per identity); identity zero
-       never takes a seat over. */
+       SEAT_LEFT, then SEAT_JOINED), and a player whose seat is kept (config.keep_seats) gets it
+       back. That is safe where the transport authenticates identities (Steam) and not where a
+       client names its own, where a connection can also take over another player's waiting
+       connection (one waiting entry per identity) or claim a kept seat; identity zero never
+       takes a seat over and is never kept. */
     COOP_EVENT_SEAT_JOINED,
     /* The player of `seat` is gone; `reason` says why. A guest's own close code reaches the
        host's game as sent and the other guests as LEFT, unless it is LEFT or a game code. */
@@ -233,6 +249,7 @@ typedef struct coop_event {
     const uint8_t *data; /* readable until the next coop_session_poll */
     uint32_t size;
     uint64_t records_before; /* BASELINE */
+    bool kept;           /* SEAT_LEFT on the host: the seat is kept for this player, see coop_session_free_seat */
 } coop_event_t;
 
 /* The next event, or false when none waits. A seat's events come in the order they happened;

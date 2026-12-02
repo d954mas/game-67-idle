@@ -32,19 +32,32 @@ static void tell_guests(coop_session_t *session, uint8_t except, const coop_wire
     }
     for (uint8_t seat = 1; seat < session->seats; seat++) {
         if ((stalled & (1U << seat)) && session->seat[seat].seated) {
-            coop_host_leave(session, seat, COOP_CLOSE_STALLED, COOP_CLOSE_STALLED, true);
+            coop_host_leave(session, seat, COOP_CLOSE_STALLED, COOP_CLOSE_STALLED, true, false);
         }
     }
 }
 
-/* `reason` reaches the host's game, `told` the other guests. */
-void coop_host_leave(coop_session_t *session, uint8_t seat, uint32_t reason, uint32_t told, bool close_link) {
+/* An empty seat, kept for that player when the session keeps seats; identity zero cannot be
+   told from another nameless player, so it is never kept. */
+static void vacate(coop_session_t *session, coop_seat_t *path, bool keep) {
+    uint64_t identity = path->identity;
+    uint64_t player_key = path->player_key;
+    coop_seat_reset(path, session->tick_hz);
+    if (keep && session->keep_seats && identity != 0) {
+        path->kept = true;
+        path->identity = identity;
+        path->player_key = player_key;
+    }
+}
+
+void coop_host_leave(coop_session_t *session, uint8_t seat, uint32_t reason, uint32_t told, bool close_link, bool kick) {
     coop_seat_t *path = &session->seat[seat];
     if (close_link) {
         net_link_close(session->link, path->peer, reason);
     }
     coop_event_t event = {.type = COOP_EVENT_SEAT_LEFT, .seat = seat, .identity = path->identity, .reason = reason};
-    coop_seat_reset(path, session->tick_hz);
+    vacate(session, path, !kick);
+    event.kept = path->kept;
     coop_session_push(session, &event);
     coop_wire_msg_t notice = {.kind = COOP_WIRE_LEFT, .seat = seat, .reason = told};
     tell_guests(session, COOP_SEAT_NONE, &notice);
@@ -59,23 +72,33 @@ static uint32_t told_of(uint32_t reason) {
     return app && reason != COOP_CLOSE_LEFT && !game ? (uint32_t)COOP_CLOSE_LEFT : reason;
 }
 
-/* Identity zero is a transport that could not tell who connected: it never takes a seat over. */
+bool coop_host_free_seat(coop_session_t *session, uint8_t seat) {
+    coop_seat_t *path = &session->seat[seat];
+    if (!path->kept) {
+        return false;
+    }
+    coop_seat_reset(path, session->tick_hz);
+    return true;
+}
+
+/* The seat of this player, seated or kept. Identity zero is a transport that could not tell who
+   connected: it never takes a seat over. */
 static uint8_t returning_seat(const coop_session_t *session, uint64_t identity, uint64_t player_key) {
     if (identity == 0) {
         return COOP_SEAT_NONE;
     }
     for (uint8_t seat = 1; seat < session->seats; seat++) {
         const coop_seat_t *path = &session->seat[seat];
-        if (path->seated && path->identity == identity && path->player_key == player_key) {
+        if ((path->seated || path->kept) && path->identity == identity && path->player_key == player_key) {
             return seat;
         }
     }
     return COOP_SEAT_NONE;
 }
 
-static uint8_t free_seat(const coop_session_t *session) {
+static uint8_t open_seat(const coop_session_t *session) {
     for (uint8_t seat = 1; seat < session->seats; seat++) {
-        if (!session->seat[seat].seated) {
+        if (!session->seat[seat].seated && !session->seat[seat].kept) {
             return seat;
         }
     }
@@ -129,14 +152,14 @@ static void greet(coop_session_t *session, int slot, const coop_wire_msg_t *hell
         drop_pending(session, slot, COOP_CLOSE_WORLD);
         return;
     }
-    uint8_t seat = returning != COOP_SEAT_NONE ? returning : free_seat(session);
+    uint8_t seat = returning != COOP_SEAT_NONE ? returning : open_seat(session);
     if (seat == COOP_SEAT_NONE) {
         drop_pending(session, slot, COOP_CLOSE_FULL);
         return;
     }
     session->pending[slot] = (coop_pending_t){0};
-    if (returning != COOP_SEAT_NONE) {
-        coop_host_leave(session, seat, COOP_CLOSE_REPLACED, COOP_CLOSE_REPLACED, true);
+    if (returning != COOP_SEAT_NONE && session->seat[seat].seated) {
+        coop_host_leave(session, seat, COOP_CLOSE_REPLACED, COOP_CLOSE_REPLACED, true, false);
     }
     coop_seat_t *path = &session->seat[seat];
     coop_seat_reset(path, session->tick_hz);
@@ -147,7 +170,8 @@ static void greet(coop_session_t *session, int slot, const coop_wire_msg_t *hell
     path->accept_baseline = hello->baseline_max;
     if (!welcome(session, seat)) {
         net_link_close(session->link, pending.peer, COOP_CLOSE_STALLED);
-        coop_seat_reset(path, session->tick_hz);
+        /* A newcomer the game never saw keeps nothing; a returning player keeps its seat. */
+        vacate(session, path, returning != COOP_SEAT_NONE);
         return;
     }
     coop_event_t event = {.type = COOP_EVENT_SEAT_JOINED, .seat = seat, .identity = path->identity, .player_key = path->player_key};
@@ -171,7 +195,7 @@ static void connected(coop_session_t *session, const net_link_event_t *event) {
 static void seated_message(coop_session_t *session, uint8_t seat, const net_link_event_t *event) {
     coop_wire_msg_t msg;
     if (!coop_wire_parse(event->data, event->size, event->lane, event->reliable, false, &msg) || msg.kind == COOP_WIRE_HELLO) {
-        coop_host_leave(session, seat, COOP_CLOSE_FORMAT, COOP_CLOSE_FORMAT, true);
+        coop_host_leave(session, seat, COOP_CLOSE_FORMAT, COOP_CLOSE_FORMAT, true, false);
         return;
     }
     if (msg.kind == COOP_WIRE_RECORD) {
@@ -191,7 +215,7 @@ void coop_host_handle(coop_session_t *session, const net_link_event_t *event) {
         return;
     case NET_LINK_EVENT_DISCONNECTED:
         if (seat != COOP_SEAT_NONE) {
-            coop_host_leave(session, seat, event->reason, told_of(event->reason), false);
+            coop_host_leave(session, seat, event->reason, told_of(event->reason), false, false);
         } else if (slot >= 0) {
             session->pending[slot] = (coop_pending_t){0};
         }

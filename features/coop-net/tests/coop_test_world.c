@@ -49,6 +49,7 @@ static coop_session_config_t session_config(net_link_t *link, const coop_side_co
         .handshake_timeout_s = side->handshake_timeout_s,
         .tick_hz = side->tick_hz ? side->tick_hz : 60,
         .tick = 1000,
+        .keep_seats = side->keep_seats,
     };
 }
 

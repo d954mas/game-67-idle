@@ -298,6 +298,138 @@ static void test_a_shut_host_still_seats_a_returning_player(void) {
     coop_world_close(&world);
 }
 
+/* Three guests on a host that keeps seats; guest 0 sits in seat 1. */
+static void seat_three_guests_kept(const net_link_sim_config_t *config) {
+    coop_world_open(&world, 23, 8, config);
+    coop_side_config_t host = host_side(4);
+    host.keep_seats = true;
+    coop_world_host(&world, &host);
+    for (int guest = 0; guest < 3; guest++) {
+        coop_side_config_t side = guest_side(201 + (uint64_t)guest, 1 + (uint64_t)guest);
+        coop_world_join(&world, guest, &side);
+        coop_world_run(&world, 0.2);
+    }
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+}
+
+static void test_a_kept_seat_waits_for_its_player(void) {
+    net_link_sim_config_t config = {.timeout_s = 1.0F};
+    seat_three_guests_kept(&config);
+    net_link_sim_set_cut(world.sim, world.guest_link[0], true);
+    coop_world_run(&world, 1.5);
+    const coop_logged_t *left = coop_log_find(&world.host_log, COOP_EVENT_SEAT_LEFT, 1);
+    TEST_ASSERT_NOT_NULL(left);
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TIMEOUT, left->event.reason);
+    TEST_ASSERT_TRUE(left->event.kept);
+    TEST_ASSERT_FALSE(coop_session_seated(world.host, 1));
+    uint8_t byte = 1;
+    TEST_ASSERT_EQUAL(COOP_SEND_NO_SEAT, coop_session_send_record(world.host, 1, &byte, 1));
+    /* Nobody else takes it... */
+    coop_world_drop(&world, 0);
+    coop_side_config_t stranger = guest_side(299, 1);
+    coop_world_join(&world, 3, &stranger);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_FULL, closed_reason(3));
+    /* ...and its player comes back to it, the same identity with the same key. */
+    coop_log_clear(&world.host_log);
+    coop_side_config_t returning = guest_side(201, 1);
+    coop_world_join(&world, 4, &returning);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(4));
+    TEST_ASSERT_EQUAL_UINT32(1, world.host_log.count);
+    TEST_ASSERT_EQUAL_INT(COOP_EVENT_SEAT_JOINED, world.host_log.items[0].event.type);
+    TEST_ASSERT_EQUAL_UINT8(1, world.host_log.items[0].event.seat);
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    TEST_ASSERT_NOT_NULL(coop_log_find(&world.guest_log[1], COOP_EVENT_SEAT_JOINED, 1));
+    coop_world_close(&world);
+}
+
+static void test_a_shut_host_seats_a_kept_seat_player(void) {
+    seat_three_guests_kept(NULL);
+    coop_world_drop(&world, 0);
+    coop_world_run(&world, 0.3);
+    const coop_logged_t *left = coop_log_find(&world.host_log, COOP_EVENT_SEAT_LEFT, 1);
+    TEST_ASSERT_NOT_NULL(left);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_LEFT, left->event.reason);
+    TEST_ASSERT_TRUE(left->event.kept);
+    coop_session_set_open(world.host, false);
+    coop_side_config_t stranger = guest_side(299, 1);
+    coop_world_join(&world, 3, &stranger);
+    coop_side_config_t other_window = guest_side(201, 9);
+    coop_world_join(&world, 4, &other_window);
+    coop_world_run(&world, 0.3); /* one waiting entry per identity: one window at a time */
+    coop_side_config_t returning = guest_side(201, 1);
+    coop_world_join(&world, 5, &returning);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_SHUT, closed_reason(3));
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_SHUT, closed_reason(4));
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(5));
+    coop_world_close(&world);
+}
+
+static void test_freeing_a_kept_seat(void) {
+    seat_three_guests_kept(NULL);
+    TEST_ASSERT_FALSE(coop_session_free_seat(world.host, 1)); /* seated: kick it instead */
+    TEST_ASSERT_FALSE(coop_session_free_seat(world.host, 0));
+    TEST_ASSERT_FALSE(coop_session_free_seat(world.host, 3 + 1));
+    TEST_ASSERT_FALSE(coop_session_free_seat(world.guest[1], 1));
+    coop_world_drop(&world, 0);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_TRUE(coop_session_free_seat(world.host, 1));
+    TEST_ASSERT_FALSE(coop_session_free_seat(world.host, 1));
+    coop_side_config_t stranger = guest_side(299, 1);
+    coop_world_join(&world, 3, &stranger);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(3));
+    /* The freed seat's player now finds the run full. */
+    coop_side_config_t returning = guest_side(201, 1);
+    coop_world_join(&world, 4, &returning);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_FULL, closed_reason(4));
+    coop_world_close(&world);
+}
+
+static void test_a_kick_or_keeping_off_frees_the_seat(void) {
+    /* Keeping off: today's free seat. */
+    seat_three_guests();
+    coop_world_drop(&world, 0);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_FALSE(coop_log_find(&world.host_log, COOP_EVENT_SEAT_LEFT, 1)->event.kept);
+    coop_side_config_t stranger = guest_side(299, 1);
+    coop_world_join(&world, 3, &stranger);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(3));
+    coop_world_close(&world);
+    /* Keeping on: a kicked player's seat goes to the next newcomer. */
+    seat_three_guests_kept(NULL);
+    coop_session_kick(world.host, 2, COOP_CLOSE_KICKED);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_FALSE(coop_log_find(&world.host_log, COOP_EVENT_SEAT_LEFT, 2)->event.kept);
+    TEST_ASSERT_FALSE(coop_session_free_seat(world.host, 2));
+    coop_world_join(&world, 3, &stranger);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT8(2, welcomed_seat(3));
+    coop_world_close(&world);
+}
+
+static void test_identity_zero_is_never_kept(void) {
+    coop_world_open(&world, 24, 4, NULL);
+    coop_side_config_t host = host_side(2);
+    host.keep_seats = true;
+    coop_world_host(&world, &host);
+    coop_side_config_t nameless = guest_side(0, 1);
+    coop_world_join(&world, 0, &nameless);
+    coop_world_run(&world, 0.3);
+    coop_world_drop(&world, 0);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_FALSE(coop_log_find(&world.host_log, COOP_EVENT_SEAT_LEFT, 1)->event.kept);
+    coop_side_config_t stranger = guest_side(299, 1);
+    coop_world_join(&world, 1, &stranger);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(1));
+    coop_world_close(&world);
+}
+
 // #endregion
 
 // #region leaving
@@ -994,6 +1126,11 @@ int main(void) {
     RUN_TEST(test_the_same_player_takes_its_seat_over);
     RUN_TEST(test_kick_closes_with_the_game_code);
     RUN_TEST(test_a_shut_host_still_seats_a_returning_player);
+    RUN_TEST(test_a_kept_seat_waits_for_its_player);
+    RUN_TEST(test_a_shut_host_seats_a_kept_seat_player);
+    RUN_TEST(test_freeing_a_kept_seat);
+    RUN_TEST(test_a_kick_or_keeping_off_frees_the_seat);
+    RUN_TEST(test_identity_zero_is_never_kept);
     RUN_TEST(test_host_destroy_closes_every_guest_with_host_left);
     RUN_TEST(test_guest_destroy_is_a_left_seat);
     RUN_TEST(test_a_cut_path_times_out);
