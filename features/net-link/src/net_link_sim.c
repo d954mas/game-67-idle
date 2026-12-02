@@ -35,6 +35,8 @@ typedef struct sim_record {
     uint32_t payload; /* first chunk; SIM_NONE for control */
     uint32_t size;
     uint32_t seq; /* reliable: order inside its lane */
+    uint32_t lane_serial; /* order among every send of its lane, either kind */
+    uint32_t attempt;     /* transmissions drawn so far */
     uint32_t reason;
     uint8_t lane;
     uint8_t kind;
@@ -57,9 +59,11 @@ typedef struct sim_window {
 } sim_window_t;
 
 typedef struct sim_dir {
-    /* One stream per lane: the order lanes leave in, which priorities and weights decide, must
-       never move which message the link loses or how late it comes. */
-    sim_rng_t rng[NET_LINK_LANES_MAX];
+    /* Fates are drawn per message and attempt from these (sim_rng_attempt): the order messages
+       leave in, which priorities, weights and the rate decide, must never move which one the link
+       loses or how late it comes. */
+    uint64_t fate_seed, fate_stream;
+    uint32_t next_lane_serial[NET_LINK_LANES_MAX];
     sim_conditions_t conditions;
     sim_bucket_t bucket;
     sim_record_t *records;
@@ -313,9 +317,9 @@ static void dir_reset(net_link_sim_t *sim, sim_dir_t *dir, uint64_t stream) {
     dir->reliable_wire_at_us = 0;
     dir->reliable_wire_rate = 0;
     dir->close_sent = dir->close_arrived = dir->receiver_gone = false;
-    for (uint32_t lane = 0; lane < NET_LINK_LANES_MAX; lane++) {
-        sim_rng_seed(&dir->rng[lane], sim->config.seed, stream * NET_LINK_LANES_MAX + lane);
-    }
+    dir->fate_seed = sim->config.seed;
+    dir->fate_stream = stream;
+    memset(dir->next_lane_serial, 0, sizeof(dir->next_lane_serial));
     sim_conditions_set(&dir->conditions, NULL);
     sim_bucket_reset(&dir->bucket, 0, sim->now_us);
     for (uint32_t s = 0; s < SIM_WINDOW_SLOTS; s++) {
@@ -403,7 +407,11 @@ static void transmit(sim_guest_t *guest, uint32_t d, uint32_t index, int64_t tim
     window_add(&dir->sent, time_us, record->size);
     sim_fate_t fate = {.lost = true};
     if (!guest->cut) {
-        sim_fate_draw(&dir->rng[record->lane], &dir->conditions, record->kind == KIND_RELIABLE, &fate);
+        /* A cut draws nothing, so the attempts after it meet the fates they would have met. */
+        sim_rng_t rng;
+        sim_rng_attempt(&rng, dir->fate_seed, dir->fate_stream, record->lane, record->lane_serial, record->attempt);
+        sim_fate_draw(&rng, &dir->conditions, record->kind == KIND_RELIABLE, &fate);
+        record->attempt += record->attempt < UINT32_MAX ? 1U : 0U;
     }
     if (fate.lost) {
         if (record->kind == KIND_RELIABLE) {
@@ -496,6 +504,23 @@ static void backlog_depart(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, 
     }
     sim_bucket_take(&dir->bucket, dir->conditions.rate_bytes_per_s, time_us, dir->records[index].size);
     transmit(guest, d, index, time_us);
+}
+
+/* A resend waits for the rate and its lane's share like a first send, and is charged for it; it
+   goes ahead of its lane's newer messages, which the receiver holds behind it anyway. */
+static void backlog_retry(const net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, uint32_t index, int64_t time_us) {
+    sim_dir_t *dir = &guest->dir[d];
+    sim_record_t *record = &dir->records[index];
+    const uint32_t lane = record->lane;
+    if (dir->backlog_head[lane] == SIM_NONE) {
+        backlog_join(sim, guest, dir, lane);
+        dir->backlog_tail[lane] = index;
+    }
+    record->stage = STAGE_BACKLOG;
+    record->time_us = time_us;
+    record->next = dir->backlog_head[lane];
+    dir->backlog_head[lane] = index;
+    dir->backlog_len++;
 }
 
 static void inbox_push(sim_dir_t *dir, uint32_t index, int64_t time_us) {
@@ -672,7 +697,7 @@ static void timed_event(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, int
     } else if (dir->records[index].kind == KIND_CONTROL) {
         control_send(guest, d, index, time_us);
     } else {
-        transmit(guest, d, index, time_us);
+        backlog_retry(sim, guest, d, index, time_us);
     }
 }
 
@@ -765,6 +790,8 @@ static net_link_send_result_t dir_send(net_link_sim_t *sim, sim_dir_t *dir, uint
     record->lane = lane;
     record->size = size;
     record->seq = reliable ? dir->next_send_seq[lane]++ : 0;
+    record->lane_serial = dir->next_lane_serial[lane]++;
+    record->attempt = 0;
     record->serial = next_serial(sim);
     record->stage = STAGE_UNFLUSHED;
     list_push(dir, &dir->unflushed_head, &dir->unflushed_tail, index);

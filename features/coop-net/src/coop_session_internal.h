@@ -80,6 +80,7 @@ typedef struct coop_seat {
        acknowledges a packet only once its poll took it, so that is the game reading, whatever
        its transport acknowledged into a receive buffer. */
     bool watched;
+    bool greeted; /* the welcome and the roster are with the link: the handshake no longer goes first */
     double heard_s;
     double acked_s;
     /* The newest state packet of this side's the peer acknowledged, whatever the fate window

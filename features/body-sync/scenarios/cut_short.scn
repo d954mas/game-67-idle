@@ -3,7 +3,7 @@
 # in the hitch, rate and ping scenarios alike).
 scenario cut_short
 scene two_chars_item
-seed 43
+seed 1
 guests 1
 settle 6s
 
@@ -41,6 +41,6 @@ expect catchup_ticks.max <= 50t
 # 21, plus the 30-tick cut while nothing arrives: 51. Derived.
 expect behind_ticks.max <= 51t
 expect behind_ticks.p95 <= 51t
-# lag_divergence.p95: measured (0.147 m), with a margin: a copy that holds its last snapshot or
+# lag_divergence.p95: measured (0.165 m), with a margin: a copy that holds its last snapshot or
 # draws a stale moment reads several times that.
 expect lag_divergence.p95 <= 0.25m

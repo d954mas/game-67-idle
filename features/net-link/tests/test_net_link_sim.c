@@ -650,27 +650,30 @@ static void test_lanes_of_one_priority_share_the_rate(void) {
     lanes_share_the_rate(3, 1, 70, 80);
 }
 
-/* Which of a lane's messages arrive, sent alike, whether its lanes share a priority (they then
-   interleave on the wire) or not (one goes first). */
+/* Which unreliable messages arrive, sent alike, whatever order the lanes leave in: lane 0 mixes
+   reliable messages (resent while lost) with unreliable ones, lane 1 competes ahead of it, behind
+   it or beside it. */
 enum { FATE_EACH = 50 };
-static void fates_of(bool shared, uint64_t received[2]) {
+static void fates_of(uint8_t priority0, uint8_t priority1, uint64_t received[2]) {
     world_t w;
     net_link_sim_config_t config = config_of(6, 1, 2);
-    config.lanes.priority[1] = shared ? 0 : 1;
+    config.lanes.priority[0] = priority0;
+    config.lanes.priority[1] = priority1;
     config.unreliable_queue_bytes = 1U << 20;
+    config.reliable_queue_bytes = 1U << 20;
     config.queue_messages = 4096;
     world_open(&w, &config, 1);
-    const net_link_conditions_t lossy = {.delay_ms = 20, .jitter_ms = 30, .loss = 0.3F, .rate_bytes_per_s = 20000};
+    const net_link_conditions_t lossy = {.delay_ms = 20, .jitter_ms = 30, .loss = 0.3F, .retransmit_ms = 50, .rate_bytes_per_s = 20000};
     net_link_sim_set_conditions(w.sim, w.guest[0], NET_LINK_SIM_TO_GUEST, &lossy);
     for (uint32_t seq = 0; seq < FATE_EACH; seq++) {
-        for (uint8_t lane = 0; lane < 2; lane++) {
-            TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], lane, NET_LINK_SEND_UNRELIABLE, lane, seq, 100));
-        }
+        const uint32_t lane0 = seq % 2 == 0 ? NET_LINK_SEND_RELIABLE : NET_LINK_SEND_UNRELIABLE;
+        TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, lane0, 0, seq, 100));
+        TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 1, NET_LINK_SEND_UNRELIABLE, 1, seq, 100));
     }
     net_link_flush(w.host);
     received[0] = received[1] = 0;
     net_link_event_t events[BATCH];
-    for (int step = 0; step < 2000; step++) {
+    for (int step = 0; step < 3000; step++) {
         net_link_sim_advance(w.sim, 0.001);
         const uint32_t n = net_link_poll(w.guest[0], events, BATCH);
         for (uint32_t e = 0; e < n; e++) {
@@ -683,12 +686,67 @@ static void fates_of(bool shared, uint64_t received[2]) {
 }
 
 static void test_scheduling_never_moves_which_message_is_lost(void) {
-    uint64_t apart[2], shared[2];
-    fates_of(false, apart);
-    fates_of(true, shared);
-    TEST_ASSERT_TRUE(apart[0] != 0 && apart[0] != (1ULL << FATE_EACH) - 1U); /* some lost, some not */
-    TEST_ASSERT_EQUAL_HEX64(apart[0], shared[0]);
-    TEST_ASSERT_EQUAL_HEX64(apart[1], shared[1]);
+    uint64_t first[2], second[2], shared[2];
+    fates_of(0, 1, first);
+    fates_of(1, 0, second);
+    fates_of(0, 0, shared);
+    const uint64_t evens = 0x5555555555555ULL & ((1ULL << FATE_EACH) - 1U);
+    TEST_ASSERT_EQUAL_HEX64_MESSAGE(evens, first[0] & evens, "a reliable message was lost for good");
+    TEST_ASSERT_TRUE((first[0] & ~evens) != 0 && (first[0] | evens) != (1ULL << FATE_EACH) - 1U); /* some lost, some not */
+    for (int lane = 0; lane < 2; lane++) {
+        TEST_ASSERT_EQUAL_HEX64(first[lane], second[lane]);
+        TEST_ASSERT_EQUAL_HEX64(first[lane], shared[lane]);
+    }
+}
+
+/* A message lost again and again is resent under the rate like a first send, and its lane pays
+   for the resends in its share. */
+static void test_resends_keep_to_the_rate_and_are_charged_to_their_lane(void) {
+    world_t w;
+    net_link_sim_config_t config = config_of(8, 1, 2);
+    config.lanes.priority[1] = 0;
+    config.reliable_queue_bytes = 1U << 20;
+    config.unreliable_queue_bytes = 1U << 20;
+    config.queue_messages = 4096;
+    world_open(&w, &config, 1);
+    const net_link_conditions_t slow = {.loss = 0.5F, .retransmit_ms = 50, .rate_bytes_per_s = 1000};
+    net_link_sim_set_conditions(w.sim, w.guest[0], NET_LINK_SIM_TO_GUEST, &slow);
+    for (uint32_t seq = 0; seq < 20; seq++) {
+        TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, NET_LINK_SEND_RELIABLE, 0, seq, 1000));
+    }
+    net_link_flush(w.host);
+    net_link_event_t events[BATCH];
+    for (int step = 0; step < 300; step++) {
+        net_link_sim_advance(w.sim, 0.1);
+        (void)net_link_poll(w.guest[0], events, BATCH);
+        net_link_stats_t stats;
+        TEST_ASSERT_TRUE(net_link_stats(w.host, w.at_host[0], &stats));
+        /* One 1000-byte message of debt over the window at most. */
+        TEST_ASSERT_TRUE_MESSAGE(step < 20 || stats.out_bytes_per_s <= 1300.0F, "resends went past the rate");
+    }
+    world_close(&w);
+
+    /* Both lanes at one weight and lossy: lane 1's unreliable messages get half the wire only if
+       lane 0 is charged for its resends, so a quarter of the rate arrives on lane 1. */
+    world_open(&w, &config, 1);
+    const net_link_conditions_t fast = {.loss = 0.5F, .retransmit_ms = 50, .rate_bytes_per_s = 20000};
+    net_link_sim_set_conditions(w.sim, w.guest[0], NET_LINK_SIM_TO_GUEST, &fast);
+    for (uint32_t seq = 0; seq < 600; seq++) {
+        TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, NET_LINK_SEND_RELIABLE, 0, seq, 500));
+        TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 1, NET_LINK_SEND_UNRELIABLE, 1, seq, 500));
+    }
+    net_link_flush(w.host);
+    uint64_t unreliable = 0;
+    for (int step = 0; step < 10000; step++) {
+        net_link_sim_advance(w.sim, 0.001);
+        const uint32_t n = net_link_poll(w.guest[0], events, BATCH);
+        for (uint32_t e = 0; e < n; e++) {
+            unreliable += events[e].type == NET_LINK_EVENT_MESSAGE && events[e].lane == 1 ? events[e].size : 0U;
+        }
+    }
+    /* Ten seconds at 20000 B/s: 200000 bytes, a quarter of it 50000. */
+    TEST_ASSERT_TRUE_MESSAGE(unreliable > 40000 && unreliable < 60000, "the resending lane was not charged for its resends");
+    world_close(&w);
 }
 
 static void test_a_receiver_that_does_not_poll_pushes_back(void) {
@@ -1250,6 +1308,7 @@ int main(void) {
     RUN_TEST(test_rate_limit_holds_and_the_priority_lane_goes_first);
     RUN_TEST(test_lanes_of_one_priority_share_the_rate);
     RUN_TEST(test_scheduling_never_moves_which_message_is_lost);
+    RUN_TEST(test_resends_keep_to_the_rate_and_are_charged_to_their_lane);
     RUN_TEST(test_a_receiver_that_does_not_poll_pushes_back);
     RUN_TEST(test_a_short_cut_holds_reliable_and_loses_unreliable);
     RUN_TEST(test_a_long_cut_times_out_both_ends);

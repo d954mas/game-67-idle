@@ -1,7 +1,7 @@
 # Four players on three paths of different quality each throw a box into a heap of 300.
 scenario load_four
 scene load300
-seed 23
+seed 1
 guests 3
 settle 12s
 

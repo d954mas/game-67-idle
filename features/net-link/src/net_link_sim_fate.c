@@ -14,6 +14,13 @@ static uint64_t mix64(uint64_t z) {
 
 void sim_rng_seed(sim_rng_t *rng, uint64_t seed, uint64_t stream) { rng->state = mix64(seed ^ mix64(stream + 0x9E3779B97F4A7C15ULL)); }
 
+void sim_rng_attempt(sim_rng_t *rng, uint64_t seed, uint64_t stream, uint32_t lane, uint32_t serial, uint32_t attempt) {
+    uint64_t h = mix64(seed ^ mix64(stream + 0x9E3779B97F4A7C15ULL));
+    h = mix64(h ^ ((uint64_t)lane + 0x9E3779B97F4A7C15ULL));
+    h = mix64(h ^ ((uint64_t)serial + 0x3C6EF372FE94F82AULL));
+    rng->state = mix64(h ^ ((uint64_t)attempt + 0xDAA66D2C7DDF743FULL));
+}
+
 double sim_rng_unit(sim_rng_t *rng) {
     rng->state += 0x9E3779B97F4A7C15ULL;
     return (double)(mix64(rng->state) >> 11) * (1.0 / 9007199254740992.0);

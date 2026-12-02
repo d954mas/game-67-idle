@@ -60,9 +60,14 @@ Behaviour every transport keeps:
 What it models, per direction of each host-guest path:
 
 - one-way delay plus an even jitter draw per packet; independent loss;
-  duplicates and a reorder hold-back for unreliable packets;
+  duplicates and a reorder hold-back for unreliable packets. Each attempt's
+  draws are a pure function of the seed, the path direction, the lane, the
+  message's place among its lane's sends and the attempt number, so no
+  priority, weight or rate moves which message is lost or how late it comes;
 - reliable retransmission after `retransmit_ms` (repeatable, no backoff), with
-  the receiver holding later messages of that lane only;
+  the receiver holding later messages of that lane only. A resend waits for
+  the rate and its lane's share like a first send, ahead of its lane's newer
+  messages, and is charged to that lane;
 - a token bucket per direction (20 ms of the rate as burst). Waiting packets
   leave by lane priority; lanes of equal priority share the rate by bytes in
   proportion to their weights (a lane whose backlog begins joins at the least

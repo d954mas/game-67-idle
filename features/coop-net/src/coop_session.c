@@ -342,6 +342,7 @@ uint32_t coop_session_tick(const coop_session_t *session) { return session ? ses
 void coop_seat_slots_look(const coop_session_t *session, coop_seat_t *path) {
     coop_slots_due(&path->slots, COOP_SLOT_SESSION, path->outbox_count > 0);
     coop_slots_due(&path->slots, COOP_SLOT_STATE, session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S);
+    coop_slots_overdue(&path->slots, path->greeted && session->now_s - path->state_sent_s >= 2.0 * (double)COOP_HEARTBEAT_S);
 }
 
 /* One empty state packet on `path`, on the state's turn: it takes a number only when the link
@@ -611,7 +612,9 @@ bool coop_session_send_session(coop_session_t *session, coop_seat_t *path, const
     if (size == 0 || size > COOP_OUTBOX_ENTRY_MAX || !coop_wire_route(msg->kind, &lane, &reliable) || !reliable) {
         return false;
     }
-    if (path->outbox_count == 0 && coop_session_link_send(session, path->peer, lane, NET_LINK_SEND_RELIABLE, session->scratch, size) == NET_LINK_SEND_OK) {
+    coop_seat_slots_look(session, path);
+    if (path->outbox_count == 0 && coop_slots_free(&path->slots, COOP_SLOT_SESSION) &&
+        coop_session_link_send(session, path->peer, lane, NET_LINK_SEND_RELIABLE, session->scratch, size) == NET_LINK_SEND_OK) {
         return true;
     }
     if (path->outbox_count >= session->outbox_max) {
@@ -628,13 +631,19 @@ bool coop_session_send_session(coop_session_t *session, coop_seat_t *path, const
 void coop_session_flush_outboxes(coop_session_t *session) {
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
         coop_seat_t *path = &session->seat[seat];
-        while (path->seated && path->outbox_count > 0) {
+        if (path->seated) {
+            coop_seat_slots_look(session, path);
+        }
+        while (path->seated && path->outbox_count > 0 && coop_slots_ask(&path->slots, COOP_SLOT_SESSION)) {
             const coop_outbox_entry_t *entry = &path->outbox[path->outbox_head];
             if (coop_session_link_send(session, path->peer, entry->lane, NET_LINK_SEND_RELIABLE, entry->bytes, entry->size) != NET_LINK_SEND_OK) {
                 break;
             }
             path->outbox_head = (uint8_t)((path->outbox_head + 1U) % COOP_OUTBOX_MAX);
             path->outbox_count--;
+        }
+        if (path->seated && path->outbox_count == 0) {
+            path->greeted = true;
         }
     }
 }

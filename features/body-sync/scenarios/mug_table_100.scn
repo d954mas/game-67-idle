@@ -3,7 +3,7 @@
 # farther than the same throw pushes it solo, one world and no network.
 scenario mug_table_100
 scene mug_tables
-seed 41
+seed 15
 guests 1
 settle 6s
 

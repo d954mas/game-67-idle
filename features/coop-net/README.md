@@ -248,7 +248,10 @@ emptied the link, so its own stall never reads as the peer's silence:
   take waits in the path's outbox and goes, in order, before anything later on
   that path, state packets and heartbeats included (a state send answers
   `DROPPED` meanwhile), retried at every `end_tick`. The session's own messages in an outbox take
-  a path's message slots first. Then three classes take turns
+  a path's message slots first, with one exception once the welcome and the roster are with the
+  link: a heartbeat late by a whole `COOP_HEARTBEAT_S` goes ahead of the next of them, once, on the
+  state's turn, so an outbox a slow link drains for longer than the timeout never silences the
+  path. The outbox keeps its order, and records still wait behind it. Then three classes take turns
   (`src/coop_slots.c`): the state, records and baseline pieces. The state is
   one class whether the game's state or an empty heartbeat: a state packet is
   a heartbeat, and a heartbeat due by the clock (`COOP_HEARTBEAT_S`) is demand

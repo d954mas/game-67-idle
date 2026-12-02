@@ -1537,6 +1537,40 @@ static void test_a_guests_burst_longer_on_the_wire_than_the_timeout_is_no_stall(
 
 static void test_bursts_both_ways_longer_on_the_wire_than_the_timeout_close_nobody(void) { burst_on_a_slow_path(104, true, true); }
 
+/* 24 seat notices queued to a guest whose link frees its one message slot about every 260 ms, at
+   a 5 s timeout: the outbox drains for over 6 s, and a heartbeat late by a heartbeat goes ahead
+   of its next notice, so the reading guest is never closed and every notice still arrives. */
+static void test_a_long_outbox_on_a_slow_slot_leaves_the_heartbeat(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 105, 1, &tiny);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = 5.0F;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    net_link_conditions_t clean = {0}, slow = {.delay_ms = 250.0F};
+    coop_world_conditions(&world, 0, &clean, &slow);
+    coop_world_run(&world, 1.0);
+    coop_log_clear(&world.guest_log[0]);
+    coop_seat_t *path = &world.host->seat[1];
+    for (uint32_t i = 0; i < 12; i++) {
+        const coop_wire_msg_t joined = {.kind = COOP_WIRE_JOINED, .seat = 2, .identity = 7000U + i};
+        const coop_wire_msg_t left = {.kind = COOP_WIRE_LEFT, .seat = 2, .reason = COOP_CLOSE_LEFT};
+        TEST_ASSERT_TRUE(coop_session_send_session(world.host, path, &joined));
+        TEST_ASSERT_TRUE(coop_session_send_session(world.host, path, &left));
+    }
+    TEST_ASSERT_TRUE(path->outbox_count >= 20);
+    coop_world_run(&world, 12.0);
+    TEST_ASSERT_NULL_MESSAGE(host_left(1), "the host closed a guest behind its own outbox");
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    TEST_ASSERT_EQUAL_UINT32(0, path->outbox_count);
+    TEST_ASSERT_EQUAL_UINT32(12, coop_log_count(&world.guest_log[0], COOP_EVENT_SEAT_JOINED));
+    TEST_ASSERT_EQUAL_UINT32(12, coop_log_count(&world.guest_log[0], COOP_EVENT_SEAT_LEFT));
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -1593,5 +1627,6 @@ int main(void) {
     RUN_TEST(test_a_burst_longer_on_the_wire_than_the_timeout_is_no_stall);
     RUN_TEST(test_a_guests_burst_longer_on_the_wire_than_the_timeout_is_no_stall);
     RUN_TEST(test_bursts_both_ways_longer_on_the_wire_than_the_timeout_close_nobody);
+    RUN_TEST(test_a_long_outbox_on_a_slow_slot_leaves_the_heartbeat);
     return UNITY_END();
 }

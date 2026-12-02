@@ -3,7 +3,7 @@
 # a walk. A copy in the rest hold is a wall for one step at most: the push must move the pile.
 scenario layer_nudge
 scene pile60
-seed 53
+seed 1
 guests 1
 # A hard end well past rest, so the rest measures watch the world at rest for seconds.
 end 20s

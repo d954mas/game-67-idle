@@ -3,7 +3,7 @@
 #include <string.h>
 
 /* The order: the session's own messages first, since the guest's view of the seats depends on
-   them. The state (or a due heartbeat), records and baseline pieces then rank by when they last
+   them, except that past the handshake a heartbeat late by a heartbeat goes ahead of the next one. The state (or a due heartbeat), records and baseline pieces then rank by when they last
    transmitted: the first that waits holds the turn and keeps it until it transmits, however long
    the link takes to free a slot, up to the hold limit. A rank list, not stamps, so nothing wraps.
    The state ranks first at the start, so the first heartbeat is never behind reliable work. */
@@ -44,6 +44,8 @@ void coop_slots_reset(coop_slots_t *slots, double give_up_s, double hold_s) {
     slots->hold_s = hold_s;
 }
 
+void coop_slots_overdue(coop_slots_t *slots, bool overdue) { slots->beat_overdue = overdue; }
+
 void coop_slots_due(coop_slots_t *slots, coop_slot_class_t which, bool due) {
     if (which == COOP_SLOT_SESSION) {
         slots->session_due = due;
@@ -67,13 +69,7 @@ void coop_slots_want(coop_slots_t *slots, coop_slot_class_t which) {
     }
 }
 
-bool coop_slots_free(const coop_slots_t *slots, coop_slot_class_t which) {
-    if (which == COOP_SLOT_SESSION) {
-        return true;
-    }
-    if (!ranked(which) || slots->session_due) {
-        return false;
-    }
+static bool turn_of(const coop_slots_t *slots, coop_slot_class_t which) {
     for (int i = 0; i < COOP_SLOT_RANKED && slots->order[i] != which; i++) {
         if (waits(slots, slots->order[i])) {
             return false;
@@ -82,9 +78,26 @@ bool coop_slots_free(const coop_slots_t *slots, coop_slot_class_t which) {
     return true;
 }
 
+/* An overdue heartbeat passes only the session's messages, and only on the state's turn: the
+   ranked classes keep their order, and the session is never held for a state that cannot go. */
+static bool overdue_turn(const coop_slots_t *slots) { return slots->beat_overdue && turn_of(slots, COOP_SLOT_STATE); }
+
+bool coop_slots_free(const coop_slots_t *slots, coop_slot_class_t which) {
+    if (which == COOP_SLOT_SESSION) {
+        return !overdue_turn(slots);
+    }
+    if (!ranked(which)) {
+        return false;
+    }
+    if (slots->session_due && !(which == COOP_SLOT_STATE && overdue_turn(slots))) {
+        return false;
+    }
+    return turn_of(slots, which);
+}
+
 bool coop_slots_ask(coop_slots_t *slots, coop_slot_class_t which) {
     if (!ranked(which)) {
-        return which == COOP_SLOT_SESSION;
+        return which == COOP_SLOT_SESSION && coop_slots_free(slots, which);
     }
     slots->here[which] = false;
     if (coop_slots_free(slots, which)) {
@@ -102,6 +115,7 @@ void coop_slots_took(coop_slots_t *slots, coop_slot_class_t which) {
     to_back(slots, which);
     if (which == COOP_SLOT_STATE) {
         slots->beat_due = false; /* any state packet answers a due heartbeat */
+        slots->beat_overdue = false;
     }
     if (slots->holder == which) {
         slots->holder = COOP_SLOT_CLASSES;

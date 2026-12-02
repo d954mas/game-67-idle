@@ -259,6 +259,35 @@ static void test_a_class_the_link_keeps_refusing_holds_back_no_one_for_long(void
     }
 }
 
+/* An outbox that never empties, a slot freed every tick: past the handshake the state still goes
+   within a heartbeat of being due, ahead of the session's next message, and the session goes on. */
+static void test_a_full_outbox_holds_the_heartbeat_back_at_most_a_heartbeat(void) {
+    fresh(1);
+    const double frame_s = 1.0 / 60.0;
+    double last_state_s = 0.0, worst_gap_s = 0.0;
+    uint32_t session_sent = 0;
+    for (int t = 0; t < 600; t++) {
+        next_tick(frame_s);
+        coop_slots_due(&slots, COOP_SLOT_SESSION, true);
+        coop_slots_overdue(&slots, link.clock_s - link.state_sent_s >= 2.0 * HEARTBEAT_S);
+        const uint32_t before = link.sent[COOP_SLOT_SESSION];
+        if (coop_slots_ask(&slots, COOP_SLOT_SESSION) && link.tick >= link.free_at) {
+            link.free_at = link.tick + link.drain;
+            link.sent[COOP_SLOT_SESSION]++;
+        }
+        session_sent += link.sent[COOP_SLOT_SESSION] - before;
+        if (beat()) {
+            const double gap = link.clock_s - last_state_s;
+            worst_gap_s = gap > worst_gap_s ? gap : worst_gap_s;
+            last_state_s = link.clock_s;
+        }
+        coop_slots_overdue(&slots, link.clock_s - link.state_sent_s >= 2.0 * HEARTBEAT_S);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(link.sent[COOP_SLOT_STATE] >= 4, "the state never went past the outbox");
+    TEST_ASSERT_TRUE_MESSAGE(worst_gap_s <= 2.0 * HEARTBEAT_S + 2.0 * frame_s, "the outbox held the heartbeat back past a heartbeat");
+    TEST_ASSERT_TRUE_MESSAGE(session_sent > 500, "the session stopped behind the state");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_session_goes_first_and_holds_the_rest);
@@ -269,5 +298,6 @@ int main(void) {
     RUN_TEST(test_the_order_survives_any_number_of_transmissions);
     RUN_TEST(test_every_class_that_keeps_asking_transmits_whatever_the_drain);
     RUN_TEST(test_a_class_the_link_keeps_refusing_holds_back_no_one_for_long);
+    RUN_TEST(test_a_full_outbox_holds_the_heartbeat_back_at_most_a_heartbeat);
     return UNITY_END();
 }

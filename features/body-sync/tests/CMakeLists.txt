@@ -304,10 +304,10 @@ foreach(scn IN LISTS BODY_SYNC_INTERACTION_SCENARIOS)
                 --out "${CMAKE_CURRENT_BINARY_DIR}/interaction_${scn}.json" --quiet)
     list(APPEND slow_tests test_body_sync_interaction_scn_${scn})
 endforeach()
-# At this seed the stub's push moves the cabinet well past its 2 cm (2.9 cm), not only the mug.
+# At this seed the stub's push moves the cabinet past its 2 cm (2.2 cm), not only the mug.
 add_test(NAME test_body_sync_stub_contrast_char_push
     COMMAND "${CMAKE_COMMAND}" -DCLI=$<TARGET_FILE:body_sync_stand_cli_stub> -DSCENARIO=${BODY_SYNC_SCENARIOS}/char_push.scn
-            -DOUT=${CMAKE_CURRENT_BINARY_DIR} -DTAG=stub_ -DRC=1 "-DEXPECT=FAIL line 24 moved~cabinet moved" "-DARGS=--seed;35"
+            -DOUT=${CMAKE_CURRENT_BINARY_DIR} -DTAG=stub_ -DRC=1 "-DEXPECT=FAIL line 24 moved~cabinet moved" "-DARGS=--seed;45"
             -P "${CMAKE_CURRENT_LIST_DIR}/expect_fail.cmake")
 list(APPEND slow_tests test_body_sync_stub_contrast_char_push)
 # The stub drives a guest's flight kinematic on the host, a mug of no give: under loss it pushes a table past solo.

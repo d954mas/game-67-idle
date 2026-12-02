@@ -12,6 +12,9 @@ typedef struct sim_rng {
 } sim_rng_t;
 
 void sim_rng_seed(sim_rng_t *rng, uint64_t seed, uint64_t stream);
+/* The stream of one attempt of one message: a pure function of the path direction's stream, the
+   lane, the message's place among its lane's sends and the attempt, so no schedule moves a fate. */
+void sim_rng_attempt(sim_rng_t *rng, uint64_t seed, uint64_t stream, uint32_t lane, uint32_t serial, uint32_t attempt);
 double sim_rng_unit(sim_rng_t *rng); /* [0, 1) */
 
 typedef struct sim_conditions {
