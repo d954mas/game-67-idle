@@ -1,0 +1,20 @@
+# The guest's process stops for 60 s, past the session's silence timeout: the host closes her
+# with TIMEOUT and keeps her seat; back, she reads the close, joins again and takes it.
+scenario stall_long
+scene two_chars_item
+seed 54
+guests 1
+settle 8s
+
+net g1 rtt 100ms jitter 20ms loss 2%
+
+p1 walk -1 -1
+at 3s stall g1 for 60s
+at 5s p0 walk 1 -1
+at 64s join g1
+at 67s p1 walk 1 1 as back
+
+expect result back done
+expect seat_kept g1 timeout
+expect agree_at_rest 1cm 2deg
+expect no_stuck

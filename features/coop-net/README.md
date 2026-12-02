@@ -227,6 +227,24 @@ emptied the link, so its own stall never reads as the peer's silence:
   waited out this side's own stall all arrive. The rest is dropped unread and
   counted in `state_flooded`; nobody is closed for it.
 
+## Pacing a weak channel
+
+`coop_pace.h` is a plain-data helper beside the session, one path per seat:
+the game feeds it `coop_session_stats` once a tick and asks, per seat,
+`coop_pace_due` (does this tick send a state packet) and `coop_pace_budget`
+(how many bytes it may take), and gives `coop_pace_idle_ticks` to
+`coop_session_set_idle_ticks`. The signal is the link's unreliable queue on
+the path over the state rate handed to it: past three ticks to drain, the
+channel carries less than is sent. It steps down at most once per hold (four
+ticks or two round trips): the interval 1 -> `interval_max` (2: 30 packets a
+second at 60 Hz), then the budget x0.7 to `budget_min`. It steps up one step
+per clear time of an empty queue; a step up answered by a full queue within
+the clear time doubles it (2 s to 32 s), one that holds halves it, so a channel
+at the edge is probed ever more rarely. `coop_pace_annotate` writes each
+path's interval and budget into the stats, and the overlay prints them (the
+compact line only when the interval is not 1). Any sender may use it or
+replace it: the session never reads it.
+
 ## Kept seats
 
 A host created with `keep_seats` keeps a guest's seat for its player when the

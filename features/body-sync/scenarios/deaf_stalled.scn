@@ -1,0 +1,23 @@
+# The guest stops reading for good but keeps sending; she grabs, and the host's answer waits in
+# her queue. Nothing of it is taken for the session's silence timeout: the host closes her with
+# STALLED and keeps her seat, and she joins again.
+scenario deaf_stalled
+scene two_chars_item
+seed 55
+guests 1
+settle 8s
+
+net g1 rtt 100ms jitter 20ms loss 2%
+
+p1 walk box
+at 3s deaf g1 for 70s
+at 4s p1 grab box as deaf_grab
+at 5s p0 walk 1 -1
+at 75s join g1
+at 78s p1 walk -1 1 as back
+
+expect result deaf_grab refused
+expect result back done
+expect seat_kept g1 stalled
+expect agree_at_rest 1cm 2deg
+expect no_stuck

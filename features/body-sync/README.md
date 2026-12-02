@@ -1257,6 +1257,7 @@ rate <host|gN> <x>hz                 # that endpoint steps x times a second of v
 at <time> cut <guest> for <time>     # nothing passes; 10 s or more disconnects
 at <time> stall <host|gN> for <time> # a long frame, then the missed ticks, 8 a frame
 at <time> deaf <host|gN> for <time>  # steps and sends, reads nothing
+at <time> flood <gN> for <time>      # each state packet 100 times more; the host's cap drops the rest
 at <time> leave <host|gN>            # its session ends; the host's ends every guest's
 at <time> join <gN>                  # a new session, world and seam, from the host's table
 

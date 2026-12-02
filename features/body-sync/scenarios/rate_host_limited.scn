@@ -1,0 +1,38 @@
+# The host's channel to the guest narrows below what full pace sends (about 1.8 KB/s on the link
+# in this scene) for 8 s, then frees.
+# The host's pace (coop_pace) slows its state packets by itself and comes back once the channel
+# carries again; the run stays playable throughout.
+scenario rate_host_limited
+scene two_chars_item
+seed 52
+guests 1
+end 40s
+
+net g1 rtt 100ms jitter 10ms loss 1%
+at 1s net g1 to_guest rate 1200B/s
+at 9s net g1 to_guest rate off
+
+p0 walk box
+p0 grab box as lift
+p0 wait 300ms
+p0 throw 1.6 0.6 0.4 speed 6 as throw
+p1 walk -1 -1 speed 2.5
+at 4s p1 walk 1 1 as p1_back
+at 6s p0 walk -1 1
+
+expect result lift granted
+expect result throw done
+# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
+# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
+expect own_ticks.max <= 0t
+expect agree_at_rest 1cm 2deg
+expect no_stuck
+expect effects_once
+# Derived: the pace's first step halves the rate, 60 to 30 ticks a second; a whole second of the
+# narrow channel never carries every tick.
+expect send_rate.min <= 45
+# Derived: the channel frees 31 s before the end. Probes during the 8 s narrow phase double the
+# clear time at most to 16 s (2 + 4 + 8 s of probing fill it); each step back up waits one clear
+# time and a held step halves it, so the climb from the floor ends well inside 31 s and the last
+# whole second sends nearly every tick.
+expect send_shortfall.end <= 6

@@ -85,6 +85,7 @@ box3d_enable(test_body_sync_checks)
 add_test(NAME test_body_sync_checks_mug_table COMMAND test_body_sync_checks --mug-table WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME test_body_sync_checks_own_ticks COMMAND test_body_sync_checks --own-ticks WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 add_test(NAME test_body_sync_checks_seat_rejoin COMMAND test_body_sync_checks --seat-rejoin WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+add_test(NAME test_body_sync_checks_pace COMMAND test_body_sync_checks --pace WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 body_sync_test(test_body_sync_claims LIBS body_sync_stand body_sync)
 box3d_enable(test_body_sync_claims)
 # The claims suite's host-authority cases on the stub, the contract's reference.
@@ -209,7 +210,8 @@ set(BODY_SYNC_LAYER_KG 20)
 # joiner never waits on the table pose join_drift measures. seat_rejoin_pile: the stub has no
 # second layer to push the pile with.
 set(BODY_SYNC_REAL_SCENARIOS char_push layer_bounce layer_pile layer_push layer_rest layer_stand layer_nudge layer_leave
-    mug_table_100 mug_table_250 mug_table_jitter seat_join_held seat_rejoin_pile)
+    mug_table_100 mug_table_250 mug_table_jitter seat_join_held seat_rejoin_pile
+    rate_host_limited stall_short stall_long deaf_stalled flood_guest)
 # One seed, two processes, byte-equal metrics: the core case and the playback's edges.
 set(BODY_SYNC_TWICE_SCENARIOS two_walk bounce_wall cut_short cut_long hitch_guest hitch_host rate_mismatch rate_rough two_ping)
 set(BODY_SYNC_IMPLS "body_sync_stand_cli|" "body_sync_stand_cli_stub|stub_")
@@ -311,7 +313,7 @@ add_test(NAME test_body_sync_stub_contrast_mug_table
     COMMAND "${CMAKE_COMMAND}" -DCLI=$<TARGET_FILE:body_sync_stand_cli_stub> -DSCENARIO=${BODY_SYNC_SCENARIOS}/mug_table_100.scn
             -DOUT=${CMAKE_CURRENT_BINARY_DIR} -DTAG=stub_ -DRC=1 "-DEXPECT=FAIL line 4[345] moved~m solo" "-DARGS=--seed;54"
             -P "${CMAKE_CURRENT_LIST_DIR}/expect_fail.cmake")
-list(APPEND slow_tests test_body_sync_stub_contrast_mug_table test_body_sync_checks_mug_table test_body_sync_checks_own_ticks test_body_sync_checks_seat_rejoin)
+list(APPEND slow_tests test_body_sync_stub_contrast_mug_table test_body_sync_checks_mug_table test_body_sync_checks_own_ticks test_body_sync_checks_seat_rejoin test_body_sync_checks_pace)
 set_tests_properties(${core_tests} PROPERTIES LABELS "core")
 set_tests_properties(${slow_tests} PROPERTIES LABELS "slow")
 

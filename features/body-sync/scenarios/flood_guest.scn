@@ -1,0 +1,23 @@
+# The guest sends every state packet a hundred times over for 5 s: the host's session takes at
+# most its cap a tick and drops the rest, nobody is closed, and the run plays as ever.
+scenario flood_guest
+scene two_chars_item
+seed 56
+guests 1
+settle 6s
+
+net g1 rtt 100ms jitter 10ms loss 1%
+
+p1 walk box
+p1 grab box as grab
+at 1s flood g1 for 5s
+p1 walk 2 2
+p1 drop as put
+p0 walk -2 -2
+
+expect result grab granted
+expect result put done
+expect own_ticks.max <= 0t
+expect agree_at_rest 1cm 2deg
+expect no_stuck
+expect effects_once

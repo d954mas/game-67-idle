@@ -356,6 +356,8 @@ typedef struct stand_metrics {
     double join_drift[BODY_SYNC_GUESTS_MAX];
     uint32_t join_ticks[BODY_SYNC_GUESTS_MAX];
     uint32_t bytes_second[BODY_SYNC_GUESTS_MAX][2][BODY_SYNC_KINDS_ALL][BODY_SYNC_TIME_MAX_S];
+    uint16_t state_ticks_second[BODY_SYNC_GUESTS_MAX][BODY_SYNC_TIME_MAX_S]; /* host ticks with a state packet to the guest */
+    uint32_t state_flooded[BODY_SYNC_GUESTS_MAX];
     uint64_t bytes_total[BODY_SYNC_GUESTS_MAX][2][BODY_SYNC_KINDS_ALL];
     double link_rate_sum[BODY_SYNC_GUESTS_MAX][2];
     uint32_t link_rate_count[BODY_SYNC_GUESTS_MAX][2];
@@ -423,6 +425,8 @@ void stand_metrics_catchup(stand_metrics_t *metrics, uint32_t guest, uint32_t ti
 void stand_metrics_copy_speed(stand_metrics_t *metrics, uint32_t guest, double speed);
 void stand_metrics_layer_hit(stand_metrics_t *metrics, uint32_t guest, uint32_t tick, double pause_divergence);
 void stand_metrics_bytes(stand_metrics_t *metrics, uint32_t guest, int direction, uint32_t kind, uint64_t bytes, uint32_t tick);
+/* The host sent `guest` a state packet in `tick`; once a tick at most. */
+void stand_metrics_state_tick(stand_metrics_t *metrics, uint32_t guest, uint32_t tick);
 void stand_metrics_link(stand_metrics_t *metrics, uint32_t guest, int direction, double bytes_per_s);
 void stand_metrics_closed(stand_metrics_t *metrics, uint8_t seat, uint32_t tick, uint32_t reason, const char *reason_name);
 /* Fills the guests' summaries of the report from what was sampled. */

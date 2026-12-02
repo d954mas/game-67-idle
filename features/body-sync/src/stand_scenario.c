@@ -598,13 +598,17 @@ static bool timed_condition(parser_t *p, const line_words_t *w, uint32_t first, 
     e.line = p->line;
     e.tick = tick;
     const char *kind = w->word[first];
-    e.kind = strcmp(kind, "cut") == 0 ? BODY_SYNC_NET_CUT : strcmp(kind, "stall") == 0 ? BODY_SYNC_NET_STALL : BODY_SYNC_NET_DEAF;
+    e.kind = strcmp(kind, "cut") == 0     ? BODY_SYNC_NET_CUT
+             : strcmp(kind, "stall") == 0 ? BODY_SYNC_NET_STALL
+             : strcmp(kind, "flood") == 0 ? BODY_SYNC_NET_FLOOD
+                                          : BODY_SYNC_NET_DEAF;
+    const bool guest_only = e.kind == BODY_SYNC_NET_CUT || e.kind == BODY_SYNC_NET_FLOOD;
     if (w->count != first + 4 || strcmp(w->word[first + 2], "for") != 0) {
         return refuse(p, "%s needs: <who> for <time>", kind);
     }
-    bool who = e.kind == BODY_SYNC_NET_CUT ? guest_word(w->word[first + 1], &e.endpoint) : endpoint_word(w->word[first + 1], &e.endpoint);
+    bool who = guest_only ? guest_word(w->word[first + 1], &e.endpoint) : endpoint_word(w->word[first + 1], &e.endpoint);
     if (!who) {
-        return refuse(p, e.kind == BODY_SYNC_NET_CUT ? "cut needs a guest g1..g3, not '%s'" : "'%s' is not host or g1..g3", w->word[first + 1]);
+        return refuse(p, guest_only ? "cut and flood need a guest g1..g3, not '%s'" : "'%s' is not host or g1..g3", w->word[first + 1]);
     }
     if (!time_word(p, w->word[first + 3], &e.duration_ticks)) {
         return false;
@@ -850,7 +854,7 @@ static bool statement(parser_t *p, const line_words_t *w) {
     if (strcmp(head, "net") == 0) {
         return net(p, w, first, tick);
     }
-    if (strcmp(head, "cut") == 0 || strcmp(head, "stall") == 0 || strcmp(head, "deaf") == 0) {
+    if (strcmp(head, "cut") == 0 || strcmp(head, "stall") == 0 || strcmp(head, "deaf") == 0 || strcmp(head, "flood") == 0) {
         if (!timed) {
             return refuse(p, "%s needs 'at <time>' before it", head);
         }

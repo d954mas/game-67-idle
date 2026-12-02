@@ -138,6 +138,15 @@ uint32_t coop_pace_interval(const coop_pace_t *pace, uint8_t seat) {
     return pace && seat < COOP_SEATS_MAX && pace->path[seat].live && pace->path[seat].interval > 0 ? pace->path[seat].interval : 1U;
 }
 
+void coop_pace_annotate(const coop_pace_t *pace, coop_session_stats_t *stats) {
+    for (uint8_t seat = 0; pace && stats && seat < COOP_SEATS_MAX; seat++) {
+        if (stats->path[seat] && pace->path[seat].live) {
+            stats->seats[seat].pace_interval = pace->path[seat].interval;
+            stats->seats[seat].pace_budget = pace->path[seat].budget;
+        }
+    }
+}
+
 uint32_t coop_pace_idle_ticks(const coop_pace_t *pace) {
     uint32_t most = 1;
     for (uint8_t seat = 0; pace && seat < COOP_SEATS_MAX; seat++) {

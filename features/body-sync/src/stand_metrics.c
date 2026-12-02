@@ -288,6 +288,28 @@ void stand_metrics_end_tick(stand_metrics_t *metrics) {
     }
 }
 
+void stand_metrics_state_tick(stand_metrics_t *metrics, uint32_t guest, uint32_t tick) {
+    uint32_t second = tick / BODY_SYNC_TICK_HZ;
+    if (guest < metrics->guests && second < BODY_SYNC_TIME_MAX_S && metrics->state_ticks_second[guest][second] < UINT16_MAX) {
+        metrics->state_ticks_second[guest][second]++;
+    }
+}
+
+/* Whole seconds only: the run's first and last are partial. */
+static void summarize_send_rate(const stand_metrics_t *m, uint32_t g, body_sync_guest_metrics_t *out) {
+    uint32_t whole = m->ticks / BODY_SYNC_TICK_HZ;
+    whole = whole > BODY_SYNC_TIME_MAX_S ? BODY_SYNC_TIME_MAX_S : whole;
+    uint32_t lowest = BODY_SYNC_TICK_HZ;
+    for (uint32_t s = 1; s < whole; s++) {
+        uint32_t n = m->state_ticks_second[g][s];
+        lowest = n > 0 && n < lowest ? n : lowest;
+    }
+    out->send_rate_min = lowest;
+    uint32_t last = whole > 0 ? m->state_ticks_second[g][whole - 1] : 0;
+    out->send_shortfall_end = last < BODY_SYNC_TICK_HZ ? BODY_SYNC_TICK_HZ - last : 0;
+    out->state_flooded = m->state_flooded[g];
+}
+
 void stand_metrics_bytes(stand_metrics_t *metrics, uint32_t guest, int direction, uint32_t kind, uint64_t bytes, uint32_t tick) {
     if (guest >= metrics->guests || (direction != STAND_DIR_TO_GUEST && direction != STAND_DIR_TO_HOST) || kind >= BODY_SYNC_KINDS_ALL ||
         bytes == 0) {
@@ -409,6 +431,7 @@ void stand_metrics_summarize(const stand_metrics_t *metrics, body_sync_report_t 
         out->local_samples = metrics->local_samples[g];
         out->lost_takes = metrics->lost_takes[g];
         out->lost_take_max_m = metrics->lost_take_max[g];
+        summarize_send_rate(metrics, g, out);
         summarize_bytes(metrics, g, STAND_DIR_TO_GUEST, &out->to_guest);
         summarize_bytes(metrics, g, STAND_DIR_TO_HOST, &out->to_host);
     }
@@ -446,6 +469,7 @@ static const struct {
     {"cues_heard.count", STAND_UNIT_COUNT},      {"cue_early.count", STAND_UNIT_COUNT},       {"cue_shed.count", STAND_UNIT_COUNT},
     {"cue_lead_ticks.max", STAND_UNIT_TICKS},    {"cue_late_ticks.max", STAND_UNIT_TICKS},    {"cue_capped.count", STAND_UNIT_COUNT},    {"claim_timeouts.count", STAND_UNIT_COUNT},
     {"cue_implausible.count", STAND_UNIT_COUNT},
+    {"send_rate.min", STAND_UNIT_COUNT},         {"send_shortfall.end", STAND_UNIT_COUNT},
 };
 
 bool stand_metric_unit(const char *name, stand_metric_unit_t *unit) {
@@ -749,6 +773,10 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = (double)m->cue_capped;
         } else if (strcmp(name, "cue_implausible.count") == 0) {
             v = (double)m->cue_implausible;
+        } else if (strcmp(name, "send_rate.min") == 0) {
+            v = (double)m->send_rate_min;
+        } else if (strcmp(name, "send_shortfall.end") == 0) {
+            v = (double)m->send_shortfall_end;
         } else if (strcmp(name, "late_drops.count") == 0) {
             v = (double)m->late_drops;
         } else if (strcmp(name, "step.count") == 0) {

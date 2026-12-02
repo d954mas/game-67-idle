@@ -123,6 +123,11 @@ extern "C" {
        as refused
      cue_capped.count [claims]: this guest's claims that came past the host's cue cap in one host
        tick: judged as intents without a cue, the cue neither played nor relayed
+     send_rate.min [ticks a second]: the fewest ticks of a whole second in which the host sent this
+       guest a state packet, over the seconds it sent any: below the tick rate once the host's
+       pacing (coop_pace) slowed for a weak channel
+     send_shortfall.end [ticks]: the tick rate less the ticks of the run's last whole second that
+       carried a state packet to this guest: near 0 once the pace came back
      cue_implausible.count [cues]: relayed cues this guest refused, and this guest's claims the
        host refused, for a tick further from the receiver's picture of the cue's origin than
        BODY_SYNC_CUE_FAR_TICKS (body_sync_cues.h); cues_once fails on any
@@ -323,6 +328,11 @@ typedef struct body_sync_guest_metrics {
     uint32_t claim_timeouts; /* this guest's claims the host left unanswered past the limit */
     uint32_t cue_capped;     /* this guest's claims whose cue the host's per-tick cap dropped */
     uint32_t cue_implausible; /* cues refused as stamped far from their origin's picture (FAR) */
+    /* Ticks a second the host sent this guest a state packet: the lowest over the whole seconds
+       it sent any, and how far the last whole second fell short of every tick. */
+    uint32_t send_rate_min;
+    uint32_t send_shortfall_end;
+    uint32_t state_flooded; /* this guest's state packets the host's session dropped past its cap */
 } body_sync_guest_metrics_t;
 
 typedef struct body_sync_action_metrics {

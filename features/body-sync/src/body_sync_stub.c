@@ -793,6 +793,8 @@ static bool eligible(const body_sync_t *s, uint32_t slot, uint8_t seat, stub_bod
     return true;
 }
 
+uint32_t body_sync_state_budget_min(const body_sync_t *s) { return s ? 64u : 0u; }
+
 bool body_sync_write_state(body_sync_t *s, uint8_t seat, uint8_t *buffer, uint32_t capacity, uint32_t *size) {
     *size = 0;
     if (!seat_ok(s, seat) || !s->joined[seat] || (!is_host(s) && seat != BODY_SYNC_SEAT_HOST) || capacity < 64 || !buffer) {

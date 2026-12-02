@@ -70,5 +70,8 @@ uint32_t coop_pace_interval(const coop_pace_t *pace, uint8_t seat);
 /* The longest interval of any path: what coop_session_set_idle_ticks should get, so the
    session adds no empty packets between a paced path's own. */
 uint32_t coop_pace_idle_ticks(const coop_pace_t *pace);
+/* Writes each live path's interval and budget into `stats` (pace_interval, pace_budget), so the
+   overlay that prints the stats shows the pace. */
+void coop_pace_annotate(const coop_pace_t *pace, coop_session_stats_t *stats);
 
 #endif

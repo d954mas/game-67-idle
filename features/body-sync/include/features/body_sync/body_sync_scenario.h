@@ -87,6 +87,8 @@ extern "C" {
      at <time> stall <endpoint> for <time> the endpoint's frame stops, then it runs the missed
                                            ticks back to back, at most 8 a frame
      at <time> deaf <endpoint> for <time>  it keeps stepping and sending but reads nothing
+     at <time> flood <guest> for <time>    each state packet it sends goes 100 times more: the
+                                           host's session drops what passes its cap
      at <time> leave <endpoint>            its session ends (coop_session_destroy); the host's ends
                                            the run for every guest
      at <time> join <guest>                it connects again with a new world and seam and takes
@@ -230,6 +232,7 @@ typedef enum body_sync_net_kind {
     BODY_SYNC_NET_DEAF,
     BODY_SYNC_NET_LEAVE,
     BODY_SYNC_NET_JOIN,
+    BODY_SYNC_NET_FLOOD, /* a guest sends each state packet many times over: the host's cap drops the rest */
 } body_sync_net_kind_t;
 
 /* Bits of body_sync_net_event.fields: which fields of `conditions` the line sets. */

@@ -370,6 +370,31 @@ static void test_a_rate_or_share_that_overflows_prints_finite(void) {
     TEST_ASSERT_NULL_MESSAGE(strstr(text, "inf"), text);
 }
 
+/* The pace and the flood show where a path has them, and nothing is added where it has none. */
+static void test_the_overlay_shows_the_pace_and_the_flood(void) {
+    coop_session_stats_t now;
+    memset(&now, 0, sizeof(now));
+    now.host = true;
+    now.seat = COOP_SEAT_HOST;
+    now.path[1] = true;
+    now.seats[1].rtt_ms = 40.0F;
+    now.seats[1].state_flooded = 7;
+    now.seats[1].pace_interval = 2;
+    now.seats[1].pace_budget = 700;
+    char text[1024];
+    coop_session_stats_format(text, sizeof(text), &now, NULL, 0.0);
+    TEST_ASSERT_NOT_NULL(strstr(text, "flooded 7"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "pace every 2 ticks budget 700 B"));
+    coop_session_stats_format_compact(text, sizeof(text), &now, NULL, 0.0);
+    TEST_ASSERT_NOT_NULL(strstr(text, "1/2"));
+    now.seats[1].pace_interval = 1;
+    coop_session_stats_format_compact(text, sizeof(text), &now, NULL, 0.0);
+    TEST_ASSERT_NULL(strstr(text, "1/"));
+    now.seats[1].pace_interval = 0;
+    coop_session_stats_format(text, sizeof(text), &now, NULL, 0.0);
+    TEST_ASSERT_NULL(strstr(text, "pace"));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_rate_or_share_that_overflows_prints_finite);
@@ -383,5 +408,6 @@ int main(void) {
     RUN_TEST(test_capture_report_prints_each_lanes_bytes_and_mean);
     RUN_TEST(test_unknown_values_print_as_a_dash);
     RUN_TEST(test_rates_need_a_real_interval_and_totals_never_wrap);
+    RUN_TEST(test_the_overlay_shows_the_pace_and_the_flood);
     return UNITY_END();
 }

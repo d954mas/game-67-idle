@@ -82,6 +82,9 @@ typedef struct body_sync_stand_config {
     /* A planted defect: the host reports a seat's end as kept and frees the seat in the same
        moment, so another guest takes it and the returning one is seated elsewhere. */
     bool plant_seat_freed_at_end;
+    /* A planted defect: no endpoint paces its state packets (coop_pace): every tick, the whole
+       budget, whatever the channel carries. */
+    bool plant_pace_off;
     /* Every message each endpoint's link sends and polls goes here, tagged with the endpoint
        (host 0, gN N) and timed by the simulated network's clock: the run's packet recording
        (coop_capture_report reads it). The caller's: it outlives the stand. NULL: none. */

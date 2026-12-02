@@ -1,0 +1,21 @@
+# The guest's process stops for 10 s while she holds the box: inside the session's silence
+# timeout, so she keeps her seat, runs the missed ticks back and the worlds agree at rest.
+scenario stall_short
+scene two_chars_item
+seed 53
+guests 1
+settle 8s
+
+net g1 rtt 100ms jitter 20ms loss 2%
+
+p1 walk box
+p1 grab box as grab
+at 3s stall g1 for 10s
+at 5s p0 walk 1 -1
+at 15s p1 throw 2 0.5 -1 speed 4 as throw
+
+expect result grab granted
+expect result throw done
+expect agree_at_rest 1cm 2deg
+expect no_stuck
+expect effects_once

@@ -6,6 +6,7 @@
 
 #include "features/body_sync/body_sync_cues.h"
 #include "features/body_sync/body_sync_stand.h"
+#include "features/coop_net/coop_pace.h"
 #include "features/coop_net/coop_session.h"
 #include "features/net_link/net_link_sim.h"
 #include "stand_logic.h"
@@ -31,7 +32,8 @@ enum {
     CUE_HOLD_TICKS = 30,
     EFFECT_SPAWNS_MAX = STAND_BREAK_SPAWNS_MAX,
     PACKET_MAX = 2048,
-    CATCH_UP_MAX = 8,         /* ticks a stalled endpoint runs in one frame when it comes back */
+    CATCH_UP_MAX = 8,
+    FLOOD_PER_TICK = 100, /* state packets a flooding guest adds a tick: three times the host's cap */         /* ticks a stalled endpoint runs in one frame when it comes back */
     REST_TICKS = 30,          /* 0.5 s of stillness counts as rest */
     LAG_TICKS = 60,           /* the layer's longest pause: a copy touched within it may still move */
     STUCK_TICKS = 120,        /* 2 s */
@@ -134,7 +136,7 @@ typedef struct handover_track {
 /* What an endpoint keeps across a rejoin: the run's evidence and the network items scheduled on
    it, never its session's state. Every counter the run's checks read lives here. */
 typedef struct endpoint_kept {
-    uint32_t stall_until, deaf_until;
+    uint32_t stall_until, deaf_until, flood_until;
     uint32_t cues_shed[BODY_SYNC_ENDPOINTS_MAX]; /* host: cue records to each guest shed by a full queue */
     uint32_t records_lost; /* other records a full queue could not take: effects_once fails on them */
     uint32_t claim_stale;
@@ -167,6 +169,8 @@ typedef struct endpoint {
     body_sync_t *sync;
     net_link_t *link;
     coop_session_t *session;
+    coop_pace_t pace; /* this endpoint's state packets to each seat, set up at its first send */
+    bool paced;
     stand_character_t character; /* the player this endpoint controls */
     stand_character_t others[BODY_SYNC_GUESTS_MAX]; /* the reference run's host: players 1.., local too */
     uint32_t ticks_run;
@@ -350,6 +354,7 @@ struct body_sync_stand {
     bool plant_seats_dropped;                     /* body_sync_stand_config_t.plant_seats_dropped */
     bool plant_orphans_frozen;                    /* stand_testing_plant_orphans_frozen */
     bool plant_seat_freed_at_end;                 /* body_sync_stand_config_t.plant_seat_freed_at_end */
+    bool plant_pace_off;                          /* body_sync_stand_config_t.plant_pace_off */
     /* The host's record of each guest's seat, by link identity: coop-net hands a seat out, so a
        kept one is the only reason a returning player finds hers where it was. */
     uint8_t seat_first[BODY_SYNC_ENDPOINTS_MAX]; /* the seat her first join took, +1 */
@@ -2253,11 +2258,34 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
 
 static int guest_of(const endpoint_t *ep, uint8_t seat) { return is_host_ep(ep) ? (int)seat - 1 : (int)ep->index - 1; }
 
+/* The pace of this endpoint's state packets to each seat follows its session's stats; the
+   budget at full pace is the seam's packet, the floor what keeps its staleness bound. */
+static void pace_look(body_sync_stand_t *st, endpoint_t *ep, uint32_t cap_state) {
+    if (!ep->paced) {
+        uint32_t floor = body_sync_state_budget_min(ep->sync);
+        coop_pace_config_t pc = {.tick_hz = BODY_SYNC_TICK_HZ, .budget_max = cap_state, .budget_min = floor < cap_state ? floor : cap_state};
+        ep->paced = coop_pace_init(&ep->pace, &pc);
+    }
+    coop_session_stats_t stats;
+    coop_session_stats(ep->session, &stats);
+    if (ep->paced) {
+        coop_pace_update(&ep->pace, &stats, net_link_sim_time(st->sim));
+    }
+    for (uint8_t seat = 1; is_host_ep(ep) && seat < st->endpoints && seat <= BODY_SYNC_GUESTS_MAX; seat++) {
+        if (stats.path[seat] && stats.seats[seat].state_flooded > st->metrics.state_flooded[seat - 1u]) {
+            st->metrics.state_flooded[seat - 1u] = stats.seats[seat].state_flooded;
+        }
+    }
+}
+
 static void send_all(body_sync_stand_t *st, endpoint_t *ep) {
     uint32_t cap_state = coop_session_state_max(ep->session);
     uint32_t cap_record = coop_session_record_max(ep->session);
     cap_state = cap_state > PACKET_MAX ? PACKET_MAX : cap_state;
     cap_record = cap_record > PACKET_MAX ? PACKET_MAX : cap_record;
+    pace_look(st, ep, cap_state);
+    const bool pacing = ep->paced && !st->plant_pace_off;
+    const uint32_t tick = coop_session_tick(ep->session);
     for (uint8_t seat = 0; seat < st->endpoints; seat++) {
         if (seat == ep->index || (!is_host_ep(ep) && seat != BODY_SYNC_SEAT_HOST) || !coop_session_seated(ep->session, seat)) {
             continue;
@@ -2265,12 +2293,23 @@ static void send_all(body_sync_stand_t *st, endpoint_t *ep) {
         int guest = guest_of(ep, seat);
         int direction = is_host_ep(ep) ? STAND_DIR_TO_GUEST : STAND_DIR_TO_HOST;
         uint32_t size = 0, flushed = 0;
-        while (body_sync_write_state(ep->sync, seat, st->packet, cap_state, &size)) {
+        const bool due = !pacing || coop_pace_due(&ep->pace, seat, tick);
+        const uint32_t budget = pacing ? coop_pace_budget(&ep->pace, seat) : cap_state;
+        bool sent_state = false;
+        while (due && body_sync_write_state(ep->sync, seat, st->packet, budget < cap_state ? budget : cap_state, &size)) {
             uint16_t number = 0;
             flushed += size;
             if (coop_session_send_state(ep->session, seat, st->packet, size, &number) == COOP_SEND_OK) {
                 body_sync_state_sent(ep->sync, seat, number);
             }
+            sent_state = true;
+            /* A flooding guest: the same packet again and again, as fast as its link takes. */
+            for (uint32_t n = 0; !is_host_ep(ep) && st->now < ep->kept.flood_until && n < FLOOD_PER_TICK; n++) {
+                (void)coop_session_send_state(ep->session, seat, st->packet, size, NULL);
+            }
+        }
+        if (sent_state && is_host_ep(ep) && guest >= 0) {
+            stand_metrics_state_tick(&st->metrics, (uint32_t)guest, st->now);
         }
         uint16_t numbers[64];
         uint32_t n = body_sync_unresolved(ep->sync, seat, numbers, 64);
@@ -2311,6 +2350,7 @@ static void send_all(body_sync_stand_t *st, endpoint_t *ep) {
             st->flush_over[guest]++;
         }
     }
+    coop_session_set_idle_ticks(ep->session, pacing ? coop_pace_idle_ticks(&ep->pace) : 1U);
 }
 
 /* ---- one endpoint tick ---- */
@@ -2802,6 +2842,13 @@ static coop_session_t *guest_session(body_sync_stand_t *st, endpoint_t *ep, uint
 /* Its old link's place frees once the host has polled its leave: until then the join waits. */
 static void try_join(body_sync_stand_t *st, uint8_t g) {
     endpoint_t *ep = &st->ep[g];
+    if (!ep->active && ep->link) {
+        /* Its session closed (a timeout, a stall): the old connection gives its place back. */
+        coop_session_destroy(ep->session);
+        ep->session = NULL;
+        net_link_destroy(ep->link);
+        ep->link = NULL;
+    }
     net_link_t *link = net_link_sim_guest(st->sim, 100u + g);
     if (!link) {
         return;
@@ -2849,7 +2896,7 @@ static void fire_net(body_sync_stand_t *st, const body_sync_net_event_t *e) {
     if (st->local || e->endpoint >= st->endpoints) {
         return;
     }
-    if (e->kind != BODY_SYNC_NET_CONDITIONS && e->duration_ticks > st->frozen_max) {
+    if (e->kind != BODY_SYNC_NET_CONDITIONS && e->kind != BODY_SYNC_NET_FLOOD && e->duration_ticks > st->frozen_max) {
         st->frozen_max = e->duration_ticks;
     }
     switch (e->kind) {
@@ -2883,6 +2930,9 @@ static void fire_net(body_sync_stand_t *st, const body_sync_net_event_t *e) {
         break;
     case BODY_SYNC_NET_DEAF:
         st->ep[e->endpoint].kept.deaf_until = e->tick + e->duration_ticks;
+        break;
+    case BODY_SYNC_NET_FLOOD:
+        st->ep[e->endpoint].kept.flood_until = e->tick + e->duration_ticks;
         break;
     case BODY_SYNC_NET_LEAVE:
         if (e->endpoint == BODY_SYNC_ENDPOINT_HOST) {
@@ -5295,6 +5345,9 @@ bool body_sync_stand_net_stats(const body_sync_stand_t *st, uint32_t endpoint, s
     const endpoint_t *ep = &st->ep[endpoint];
     if (session) {
         coop_session_stats(ep->session, session);
+        if (ep->paced && !st->plant_pace_off) {
+            coop_pace_annotate(&ep->pace, session);
+        }
     }
     if (sync) {
         body_sync_stats(ep->sync, sync);
@@ -5398,10 +5451,14 @@ static coop_session_t *guest_session(body_sync_stand_t *st, endpoint_t *ep, uint
     return ep->link ? coop_session_join(&gc) : NULL;
 }
 
-/* A guest whose first leave or join in the scenario is a join is away from the start. */
+/* A guest whose first leave or join in the scenario is a join is away from the start, unless a
+   stall or deafness of hers comes first: that join is her return after the host closed her. */
 static bool away_at_start(const body_sync_stand_t *st, uint32_t g) {
     for (uint32_t i = 0; i < st->scenario.net_count; i++) {
         const body_sync_net_event_t *e = &st->scenario.net[i];
+        if (e->endpoint == g && (e->kind == BODY_SYNC_NET_STALL || e->kind == BODY_SYNC_NET_DEAF)) {
+            return false;
+        }
         if (e->endpoint == g && (e->kind == BODY_SYNC_NET_JOIN || e->kind == BODY_SYNC_NET_LEAVE)) {
             return e->kind == BODY_SYNC_NET_JOIN;
         }
@@ -5430,6 +5487,7 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
     st->series = config->series;
     st->plant_seats_dropped = config->plant_seats_dropped;
     st->plant_seat_freed_at_end = config->plant_seat_freed_at_end;
+    st->plant_pace_off = config->plant_pace_off;
     st->capture = config->capture;
     st->seed = config->override_seed ? config->seed : st->scenario.seed;
     st->light_mass = config->override_light_mass ? config->light_mass_max : st->scenario.light_mass_max;

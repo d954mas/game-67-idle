@@ -3193,6 +3193,15 @@ bool body_sync_write_state(body_sync_t *s, uint8_t seat, uint8_t *buffer, uint32
     return *size > 0;
 }
 
+uint32_t body_sync_state_budget_min(const body_sync_t *s) {
+    if (!s) {
+        return 0;
+    }
+    uint64_t bits = (uint64_t)(s->config.seats + 1u) * s->codec.record_bits_max + 1u;
+    uint64_t bytes = (bits + 7u) / 8u;
+    return bytes < 64u ? 64u : (uint32_t)bytes;
+}
+
 void body_sync_state_sent(body_sync_t *s, uint8_t seat, uint16_t number) {
     if (seat < s->config.seats) {
         sync_sender_sent(&s->sender, seat, number);

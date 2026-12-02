@@ -1426,7 +1426,52 @@ static void test_orphans_taken_fails_on_a_host_that_leaves_a_gone_guests_bodies_
     body_sync_stand_destroy(planted);
 }
 
+static body_sync_stand_t *run_named(const char *name, bool pace_off) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s.scn", BODY_SYNC_SCENARIOS_DIR, name);
+    body_sync_error_t error;
+    TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_load(path, &scenario, &error), error.text);
+    scene_named(scenario.scene)->build(&scene);
+    body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario, .plant_pace_off = pace_off};
+    body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
+    TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
+    body_sync_stand_run(stand);
+    return stand;
+}
+
+/* rate_host_limited.scn with no endpoint pacing: the host sends every tick into the narrow
+   channel, and the check that the rate dropped must say so. */
+static void test_send_rate_fails_on_a_host_that_does_not_pace(void) {
+    body_sync_stand_t *clean = run_named("rate_host_limited", false);
+    const body_sync_report_t *r = body_sync_stand_report(clean);
+    for (uint32_t i = 0; i < r->check_count; i++) {
+        TEST_ASSERT_TRUE_MESSAGE(r->checks[i].passed, r->checks[i].detail);
+    }
+    uint32_t line = metric_line(clean, "send_rate.min");
+    body_sync_stand_destroy(clean);
+    body_sync_stand_t *planted = run_named("rate_host_limited", true);
+    fails(planted, line, "send_rate.min");
+    body_sync_stand_destroy(planted);
+}
+
+/* flood_guest.scn plays as ever, and the host's session did drop the flood. */
+static void test_a_flooding_guest_is_capped_by_the_host(void) {
+    body_sync_stand_t *stand = run_named("flood_guest", false);
+    const body_sync_report_t *r = body_sync_stand_report(stand);
+    for (uint32_t i = 0; i < r->check_count; i++) {
+        TEST_ASSERT_TRUE_MESSAGE(r->checks[i].passed, r->checks[i].detail);
+    }
+    TEST_ASSERT_TRUE_MESSAGE(r->guest_count >= 1 && r->guests[0].state_flooded > 0, "the host's session dropped nothing of the flood");
+    body_sync_stand_destroy(stand);
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--pace") == 0) {
+        UNITY_BEGIN();
+        RUN_TEST(test_send_rate_fails_on_a_host_that_does_not_pace);
+        RUN_TEST(test_a_flooding_guest_is_capped_by_the_host);
+        return UNITY_END();
+    }
     if (argc > 1 && strcmp(argv[1], "--seat-rejoin") == 0) {
         UNITY_BEGIN();
         RUN_TEST(test_seat_kept_fails_on_a_host_that_frees_a_gone_guests_seat);

@@ -372,6 +372,10 @@ typedef struct coop_seat_stats {
        acknowledged, unreliable ones not yet sent. Zero when the link cannot tell. */
     uint32_t reliable_queued_bytes;
     uint32_t unreliable_queued_bytes;
+    /* The sender's pace on this path, when the game paces it (coop_pace_annotate): ticks between
+       state packets and bytes a packet may take. Zero: not paced. */
+    uint32_t pace_interval;
+    uint32_t pace_budget;
 } coop_seat_stats_t;
 
 /* False when nobody sits in `seat`. A guest asks about COOP_SEAT_HOST. */
