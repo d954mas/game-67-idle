@@ -159,7 +159,12 @@ static bool take_welcome(coop_session_t *session, const coop_wire_msg_t *msg) {
     session->tick_hz = msg->tick_hz;
     session->handshake_rtt_s = session->now_s - session->greet_s;
     coop_seat_t *path = &session->seat[COOP_SEAT_HOST];
+    /* What came before the welcome from this host (a baseline's pieces or state packets that
+       overtook it) was sent on the seated path, where the host counts it: keep it. */
+    uint64_t received[COOP_LANE_COUNT];
+    memcpy(received, path->received_bytes, sizeof(received));
     coop_seat_reset(path, msg->tick_hz);
+    memcpy(path->received_bytes, received, sizeof(received));
     path->seated = true;
     path->peer = session->host_peer;
     path->identity = net_link_identity(session->link, session->host_peer);

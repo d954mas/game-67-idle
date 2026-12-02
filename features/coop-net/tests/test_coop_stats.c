@@ -16,6 +16,41 @@ static const uint8_t BASE_KEY[] = {'b', 'a', 's', 'e'};
 #define BUILD 0x5eed5eedULL
 #define CAPTURE_FILE "test_coop_stats.nlcp"
 
+/* The host greets each guest with a baseline at once, so its pieces race the welcome. */
+static uint8_t s_baseline[3000];
+static void baseline_on_join(void *context, coop_world_t *w, int side, const coop_event_t *event) {
+    (void)context;
+    if (side == -1 && event->type == COOP_EVENT_SEAT_JOINED) {
+        TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(w->host, event->seat, s_baseline, sizeof(s_baseline)));
+    }
+}
+
+/* Whatever overtakes the welcome on a lossy path (a baseline's pieces, state packets) was sent
+   on the seated path and counts on the guest as on the host: the welcome resets the path but
+   keeps what it has received. */
+static void test_bytes_that_overtake_the_welcome_still_count(void) {
+    for (uint64_t seed = 1; seed <= 24; seed++) {
+        coop_world_open(&world, seed, 2, NULL);
+        world.on_event = baseline_on_join;
+        coop_side_config_t host = {.seats = 2, .build_key = BUILD, .world_key = BASE_KEY, .world_key_size = sizeof(BASE_KEY), .baseline_max = 4096};
+        coop_world_host(&world, &host);
+        coop_side_config_t side = {.identity = 401, .player_key = 1, .build_key = BUILD, .baseline_max = 4096};
+        coop_world_join(&world, 0, &side);
+        net_link_conditions_t clean = {0}, lossy = {.delay_ms = 20.0F, .jitter_ms = 30.0F, .loss = 0.5F, .retransmit_ms = 150.0F};
+        coop_world_conditions(&world, 0, &clean, &lossy);
+        coop_world_run(&world, 4.0);
+        TEST_ASSERT_NOT_NULL_MESSAGE(coop_log_find(&world.guest_log[0], COOP_EVENT_BASELINE, COOP_SEAT_HOST), "the baseline arrived");
+        static coop_session_stats_t h, g;
+        coop_session_stats(world.host, &h);
+        coop_session_stats(world.guest[0], &g);
+        char why[64];
+        (void)snprintf(why, sizeof(why), "seed %llu", (unsigned long long)seed);
+        TEST_ASSERT_EQUAL_UINT64_MESSAGE(h.seats[1].sent_bytes[COOP_LANE_BASELINE], g.seats[0].received_bytes[COOP_LANE_BASELINE], why);
+        TEST_ASSERT_EQUAL_UINT64_MESSAGE(h.seats[1].sent_bytes[COOP_LANE_RECORDS], g.seats[0].received_bytes[COOP_LANE_RECORDS], why);
+        coop_world_close(&world);
+    }
+}
+
 static void seat_three_guests(net_link_capture_t *capture) {
     coop_world_open(&world, 7, 6, NULL);
     coop_side_config_t host = {.seats = 4, .build_key = BUILD, .world_key = BASE_KEY, .world_key_size = sizeof(BASE_KEY)};
@@ -322,8 +357,23 @@ static void test_rates_need_a_real_interval_and_totals_never_wrap(void) {
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "up 18446744073709551615 B"), text);
 }
 
+/* A positive finite interval can still make a rate overflow (a subnormal one), and a share
+   past any real loss can overflow a float's percent: both print as something finite. */
+static void test_a_rate_or_share_that_overflows_prints_finite(void) {
+    char text[1024];
+    coop_session_stats_t before = one_path(1e38F, 10.0F), now = before;
+    now.seats[1].sent_bytes[0] = 1000;
+    coop_session_stats_format(text, sizeof(text), &now, &before, 1e-310);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "inf"), text);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "up total"), text);
+    coop_session_stats_format_compact(text, sizeof(text), &now, &before, 1e-310);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "inf"), text);
+}
+
 int main(void) {
     UNITY_BEGIN();
+    RUN_TEST(test_a_rate_or_share_that_overflows_prints_finite);
+    RUN_TEST(test_bytes_that_overtake_the_welcome_still_count);
     RUN_TEST(test_path_bytes_agree_between_the_two_ends);
     RUN_TEST(test_capture_report_matches_the_sessions);
     RUN_TEST(test_capture_report_refuses_what_it_cannot_trust);

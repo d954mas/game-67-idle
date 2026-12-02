@@ -364,8 +364,13 @@ tagged with the endpoint's seat (host 0, guest N as N), records one session.
 endpoint's bytes per second up and down, mean over the recording and worst
 over a window, per lane; `coop_capture_report_format` prints it, and the
 `coop_capture_report <capture> [window_s]` tool does both. The capture is
-untrusted input: a tag past the seats, an unknown lane or a time that goes
-back is refused and counted, and a damaged record ends the read with `cut`.
+untrusted input, damaged in two ways. A record the link's format allows but
+the session does not (a tag past the seats, a lane past the session's three,
+a stamp past 2^51 microseconds) is refused, counted, and the read goes on. A
+record the link's reader refuses (cut short, a time going back, a lane past
+`NET_LINK_LANES_MAX`) ends the read with `cut`; what came before it stands.
+Windows run from 0.001 s to 3600 s in whole microseconds, and records fall
+into them by their integer stamps.
 
 ## Memory
 

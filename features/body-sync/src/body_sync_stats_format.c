@@ -42,13 +42,16 @@ static uint64_t kinds_sum(const uint64_t *now, const uint64_t *before) {
     return all;
 }
 
-static bool kept_counting(const body_sync_traffic_t *now, const body_sync_traffic_t *before) {
+/* Rates only while every kind kept counting, and only when they come out finite: a positive
+   interval can still be too short (a subnormal one). The kinds' sum bounds each kind's rate. */
+static bool kept_counting(const body_sync_traffic_t *now, const body_sync_traffic_t *before, double dt_s) {
     for (int k = 0; k < BODY_SYNC_TRAFFIC_COUNT; k++) {
         if (now->sent_bytes[k] < before->sent_bytes[k] || now->received_bytes[k] < before->received_bytes[k]) {
             return false;
         }
     }
-    return true;
+    return isfinite((double)kinds_sum(now->sent_bytes, before->sent_bytes) / dt_s) &&
+           isfinite((double)kinds_sum(now->received_bytes, before->received_bytes) / dt_s);
 }
 
 /* An earlier sample to take rates from: one over a positive finite interval, else none. */
@@ -56,8 +59,9 @@ static const body_sync_stats_t *rated(const body_sync_stats_t *before, double dt
 
 /* A correction rate only while both counters kept counting: a seam replaced between the samples
    can pass the old count with a smaller sum. */
-static bool corrections_kept_counting(const body_sync_census_t *now, const body_sync_census_t *before) {
-    return now->jumps >= before->jumps && isfinite(now->jump_sum_m) && isfinite(before->jump_sum_m) && now->jump_sum_m >= before->jump_sum_m;
+static bool corrections_kept_counting(const body_sync_census_t *now, const body_sync_census_t *before, double dt_s) {
+    return now->jumps >= before->jumps && isfinite(now->jump_sum_m) && isfinite(before->jump_sum_m) && now->jump_sum_m >= before->jump_sum_m &&
+           isfinite((double)(now->jumps - before->jumps) / dt_s);
 }
 
 static void metres(text_t *t, const char *label, double m) {
@@ -106,7 +110,7 @@ uint32_t body_sync_stats_format(char *out, uint32_t capacity, const body_sync_st
     put(&t, "\n");
     /* Placements the render offset hides: corrections of a copy's physics pose, not jumps drawn. */
     put(&t, "offset corrections (hidden) %llu", (unsigned long long)c->jumps);
-    if (b && corrections_kept_counting(c, &b->census)) {
+    if (b && corrections_kept_counting(c, &b->census, dt_s)) {
         uint64_t n = c->jumps - b->census.jumps;
         put(&t, " %.1f/s", (double)n / dt_s);
         metres(&t, "mean", n > 0 ? (c->jump_sum_m - b->census.jump_sum_m) / (double)n : 0.0);
@@ -120,7 +124,7 @@ uint32_t body_sync_stats_format(char *out, uint32_t capacity, const body_sync_st
             continue;
         }
         const body_sync_traffic_t *tr = &now->traffic[seat];
-        const body_sync_traffic_t *was = b && b->path[seat] && kept_counting(tr, &b->traffic[seat]) ? &b->traffic[seat] : NULL;
+        const body_sync_traffic_t *was = b && b->path[seat] && kept_counting(tr, &b->traffic[seat], dt_s) ? &b->traffic[seat] : NULL;
         char label[8];
         (void)snprintf(label, sizeof(label), seat == BODY_SYNC_SEAT_HOST ? "h" : "g%d", seat);
         kinds(&t, label, "out", tr->sent_bytes, was ? was->sent_bytes : NULL, dt_s);
@@ -147,7 +151,7 @@ uint32_t body_sync_stats_format_compact(char *out, uint32_t capacity, const body
     }
     put(&t, "\n");
     put(&t, "offset corrections (hidden) %llu", (unsigned long long)c->jumps);
-    if (b && corrections_kept_counting(c, &b->census)) {
+    if (b && corrections_kept_counting(c, &b->census, dt_s)) {
         put(&t, "  %.1f/s", (double)(c->jumps - b->census.jumps) / dt_s);
     }
     metres(&t, " max", (double)c->jump_max_m);

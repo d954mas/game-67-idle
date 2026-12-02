@@ -506,6 +506,14 @@ static void test_seam_stats_format_guards_its_arithmetic(void) {
     now.traffic[1].sent_bytes[1] = 1;
     body_sync_stats_format(text, sizeof(text), &now, NULL, 0.0);
     TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, "seam out total 18446744073709551615 B"), text);
+    /* A subnormal interval passes as positive and finite, yet a rate over it overflows. */
+    now.traffic[1].sent_bytes[0] = 5000;
+    now.traffic[1].sent_bytes[1] = 0;
+    now.census.jump_sum_m = 200.0;
+    body_sync_stats_format(text, sizeof(text), &now, &before, 1e-310);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "inf"), text);
+    body_sync_stats_format_compact(text, sizeof(text), &now, &before, 1e-310);
+    TEST_ASSERT_NULL_MESSAGE(strstr(text, "inf"), text);
 }
 
 /* Rates come from the change between two samples: never negative, and a counter that started

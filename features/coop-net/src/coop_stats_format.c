@@ -55,6 +55,11 @@ static const coop_seat_stats_t *earlier(const coop_seat_stats_t *now, const coop
             return NULL;
         }
     }
+    /* A positive interval can still be too short for a finite rate (a subnormal one); the
+       lanes' sum bounds each lane's rate. */
+    if (!isfinite((double)lanes(now->sent_bytes, b->sent_bytes) / dt_s) || !isfinite((double)lanes(now->received_bytes, b->received_bytes) / dt_s)) {
+        return NULL;
+    }
     return b;
 }
 
@@ -77,7 +82,7 @@ static void bytes_line(text_t *t, const char *label, const char *dir, const uint
 
 static void percent(text_t *t, float share) {
     if (known(share)) {
-        put(t, "%.1f%%", (double)(share * 100.0F));
+        put(t, "%.1f%%", (double)share * 100.0);
     } else {
         put(t, "-");
     }
