@@ -47,6 +47,7 @@ static uint32_t drive_count;
 static bool lose_guest_fates; /* the guest's packets arrive, but it hears each lost */
 /* The host's word that its copy stands on a guest's rest pose, lost on its way for these bodies. */
 static bool drop_rest_word[BODIES];
+static bool drop_host_states; /* the host's state packets to the guest are lost */
 /* ...or kept back on its way until held_word_deliver (one word at most). */
 static bool hold_rest_word[BODIES];
 static uint8_t held_word[64];
@@ -112,6 +113,7 @@ void setUp(void) {
     lose_guest_fates = false;
     memset(drop_rest_word, 0, sizeof(drop_rest_word));
     memset(hold_rest_word, 0, sizeof(hold_rest_word));
+    drop_host_states = false;
     held_word_size = 0;
     build(&host, BODY_SYNC_SEAT_HOST);
     build(&guest, GUEST);
@@ -154,7 +156,9 @@ static void state(side_t *from, side_t *to) {
     }
     if (body_sync_write_state(from->sync, to->seat, packet, 1200, &size)) {
         TEST_ASSERT_TRUE(size <= 1000);
-        TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_OK, body_sync_receive_state(to->sync, from->seat, tick_no, packet, size), body_sync_last_error(to->sync));
+        if (!(drop_host_states && from == &host && to == &guest)) {
+            TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_OK, body_sync_receive_state(to->sync, from->seat, tick_no, packet, size), body_sync_last_error(to->sync));
+        }
         uint16_t n = from->numbers[to->seat]++;
         body_sync_state_sent(from->sync, to->seat, n);
         if (fate_delay == 0 || fate_count == 256) {
@@ -2902,6 +2906,45 @@ static void test_a_release_counts_the_turn_with_the_move(void) {
     TEST_ASSERT_TRUE_MESSAGE(after > 0 && after < 300, what);
 }
 
+/* A new rest a step of the sim grid from the last, its motion's states lost on the way: the copy is set on the new pose once, as
+   on any rest; the old rest's placement does not stand for it, though the two lie within the drift
+   bound. The host's box stands on the grid, so its rest pose decodes exactly. Returns the least
+   gap between the copy and its owner over the 2 s after the move. */
+static float gap_after_a_grid_step_rest(void) {
+    layer_on();
+    const float step = SYNC_SIM_POSITION_STEP;
+    b3Vec3 at = b3Body_GetPosition(host.bodies[2]);
+    at = (b3Vec3){roundf(at.x / step) * step, roundf(at.y / step) * step, roundf(at.z / step) * step};
+    b3Body_SetTransform(host.bodies[2], at, b3Quat_identity);
+    for (int k = 0; k < 180; k++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE_MESSAGE(!b3Body_IsAwake(host.bodies[2]) && apart(host.bodies[2], guest.bodies[2]) < 0.5f * step,
+                             "the host's box does not rest with its copy on its pose: the case is not met");
+    at = b3Body_GetPosition(host.bodies[2]);
+    drop_host_states = true;
+    b3Body_SetTransform(host.bodies[2], (b3Vec3){at.x + step, at.y, at.z}, b3Body_GetRotation(host.bodies[2]));
+    b3Body_SetAwake(host.bodies[2], true);
+    for (int k = 0; k < 180 && b3Body_IsAwake(host.bodies[2]); k++) {
+        tick_all();
+    }
+    drop_host_states = false;
+    TEST_ASSERT_FALSE_MESSAGE(b3Body_IsAwake(host.bodies[2]), "the host's box never slept again: the case is not met");
+    float least = INFINITY;
+    for (int k = 0; k < 120; k++) {
+        tick_all();
+        least = fminf(least, apart(host.bodies[2], guest.bodies[2]));
+    }
+    return least;
+}
+
+static void test_a_rest_a_grid_step_away_places_the_copy_again(void) {
+    float gap = gap_after_a_grid_step_rest();
+    char what[96];
+    snprintf(what, sizeof(what), "the copy came no closer than %.6f m to its owner's new rest", (double)gap);
+    TEST_ASSERT_TRUE_MESSAGE(gap < 0.5f * SYNC_SIM_POSITION_STEP, what);
+}
+
 /* A rest moved past its bound and set back on the very pose is a new episode all the same, with a
    new stamp sent and its own word: the box goes back within a few round trips, not by the age
    bound. The word for the first episode is lost here, so only a word for the new one lets her go. */
@@ -4339,6 +4382,7 @@ int main(void) {
     RUN_TEST(test_a_destroyed_seam_leaves_no_copy_pinned);
     RUN_TEST(test_a_still_character_on_an_open_floor_closes_on_her_pose);
     RUN_TEST(test_a_release_counts_the_turn_with_the_move);
+    RUN_TEST(test_a_rest_a_grid_step_away_places_the_copy_again);
     RUN_TEST(test_what_the_hosts_agent_sets_going_stays_the_hosts);
     RUN_TEST(test_an_owned_body_never_takes_a_moving_one);
     RUN_TEST(test_the_host_takes_back_two_guests_touching_bodies);
