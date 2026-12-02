@@ -16,7 +16,7 @@
     "coop_session_set_time / tick / end_tick / peer_tick: the game's clock, empty state packets that keep acknowledgements flowing, each peer's tick on both roles",
     "coop_session_poll: WELCOME, SEAT_JOINED, SEAT_LEFT, CLOSED, STATE, RECORD, BASELINE, the host's records on their side of its cut",
     "coop_session_send_state / send_record / send_baseline / baseline_progress / packet_fate / state_max / record_max",
-    "coop_session_seat_stats / coop_session_stats / coop_session_stats_format / coop_session_peer / coop_close_name: per-path measurements and their overlay text",
+    "coop_session_seat_stats / coop_session_stats / coop_session_stats_format / coop_session_stats_format_compact / coop_session_peer / coop_close_name: per-path measurements and their overlay text",
     "coop_capture_report_read / coop_capture_report_format and the coop_capture_report tool: traffic per endpoint from a net-link capture"
   ],
   "manuals": {"install": "features/coop-net/INSTALL.md"},

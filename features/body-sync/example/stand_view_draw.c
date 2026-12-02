@@ -112,23 +112,11 @@ static void shutdown_debug(void *ctx) {
     nt_shape_renderer_shutdown();
 }
 
-static void panel(float x, float y, float w, float h, void *ctx) {
-    (void)ctx;
-    const float centre[3] = {x + 0.5f * w, y + 0.5f * h, 0.0f}, size[2] = {w, h}, turn[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-    nt_shape_renderer_rect(centre, size, turn, NT_RGBA8(8, 10, 14, 200));
-    nt_shape_renderer_flush(); /* under the text, which draws at once */
-}
-
-/* The bodies' shapes go out first under the scene's camera; the panel then needs a screen
-   projection and no depth, and the text lies on it. */
+/* The bodies' shapes go out first, so the panel and its text, which draw at once, lie on top. */
 static void overlay_debug(const body_sync_view_frame_t *frame, const char *text, void *ctx) {
     (void)ctx;
     nt_shape_renderer_flush();
-    mat4 screen;
-    glm_ortho(0.0f, (float)frame->width, 0.0f, (float)frame->height, -1.0f, 1.0f, screen);
-    nt_shape_renderer_set_vp((float *)screen);
-    nt_shape_renderer_set_depth(false);
-    stand_view_text_draw(text, frame->width, frame->height, panel, NULL);
+    stand_view_text_draw(text, frame->width, frame->height);
 }
 
 static void begin_debug(const body_sync_view_frame_t *frame, void *ctx) {

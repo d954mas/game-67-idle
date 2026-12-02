@@ -348,9 +348,10 @@ its deviation, loss, the link's reliable and unreliable queues
 (`net_link_stats`), the state packet counts, and the bytes the session handed
 to the link and took from it per lane (`sent_bytes`, `received_bytes`, its own
 headers and empty packets included, counting from the moment the seat is
-taken). `coop_session_stats_format` turns one snapshot into labelled lines;
+taken). `coop_session_stats_format` turns one snapshot into labelled lines
+(`coop_session_stats_format_compact`: one line a path, for a corner of the screen);
 given an earlier snapshot and the seconds between them it prints bytes per
-second instead of totals, and a seat whose counters started over prints totals
+second (kilobytes, one decimal) instead of totals, and a seat whose counters started over prints totals
 rather than a negative rate. It is pure, so a game's overlay and a DevAPI
 command print the same text: the command samples twice (or keeps the overlay's
 earlier sample) and prints the formatter's output.

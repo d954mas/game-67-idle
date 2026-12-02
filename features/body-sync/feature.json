@@ -11,7 +11,7 @@
   "owners": ["features/body-sync"],
   "dependencies": ["features/box3d", "features/coop-net", "features/net-link", "features/net-bits"],
   "provides": [
-    "body_sync_census / body_sync_stats / body_sync_stats_format, body_sync_stand_net_stats and the stand's --capture: overlay numbers and the packet recording",
+    "body_sync_census / body_sync_stats / body_sync_stats_format / body_sync_stats_format_compact, body_sync_stand_net_stats and the stand's --capture: overlay numbers and the packet recording",
     "body_sync_create / bind / unbind / body / seat_joined / seat_left: the seam on one endpoint's world",
     "body_sync_claim / release / poll_claim / answer / assign / authority / is_local / set_holder / set_flags / set_base_motion: authority with claim sequences, the motion type kinematic while held or with a kinematic base",
     "body_sync_table_write / table_apply and body_sync_table_encode / check / entry: a late joiner's table, written as the check takes it, checked whole and applied all or nothing (body_sync_table.h)",

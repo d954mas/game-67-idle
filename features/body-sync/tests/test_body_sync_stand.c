@@ -454,7 +454,34 @@ static void test_net_stats_add_up_and_format_every_field(void) {
         for (size_t i = 0; i < sizeof(seam_fields) / sizeof(seam_fields[0]); i++) {
             TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, seam_fields[i]), seam_fields[i]);
         }
+        /* Compact: one line a path, then bodies and corrections. */
+        uint32_t lines = 0;
+        coop_session_stats_format_compact(text, sizeof(text), c, NULL, 0.0);
+        for (const char *p = text; *p; p++) {
+            lines += *p == '\n';
+        }
+        TEST_ASSERT_EQUAL_UINT32(e == 0 ? 3u : 1u, lines);
+        static const char *const compact_fields[] = {" ms", "%", "dn ", " up ", " q "};
+        for (size_t i = 0; i < sizeof(compact_fields) / sizeof(compact_fields[0]); i++) {
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, compact_fields[i]), compact_fields[i]);
+        }
+        TEST_ASSERT_NOT_NULL(strstr(text, e == 0 ? "g3 " : "h "));
+        body_sync_stats_format_compact(text, sizeof(text), &seam_before[e], NULL, 0.0);
+        static const char *const seam_compact[] = {"bodies", "local", " h ", " g1 ", " g3 ", "offset corrections (hidden)", "max"};
+        for (size_t i = 0; i < sizeof(seam_compact) / sizeof(seam_compact[0]); i++) {
+            TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, seam_compact[i]), seam_compact[i]);
+        }
     }
+}
+
+/* A rate printed as " -1.0": a counter that went back read as traffic. */
+static bool shows_negative(const char *text) {
+    for (const char *p = strstr(text, " -"); p; p = strstr(p + 1, " -")) {
+        if (p[2] >= '0' && p[2] <= '9') {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Rates come from the change between two samples: never negative, and a counter that started
@@ -476,13 +503,23 @@ static void test_net_stats_rates_never_go_negative(void) {
     }
     char text[4096];
     coop_session_stats_format(text, sizeof(text), &b, &a, tb - ta);
-    TEST_ASSERT_NOT_NULL(strstr(text, "B/s"));
-    TEST_ASSERT_NULL(strstr(text, "B/s -"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "KB/s"));
+    TEST_ASSERT_FALSE(shows_negative(text));
     coop_session_stats_format(text, sizeof(text), &a, &b, tb - ta); /* counters that went back: totals */
     TEST_ASSERT_NOT_NULL(strstr(text, "total"));
+    TEST_ASSERT_FALSE(shows_negative(text));
+    coop_session_stats_format_compact(text, sizeof(text), &b, &a, tb - ta);
+    TEST_ASSERT_NOT_NULL(strstr(text, "KB/s"));
+    TEST_ASSERT_FALSE(shows_negative(text));
+    coop_session_stats_format_compact(text, sizeof(text), &a, &b, tb - ta);
+    TEST_ASSERT_NULL(strstr(text, "KB/s"));
+    TEST_ASSERT_FALSE(shows_negative(text));
     body_sync_stats_format(text, sizeof(text), &sb, &sa, tb - ta);
-    TEST_ASSERT_NOT_NULL(strstr(text, "B/s"));
-    TEST_ASSERT_NULL(strstr(text, "B/s -"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "KB/s"));
+    TEST_ASSERT_FALSE(shows_negative(text));
+    body_sync_stats_format_compact(text, sizeof(text), &sb, &sa, tb - ta);
+    TEST_ASSERT_NOT_NULL(strstr(text, "/s"));
+    TEST_ASSERT_FALSE(shows_negative(text));
     /* Truncation keeps the text terminated and reports what was written. */
     char small[16];
     uint32_t n = body_sync_stats_format(small, sizeof(small), &sb, &sa, tb - ta);

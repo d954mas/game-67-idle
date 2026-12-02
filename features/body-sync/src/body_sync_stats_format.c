@@ -45,9 +45,9 @@ static void kinds(text_t *t, const char *label, const char *dir, const uint64_t 
         all_before += before ? before[k] : 0;
     }
     if (before) {
-        put(t, "%s seam %s %.0f B/s", label, dir, (double)(all - all_before) / dt_s);
+        put(t, "%s seam %s %.1f KB/s", label, dir, (double)(all - all_before) / dt_s / 1000.0);
         for (int k = 0; k < BODY_SYNC_TRAFFIC_COUNT; k++) {
-            put(t, " %s %.0f", KIND_LABEL[k], (double)(now[k] - before[k]) / dt_s);
+            put(t, " %s %.1f", KIND_LABEL[k], (double)(now[k] - before[k]) / dt_s / 1000.0);
         }
     } else {
         put(t, "%s seam %s total %llu B", label, dir, (unsigned long long)all);
@@ -100,5 +100,26 @@ uint32_t body_sync_stats_format(char *out, uint32_t capacity, const body_sync_st
         put(&t, "%s takes %u refused %u reclaims %u returns %u held %u stale %u rejected %u bad %u deferred %llu\n", label, tr->takes,
             tr->take_refusals, tr->reclaims, tr->returns, tr->takes_held, tr->stale, tr->rejected, tr->refused, (unsigned long long)tr->deferred);
     }
+    return t.length;
+}
+
+uint32_t body_sync_stats_format_compact(char *out, uint32_t capacity, const body_sync_stats_t *now, const body_sync_stats_t *before, double dt_s) {
+    text_t t = {.out = out, .capacity = out ? capacity : 0};
+    if (t.capacity > 0) {
+        out[0] = '\0';
+    }
+    if (!now) {
+        return 0;
+    }
+    const body_sync_census_t *c = &now->census;
+    put(&t, "bodies %u  local %u  h %u", c->bound, c->local, c->owned[BODY_SYNC_SEAT_HOST]);
+    for (int seat = 1; seat < BODY_SYNC_SEATS_MAX; seat++) {
+        put(&t, " g%d %u", seat, c->owned[seat]);
+    }
+    put(&t, "\noffset corrections (hidden) %llu", (unsigned long long)c->jumps);
+    if (before && dt_s > 0.0 && c->jumps >= before->census.jumps) {
+        put(&t, "  %.1f/s", (double)(c->jumps - before->census.jumps) / dt_s);
+    }
+    put(&t, "  max %.3f m\n", (double)c->jump_max_m);
     return t.length;
 }

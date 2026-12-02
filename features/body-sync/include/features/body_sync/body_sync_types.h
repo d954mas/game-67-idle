@@ -210,6 +210,9 @@ typedef struct body_sync_stats {
    seconds; without `before` the lines show totals. Pure; writes at most `capacity` bytes, NUL
    included, and returns the length written, as snprintf truncates. */
 uint32_t body_sync_stats_format(char *out, uint32_t capacity, const body_sync_stats_t *now, const body_sync_stats_t *before, double dt_s);
+/* The same in two lines, for a corner of the screen: bodies, local and by owner; the offset
+   corrections' count, rate and largest. */
+uint32_t body_sync_stats_format_compact(char *out, uint32_t capacity, const body_sync_stats_t *now, const body_sync_stats_t *before, double dt_s);
 
 #ifdef __cplusplus
 }

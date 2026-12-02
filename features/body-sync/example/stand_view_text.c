@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "atlas/nt_atlas.h"
 #include "color/nt_color.h"
 #include "font/nt_font.h"
 #include "fs/nt_fs.h"
@@ -12,18 +13,29 @@
 #include "math/nt_math.h"
 #include "nt_pack_format.h"
 #include "render/nt_render_defs.h"
+#include "renderers/nt_sprite_renderer.h"
 #include "renderers/nt_text_renderer.h"
 #include "resource/nt_resource.h"
 #include "body_sync_view_text.h" /* generated with the pack: its resource ids */
 
+/* 60 % black: the scene stays readable behind the panel, the text in front of it. */
+#define PANEL_COLOUR NT_RGBA8(0, 0, 0, 153)
+#define TEXT_COLOUR NT_RGBA8(240, 244, 250, 255)
+
 static struct {
     bool started;
     nt_hash32_t pack;
-    nt_program_ref_t program;
-    nt_material_t material;
+    nt_program_ref_t text_program, panel_program;
+    nt_material_t text_material, panel_material;
     nt_font_t font;
     nt_resource_t font_resource;
+    nt_resource_t panel_atlas;
 } s_text;
+
+static nt_material_t blended(const char *label) {
+    return nt_material_create(&(nt_material_create_desc_t){
+        .blend = nt_blend_alpha_premultiplied(), .depth_test = false, .depth_write = false, .cull_mode = NT_CULL_NONE, .label = label});
+}
 
 bool stand_view_text_init(const char *pack_path) {
     memset(&s_text, 0, sizeof(s_text));
@@ -32,20 +44,28 @@ bool stand_view_text_init(const char *pack_path) {
     }
     s_text.started = true;
     nt_resource_register_type(NT_ASSET_SHADER_CODE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_shader, .deactivate = nt_gfx_deactivate_shader});
+    nt_resource_register_type(NT_ASSET_TEXTURE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_texture, .deactivate = nt_gfx_deactivate_texture});
+    if (nt_atlas_init() != NT_OK) {
+        return false;
+    }
     nt_material_init(&(nt_material_desc_t){.max_materials = 2});
     nt_font_init(&(nt_font_desc_t){.max_fonts = 1});
     s_text.pack = nt_hash32_str("body_sync_stand_view");
     if (nt_resource_mount(s_text.pack, 100) != NT_OK || nt_resource_load_file(s_text.pack, pack_path) != NT_OK) {
         return false;
     }
-    s_text.program.vs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_VERT, NT_ASSET_SHADER_CODE);
-    s_text.program.fs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_FRAG, NT_ASSET_SHADER_CODE);
-    s_text.program.label = "stand_view/text";
-    s_text.material = nt_material_create(&(nt_material_create_desc_t){
-        .blend = nt_blend_alpha_premultiplied(), .depth_test = false, .depth_write = false, .cull_mode = NT_CULL_NONE, .label = "stand_view/text"});
+    s_text.text_program.vs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_VERT, NT_ASSET_SHADER_CODE);
+    s_text.text_program.fs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_FRAG, NT_ASSET_SHADER_CODE);
+    s_text.text_program.label = "stand_view/text";
+    s_text.panel_program.vs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SPRITE_VERT, NT_ASSET_SHADER_CODE);
+    s_text.panel_program.fs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SPRITE_FRAG, NT_ASSET_SHADER_CODE);
+    s_text.panel_program.label = "stand_view/panel";
+    s_text.text_material = blended("stand_view/text");
+    s_text.panel_material = blended("stand_view/panel");
     s_text.font = nt_font_create(&(nt_font_create_desc_t){.max_glyphs = 128, .measure_cache_size = 64});
     s_text.font_resource = nt_resource_request(ASSET_FONT_STAND_VIEW_MONO, NT_ASSET_FONT);
     nt_font_add(s_text.font, s_text.font_resource);
+    s_text.panel_atlas = nt_resource_request(ASSET_ATLAS_STAND_VIEW_PANEL, NT_ASSET_ATLAS);
     nt_resource_set_activate_time_budget(0);
     return true;
 }
@@ -54,11 +74,15 @@ void stand_view_text_shutdown(void) {
     if (!s_text.started) {
         return;
     }
+    nt_sprite_renderer_shutdown();
     nt_text_renderer_shutdown();
     nt_font_shutdown();
     nt_material_shutdown();
-    if (s_text.program.program.id != 0) {
-        nt_gfx_destroy_program(s_text.program.program);
+    if (s_text.text_program.program.id != 0) {
+        nt_gfx_destroy_program(s_text.text_program.program);
+    }
+    if (s_text.panel_program.program.id != 0) {
+        nt_gfx_destroy_program(s_text.panel_program.program);
     }
     nt_resource_shutdown();
     nt_hash_shutdown();
@@ -66,26 +90,33 @@ void stand_view_text_shutdown(void) {
     s_text.started = false;
 }
 
+static bool material_ready(nt_material_t material) {
+    const nt_material_info_t *info = nt_material_get_info(material);
+    return info && nt_gfx_program_ready(info->program);
+}
+
+static bool ready(void) {
+    return nt_resource_is_ready(s_text.font_resource) && nt_resource_is_ready(s_text.panel_atlas) && material_ready(s_text.text_material) &&
+           material_ready(s_text.panel_material);
+}
+
 bool stand_view_text_step(void) {
     if (!s_text.started) {
         return false;
     }
     nt_resource_step();
-    if (nt_program_ref_update(&s_text.program)) {
-        nt_material_set_program(s_text.material, s_text.program.program);
+    if (nt_program_ref_update(&s_text.text_program)) {
+        nt_material_set_program(s_text.text_material, s_text.text_program.program);
+    }
+    if (nt_program_ref_update(&s_text.panel_program)) {
+        nt_material_set_program(s_text.panel_material, s_text.panel_program.program);
     }
     nt_font_step();
-    const nt_material_info_t *info = nt_material_get_info(s_text.material);
-    return nt_resource_is_ready(s_text.font_resource) && info && nt_gfx_program_ready(info->program);
+    return ready();
 }
 
-void stand_view_text_draw(const char *text, uint32_t width, uint32_t height, void (*panel)(float x, float y, float w, float h, void *ctx),
-                          void *ctx) {
-    if (!s_text.started || !text || width == 0 || height == 0) {
-        return;
-    }
-    const nt_material_info_t *info = nt_material_get_info(s_text.material);
-    if (!info || !nt_gfx_program_ready(info->program) || !nt_resource_is_ready(s_text.font_resource)) {
+void stand_view_text_draw(const char *text, uint32_t width, uint32_t height) {
+    if (!s_text.started || !text || width == 0 || height == 0 || !ready()) {
         return;
     }
     /* About 46 lines fill the height: a 1080-pixel frame reads at 23 px, never below 13. */
@@ -95,19 +126,17 @@ void stand_view_text_draw(const char *text, uint32_t width, uint32_t height, voi
     /* The panel fits the widest line and the line count at the font's own line advance. */
     nt_font_metrics_t m = nt_font_get_metrics(s_text.font);
     float advance = m.units_per_em ? size * (float)m.line_height / (float)m.units_per_em : size * 1.2f;
-    nt_text_size_t box = {0};
+    float text_w = 0.0f, text_h = 0.0f;
     for (const char *line = text; *line;) {
         const char *end = strchr(line, '\n');
         size_t n = end ? (size_t)(end - line) : strlen(line);
         nt_text_size_t one = nt_font_measure_n(s_text.font, line, n, size, 0.0f);
-        box.width = one.width > box.width ? one.width : box.width;
-        box.height += advance;
+        text_w = one.width > text_w ? one.width : text_w;
+        text_h += advance;
         line = end ? end + 1 : line + n;
     }
     float w = (float)width, h = (float)height;
-    if (panel) {
-        panel(margin * 0.5f, h - margin * 1.5f - box.height, box.width + margin, box.height + margin, ctx);
-    }
+
     mat4 projection, identity, model;
     glm_ortho(0.0f, w, 0.0f, h, -1.0f, 1.0f, projection);
     glm_mat4_identity(identity);
@@ -122,9 +151,18 @@ void stand_view_text_draw(const char *text, uint32_t width, uint32_t height, voi
     uniforms.near_far[0] = -1.0f;
     uniforms.near_far[1] = 1.0f;
     nt_gfx_bind_uniform_block(NT_GFX_SLOT_GLOBALS, &uniforms, sizeof(uniforms));
+
+    /* The white pixel is one unit at one pixel per unit: the model's scale is the panel's size. */
+    float panel_w = text_w + margin, panel_h = text_h + margin;
+    glm_mat4_identity(model);
+    glm_translate(model, (vec3){margin * 0.5f, h - margin * 0.5f - panel_h, 0.0f});
+    glm_scale(model, (vec3){panel_w, panel_h, 1.0f});
+    nt_sprite_renderer_set_material(s_text.panel_material);
+    nt_sprite_renderer_emit_region(s_text.panel_atlas, 0, (const float *)model, 0.0f, 0.0f, PANEL_COLOUR, 0, NULL, 0);
+
     glm_mat4_identity(model);
     glm_translate(model, (vec3){margin, h - margin - size, 0.0f});
-    nt_text_renderer_set_material(s_text.material);
-    nt_text_style_t style = {.font = s_text.font, .size = size, .color = NT_RGBA8(240, 244, 250, 255)};
+    nt_text_renderer_set_material(s_text.text_material);
+    nt_text_style_t style = {.font = s_text.font, .size = size, .color = TEXT_COLOUR};
     nt_text_renderer_draw(&style, (const float *)model, text);
 }

@@ -358,6 +358,10 @@ void coop_session_stats(const coop_session_t *session, coop_session_stats_t *out
    length written, as snprintf truncates. */
 uint32_t coop_session_stats_format(char *out, uint32_t capacity, const coop_session_stats_t *now, const coop_session_stats_t *before,
                                    double dt_s);
+/* The same in one line a path, for a corner of the screen: round trip, loss, kilobytes per second
+   down and up (bytes when there is no earlier sample) and the reliable queue. */
+uint32_t coop_session_stats_format_compact(char *out, uint32_t capacity, const coop_session_stats_t *now, const coop_session_stats_t *before,
+                                           double dt_s);
 
 /* The link peer behind a seat, for net_link_stats; NET_LINK_PEER_NONE when nobody sits there. */
 net_link_peer_t coop_session_peer(const coop_session_t *session, uint8_t seat);

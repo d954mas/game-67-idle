@@ -28,6 +28,7 @@
 enum { WINDOW_W = 800, WINDOW_H = 450, STATUS_EVERY = 60, CATCH_UP_MAX = 60 };
 enum { SIZE_MIN_W = 320, SIZE_MIN_H = 180, SIZE_MAX_W = 1920, SIZE_MAX_H = 1080 }; /* window points */
 #define STEP (1.0f / 60.0f)
+enum { NET_OFF = 0, NET_COMPACT, NET_FULL, NET_LEVELS }; /* N steps through them in this order */
 #define IDLE_DT (1.0f / 240.0f) /* the cap on a frame's rate while viewing or waiting for ready */
 #define READY_WAIT_S 30.0
 #define FOV_Y_DEG 50.0f
@@ -47,7 +48,7 @@ typedef struct view {
     uint8_t authority;
     uint32_t endpoint;
     bool ghost;
-    bool net; /* the network overlay */
+    uint8_t net; /* the network overlay: NET_OFF, NET_COMPACT or NET_FULL */
     /* Its rates run from `older`, a sample 1 to 2 s old, to now; `base` starts the current
        second and becomes `older` when it is a second old. Totals until the first second ends;
        reset when the viewed endpoint changes. */
@@ -95,7 +96,7 @@ typedef struct view {
 static view_t s_view;
 
 static int usage(void) {
-    fprintf(stderr, "usage: body_sync_stand_view <scenario.scn> [--view host|g1|g2|g3] [--ghost] [--net] [--seed N] [--light-mass KG] [--authority host|interaction] [--frames N]\n"
+    fprintf(stderr, "usage: body_sync_stand_view <scenario.scn> [--view host|g1|g2|g3] [--ghost] [--net [compact|full]] [--seed N] [--light-mass KG] [--authority host|interaction] [--frames N]\n"
                     "                            [--size WxH] [--camera ex,ey,ez,tx,ty,tz[,fov]] [--record file.mp4] [--shot file.png]\n"
                     "                            [--shot-tick N] [--hash-every N]\n");
     return 2;
@@ -270,7 +271,7 @@ static const char *net_text(view_t *v) {
     static coop_session_stats_t now;
     static body_sync_stats_t seam;
     double now_s = 0.0;
-    int n = snprintf(v->net_text, sizeof(v->net_text), "view %s  tick %u  (N hides)\n", endpoint_name(v->endpoint), v->ticks);
+    int n = snprintf(v->net_text, sizeof(v->net_text), "%s  tick %u  (N: %s)\n", endpoint_name(v->endpoint), v->ticks, v->net == NET_FULL ? "off" : "full");
     size_t at = n > 0 ? (size_t)n : 0;
     if (!body_sync_stand_net_stats(v->stand, v->endpoint, &now, &seam, &now_s)) {
         (void)snprintf(v->net_text + at, sizeof(v->net_text) - at, "no session: the endpoint has left\n");
@@ -296,8 +297,14 @@ static const char *net_text(view_t *v) {
     }
     bool rated = v->net_older_set;
     double dt = now_s - v->net_older_s;
-    at += coop_session_stats_format(v->net_text + at, (uint32_t)(sizeof(v->net_text) - at), &now, rated ? &v->net_older : NULL, dt);
-    (void)body_sync_stats_format(v->net_text + at, (uint32_t)(sizeof(v->net_text) - at), &seam, rated ? &v->net_seam_older : NULL, dt);
+    uint32_t room = (uint32_t)(sizeof(v->net_text) - at);
+    if (v->net == NET_FULL) {
+        at += coop_session_stats_format(v->net_text + at, room, &now, rated ? &v->net_older : NULL, dt);
+        (void)body_sync_stats_format(v->net_text + at, (uint32_t)(sizeof(v->net_text) - at), &seam, rated ? &v->net_seam_older : NULL, dt);
+    } else {
+        at += coop_session_stats_format_compact(v->net_text + at, room, &now, rated ? &v->net_older : NULL, dt);
+        (void)body_sync_stats_format_compact(v->net_text + at, (uint32_t)(sizeof(v->net_text) - at), &seam, rated ? &v->net_seam_older : NULL, dt);
+    }
     return v->net_text;
 }
 
@@ -449,7 +456,7 @@ static void frame(void) {
             repace(v, 0);
         }
         if (nt_input_key_is_pressed(NT_KEY_N)) {
-            v->net = !v->net;
+            v->net = (uint8_t)((v->net + 1u) % NET_LEVELS);
             v->redraw = true;
         }
         if (nt_input_key_is_pressed(NT_KEY_V)) {
@@ -683,7 +690,11 @@ int body_sync_view_main(int argc, char **argv, const body_sync_scene_entry_t *ex
         } else if (strcmp(arg, "--ghost") == 0) {
             v->ghost = true;
         } else if (strcmp(arg, "--net") == 0) {
-            v->net = true;
+            v->net = NET_COMPACT;
+            if (value && (strcmp(value, "compact") == 0 || strcmp(value, "full") == 0)) {
+                v->net = strcmp(value, "full") == 0 ? NET_FULL : NET_COMPACT;
+                i++;
+            }
         } else if (strcmp(arg, "--seed") == 0) {
             if (!value || !parse_u64(value, &v->seed)) {
                 return refuse(arg, value, value ? "must be a whole number" : "needs a value");

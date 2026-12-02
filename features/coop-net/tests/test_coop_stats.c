@@ -66,6 +66,22 @@ static void test_path_bytes_agree_between_the_two_ends(void) {
     for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
         TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, fields[i]), fields[i]);
     }
+    /* Compact: a line a path, every field on it; rates against an earlier sample. */
+    static coop_session_stats_t earlier;
+    earlier = host;
+    coop_world_run(&world, 1.0);
+    coop_session_stats(world.host, &host);
+    n = coop_session_stats_format_compact(text, sizeof(text), &host, &earlier, 1.0);
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)strlen(text), n);
+    static const char *const compact[] = {"g1 ", "g2 ", "g3 ", " ms", "%", "dn ", " up ", "KB/s", " q "};
+    for (size_t i = 0; i < sizeof(compact) / sizeof(compact[0]); i++) {
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, compact[i]), compact[i]);
+    }
+    uint32_t lines = 0;
+    for (const char *p = text; *p; p++) {
+        lines += *p == '\n';
+    }
+    TEST_ASSERT_EQUAL_UINT32(3, lines);
     coop_world_close(&world);
 }
 
