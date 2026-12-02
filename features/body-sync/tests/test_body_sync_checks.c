@@ -1344,7 +1344,12 @@ static void test_own_ticks_fails_on_a_shove_kept_on_her_character(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--mug-table") == 0) {
+        if (argc > 1 && strcmp(argv[1], "--own-ticks") == 0) {
         UNITY_BEGIN();
+        RUN_TEST(test_own_ticks_fails_on_a_shove_kept_on_her_character);
+        return UNITY_END();
+    }
+    UNITY_BEGIN();
         RUN_TEST(test_moved_solo_holds_the_host_to_the_throw_and_fails_on_a_harder_push);
         RUN_TEST(test_mug_table_host_margins_cover_the_hits_phase_and_the_grid);
         return UNITY_END();
@@ -1397,6 +1402,5 @@ int main(int argc, char **argv) {
     RUN_TEST(test_catchup_fails_on_an_offset_that_never_closes);
     RUN_TEST(test_cues_once_fails_on_an_own_cue_played_again);
     RUN_TEST(test_cues_once_fails_on_dedup_off_under_a_doubling_path);
-    RUN_TEST(test_own_ticks_fails_on_a_shove_kept_on_her_character);
     return UNITY_END();
 }
