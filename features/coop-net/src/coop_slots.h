@@ -23,7 +23,8 @@ typedef struct coop_slots {
     coop_slot_class_t order[COOP_SLOT_RANKED]; /* front: transmitted longest ago */
     bool session_due;                          /* the outbox holds the session's own messages */
     bool beat_due;                             /* a heartbeat is due: the state waits */
-    bool beat_overdue;                         /* past the handshake, a heartbeat late by a heartbeat */
+    bool beat_overdue;                         /* past the handshake, the state last went two heartbeats ago */
+    bool beat_jumped;                          /* the path's last transmission was an overdue state */
     bool here[COOP_SLOT_CLASSES];              /* asking in the caller's current call */
     bool claim[COOP_SLOT_CLASSES];             /* held back or refused, and not given up */
     bool tried_tick[COOP_SLOT_CLASSES];        /* tried since the last coop_slots_end_tick */
@@ -42,10 +43,11 @@ void coop_slots_reset(coop_slots_t *slots, double give_up_s, double hold_s);
 /* SESSION: the outbox is not empty. STATE: a heartbeat is due. The caller restates both before
    asking. */
 void coop_slots_due(coop_slots_t *slots, coop_slot_class_t which, bool due);
-/* The handshake is done and the heartbeat is late by a whole heartbeat: on its turn among the
-   ranked classes the state goes ahead of the session's next message, once, so an outbox a slow
-   link drains for longer than the timeout does not silence the path. The caller restates it with
-   the others. */
+/* The handshake is done and the state last went two heartbeats ago: the state takes the next
+   free slot ahead of the session's messages, the turn holder and the rank, so no number of
+   waiting messages or holders silences the path past the timeout; not the slot right after one
+   it took so. A state transmitted ends it.
+   The caller restates it with the others. */
 void coop_slots_overdue(coop_slots_t *slots, bool overdue);
 /* STATE, RECORD or PIECE is asking now: stated on entry, before a due heartbeat is decided in the
    same call, so a class whose turn it is is not passed over by it. */
@@ -54,7 +56,8 @@ void coop_slots_want(coop_slots_t *slots, coop_slot_class_t which);
 bool coop_slots_ask(coop_slots_t *slots, coop_slot_class_t which);
 /* As coop_slots_ask, claiming nothing: for sends that may be skipped. */
 bool coop_slots_free(const coop_slots_t *slots, coop_slot_class_t which);
-/* `which` transmitted: it goes to the back of the order. */
+/* `which` transmitted: it goes to the back of the order. SESSION too, so an overdue state never
+   goes ahead twice in a row. */
 void coop_slots_took(coop_slots_t *slots, coop_slot_class_t which);
 /* The link refused `which`: it keeps its claim and its place. */
 void coop_slots_full(coop_slots_t *slots, coop_slot_class_t which);

@@ -1,5 +1,6 @@
 #include "coop_session_internal.h"
 #include "coop_test_world.h"
+#include "features/coop_net/coop_pace.h"
 #include "features/net_link/net_link_transport.h"
 #include "unity.h"
 
@@ -1649,6 +1650,139 @@ static void test_notices_behind_a_newcomers_roster_leave_the_heartbeat(void) {
     coop_world_close(&world);
 }
 
+/* The host's frames 0.3 s apart and one of them out of every 18 world steps. */
+static void run_host_every(double seconds, int every) {
+    static int step;
+    coop_session_t *host = world.host;
+    const int steps = (int)(seconds / world.dt + 0.5);
+    for (int i = 0; i < steps; i++) {
+        world.host = ++step % every == 0 ? host : NULL;
+        coop_world_step(&world);
+    }
+    world.host = host;
+}
+
+/* One slot, 200 ms to the guest, host frames 0.3 s apart: 22 notices wait in the outbox, then a
+   record retried every frame and a baseline hold the turn ahead of the state in turn. Their hold
+   limits and the outbox together outlast the timeout, so only a state that takes the next slot
+   ahead of all of them once it is two heartbeats late keeps the reading guest seated. */
+static void test_a_late_heartbeat_goes_ahead_of_the_outbox_and_every_holder(void) {
+    net_link_sim_config_t tiny = {.queue_messages = 1};
+    coop_world_open(&world, 108, 1, &tiny);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = 5.0F;
+    host.baseline_max = 4096;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.baseline_max = 4096;
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    net_link_conditions_t clean = {0}, slow = {.delay_ms = 200.0F};
+    coop_world_conditions(&world, 0, &clean, &slow);
+    coop_world_run(&world, 1.0);
+    coop_log_clear(&world.guest_log[0]);
+    coop_seat_t *path = &world.host->seat[1];
+    run_host_every(0.3, 18);
+    for (uint32_t i = 0; i < 11; i++) {
+        const coop_wire_msg_t joined = {.kind = COOP_WIRE_JOINED, .seat = 2, .identity = 9000U + i};
+        const coop_wire_msg_t left = {.kind = COOP_WIRE_LEFT, .seat = 2, .reason = COOP_CLOSE_LEFT};
+        TEST_ASSERT_TRUE(coop_session_send_session(world.host, path, &joined));
+        TEST_ASSERT_TRUE(coop_session_send_session(world.host, path, &left));
+    }
+    run_host_every(1.8, 18);
+    static uint8_t baseline[3000];
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(world.host, 1, baseline, sizeof(baseline)));
+    slow_records_sent = 0;
+    world.on_tick = slow_record_every_tick;
+    run_host_every(15.0, 18);
+    TEST_ASSERT_NULL_MESSAGE(host_left(1), "the host closed a guest behind its outbox and two holders");
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    TEST_ASSERT_EQUAL_UINT32(0, path->outbox_count);
+    TEST_ASSERT_EQUAL_UINT32(11, coop_log_count(&world.guest_log[0], COOP_EVENT_SEAT_JOINED));
+    TEST_ASSERT_EQUAL_UINT32(11, coop_log_count(&world.guest_log[0], COOP_EVENT_SEAT_LEFT));
+    coop_world_close(&world);
+}
+
+/* A record burst both ways that keeps the wire full for three timeouts, on a path 20 % above
+   coop_session_stall_rate_min for state paced by coop_pace as the stand paces it: neither side is
+   closed, and both acknowledge newer state after the burst. */
+static coop_pace_t paced[2];
+static uint32_t paced_records_left[2];
+static uint32_t paced_records_in[2]; /* by side: host, guest; the world's log keeps too few */
+static void count_paced_records(void *context, coop_world_t *w, int side, const coop_event_t *event) {
+    (void)context;
+    (void)w;
+    paced_records_in[side == COOP_WORLD_HOST ? 0 : 1] += event->type == COOP_EVENT_RECORD ? 1U : 0U;
+}
+static void paced_state_and_records(void *context, coop_world_t *w, int side) {
+    (void)context;
+    static const uint8_t record[1000] = {5};
+    static uint8_t state[1000];
+    coop_session_t *session = side == COOP_WORLD_HOST ? w->host : w->guest[0];
+    const int at = side == COOP_WORLD_HOST ? 0 : 1;
+    const uint8_t seat = side == COOP_WORLD_HOST ? 1 : COOP_SEAT_HOST;
+    coop_session_stats_t stats;
+    coop_session_stats(session, &stats);
+    coop_pace_update(&paced[at], &stats, net_link_sim_time(w->sim));
+    if (!coop_session_seated(session, seat)) {
+        return;
+    }
+    while (paced_records_left[at] > 0 && coop_session_send_record(session, seat, record, sizeof(record)) == COOP_SEND_OK) {
+        paced_records_left[at]--;
+    }
+    if (coop_pace_due(&paced[at], seat, coop_session_tick(session))) {
+        uint32_t size = coop_pace_budget(&paced[at], seat);
+        size = size < coop_session_state_max(session) ? size : coop_session_state_max(session);
+        (void)coop_session_send_state(session, seat, state, size, NULL);
+    }
+    coop_session_set_idle_ticks(session, coop_pace_idle_ticks(&paced[at]));
+}
+
+static void test_a_paced_sender_survives_a_record_burst_above_the_stall_rate(void) {
+    coop_world_open(&world, 109, 1, NULL);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = 5.0F;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.silence_timeout_s = 5.0F;
+    coop_world_join(&world, 0, &guest);
+    world.on_tick = send_state;
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    const coop_pace_config_t pace = {.tick_hz = 60, .budget_max = 980, .budget_min = 64};
+    TEST_ASSERT_TRUE(coop_pace_init(&paced[0], &pace));
+    TEST_ASSERT_TRUE(coop_pace_init(&paced[1], &pace));
+    const uint32_t rate = coop_session_stall_rate_min(&paced[0]) * 6U / 5U;
+    const net_link_conditions_t above = {.rate_bytes_per_s = rate};
+    coop_world_conditions(&world, 0, &above, &above);
+    /* The records' share of the wire for three timeouts, 1000 bytes each. */
+    const uint32_t records = (uint32_t)(3.0 * 5.0 * (double)rate * (double)COOP_LANE_WEIGHT_RECORDS / (double)(COOP_LANE_WEIGHT_RECORDS + COOP_LANE_WEIGHT_STATE) / 1000.0);
+    coop_log_clear(&world.host_log);
+    coop_log_clear(&world.guest_log[0]);
+    paced_records_left[0] = paced_records_left[1] = records;
+    paced_records_in[0] = paced_records_in[1] = 0;
+    world.on_tick = paced_state_and_records;
+    world.on_event = count_paced_records;
+    for (int second = 0; second < 60; second++) {
+        coop_world_run(&world, 1.0);
+        TEST_ASSERT_NULL_MESSAGE(host_left(1), "the host closed a paced guest during a record burst");
+        TEST_ASSERT_NULL_MESSAGE(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE), "a paced guest closed during a record burst");
+        if (paced_records_in[0] == records && paced_records_in[1] == records) {
+            break;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(records, paced_records_in[1]);
+    TEST_ASSERT_EQUAL_UINT32(records, paced_records_in[0]);
+    const coop_seat_t *at_host = &world.host->seat[1], *at_guest = &world.guest[0]->seat[COOP_SEAT_HOST];
+    const uint32_t host_acked = at_host->ack_newest, guest_acked = at_guest->ack_newest;
+    coop_world_run(&world, 2.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_TRUE_MESSAGE(at_host->ack_newest != host_acked, "the guest acknowledged nothing newer after the burst");
+    TEST_ASSERT_TRUE_MESSAGE(at_guest->ack_newest != guest_acked, "the host acknowledged nothing newer after the burst");
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -1708,5 +1842,7 @@ int main(void) {
     RUN_TEST(test_a_long_outbox_on_a_slow_slot_leaves_the_heartbeat);
     RUN_TEST(test_a_record_retried_behind_a_long_outbox_leaves_the_heartbeat);
     RUN_TEST(test_notices_behind_a_newcomers_roster_leave_the_heartbeat);
+    RUN_TEST(test_a_late_heartbeat_goes_ahead_of_the_outbox_and_every_holder);
+    RUN_TEST(test_a_paced_sender_survives_a_record_burst_above_the_stall_rate);
     return UNITY_END();
 }

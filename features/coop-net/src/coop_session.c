@@ -1,4 +1,5 @@
 #include "coop_session_internal.h"
+#include "features/coop_net/coop_pace.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -15,10 +16,19 @@ net_link_lanes_t coop_session_lanes(void) {
     lanes.priority[COOP_LANE_RECORDS] = 0;
     lanes.priority[COOP_LANE_STATE] = 0;
     lanes.priority[COOP_LANE_BASELINE] = 1;
-    lanes.weight[COOP_LANE_RECORDS] = 7;
-    lanes.weight[COOP_LANE_STATE] = 1;
-    lanes.weight[COOP_LANE_BASELINE] = 1;
+    lanes.weight[COOP_LANE_RECORDS] = COOP_LANE_WEIGHT_RECORDS;
+    lanes.weight[COOP_LANE_STATE] = COOP_LANE_WEIGHT_STATE;
+    lanes.weight[COOP_LANE_BASELINE] = COOP_LANE_WEIGHT_BASELINE;
     return lanes;
+}
+
+uint32_t coop_session_stall_rate_min(const struct coop_pace *pace) {
+    if (!pace || pace->config.interval_max == 0) {
+        return 0;
+    }
+    const double state_per_s = (double)(pace->config.budget_min + COOP_WIRE_STATE_BYTES) * (double)pace->config.tick_hz / (double)pace->config.interval_max;
+    const double path = ceil(state_per_s * (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) / (double)COOP_LANE_WEIGHT_STATE);
+    return path >= (double)UINT32_MAX ? UINT32_MAX : (uint32_t)path;
 }
 
 const char *coop_close_name(uint32_t reason) {
@@ -615,6 +625,7 @@ bool coop_session_send_session(coop_session_t *session, coop_seat_t *path, const
     coop_seat_slots_look(session, path);
     if (path->outbox_count == 0 && coop_slots_free(&path->slots, COOP_SLOT_SESSION) &&
         coop_session_link_send(session, path->peer, lane, NET_LINK_SEND_RELIABLE, session->scratch, size) == NET_LINK_SEND_OK) {
+        coop_slots_took(&path->slots, COOP_SLOT_SESSION);
         return true;
     }
     if (path->outbox_count >= session->outbox_max) {
@@ -642,6 +653,7 @@ void coop_session_flush_outboxes(coop_session_t *session) {
             path->outbox_head = (uint8_t)((path->outbox_head + 1U) % COOP_OUTBOX_MAX);
             path->outbox_count--;
             path->greeting -= path->greeting > 0 ? 1U : 0U;
+            coop_slots_took(&path->slots, COOP_SLOT_SESSION);
         }
         if (path->seated && path->greeting == 0) {
             path->greeted = true;

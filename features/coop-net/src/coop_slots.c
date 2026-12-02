@@ -2,8 +2,11 @@
 
 #include <string.h>
 
-/* The order: the session's own messages first, since the guest's view of the seats depends on
-   them, except that past the handshake a heartbeat late by a heartbeat goes ahead of the next one. The state (or a due heartbeat), records and baseline pieces then rank by when they last
+/* The order: past the handshake an overdue state first, ahead of everything, so a heartbeat
+   leaves within two heartbeats and one slot release however many messages or holders wait. Never
+   two slots running: a link that frees a slot only every two heartbeats would otherwise carry
+   nothing else, so the slot after a state that went ahead goes by the order below. Then the
+   session's own messages, since the guest's view of the seats depends on them. The state (or a due heartbeat), records and baseline pieces then rank by when they last
    transmitted: the first that waits holds the turn and keeps it until it transmits, however long
    the link takes to free a slot, up to the hold limit. A rank list, not stamps, so nothing wraps.
    The state ranks first at the start, so the first heartbeat is never behind reliable work. */
@@ -78,18 +81,14 @@ static bool turn_of(const coop_slots_t *slots, coop_slot_class_t which) {
     return true;
 }
 
-/* An overdue heartbeat passes only the session's messages, and only on the state's turn: the
-   ranked classes keep their order, and the session is never held for a state that cannot go. */
-static bool overdue_turn(const coop_slots_t *slots) { return slots->beat_overdue && turn_of(slots, COOP_SLOT_STATE); }
-
 bool coop_slots_free(const coop_slots_t *slots, coop_slot_class_t which) {
+    if (slots->beat_overdue && !slots->beat_jumped) {
+        return which == COOP_SLOT_STATE;
+    }
     if (which == COOP_SLOT_SESSION) {
-        return !overdue_turn(slots);
+        return true;
     }
-    if (!ranked(which)) {
-        return false;
-    }
-    if (slots->session_due && !(which == COOP_SLOT_STATE && overdue_turn(slots))) {
+    if (!ranked(which) || slots->session_due) {
         return false;
     }
     return turn_of(slots, which);
@@ -108,6 +107,7 @@ bool coop_slots_ask(coop_slots_t *slots, coop_slot_class_t which) {
 }
 
 void coop_slots_took(coop_slots_t *slots, coop_slot_class_t which) {
+    slots->beat_jumped = which == COOP_SLOT_STATE && slots->beat_overdue;
     if (!ranked(which)) {
         return; /* the session goes first whatever the order: it takes no turn from the others */
     }

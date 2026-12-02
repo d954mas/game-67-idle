@@ -26,7 +26,7 @@ Depends on `net-link` (public) and `net-bits` (private) only.
 
 | Group | Calls |
 |---|---|
-| Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy` |
+| Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy`; `coop_session_stall_rate_min` (the slowest path a paced sender's stall guarantee holds on) |
 | Measurements | `coop_session_seat_stats`, `coop_session_stats`, `coop_session_stats_format`, `coop_session_peer`; `coop_capture_report_read` and `_format` in `coop_capture_report.h` |
 | Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_set_world_key` (host) |
 | Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks`, `_peer_tick` |
@@ -37,8 +37,8 @@ Depends on `net-link` (public) and `net-bits` (private) only.
 
 | Lane | Kind | Carries | Priority when the path is short of room |
 |---|---|---|---|
-| 0 `COOP_LANE_STATE` | unreliable | state packets, the common traffic: Steam adds a small overhead to every message on a lane other than 0 | first, sharing it with records: weight 1 |
-| 1 `COOP_LANE_RECORDS` | reliable | handshake, seat notices, records, baseline cuts | first, sharing it with state: weight 7 |
+| 0 `COOP_LANE_STATE` | unreliable | state packets, the common traffic: Steam adds a small overhead to every message on a lane other than 0 | first, sharing it with records: weight 1 (`COOP_LANE_WEIGHT_STATE`) |
+| 1 `COOP_LANE_RECORDS` | reliable | handshake, seat notices, records, baseline cuts | first, sharing it with state: weight 7 (`COOP_LANE_WEIGHT_RECORDS`) |
 | 2 `COOP_LANE_BASELINE` | reliable | baseline pieces | last |
 
 State and records share the wire because a burst of records ahead of the state
@@ -242,16 +242,27 @@ emptied the link, so its own stall never reads as the peer's silence:
   does, while the game does not poll). The host sends a state packet at least
   every heartbeat, so a reading guest acknowledges within about a second; a
   path that delivers none for the timeout counts as stalled, unplayable all
-  the same.
+  the same. Under a sustained record burst the state lane gets
+  `COOP_LANE_WEIGHT_STATE` parts of `COOP_LANE_WEIGHT_STATE +
+  COOP_LANE_WEIGHT_RECORDS` of the path, so the guarantee holds for a sender
+  paced by `coop_pace` only on a path of at least
+  `coop_session_stall_rate_min`: (budget_min + `COOP_WIRE_STATE_BYTES`) x
+  tick_hz / interval_max, the slowest pace, over that share (today 1 of 8):
+  19 920 B/s for a 64-byte floor at 60 Hz and interval 2.
+  Below it even the slowest pace queues, its acknowledgements go stale, and a
+  burst longer than the timeout can close an honest peer `STALLED`.
 - **Full.** The session's own reliable messages (welcome and roster, seat
   notices, a baseline's cut) never close anyone on `FULL`: one the link cannot
   take waits in the path's outbox and goes, in order, before anything later on
   that path, state packets and heartbeats included (a state send answers
   `DROPPED` meanwhile), retried at every `end_tick`. The session's own messages in an outbox take
   a path's message slots first, with one exception once the welcome and the roster are with the
-  link, whatever notices still wait behind them: a heartbeat late by a whole `COOP_HEARTBEAT_S` goes ahead of the next of them, once, on the
-  state's turn, so an outbox a slow link drains for longer than the timeout never silences the
-  path. The outbox keeps its order, and records still wait behind it. Then three classes take turns
+  link, whatever notices still wait behind them: a state whose last transmission is two
+  `COOP_HEARTBEAT_S` old is overdue and takes the next free slot ahead of everything, the outbox,
+  the turn holder and the rank, but never two slots in a row. So a heartbeat leaves within two
+  heartbeats and one slot release however many notices or holders wait, and a link that frees a
+  slot only every two heartbeats still carries other work between heartbeats. The outbox keeps
+  its order, and records still wait behind it. Then three classes take turns
   (`src/coop_slots.c`): the state, records and baseline pieces. The state is
   one class whether the game's state or an empty heartbeat: a state packet is
   a heartbeat, and a heartbeat due by the clock (`COOP_HEARTBEAT_S`) is demand

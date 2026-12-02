@@ -61,14 +61,28 @@ enum {
 
 /* The lanes a session needs from its link, in this order: open the link with these. State is
    lane 0, the cheapest lane on Steam, since it is the common traffic. When the path is short
-   of room records and state share it by bytes, seven parts to one, and baselines wait. */
+   of room records and state share it by bytes, COOP_LANE_WEIGHT_RECORDS parts to
+   COOP_LANE_WEIGHT_STATE, and baselines wait. */
 enum {
     COOP_LANE_STATE = 0,    /* unreliable: state packets */
     COOP_LANE_RECORDS = 1,  /* reliable: handshake, notices, records */
     COOP_LANE_BASELINE = 2, /* reliable, behind the others */
     COOP_LANE_COUNT = 3,
 };
+enum {
+    COOP_LANE_WEIGHT_STATE = 1,
+    COOP_LANE_WEIGHT_RECORDS = 7,
+    COOP_LANE_WEIGHT_BASELINE = 1,
+};
 net_link_lanes_t coop_session_lanes(void);
+
+struct coop_pace;
+/* The slowest path, in bytes a second, on which a sustained record burst leaves a state sender
+   paced by `pace` (initialised by coop_pace_init) its stall guarantee: the state lane's share of
+   the path, COOP_LANE_WEIGHT_STATE of COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS, must
+   carry the pace's slowest state, (budget_min + the state header) bytes every interval_max ticks.
+   0 for a NULL pace. */
+uint32_t coop_session_stall_rate_min(const struct coop_pace *pace);
 
 /* Why a seat or the whole session ended. The values are app codes of net_link, so the other
    side reads the same number. A game closes with codes of its own from COOP_CLOSE_GAME_FIRST. */
@@ -333,7 +347,11 @@ uint32_t coop_session_record_max(const coop_session_t *session);
    acknowledgements of the packets received from that seat. Only a transmitted packet takes a
    number: on COOP_SEND_OK `number`, when not NULL, gets it for coop_session_packet_fate; on any
    other result it is left as it was. DROPPED also when the session's own messages, or a record
-   or baseline piece the link refused, wait for the path's next message slot. */
+   or baseline piece the link refused, wait for the path's next message slot. The stall guarantee
+   under a sustained record burst holds for a sender paced by coop_pace on a path of at least
+   coop_session_stall_rate_min: below it the state's share cannot carry even the slowest pace, its
+   acknowledgements go stale, and a burst longer than the timeout can close an honest peer
+   STALLED whatever the pacing. */
 coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat, const void *data, uint32_t size, uint32_t *number);
 
 /* One reliable record to `seat`, stamped with this side's tick. A heartbeat due on that path

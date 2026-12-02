@@ -274,6 +274,7 @@ static void test_a_full_outbox_holds_the_heartbeat_back_at_most_a_heartbeat(void
         if (coop_slots_ask(&slots, COOP_SLOT_SESSION) && link.tick >= link.free_at) {
             link.free_at = link.tick + link.drain;
             link.sent[COOP_SLOT_SESSION]++;
+            coop_slots_took(&slots, COOP_SLOT_SESSION);
         }
         session_sent += link.sent[COOP_SLOT_SESSION] - before;
         if (beat()) {
