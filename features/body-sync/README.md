@@ -1346,6 +1346,21 @@ action due while its player is away starts once her world holds the table.
 `expect left` takes the host too, and a reason: `left` (its own), `host_left`,
 `timeout`, `stalled`, `kicked` (a kick or a protocol break).
 
+The stand's host keeps a departed guest's seat for her (`keep_seats`, held
+until the run ends), and a guest rejoins with the same link identity and
+player key (100 plus her index), so a player who comes back finds her seat.
+A newcomer meanwhile takes another one. Two checks read it:
+`expect seat_kept gN [reason]` passes when the host reported that guest's seat
+end as kept (with the reason, when one is named: `timeout` for a cut past the
+link's silence limit) and every later join of her took the seat her first one
+did; it fails on a host that frees the seat. `expect orphans_taken gN` passes
+when the guest owned at least one body besides her character when her seat
+ended, no host tick afterwards found one of them still named hers (the seam
+hands them back inside the call that reports the end), and every one of them is
+at rest on the host at the end, simulated there rather than hung where her
+last state left it. A guest who comes back is not away at the end, so
+`expect left` does not apply to her; these two checks do.
+
 `expect pace <label>` holds a walk to a point to what physics alone does with
 it: once the run ends, the stand runs the same scenario, seed and modes again on
 the host's world alone, every player's character local there and no network,
@@ -1676,7 +1691,9 @@ asleep on the host taken, hit and walked through (`sleep_hit_take`), records of
 the largest size the session takes each way and one byte more, refused at the
 send (`record_large`), a guest joining 4 s into play onto bodies moved and
 renumbered (`seat_join_late`), a guest leaving with the box in hand and again
-with its throw in flight, then coming back (`seat_rejoin`), the host leaving in
+with its throw in flight, then coming back (`seat_rejoin`), a guest cut off for
+12 s in the middle of the pile of 60 light boxes with one in hand, timing out,
+and coming back to the seat the host kept (`seat_rejoin_pile`), the host leaving in
 the tick a guest grabs (`seat_host_leave`), a guest's and a host's window
 minimised for 30 s (`edge_minimize_guest`, `edge_minimize_host`), a guest and a
 host that stop reading for 10 s (`edge_deaf_long_guest`, `edge_deaf_long_host`),
@@ -1840,6 +1857,10 @@ the spin, a carrier unbound); a holder is refused unbound, of another
 generation, itself or in a loop, by `set_holder` and `bind`; unbinding a
 carrier lets go on every side by the rule, a carry from rest; letting go takes
 the base at once.
+`test_body_sync_checks --seat-rejoin` (slow) runs `seat_rejoin_pile` with the
+host not keeping the seat (`plant_seats_dropped` of the stand's config:
+`seat_kept` fails) and with the seam leaving a gone seat's bodies under it
+(`body_sync_plant_seat_left_keeps_bodies`: `orphans_taken` fails).
 `test_body_sync_checks` also runs `seat_join_held` with the host's table naming
 every body free (`body_sync_plant_table_drops_hold`): the box falls on the
 joiner, and `join_drift.max` fails.

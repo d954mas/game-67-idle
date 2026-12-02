@@ -740,6 +740,15 @@ static bool expect(parser_t *p, const line_words_t *w) {
         if (w->count == 4 && !left_reason_word(w->word[3], &e.reason)) {
             return refuse(p, "'%s' is not a reason: left host_left timeout stalled kicked", w->word[3]);
         }
+    } else if (strcmp(what, "seat_kept") == 0 || strcmp(what, "orphans_taken") == 0) {
+        bool kept = what[0] == 's';
+        e.kind = kept ? BODY_SYNC_EXPECT_SEAT_KEPT : BODY_SYNC_EXPECT_ORPHANS_TAKEN;
+        if (w->count < 3 || w->count > (kept ? 4u : 3u) || !guest_word(w->word[2], &e.endpoint)) {
+            return refuse(p, kept ? "seat_kept needs one guest g1..g3 and at most a reason%s" : "orphans_taken needs one guest g1..g3%s", "");
+        }
+        if (w->count == 4 && !left_reason_word(w->word[3], &e.reason)) {
+            return refuse(p, "'%s' is not a reason: left host_left timeout stalled kicked", w->word[3]);
+        }
     } else if (strcmp(what, "result") == 0) {
         e.kind = BODY_SYNC_EXPECT_RESULT;
         if (w->count != 4) {
@@ -1068,7 +1077,7 @@ static bool finish(parser_t *p) {
                 return refuse(p, "pace needs a walk to a point, and '%s' is not one", e->labels[l]);
             }
         }
-        if (e->kind == BODY_SYNC_EXPECT_LEFT && e->endpoint > s->guests) {
+        if ((e->kind == BODY_SYNC_EXPECT_LEFT || e->kind == BODY_SYNC_EXPECT_SEAT_KEPT || e->kind == BODY_SYNC_EXPECT_ORPHANS_TAKEN) && e->endpoint > s->guests) {
             p->line = e->line;
             return refuse(p, "this guest is not in the run: raise 'guests'%s", "");
         }

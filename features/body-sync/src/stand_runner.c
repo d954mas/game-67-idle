@@ -344,6 +344,21 @@ struct body_sync_stand {
     uint32_t left_tick[BODY_SYNC_ENDPOINTS_MAX];
     uint8_t left_reason[BODY_SYNC_ENDPOINTS_MAX]; /* body_sync_left_reason_t of its last end */
     bool seated[BODY_SYNC_ENDPOINTS_MAX];         /* the host's view: the seat is taken */
+    bool plant_seats_dropped;                     /* body_sync_stand_config_t.plant_seats_dropped */
+    /* The host's record of each guest's seat, by link identity: coop-net hands a seat out, so a
+       kept one is the only reason a returning player finds hers where it was. */
+    uint8_t seat_first[BODY_SYNC_ENDPOINTS_MAX]; /* the seat her first join took, +1 */
+    uint32_t seat_returns[BODY_SYNC_ENDPOINTS_MAX];
+    bool seat_moved[BODY_SYNC_ENDPOINTS_MAX]; /* a return took another seat */
+    bool seat_kept_left[BODY_SYNC_ENDPOINTS_MAX]; /* her seat's end came flagged kept */
+    bool seat_unkept_left[BODY_SYNC_ENDPOINTS_MAX];
+    uint8_t seat_kept_reason[BODY_SYNC_ENDPOINTS_MAX];
+    /* The bodies a seat owned when it ended, bits by world slot, and the ticks after it in which
+       the host still named that seat their owner. */
+    bool orphan_gone[BODY_SYNC_ENDPOINTS_MAX];
+    uint32_t orphan_owned[BODY_SYNC_ENDPOINTS_MAX];
+    uint32_t orphan_ticks[BODY_SYNC_ENDPOINTS_MAX];
+    bool orphan_slot[BODY_SYNC_ENDPOINTS_MAX][STAND_BODIES_MAX];
     uint32_t sessions[BODY_SYNC_ENDPOINTS_MAX];   /* sessions each endpoint has opened */
     /* host: a spawned slot's id and template, for a late joiner's table */
     uint32_t spawn_source_id[STAND_BODIES_MAX];
@@ -2074,6 +2089,51 @@ static void table_taken(body_sync_stand_t *st, endpoint_t *ep) {
     st->left[ep->index] = false;
 }
 
+/* A guest's link identity in the stand is its sim place's: 100 + its index. */
+static bool guest_of_identity(uint64_t identity, uint8_t *g) {
+    if (identity < 100u + 1u || identity >= 100u + BODY_SYNC_ENDPOINTS_MAX) {
+        return false;
+    }
+    *g = (uint8_t)(identity - 100u);
+    return true;
+}
+
+static void note_seat_joined(body_sync_stand_t *st, uint64_t identity, uint8_t seat) {
+    uint8_t g;
+    if (!guest_of_identity(identity, &g)) {
+        return;
+    }
+    if (st->seat_first[g] == 0) {
+        st->seat_first[g] = (uint8_t)(seat + 1u);
+    } else {
+        st->seat_returns[g]++;
+        st->seat_moved[g] = st->seat_moved[g] || st->seat_first[g] != seat + 1u;
+    }
+    st->orphan_gone[g] = false;
+}
+
+/* Taken before the seam hands the seat's bodies back: what she owned is what must be the host's. */
+static void note_seat_left(body_sync_stand_t *st, endpoint_t *host, uint8_t seat, bool kept, uint32_t reason) {
+    if (kept) {
+        st->seat_kept_left[seat] = true;
+        st->seat_kept_reason[seat] = left_reason_of(reason);
+    } else {
+        st->seat_unkept_left[seat] = true;
+    }
+    st->orphan_gone[seat] = true;
+    st->orphan_owned[seat] = 0;
+    for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
+        const stand_slot_t *s = &host->world->slots[slot];
+        body_sync_authority_t a;
+        st->orphan_slot[seat][slot] = false;
+        if (s->live && !s->character && s->desc.motion != BODY_SYNC_MOTION_STATIC &&
+            body_sync_authority(host->sync, stand_world_id(host->world, slot), &a) && a.seat == seat) {
+            st->orphan_slot[seat][slot] = true;
+            st->orphan_owned[seat]++;
+        }
+    }
+}
+
 static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
     coop_event_t ev;
     while (ep->active && coop_session_poll(ep->session, &ev)) {
@@ -2091,6 +2151,7 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
         case COOP_EVENT_SEAT_JOINED:
             cue_seat_reset(st, ep, ev.seat);
             if (is_host_ep(ep)) {
+                note_seat_joined(st, ev.identity, ev.seat);
                 body_sync_seat_joined(ep->sync, ev.seat);
                 if (ev.seat < BODY_SYNC_ENDPOINTS_MAX) {
                     st->seated[ev.seat] = true;
@@ -2106,6 +2167,7 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
                 st->claim_count[ev.seat] = 0; /* its unjudged claims' ids count anew if it comes back */
                 st->seated[ev.seat] = false;
                 ep->queues[ev.seat].head = ep->queues[ev.seat].count = 0; /* the old session's, never the next one's */
+                note_seat_left(st, ep, ev.seat, ev.kept, ev.reason);
                 body_sync_seat_left(ep->sync, ev.seat);
                 drop_carried_of(st, ev.seat);
                 mark_left(st, ev.seat, ev.reason);
@@ -4161,6 +4223,21 @@ static void record_held(body_sync_stand_t *st) {
     }
 }
 
+/* Ticks after a seat's end in which a body she owned then is still named hers on the host. */
+static void watch_orphans(body_sync_stand_t *st) {
+    endpoint_t *host = &st->ep[0];
+    for (uint32_t g = 1; g < st->endpoints && host->built; g++) {
+        for (uint32_t slot = 0; st->orphan_gone[g] && slot < STAND_BODIES_MAX; slot++) {
+            body_sync_authority_t a;
+            if (st->orphan_slot[g][slot] && host->world->slots[slot].live &&
+                body_sync_authority(host->sync, stand_world_id(host->world, slot), &a) && a.seat == g) {
+                st->orphan_ticks[g]++;
+                break;
+            }
+        }
+    }
+}
+
 bool body_sync_stand_tick(body_sync_stand_t *st) {
     if (!st || st->ended) {
         return false;
@@ -4202,6 +4279,7 @@ bool body_sync_stand_tick(body_sync_stand_t *st) {
         rebuild_view(&st->ep[i]);
     }
     record_start(st);
+    watch_orphans(st);
     if (!st->local) {
         sample(st);
         plant_jolt(st);
@@ -5017,6 +5095,37 @@ static void evaluate(body_sync_stand_t *st) {
         case BODY_SYNC_EXPECT_EFFECT:
             check_effect(st, x, c);
             break;
+        case BODY_SYNC_EXPECT_SEAT_KEPT: {
+            uint8_t g = x->endpoint;
+            bool why = x->reason == BODY_SYNC_LEFT_ANY || st->seat_kept_reason[g] == x->reason;
+            c->passed = st->seat_kept_left[g] && !st->seat_unkept_left[g] && st->seat_returns[g] > 0 && !st->seat_moved[g] && why;
+            c->value = (double)st->seat_returns[g];
+            c->limit = 1.0;
+            snprintf(c->detail, sizeof(c->detail), "g%u: seat %s at its end (%s), %u return(s)%s%s", g,
+                     st->seat_kept_left[g] ? "kept" : "not kept", body_sync_left_reason_name((body_sync_left_reason_t)st->seat_kept_reason[g]),
+                     st->seat_returns[g], st->seat_moved[g] ? ", a return took another seat" : "", why ? "" : ", expected another reason");
+            break;
+        }
+        case BODY_SYNC_EXPECT_ORPHANS_TAKEN: {
+            uint8_t g = x->endpoint;
+            uint32_t moving = 0;
+            const endpoint_t *hostep = &st->ep[0];
+            for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
+                float speed, spin;
+                if (st->orphan_slot[g][slot] && hostep->world->slots[slot].live) {
+                    rest_motion(hostep, slot, &speed, &spin);
+                    moving += speed >= REST_SPEED || spin >= 0.5f;
+                }
+            }
+            /* Derived: the host hands a seat's bodies back inside the call that reports its end
+               (body_sync_seat_left), so no tick may find one still hers: 0. */
+            c->passed = st->orphan_owned[g] > 0 && st->orphan_ticks[g] == 0 && moving == 0;
+            c->value = (double)st->orphan_ticks[g];
+            c->limit = 0.0;
+            snprintf(c->detail, sizeof(c->detail), "g%u owned %u bodies at her seat's end: %u ticks still hers after it, %u not at rest at the end",
+                     g, st->orphan_owned[g], st->orphan_ticks[g], moving);
+            break;
+        }
         case BODY_SYNC_EXPECT_LEFT: {
             char who[8];
             endpoint_name(x->endpoint, who, sizeof(who));
@@ -5227,6 +5336,7 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
     st->scene = *config->scene;
     st->scenario = *config->scenario;
     st->series = config->series;
+    st->plant_seats_dropped = config->plant_seats_dropped;
     st->seed = config->override_seed ? config->seed : st->scenario.seed;
     st->light_mass = config->override_light_mass ? config->light_mass_max : st->scenario.light_mass_max;
     st->authority = config->override_authority ? config->authority : st->scenario.authority;
@@ -5279,7 +5389,8 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
     host->link = net_link_sim_host(st->sim, 1, places);
     coop_session_config_t hc = {.link = host->link, .seats = st->endpoints, .build_key = STAND_BUILD_KEY, .world_key = st->scene.name,
                                 .world_key_size = (uint32_t)strlen(st->scene.name), .tick_hz = BODY_SYNC_TICK_HZ,
-                                .tick = st->start_tick[0], .baseline_max = BODY_SYNC_TABLE_MAX};
+                                .tick = st->start_tick[0], .baseline_max = BODY_SYNC_TABLE_MAX,
+                                .keep_seats = !st->plant_seats_dropped};
     host->session = host->link ? coop_session_host(&hc) : NULL;
     if (!host->session) {
         error_text(error, 0, "the host's session did not start");

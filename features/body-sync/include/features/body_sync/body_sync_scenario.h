@@ -269,6 +269,8 @@ typedef enum body_sync_expect_kind {
     BODY_SYNC_EXPECT_EFFECT, /* a scene body an effect took, shown on every endpoint */
     BODY_SYNC_EXPECT_HELD,   /* a scene body every endpoint showed in one of the named players' hands at once */
     BODY_SYNC_EXPECT_CUES_ONCE, /* every cue played once where it should be, never where it should not */
+    BODY_SYNC_EXPECT_SEAT_KEPT,      /* a guest's seat ended and held for her, and every return took the same seat */
+    BODY_SYNC_EXPECT_ORPHANS_TAKEN,  /* the bodies a guest owned at her seat's end were the host's at once and came to rest */
 } body_sync_expect_kind_t;
 
 /* How a session ended, for `expect left`: the stand maps the session's close reason onto these. */
@@ -289,8 +291,8 @@ typedef struct body_sync_expect {
     body_sync_expect_kind_t kind;
     float tolerance_m;   /* AGREE_AT_REST */
     float tolerance_deg; /* AGREE_AT_REST; negative when no angle was written: rotation not checked */
-    uint8_t endpoint;    /* LEFT: the endpoint 0..3 */
-    uint8_t reason;      /* LEFT: body_sync_left_reason_t, ANY when none was written */
+    uint8_t endpoint;    /* LEFT, SEAT_KEPT, ORPHANS_TAKEN: the endpoint 0..3 */
+    uint8_t reason;      /* LEFT, SEAT_KEPT: body_sync_left_reason_t, ANY when none was written */
     body_sync_outcome_t outcome; /* RESULT, ONE_OF */
     uint32_t label_count;        /* RESULT: 1; ONE_OF: 2..BODY_SYNC_EXPECT_LABELS_MAX */
     char labels[BODY_SYNC_EXPECT_LABELS_MAX][BODY_SYNC_LABEL_MAX];

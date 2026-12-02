@@ -332,6 +332,7 @@ void body_sync_plant_move_keeps_received(body_sync_t *s) { s->authority.plant_mo
 void body_sync_plant_agent_ring_off(body_sync_t *s) { s->authority.plant_agent_ring_off = true; }
 void body_sync_plant_handover_keeps_flight(body_sync_t *s) { s->authority.plant_handover_keeps_flight = true; }
 void body_sync_plant_table_drops_hold(body_sync_t *s) { s->authority.plant_table_drops_hold = true; }
+void body_sync_plant_seat_left_keeps_bodies(body_sync_t *s) { s->authority.plant_seat_left_keeps_bodies = true; }
 
 body_sync_t *body_sync_create(const body_sync_config_t *config) {
     if (!config || !b3World_IsValid(config->world) || config->seats < 1 || config->seats > BODY_SYNC_SEATS_MAX ||

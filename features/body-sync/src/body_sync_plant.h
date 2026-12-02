@@ -74,6 +74,9 @@ void body_sync_plant_bake_unchecked(body_sync_t *sync);
 /* This host's late-joiner table names every body free, with no hold and no holder: a joiner binds
    a body in a hand as a free one, and it falls before its owner's first state. */
 void body_sync_plant_table_drops_hold(body_sync_t *sync);
+/* This host leaves a departed seat's bodies under that seat: nobody simulates them, and they
+   hang where the guest's last state put them. */
+void body_sync_plant_seat_left_keeps_bodies(body_sync_t *sync);
 /* This guest gives a body back at rest once its rest pose arrived, without the host's word that
    its copy stands on it. */
 void body_sync_plant_rest_unconfirmed(body_sync_t *sync);

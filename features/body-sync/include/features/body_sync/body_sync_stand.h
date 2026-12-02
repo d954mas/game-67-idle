@@ -74,6 +74,9 @@ typedef struct body_sync_stand_config {
     /* The tick each endpoint's session counts from (coop_session_config_t.tick), 0 by default:
        seats counting from different ticks, as in a game where a guest joins later. */
     uint32_t start_tick[BODY_SYNC_ENDPOINTS_MAX];
+    /* A planted defect for tests that require a check to catch it: the host does not keep a
+       departed guest's seat, so a newcomer or a returning player takes the first free one. */
+    bool plant_seats_dropped;
 } body_sync_stand_config_t;
 
 /* Builds every endpoint's world, seam, session and the network, and connects the guests. NULL

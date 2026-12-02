@@ -271,6 +271,7 @@ typedef struct sync_authority {
     /* A planted defect: the host's late-joiner table names every body free, with no hold and no
        holder. Never set outside tests. */
     bool plant_table_drops_hold;
+    bool plant_seat_left_keeps_bodies;
     /* Host: the shell's measure of a take's evidence (sync_policy_grant_in_t agent_gap, *reach).
        None: every take counts as touching, for the parts tested without a world. */
     float (*take_gap)(void *context, uint8_t seat, uint32_t slot, uint32_t tick, float *reach);

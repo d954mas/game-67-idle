@@ -330,7 +330,7 @@ void sync_authority_seat_joined(sync_authority_t *a, uint8_t seat) {
 
 void sync_authority_seat_left(sync_authority_t *a, uint8_t seat) {
     a->joined[seat] = false;
-    for (uint32_t slot = 0; sync_authority_is_host(a) && slot < BODY_SYNC_BODIES_MAX; slot++) {
+    for (uint32_t slot = 0; sync_authority_is_host(a) && !a->plant_seat_left_keeps_bodies && slot < BODY_SYNC_BODIES_MAX; slot++) {
         sync_authority_body_t *b = &a->bodies[slot];
         if (b->bound && b->seat == seat) {
             host_move(a, b, BODY_SYNC_SEAT_HOST, b->has_in ? b->in_hold : BODY_SYNC_HOLD_UNTIL_RELEASE, 0, true, SYNC_END_REVOKED);
