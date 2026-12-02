@@ -898,7 +898,7 @@ static void test_a_baseline_on_a_link_with_steam_limits(void) {
 typedef struct cut_run {
     uint32_t records;            /* RECORD events from the host since WELCOME */
     uint32_t records_at_baseline;
-    uint32_t records_before;
+    uint64_t records_before;
     bool baseline;
     uint32_t guest_progress_seen;
 } cut_run_t;

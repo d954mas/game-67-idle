@@ -25,7 +25,7 @@
 typedef struct coop_session coop_session_t;
 
 enum {
-    COOP_SESSION_PROTOCOL = 1, /* of the session's own packets; another number is refused with VERSION */
+    COOP_SESSION_PROTOCOL = 2, /* of the session's own packets; another number is refused with VERSION */
     COOP_SEATS_MAX = 8,
     COOP_SEAT_HOST = 0,
     COOP_SEAT_NONE = 0xFF,
@@ -232,7 +232,7 @@ typedef struct coop_event {
     uint32_t tick;       /* WELCOME, STATE, RECORD, BASELINE */
     const uint8_t *data; /* readable until the next coop_session_poll */
     uint32_t size;
-    uint32_t records_before; /* BASELINE */
+    uint64_t records_before; /* BASELINE */
 } coop_event_t;
 
 /* The next event, or false when none waits. A seat's events come in the order they happened;

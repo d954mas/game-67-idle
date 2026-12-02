@@ -110,12 +110,12 @@ values go as two 32-bit halves, low half first.
 | 4 LEFT | 1 | host | seat `int[0..7]` 3, reason 32 | 5 | nothing |
 | 5 RECORD | 1 | both | sender tick 32 | 5 | payload, 1 byte or more |
 | 6 STATE | 0 | both | number 16, sender tick 32, has_ack 1, ack 16, ack mask 32, ack wait 16 | 15 | payload; none in the session's empty packet |
-| 7 BASELINE_FIRST | 2 | host | total bytes 32, host tick 32, records_before 32 | 13 | first piece, 1..total bytes |
+| 7 BASELINE_FIRST | 2 | host | total bytes 32, host tick 32, records_before 64 | 17 | first piece, 1..total bytes |
 | 8 BASELINE_PIECE | 2 | host | none | 1 | next piece, 1 byte or more |
 
 The magic is "COOP" as little-endian bytes (`43 4F 4F 50`), but it sits
 behind the 4-bit kind, so on the wire every byte of it is shifted by four bits:
-a HELLO of protocol 1 starts `31 F4 F4 04 15` (kind 1 in the low nibble of byte
+a HELLO of protocol 2 starts `31 F4 F4 04 25` (kind 1 in the low nibble of byte
 0 and the magic's low nibble above it; the magic's top nibble and the
 protocol's low nibble in byte 4). Lanes 1 and 2 are reliable, lane 0
 unreliable.

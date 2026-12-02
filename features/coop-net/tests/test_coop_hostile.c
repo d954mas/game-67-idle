@@ -427,9 +427,9 @@ static void test_a_baseline_waits_for_the_records_it_counts(void) {
     host_end = (raw_end_t){.link = net_link_sim_host(world.sim, 100, 4)};
     TEST_ASSERT_NOT_NULL(host_end.link);
     packet_t record = wire(record_msg());
-    const uint32_t counts[] = {0xFFFFFFFFu, 2u};
-    for (int round = 0; round < 2; round++) {
-        uint32_t before = counts[round];
+    const uint64_t counts[] = {UINT64_MAX, 0x100000000ull, 2u};
+    for (int round = 0; round < 3; round++) {
+        uint64_t before = counts[round];
         coop_side_config_t side = {.identity = 960u + (uint32_t)round, .player_key = 1, .build_key = BUILD, .baseline_max = 64};
         host_end.messages = 0;
         coop_world_join(&world, 0, &side);
@@ -458,8 +458,8 @@ static void test_a_baseline_waits_for_the_records_it_counts(void) {
             for (uint32_t i = 0; i < log->count; i++) {
                 records += log->items[i].event.type == COOP_EVENT_RECORD ? 1u : 0u;
                 if (log->items[i].event.type == COOP_EVENT_BASELINE) {
-                    TEST_ASSERT_EQUAL_UINT32(before, records);
-                    TEST_ASSERT_EQUAL_UINT32(before, log->items[i].event.records_before);
+                    TEST_ASSERT_TRUE(before == records);
+                    TEST_ASSERT_TRUE(before == log->items[i].event.records_before);
                     after = true;
                 }
             }
@@ -472,9 +472,9 @@ static void test_a_baseline_waits_for_the_records_it_counts(void) {
     coop_world_close(&world);
 }
 
-/* The wire counts records in 32 bits and wraps; a baseline cut across the wrap is still handed
-   out once the records before it have come. */
-static void test_a_baseline_cut_across_the_record_count_wrap_is_handed_out(void) {
+/* The records count is 64-bit on the wire and in the guest: a cut above 2^32 is not mistaken for
+   a low one, whatever the received count's low half says. */
+static void test_a_baseline_cut_above_two_to_the_32_waits_for_that_many_records(void) {
     attacks = 0;
     coop_world_open(&world, 84, 4, NULL);
     host_end = (raw_end_t){.link = net_link_sim_host(world.sim, 100, 4)};
@@ -489,16 +489,20 @@ static void test_a_baseline_cut_across_the_record_count_wrap_is_handed_out(void)
     }
     raw_host_welcome();
     settle_guest(5, false);
-    guest->records_from_host = 0xFFFFFFFEull;
-    for (int i = 0; i < 3; i++) {
+    guest->records_from_host = 0xFFFFFFFFull;
+    packet_t whole = wire((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .total = 4, .records_before = 0x100000002ull, .bytes = PAYLOAD, .size = 4});
+    send_packet(host_end.link, host_end.peer, &whole);
+    settle_guest(10, false);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE), "a cut above 2^32 handed out on a count below it");
+    for (int i = 0; i < 2; i++) {
         send_packet(host_end.link, host_end.peer, &record);
     }
     settle_guest(10, false);
-    packet_t whole = wire((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .total = 4, .records_before = 0xFFFFFFFFu, .bytes = PAYLOAD, .size = 4});
-    send_packet(host_end.link, host_end.peer, &whole);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE), "handed out one record before its cut");
+    send_packet(host_end.link, host_end.peer, &record);
     settle_guest(10, false);
     TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(&world.guest_log[0], COOP_EVENT_CLOSED));
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE), "a baseline held past the count wrap");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE), "a baseline held past its count");
     coop_world_drop(&world, 0);
     settle_guest(5, false);
     net_link_destroy(host_end.link);
@@ -585,7 +589,7 @@ int main(void) {
     RUN_TEST(test_a_host_closes_every_offender_and_keeps_the_others);
     RUN_TEST(test_a_guest_closes_a_host_that_breaks_the_protocol);
     RUN_TEST(test_a_baseline_waits_for_the_records_it_counts);
-    RUN_TEST(test_a_baseline_cut_across_the_record_count_wrap_is_handed_out);
+    RUN_TEST(test_a_baseline_cut_above_two_to_the_32_waits_for_that_many_records);
     RUN_TEST(test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path);
     return UNITY_END();
 }

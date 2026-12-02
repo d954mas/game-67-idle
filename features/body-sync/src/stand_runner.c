@@ -163,7 +163,8 @@ typedef struct endpoint {
     bool awaiting_table;
     bool before_known;   /* the table came, and with it the host's records_before */
     uint32_t join_tick;
-    uint32_t records_before, records_seen; /* RECORD events of the host since its welcome */
+    uint64_t records_before;
+    uint32_t records_seen; /* RECORD events of the host since its welcome */
     uint32_t held_count, held_used, held_capacity;
     struct {
         uint8_t seat;
@@ -2094,7 +2095,7 @@ static bool hold_record(endpoint_t *ep, const coop_event_t *ev) {
 
 /* The table is in: the records sent after it, held until now, follow it in their order; the first
    records_before of the session were cut into the table and are dropped. */
-static void table_taken(body_sync_stand_t *st, endpoint_t *ep, uint32_t records_before) {
+static void table_taken(body_sync_stand_t *st, endpoint_t *ep, uint64_t records_before) {
     ep->records_before = records_before;
     ep->before_known = true;
     ep->awaiting_table = false;

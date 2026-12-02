@@ -63,7 +63,7 @@ static coop_wire_msg_t sample(coop_wire_kind_t kind) {
     case COOP_WIRE_BASELINE_FIRST:
         msg.total = 100;
         msg.tick = 5;
-        msg.records_before = 0xABCDEF01U;
+        msg.records_before = 0x1234ABCDEF01ULL;
         msg.bytes = PAYLOAD;
         msg.size = sizeof(PAYLOAD);
         break;
@@ -132,7 +132,7 @@ static void test_every_kind_round_trips(void) {
         TEST_ASSERT_EQUAL_UINT32(msg.reason, back.reason);
         TEST_ASSERT_EQUAL_UINT32(msg.total, back.total);
         TEST_ASSERT_EQUAL_UINT32(msg.baseline_max, back.baseline_max);
-        TEST_ASSERT_EQUAL_UINT32(msg.records_before, back.records_before);
+        TEST_ASSERT_TRUE(msg.records_before == back.records_before);
         TEST_ASSERT_EQUAL_UINT16(msg.number, back.number);
         TEST_ASSERT_EQUAL(msg.has_ack, back.has_ack);
         TEST_ASSERT_EQUAL_UINT16(msg.ack, back.ack);
@@ -147,7 +147,7 @@ static void test_every_kind_round_trips(void) {
 
 static void test_header_sizes_match_the_bits(void) {
     /* Kind 4 bits plus each kind's fields, rounded up to bytes. */
-    const uint32_t bits[KINDS + 1] = {0, 4 + 32 + 16 + 64 + 64 + 32 + 9, 4 + 3 + 3 + 32 + 16 + 9, 4 + 3 + 64, 4 + 3 + 32, 4 + 32, 4 + 16 + 32 + 1 + 16 + 32 + 16, 4 + 32 + 32 + 32, 4};
+    const uint32_t bits[KINDS + 1] = {0, 4 + 32 + 16 + 64 + 64 + 32 + 9, 4 + 3 + 3 + 32 + 16 + 9, 4 + 3 + 64, 4 + 3 + 32, 4 + 32, 4 + 16 + 32 + 1 + 16 + 32 + 16, 4 + 32 + 32 + 64, 4};
     for (int k = 1; k <= KINDS; k++) {
         TEST_ASSERT_EQUAL_UINT32((bits[k] + 7) / 8, coop_wire_header_bytes((coop_wire_kind_t)k));
     }
@@ -164,7 +164,7 @@ static void test_hello_starts_with_kind_magic_protocol(void) {
     TEST_ASSERT_EQUAL_HEX8(0xF4, buffer[1]);
     TEST_ASSERT_EQUAL_HEX8(0xF4, buffer[2]);
     TEST_ASSERT_EQUAL_HEX8(0x04, buffer[3]);
-    TEST_ASSERT_EQUAL_HEX8(0x15, buffer[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x25, buffer[4]);
 }
 
 static void test_writer_refusals(void) {

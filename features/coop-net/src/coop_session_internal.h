@@ -45,13 +45,13 @@ typedef struct coop_seat {
     uint32_t state_stale;
     /* Host: what this guest accepts, the records sent to it, the baseline cut for it. */
     uint32_t accept_baseline;
-    uint32_t records_sent;
+    uint64_t records_sent;
     uint8_t *baseline;
     bool baseline_busy;
     uint32_t baseline_size;
     uint32_t baseline_sent;
     uint32_t baseline_tick;
-    uint32_t baseline_records_before;
+    uint64_t baseline_records_before;
 } coop_seat_t;
 
 typedef enum coop_guest_phase {
@@ -98,11 +98,11 @@ struct coop_session {
     /* Whole, waiting for the host's seat and for the records sent before its cut: it is handed
        out only once every one of its records_before has come. */
     bool baseline_held;
-    uint64_t records_from_host; /* RECORD events from the host since the welcome; wider than the wire's 32-bit count */
+    uint64_t records_from_host; /* RECORD events from the host since the welcome */
     uint32_t baseline_total;
     uint32_t baseline_got;
     uint32_t baseline_tick;
-    uint32_t baseline_records_before;
+    uint64_t baseline_records_before;
 
     /* Events for the game, in order; their data points into `batch` or `baseline_in`. */
     coop_event_t queue[COOP_EVENT_QUEUE];

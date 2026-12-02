@@ -44,14 +44,10 @@ static void push_baseline(coop_session_t *session) {
    come: those are inside it, and the reliable lane delivers each of them in order or the peer
    disconnects. The guest never learns a count beyond what arrives, so a records_before past the
    records the host really sent holds the baseline back for good instead of having the game drop
-   records that were never inside it. The wire count wraps at 2^32 while the guest's does not:
-   below the first wrap the two compare plainly, past it by their wrapped distance. */
+   records that were never inside it. Both counts are 64-bit and never wrap, so a plain
+   comparison cannot tell an old cut from a future one wrongly. */
 static bool records_arrived(const coop_session_t *session) {
-    uint32_t before = session->baseline_records_before;
-    if (session->records_from_host <= UINT32_MAX) {
-        return session->records_from_host >= before;
-    }
-    return (int32_t)((uint32_t)session->records_from_host - before) >= 0;
+    return session->records_from_host >= session->baseline_records_before;
 }
 
 static void hand_out_baseline(coop_session_t *session) {

@@ -32,7 +32,7 @@ enum {
     COOP_WIRE_LEFT_BYTES = 5,
     COOP_WIRE_RECORD_BYTES = 5,
     COOP_WIRE_STATE_BYTES = 15,
-    COOP_WIRE_BASELINE_FIRST_BYTES = 13,
+    COOP_WIRE_BASELINE_FIRST_BYTES = 17,
     COOP_WIRE_BASELINE_PIECE_BYTES = 1,
     COOP_WIRE_ACK_WAIT_UNITS_PER_S = 4000, /* quarter milliseconds */
     COOP_WIRE_ACK_WAIT_TOO_LONG = 0xFFFF,  /* the wait did not fit: no round-trip sample */
@@ -54,7 +54,7 @@ typedef struct coop_wire_msg {
     uint32_t tick;       /* WELCOME, RECORD, STATE, BASELINE_FIRST */
     uint32_t reason;     /* LEFT */
     uint32_t total;      /* BASELINE_FIRST: the whole baseline, in bytes */
-    uint32_t records_before; /* BASELINE_FIRST: records the host sent to this seat before the cut */
+    uint64_t records_before; /* BASELINE_FIRST: records the host sent to this seat before the cut */
     uint16_t number;     /* STATE */
     bool has_ack;        /* STATE: false when the sender has received no state packet yet */
     uint16_t ack;        /* STATE: the newest packet received */

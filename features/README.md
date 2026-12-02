@@ -231,7 +231,7 @@ possibility, not a feature.
   added first. Builds without the Steamworks SDK (`STEAMWORKS_SDK_DIR`, never
   in git) and runs without a Steam client, both as silent solo.
   [Install](steam-platform/INSTALL.md).
-- [Coop net](coop-net/README.md) (`L1`, `0.2.2`, opt-in, depends on
+- [Coop net](coop-net/README.md) (`L1`, `0.3.0`, opt-in, depends on
   `net-link` and `net-bits`): a co-op session on any link: seats and a
   handshake that refuses another protocol, build or world with a reason,
   numbered state packets with a 32-bit acknowledgement mask and packet fates,
