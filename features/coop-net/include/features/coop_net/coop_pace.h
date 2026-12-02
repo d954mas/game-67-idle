@@ -21,7 +21,7 @@
    the interval grows from 1 tick to interval_max, then the budget falls by 0.7 a step to
    budget_min. Steps up, one at a time, after a clear queue for the clear time: the budget
    back to budget_max, then the interval back to 1. A step up is a probe until the queue has
-   stayed clear for a whole clear time after it: a probe the channel answers with a full queue,
+   stayed clear for a whole clear time, counted from the last time it came clear: a probe the channel answers with a full queue,
    however late, doubles the clear time (to COOP_PACE_CLEAR_MAX_S), so a channel at the edge is
    probed ever more rarely instead of every few seconds; one that held halves it again (to
    COOP_PACE_CLEAR_MIN_S). Time may start anywhere and must not go back. */

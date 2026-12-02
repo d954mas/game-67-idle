@@ -165,6 +165,26 @@ static void test_a_clock_below_zero_paces_as_any_other(void) {
     TEST_ASSERT_EQUAL_UINT32(BUDGET_MAX, coop_pace_budget(&c.pace, SEAT));
 }
 
+/* A probe whose queue touched the band between clear and full for a tick, then stayed clear for
+   a whole clear time, held: it ends, and later congestion does not count against it. */
+static void test_a_probe_holds_after_a_brief_band(void) {
+    static channel_t c;
+    open_channel(&c, 0.1 * BUDGET_MAX * HZ);
+    run(&c, 10.0); /* stepped down */
+    c.capacity = 4.0 * BUDGET_MAX * HZ;
+    while (!c.pace.path[SEAT].probing) {
+        run(&c, 1.0 / HZ);
+    }
+    c.pace.path[SEAT].clear_s = 8.0;
+    TEST_ASSERT_TRUE(c.pace.path[SEAT].probing);
+    /* Two ticks of queue at one look: the band between clear and full. */
+    c.stats.seats[SEAT].unreliable_queued_bytes = (uint32_t)(2.0 * c.pace.path[SEAT].bytes_per_s / HZ);
+    run(&c, 1.0 / HZ);
+    run(&c, 8.5);
+    /* Held: the clear time halved (a new probe may have begun with the next step up). */
+    TEST_ASSERT_TRUE_MESSAGE(c.pace.path[SEAT].clear_s < 8.0, "the probe never held");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_channel_with_room_keeps_full_pace);
@@ -176,5 +196,6 @@ int main(void) {
     RUN_TEST(test_configs_out_of_range_are_refused);
     RUN_TEST(test_a_channel_just_under_a_step_is_probed_ever_more_rarely);
     RUN_TEST(test_a_clock_below_zero_paces_as_any_other);
+    RUN_TEST(test_a_probe_holds_after_a_brief_band);
     return UNITY_END();
 }

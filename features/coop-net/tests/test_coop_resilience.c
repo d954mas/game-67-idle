@@ -126,22 +126,20 @@ static void test_a_guest_whose_host_went_silent_closes_with_timeout(void) {
     coop_world_close(&world);
 }
 
-/* The host sends a record a tick to a guest that never reads: it must close the guest before
-   its own sends meet a full queue. */
-static void test_a_guest_that_stops_reading_is_closed_before_its_queue_fills(void) {
+/* A record the link answers FULL closes the guest with STALLED at once and keeps its seat: the
+   game's send reports it, and nothing is dropped behind the guest's back. */
+static void test_a_record_the_link_answers_full_closes_the_guest_stalled(void) {
     seat_one(4, NULL);
     world.on_tick = NULL;
     world.deaf = 1U;
     static uint8_t record[1000];
     bool full = false;
-    for (int step = 0; step < 60 * 30 && coop_session_seated(world.host, 1); step++) {
+    for (int step = 0; step < 60 * 30 && !full; step++) {
         coop_world_step(&world);
-        coop_session_t *host = world.host;
-        if (coop_session_seated(host, 1)) {
-            full |= coop_session_send_record(host, 1, record, sizeof(record)) == COOP_SEND_FULL;
-        }
+        full = coop_session_send_record(world.host, 1, record, sizeof(record)) == COOP_SEND_FULL;
     }
-    TEST_ASSERT_FALSE(full);
+    TEST_ASSERT_TRUE_MESSAGE(full, "no record met FULL");
+    TEST_ASSERT_FALSE(coop_session_seated(world.host, 1));
     coop_world_step(&world);
     const coop_logged_t *left = host_left(1);
     TEST_ASSERT_NOT_NULL(left);
@@ -322,24 +320,30 @@ static void test_the_hosts_own_stall_is_no_guests_stall(void) {
     coop_world_close(&world);
 }
 
-/* A link whose queue holds exactly three largest messages still gets the byte judgement: a deaf
-   guest is closed with STALLED before a record meets FULL. */
-static void test_a_deaf_guest_on_a_three_message_link_is_closed_before_full(void) {
+/* A slow channel moves its queue, however slowly: three largest records on a link of three at
+   1000 B/s take a minute to arrive and the guest is never closed. A baseline on that link never
+   meets FULL either. */
+static void test_a_slow_channel_is_never_a_stall(void) {
     world_with(15, 3U * 16384U, 16384, 10.0F);
-    world.deaf = 1U;
-    static uint8_t record[1000];
-    bool full = false;
-    for (int step = 0; step < 600 && coop_session_seated(world.host, 1); step++) {
-        coop_world_step(&world);
-        if (coop_session_seated(world.host, 1)) {
-            full |= coop_session_send_record(world.host, 1, record, sizeof(record)) == COOP_SEND_FULL;
-        }
+    net_link_conditions_t slow = {.delay_ms = 10.0F, .rate_bytes_per_s = 1000};
+    net_link_conditions_t back = {.delay_ms = 10.0F};
+    coop_world_conditions(&world, 0, &back, &slow);
+    static uint8_t record[16384];
+    uint32_t largest = coop_session_record_max(world.host);
+    for (int i = 0; i < 3; i++) {
+        TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, record, largest));
     }
-    TEST_ASSERT_FALSE(full);
-    coop_world_step(&world);
-    const coop_logged_t *left = host_left(1);
-    TEST_ASSERT_NOT_NULL(left);
-    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, left->event.reason);
+    coop_world_run(&world, 70.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_EQUAL_UINT32(3, coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD));
+    coop_world_close(&world);
+
+    world_with(16, 3U * 16384U, 16384, 50.0F);
+    static uint8_t baseline[200000];
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(world.host, 1, baseline, sizeof(baseline)));
+    coop_world_run(&world, 8.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_NOT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_BASELINE, COOP_SEAT_NONE));
     coop_world_close(&world);
 }
 
@@ -374,31 +378,56 @@ static void test_the_flood_allowance_counts_exactly_after_a_long_gap(void) {
     coop_world_close(&world);
 }
 
-/* The heartbeat comes well inside the silence timeout: a refused config where it cannot, and
-   idle ticks clamped where it could not otherwise. */
-static void test_heartbeats_stay_inside_the_silence_timeout(void) {
+/* A side sends a heartbeat at least every COOP_HEARTBEAT_S whatever its own timeout and idle
+   ticks, so a peer with the shortest timeout allowed hears it; a shorter timeout is refused. */
+static void test_heartbeats_come_whatever_the_senders_timeout(void) {
     coop_world_open(&world, 18, 1, NULL);
     net_link_t *link = net_link_sim_host(world.sim, 1, 1);
-    coop_session_config_t config = {.link = link, .seats = 2, .tick_hz = 1, .silence_timeout_s = 1.0F};
+    coop_session_config_t config = {.link = link, .seats = 2, .tick_hz = 60, .silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S - 1.0F};
     TEST_ASSERT_NOT_NULL(coop_session_config_error(&config, true));
+    config.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
+    TEST_ASSERT_NULL(coop_session_config_error(&config, true));
     net_link_destroy(link);
     coop_world_close(&world);
 
     coop_world_open(&world, 19, 1, NULL);
     coop_side_config_t host = host_side();
-    host.tick_hz = 4;
-    host.silence_timeout_s = 4.0F;
+    host.tick_hz = 1;
     coop_world_host(&world, &host);
     coop_side_config_t guest = guest_side(GUEST_ID);
-    guest.silence_timeout_s = 4.0F;
+    guest.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
     coop_world_join(&world, 0, &guest);
-    world.dt = 0.25;
-    coop_world_run(&world, 3.0);
+    world.dt = 1.0;
+    coop_world_run(&world, 5.0);
     TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
     coop_session_set_idle_ticks(world.host, COOP_IDLE_TICKS_MAX);
     coop_session_set_idle_ticks(world.guest[0], COOP_IDLE_TICKS_MAX);
     coop_world_run(&world, 60.0);
-    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    coop_world_close(&world);
+}
+
+/* After this side's own pause its silence clock starts over: the first poll back, before a
+   fresh heartbeat could cross, is no peer's silence. */
+static void test_a_sides_own_pause_restarts_its_silence_clock(void) {
+    net_link_sim_config_t config = {0};
+    coop_world_open(&world, 20, 2, &config);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = 60.0F;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.silence_timeout_s = COOP_SILENCE_TIMEOUT_MIN_S;
+    coop_world_join(&world, 0, &guest);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    net_link_conditions_t clean = {0}, lost = {.loss = 1.0F}, late = {.delay_ms = 100.0F};
+    coop_world_conditions(&world, 0, &clean, &lost);
+    coop_world_run(&world, 0.1); /* the guest takes what was already on its way */
+    world.frozen = 1U;
+    coop_world_run(&world, 2.0 * (double)COOP_SILENCE_TIMEOUT_MIN_S);
+    coop_world_conditions(&world, 0, &late, &late);
+    world.frozen = 0;
+    coop_world_run(&world, 1.0);
     TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
     coop_world_close(&world);
 }
@@ -409,7 +438,7 @@ int main(void) {
     RUN_TEST(test_a_stalled_side_offers_no_round_trip_sample_for_what_waited);
     RUN_TEST(test_a_guest_stalled_past_the_timeout_is_closed_with_timeout_and_returns_to_its_seat);
     RUN_TEST(test_a_guest_whose_host_went_silent_closes_with_timeout);
-    RUN_TEST(test_a_guest_that_stops_reading_is_closed_before_its_queue_fills);
+    RUN_TEST(test_a_record_the_link_answers_full_closes_the_guest_stalled);
     RUN_TEST(test_a_deaf_guest_is_closed_with_stalled_once_nothing_was_taken_for_the_timeout);
     RUN_TEST(test_a_flooding_guest_reaches_the_game_at_a_bounded_rate);
     RUN_TEST(test_a_silence_timeout_out_of_range_is_refused);
@@ -417,9 +446,10 @@ int main(void) {
     RUN_TEST(test_a_fresh_join_on_a_long_running_host_is_no_stall);
     RUN_TEST(test_a_baseline_on_a_small_link_is_no_stall);
     RUN_TEST(test_the_hosts_own_stall_is_no_guests_stall);
-    RUN_TEST(test_a_deaf_guest_on_a_three_message_link_is_closed_before_full);
+    RUN_TEST(test_a_slow_channel_is_never_a_stall);
     RUN_TEST(test_a_fresh_seat_reads_its_first_state_packets);
     RUN_TEST(test_the_flood_allowance_counts_exactly_after_a_long_gap);
-    RUN_TEST(test_heartbeats_stay_inside_the_silence_timeout);
+    RUN_TEST(test_heartbeats_come_whatever_the_senders_timeout);
+    RUN_TEST(test_a_sides_own_pause_restarts_its_silence_clock);
     return UNITY_END();
 }

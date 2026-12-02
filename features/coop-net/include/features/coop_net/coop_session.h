@@ -50,6 +50,12 @@ enum {
    driver, a minimised window that stops the loop) of 30 s comes back to its seat with its
    catch-up to spare, one of a minute does not hold the others' world hostage. */
 #define COOP_SILENCE_TIMEOUT_DEFAULT_S 45.0f
+/* The longest a seated side goes without sending a state packet on a path, whatever its idle
+   ticks: one second, so a peer's silence judgement never depends on this side's own timeout
+   or tick rate, and at 60 Hz idle ticks up to 16 still apply. */
+#define COOP_HEARTBEAT_S 1.0f
+/* The shortest silence_timeout_s: five heartbeats, so a lost one or two never read as silence. */
+#define COOP_SILENCE_TIMEOUT_MIN_S 5.0f
 
 /* The lanes a session needs from its link, in this order: open the link with these. State is
    lane 0, the cheapest lane on Steam, since it is the common traffic. When the path is short
@@ -76,9 +82,9 @@ enum {
     COOP_CLOSE_HANDSHAKE = 1009, /* connected, but no valid hello in time, or a newer connection took its place */
     COOP_CLOSE_KICKED = 1010,
     COOP_CLOSE_REPLACED = 1011, /* the same player connected again and took the seat over */
-    /* The peer stopped taking reliable messages: a session message did not fit, its reliable
-       queue came within two largest messages of the link's capacity, or nothing of it was
-       taken for config.silence_timeout_s. */
+    /* The peer stopped taking reliable messages: the link answered FULL to a reliable send to
+       it (a session message, a record, a baseline), or its queue on the link did not move for
+       config.silence_timeout_s. */
     COOP_CLOSE_STALLED = 1012,
     COOP_CLOSE_BACKLOG = 1013,  /* guest: the records held behind a baseline passed config.record_hold_max */
     COOP_CLOSE_TIMEOUT = 1014,  /* nothing came from the peer for config.silence_timeout_s */
@@ -133,14 +139,16 @@ typedef struct coop_session_config {
     bool keep_seats;
     /* A seated peer this side heard nothing from for this long is closed with TIMEOUT (a host
        keeps the seat as for any end but a kick); a host also closes with STALLED a guest that
-       took none of its reliable messages for this long. Judged at end_tick, and only when this
-       tick's polls emptied the link, so this side's own stall never reads as the peer's
-       silence. Every seated side sends a state packet at least each idle ticks, so silence
-       means a stopped process or a dead path. A link that names its own timeout
+       took none of its reliable messages for this long (a slow channel takes some, however
+       slowly, and is never closed). Judged at end_tick, only when this tick's polls emptied the
+       link; after this side's own pause or a stretch of polls that never emptied it, both
+       clocks start over. Every seated side sends a state packet at least every
+       COOP_HEARTBEAT_S whatever its idle ticks, so silence means a stopped process or a dead
+       path, and no timeout travels in the handshake. A link that names its own timeout
        (net_link_timeout_s: a Steam link's timeout_s, 10 s by default) must have a longer one,
        or the session is refused, since the link would end every seat first with its own
        TIMEOUT; with a link that cannot tell, keep it longer all the same. Zero:
-       COOP_SILENCE_TIMEOUT_DEFAULT_S; 1..3600 otherwise. */
+       COOP_SILENCE_TIMEOUT_DEFAULT_S; COOP_SILENCE_TIMEOUT_MIN_S..3600 otherwise. */
     float silence_timeout_s;
     /* State packets per tick a peer's path delivers to this side's game on average, empty ones
        included, the ticks counted on this side's clock at tick_hz; unused, up to
@@ -318,7 +326,9 @@ uint32_t coop_session_record_max(const coop_session_t *session);
    packet's number for coop_session_packet_fate. */
 coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat, const void *data, uint32_t size, uint16_t *number);
 
-/* One reliable record to `seat`, stamped with this side's tick. */
+/* One reliable record to `seat`, stamped with this side's tick. On the host, FULL also closes
+   that guest with STALLED (its seat kept as for any end but a kick): a record the guest cannot
+   take is never dropped behind its back. */
 coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t seat, const void *data, uint32_t size);
 
 /* A baseline to one guest: the whole world as the game packs it, cut at this call. A small

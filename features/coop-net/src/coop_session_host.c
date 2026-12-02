@@ -270,14 +270,15 @@ void coop_host_set_time(coop_session_t *session, bool own_gap) {
     }
 }
 
-/* The byte judgement holds where the link's queue has room for three largest messages: past
-   two largest short of its capacity the next record could meet FULL. */
-static uint64_t stall_bytes(const coop_session_t *session) {
+/* A baseline keeps its pieces a largest message short of the link's reliable capacity, so the
+   game's records still fit beside it and the baseline alone never meets FULL. */
+static uint64_t baseline_ceiling(const coop_session_t *session) {
     const uint64_t capacity = net_link_reliable_capacity(session->link);
-    const uint64_t room = 2ULL * session->reliable_max;
-    return capacity >= room + session->reliable_max ? capacity - room : 0;
+    if (capacity > 2ULL * session->reliable_max && capacity - session->reliable_max < COOP_BASELINE_IN_FLIGHT) {
+        return capacity - session->reliable_max;
+    }
+    return COOP_BASELINE_IN_FLIGHT;
 }
-
 /* Hands the next pieces of a baseline to the link while it keeps little of it queued. */
 static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
     uint32_t piece_room = session->reliable_max;
@@ -292,13 +293,7 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
         if (!net_link_stats(session->link, path->peer, &stats)) {
             return;
         }
-        /* Below the stall judgement's bytes by a largest message, so records still fit beside it. */
-        uint64_t ceiling = COOP_BASELINE_IN_FLIGHT;
-        const uint64_t judged = stall_bytes(session);
-        if (judged > 0 && judged - session->reliable_max < ceiling) {
-            ceiling = judged - session->reliable_max;
-        }
-        if (stats.pending_reliable_bytes > 0 && (uint64_t)stats.pending_reliable_bytes + header + chunk > ceiling) {
+        if (stats.pending_reliable_bytes > 0 && (uint64_t)stats.pending_reliable_bytes + header + chunk > baseline_ceiling(session)) {
             return;
         }
         coop_wire_msg_t msg = {
@@ -309,6 +304,8 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
             .size = chunk,
         };
         if (!coop_session_send_wire(session, path->peer, &msg)) {
+            uint8_t seat = (uint8_t)(path - session->seat);
+            coop_host_leave(session, seat, COOP_CLOSE_STALLED, COOP_CLOSE_STALLED, true, false);
             return;
         }
         path->baseline_sent += chunk;
@@ -318,37 +315,15 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
     }
 }
 
-/* A guest that takes nothing more of the reliable queue, judged on the queue as set_time saw it:
-   bytes on the wire that did not move. Near the link's capacity it gets a grace of two round
-   trips and a quarter second, the time an honest reader needs to acknowledge a burst, so the
-   close comes before the next records meet FULL; below it, the silence timeout. */
+/* A guest whose reliable queue, as set_time saw it with everything before on the wire, has not
+   moved for the silence timeout. A slow channel moves it, however slowly, and is never closed;
+   a full queue is judged where it shows, at the send the link answers FULL. */
 static bool stalled(const coop_session_t *session, const coop_seat_t *path) {
-    if (!path->reliable_sampled) {
-        return false;
-    }
-    const double age = session->now_s - path->reliable_moved_s;
-    const uint64_t judged = stall_bytes(session);
-    const double rtt = path->rtt.samples > 0 ? path->rtt.smoothed : 0.125;
-    if (judged > 0 && path->reliable_pending_seen > judged && age > 0.25 + 2.0 * rtt) {
-        return true;
-    }
-    return age > session->silence_timeout_s;
+    return path->reliable_sampled && session->now_s - path->reliable_moved_s > session->silence_timeout_s;
 }
 
 /* A guest closed here never comes back to this loop: its seat is vacated at once. */
 static void judge_guests(coop_session_t *session) {
-    if (!coop_session_heard_all(session)) {
-        return;
-    }
-    /* Back from a stretch it did not judge (its own stall, or polls that never emptied the
-       link): what the guests could not answer meanwhile is no age of theirs. */
-    double gap_max = session->tick_hz > 0 && 3.0 / (double)session->tick_hz > COOP_RTT_GAP_S ? 3.0 / (double)session->tick_hz : COOP_RTT_GAP_S;
-    bool resumed = session->judged && session->now_s - session->judged_s > gap_max;
-    session->judged = true;
-    session->judged_s = session->now_s;
-    for (uint8_t seat = 1; resumed && seat < session->seats; seat++) {
-        session->seat[seat].reliable_moved_s = session->now_s;
-    }
     for (uint8_t seat = 1; seat < session->seats; seat++) {
         coop_seat_t *path = &session->seat[seat];
         if (!path->seated) {
@@ -362,8 +337,10 @@ static void judge_guests(coop_session_t *session) {
     }
 }
 
-void coop_host_end_tick(coop_session_t *session) {
-    judge_guests(session);
+void coop_host_end_tick(coop_session_t *session, bool judge) {
+    if (judge) {
+        judge_guests(session);
+    }
     for (uint8_t seat = 1; seat < session->seats; seat++) {
         if (session->seat[seat].seated && session->seat[seat].baseline_busy) {
             feed_baseline(session, &session->seat[seat]);

@@ -76,13 +76,10 @@ const char *coop_session_config_error(const coop_session_config_t *config, bool 
     if (!isfinite(config->handshake_timeout_s) || config->handshake_timeout_s < 0.0F) {
         return "handshake_timeout_s out of range";
     }
-    if (!(config->silence_timeout_s == 0.0F || (config->silence_timeout_s >= 1.0F && config->silence_timeout_s <= 3600.0F))) {
+    if (!(config->silence_timeout_s == 0.0F || (config->silence_timeout_s >= COOP_SILENCE_TIMEOUT_MIN_S && config->silence_timeout_s <= 3600.0F))) {
         return "silence_timeout_s out of range";
     }
     const float silence = config->silence_timeout_s > 0.0F ? config->silence_timeout_s : COOP_SILENCE_TIMEOUT_DEFAULT_S;
-    if (host && (double)silence * (double)config->tick_hz < 4.0) {
-        return "silence_timeout_s must hold four heartbeats, a tick each at tick_hz";
-    }
     const float link_timeout = net_link_timeout_s(config->link);
     if (link_timeout > 0.0F && !(silence < link_timeout)) {
         return "silence_timeout_s must be below the link's timeout: open the link with a longer one";
@@ -354,11 +351,37 @@ void coop_seat_watch(coop_session_t *session, coop_seat_t *path) {
 
 uint32_t coop_session_idle_limit(const coop_session_t *session) {
     if (session->tick_hz == 0) {
-        return session->idle_ticks;
+        return 1U;
     }
-    double quarter = floor(session->silence_timeout_s * (double)session->tick_hz / 4.0);
-    uint32_t most = quarter < 1.0 ? 1U : quarter > (double)COOP_IDLE_TICKS_MAX ? (uint32_t)COOP_IDLE_TICKS_MAX : (uint32_t)quarter;
+    double beat = floor((double)COOP_HEARTBEAT_S * (double)session->tick_hz);
+    uint32_t most = beat < 1.0 ? 1U : beat > (double)COOP_IDLE_TICKS_MAX ? (uint32_t)COOP_IDLE_TICKS_MAX : (uint32_t)beat;
     return session->idle_ticks < most ? session->idle_ticks : most;
+}
+
+double coop_session_gap_max(const coop_session_t *session) {
+    return session->tick_hz > 0 && 3.0 / (double)session->tick_hz > COOP_RTT_GAP_S ? 3.0 / (double)session->tick_hz : COOP_RTT_GAP_S;
+}
+
+/* Judging needs this tick's polls to have emptied the link. Back from a stretch this side did not
+   judge (its own pause, or polls that never emptied the link) the peers' clocks start over:
+   what they could not get through meanwhile is no silence and no stall of theirs. */
+static bool may_judge(coop_session_t *session) {
+    if (!coop_session_heard_all(session)) {
+        return false;
+    }
+    bool resumed = session->judged && session->now_s - session->judged_s > coop_session_gap_max(session);
+    session->judged = true;
+    session->judged_s = session->now_s;
+    if (!resumed) {
+        return true;
+    }
+    for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
+        coop_seat_t *path = &session->seat[seat];
+        if (path->watched) {
+            path->heard_s = path->reliable_moved_s = session->now_s;
+        }
+    }
+    return false;
 }
 
 bool coop_seat_silent(coop_session_t *session, coop_seat_t *path) {
@@ -373,10 +396,11 @@ void coop_session_end_tick(coop_session_t *session) {
         return;
     }
     keep_acks_flowing(session);
+    const bool judge = may_judge(session);
     if (session->host) {
-        coop_host_end_tick(session);
+        coop_host_end_tick(session, judge);
     } else {
-        coop_guest_end_tick(session);
+        coop_guest_end_tick(session, judge);
     }
     net_link_flush(session->link);
     session->tick++;
@@ -555,7 +579,11 @@ coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t sea
     if (wire_size == 0) {
         return COOP_SEND_TOO_LARGE;
     }
-    return from_link(coop_session_link_send(session, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size));
+    net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size);
+    if (result == NET_LINK_SEND_FULL && session->host) {
+        coop_host_leave(session, seat, COOP_CLOSE_STALLED, COOP_CLOSE_STALLED, true, false);
+    }
+    return from_link(result);
 }
 
 coop_send_result_t coop_session_send_baseline(coop_session_t *session, uint8_t seat, const void *data, uint32_t size) {
@@ -574,6 +602,7 @@ coop_send_result_t coop_session_send_baseline(coop_session_t *session, uint8_t s
     }
     coop_wire_msg_t cut = {.kind = COOP_WIRE_CUT};
     if (!coop_session_send_wire(session, path->peer, &cut)) {
+        coop_host_leave(session, seat, COOP_CLOSE_STALLED, COOP_CLOSE_STALLED, true, false);
         return COOP_SEND_FULL;
     }
     memcpy(path->baseline, data, size);

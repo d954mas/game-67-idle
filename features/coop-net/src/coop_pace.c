@@ -98,7 +98,7 @@ static void look(const coop_pace_t *pace, coop_pace_path_t *path, const coop_sea
         path->clear_since_s = now_s;
     }
     const bool held = now_s - path->clear_since_s >= path->clear_s;
-    if (path->probing && held && path->clear_since_s <= path->probe_s) {
+    if (path->probing && held) {
         path->clear_s = fmax(path->clear_s / 2.0, COOP_PACE_CLEAR_MIN_S);
         path->probing = false;
     }

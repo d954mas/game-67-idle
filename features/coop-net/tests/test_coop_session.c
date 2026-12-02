@@ -814,14 +814,16 @@ static void test_waiting_peers_never_turn_an_honest_guest_away(void) {
     coop_world_close(&world);
 }
 
-/* Sends records to `seat` until its queue refuses one; 105-byte messages fill a 2100-byte queue to the last byte. */
+/* Fills `seat`'s queue to the last byte without a refusal (a refused record would close the
+   guest): twenty 105-byte messages in a 2100-byte queue. */
 static void fill_queue(uint8_t seat) {
     static uint8_t record[100];
-    coop_send_result_t result = COOP_SEND_OK;
-    for (int i = 0; i < 1000 && result == COOP_SEND_OK; i++) {
-        result = coop_session_send_record(world.host, seat, record, sizeof(record));
+    for (int i = 0; i < 20; i++) {
+        TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, seat, record, sizeof(record)));
     }
-    TEST_ASSERT_EQUAL(COOP_SEND_FULL, result);
+    net_link_stats_t stats;
+    TEST_ASSERT_TRUE(net_link_stats(world.host_link, coop_session_peer(world.host, seat), &stats));
+    TEST_ASSERT_EQUAL_UINT32(2100, stats.pending_reliable_bytes);
 }
 
 static void test_a_guest_that_stops_reading_is_closed_with_stalled(void) {
@@ -1129,32 +1131,33 @@ static void test_a_takeover_stall_cascade_and_a_kick(void) {
     coop_world_close(&world);
 }
 
-/* The cut goes on the records lane: when that lane has no room the baseline is refused whole,
-   and once it has, every record taken before the call comes before the baseline. */
-static void test_a_baseline_whose_cut_does_not_fit_is_not_taken(void) {
+/* The cut goes on the records lane: when that lane has no room the baseline is refused and the
+   guest closed with STALLED, its seat kept; what was taken before still reaches it, in order. */
+static void test_a_baseline_whose_cut_does_not_fit_closes_the_guest(void) {
     net_link_sim_config_t small = {.max_reliable_bytes = 2048, .reliable_queue_bytes = 2100};
     coop_world_open(&world, 42, 1, &small);
     coop_side_config_t host = host_side(2);
+    host.keep_seats = true;
     coop_world_host(&world, &host);
     coop_side_config_t side = guest_side(4200, 1);
     coop_world_join(&world, 0, &side);
     coop_world_run(&world, 0.3);
     world.frozen = 1;
-    fill_queue(1); /* twenty records taken, then one FULL */
+    fill_queue(1);
     uint8_t bytes[64] = {0};
     uint32_t done = 0;
     uint32_t total = 0;
     TEST_ASSERT_EQUAL(COOP_SEND_FULL, coop_session_send_baseline(world.host, 1, bytes, sizeof(bytes)));
     TEST_ASSERT_FALSE(coop_session_baseline_progress(world.host, 1, &done, &total));
+    TEST_ASSERT_FALSE(coop_session_seated(world.host, 1));
     coop_log_clear(&world.guest_log[0]);
     world.frozen = 0;
     coop_world_run(&world, 0.5);
     TEST_ASSERT_EQUAL_UINT32(20, coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD));
-    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(world.host, 1, bytes, sizeof(bytes)));
-    coop_world_run(&world, 0.5);
-    TEST_ASSERT_EQUAL_UINT32(1, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE));
-    TEST_ASSERT_EQUAL_INT(COOP_EVENT_BASELINE, last_of(&world.guest_log[0], COOP_EVENT_BASELINE)->event.type);
-    TEST_ASSERT_EQUAL_INT(COOP_EVENT_BASELINE, world.guest_log[0].items[20].event.type);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, closed_reason(0));
+    const coop_logged_t *left = coop_log_find(&world.host_log, COOP_EVENT_SEAT_LEFT, 1);
+    TEST_ASSERT_NOT_NULL(left);
+    TEST_ASSERT_TRUE(left->event.kept);
     coop_world_close(&world);
 }
 
@@ -1213,7 +1216,7 @@ int main(void) {
     RUN_TEST(test_the_waiting_table_pushes_out_the_oldest);
     RUN_TEST(test_two_nameless_guests_in_one_tick_both_take_a_seat);
     RUN_TEST(test_a_takeover_stall_cascade_and_a_kick);
-    RUN_TEST(test_a_baseline_whose_cut_does_not_fit_is_not_taken);
+    RUN_TEST(test_a_baseline_whose_cut_does_not_fit_closes_the_guest);
     RUN_TEST(test_close_names);
     return UNITY_END();
 }

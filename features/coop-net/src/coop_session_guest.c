@@ -283,8 +283,8 @@ void coop_guest_set_time(coop_session_t *session) {
     }
 }
 
-void coop_guest_end_tick(coop_session_t *session) {
-    if (session->phase == COOP_GUEST_SEATED && coop_session_heard_all(session) && coop_seat_silent(session, &session->seat[COOP_SEAT_HOST])) {
+void coop_guest_end_tick(coop_session_t *session, bool judge) {
+    if (session->phase == COOP_GUEST_SEATED && judge && coop_seat_silent(session, &session->seat[COOP_SEAT_HOST])) {
         fatal(session, COOP_CLOSE_TIMEOUT);
     }
 }

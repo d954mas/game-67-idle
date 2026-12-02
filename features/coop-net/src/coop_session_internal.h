@@ -163,14 +163,16 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
 
 void coop_host_handle(coop_session_t *session, const net_link_event_t *event);
 void coop_host_set_time(coop_session_t *session, bool own_gap);
-void coop_host_end_tick(coop_session_t *session);
+void coop_host_end_tick(coop_session_t *session, bool judge);
+/* A long gap between two set_time calls, or between two judged ticks: this side's own pause. */
+double coop_session_gap_max(const coop_session_t *session);
 /* Silence and stalls are judged only when this tick's polls emptied the link. */
 bool coop_session_heard_all(const coop_session_t *session);
 /* Starts watching a path that was just seated: its silence and its reliable queue's age count
    from now, and it may deliver a burst of state packets at once. */
 void coop_seat_watch(coop_session_t *session, coop_seat_t *path);
-/* The longest wait between two state packets this side sends on a path: idle_ticks within a
-   quarter of silence_timeout_s, so the peer hears a heartbeat at least four times a timeout. */
+/* The longest wait between two state packets this side sends on a path: idle_ticks, within
+   COOP_HEARTBEAT_S, so a peer hears it whatever this side's own timeout. */
 uint32_t coop_session_idle_limit(const coop_session_t *session);
 /* A path's silence, from when it was first watched; true when it passed the timeout. */
 bool coop_seat_silent(coop_session_t *session, coop_seat_t *path);
@@ -183,7 +185,7 @@ void coop_guest_handle(coop_session_t *session, const net_link_event_t *event);
 /* The next record held behind a baseline that is out; false when none is due. */
 bool coop_guest_release(coop_session_t *session, coop_event_t *out);
 void coop_guest_set_time(coop_session_t *session);
-void coop_guest_end_tick(coop_session_t *session);
+void coop_guest_end_tick(coop_session_t *session, bool judge);
 void coop_guest_destroy(coop_session_t *session);
 
 #endif
