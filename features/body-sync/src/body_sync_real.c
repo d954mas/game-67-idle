@@ -1708,13 +1708,19 @@ static bool pressed_toward(b3BodyId body, const float err[3], float reach) {
         }
         float sign = B3_ID_EQUALS(b3Shape_GetBody(contacts[i].shapeIdB), body) ? -1.0f : 1.0f;
         for (int m = 0; m < contacts[i].manifoldCount; m++) {
+            /* It holds the copy off only if the move runs into it (`along` reaches a point's
+               separation) and leaves less than a step of the copy grid to close beside it, the
+               least a still owner's pose is followed by: a floor under a sideways error is no press. */
             b3Vec3 to = b3MulSV(sign, contacts[i].manifolds[m].normal);
-            bool within = false;
-            for (int k = 0; k < contacts[i].manifolds[m].pointCount; k++) {
-                within = within || contacts[i].manifolds[m].points[k].separation <= reach;
+            float along = to.x * err[0] + to.y * err[1] + to.z * err[2];
+            float beside = reach * reach - along * along;
+            if (!(along > 0.0f) || beside > SYNC_SOFT_HOLD_M * SYNC_SOFT_HOLD_M) {
+                continue;
             }
-            if (within && to.x * err[0] + to.y * err[1] + to.z * err[2] > 0.0f) {
-                return true;
+            for (int k = 0; k < contacts[i].manifolds[m].pointCount; k++) {
+                if (contacts[i].manifolds[m].points[k].separation <= along) {
+                    return true;
+                }
             }
         }
     }
@@ -1732,7 +1738,8 @@ static bool agent_pressed(const body_sync_t *s, entry_t *e, const sync_authority
     float err[3] = {play->position[0] - p[0], play->position[1] - p[1], play->position[2] - p[2]};
     float now = sqrtf(err[0] * err[0] + err[1] * err[1] + err[2] * err[2]), before = e->press_err;
     e->press_err = now;
-    bool agent = e->body_class == BODY_SYNC_CLASS_CHARACTER || a->holder != BODY_SYNC_ID_NONE;
+    body_sync_id_t holder = a->has_in ? a->in_holder : a->holder; /* a copy's carrier is its owner's */
+    bool agent = e->body_class == BODY_SYNC_CLASS_CHARACTER || holder != BODY_SYNC_ID_NONE;
     float v = sqrtf(play->velocity[0] * play->velocity[0] + play->velocity[1] * play->velocity[1] + play->velocity[2] * play->velocity[2]);
     float w = sqrtf(play->angular[0] * play->angular[0] + play->angular[1] * play->angular[1] + play->angular[2] * play->angular[2]);
     if (s->plant_agent_pressed || !agent || !(v < SYNC_CORRECT_STILL_SPEED) || !(w < SYNC_CORRECT_STILL_SPIN) || !(now <= SYNC_SOFT_DEAD_M) ||
@@ -1884,7 +1891,11 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     sync_hold_kind_t kind = sync_authority_hold_kind(&s->authority, a, copy_kinematic(s, slot),
                                                      e->light && (!driven || lands));
     bool dynamic = kind != SYNC_HOLD_DRIVEN, soft = kind == SYNC_HOLD_SOFT;
-    e->rest_held = rest_hold && kind == SYNC_HOLD_DRIVEN;
+    /* The rest hold is the layer's, for a free copy only: no holder, not held until settled, its
+       owner not kinematic (README "The second layer"); any other copy keeps its drive. */
+    body_sync_id_t holder_in = a->has_in ? a->in_holder : a->holder;
+    bool layer_free = holder_in == BODY_SYNC_ID_NONE && !settling && !copy_kinematic(s, slot);
+    e->rest_held = layer_free && rest_hold && kind == SYNC_HOLD_DRIVEN;
     /* A layer copy keeps the character bits, soft, in the rest hold or in flight (a throw held
        until settled among them): this side's own character pushes it, meets it at rest or is
        struck by it; any other driven LIGHT copy (the layer off, or held) lets the character
@@ -1929,7 +1940,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     bool soft_from_driven = soft && e->copy_mode && (b3Body_GetType(e->body) == b3_kinematicBody || e->pinned);
     /* The rest hold pins a copy (pin()); its owner's type is the replicated one, and a kinematic
        copy stays kinematic. */
-    bool pinned = e->rest_held && !copy_kinematic(s, slot) && !s->plant_hold_kinematic && !s->plant_hold_sweep;
+    bool pinned = e->rest_held && !s->plant_hold_kinematic && !s->plant_hold_sweep;
     b3MotionLocks locks = pinned ? locks_of(63u) : dynamic && (in->known & SYNC_RARE_MOTION) ? locks_of(in->rare.locks) : (b3MotionLocks){0};
     if (!pinned) {
         unpin(e, locks);
@@ -1960,7 +1971,9 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     if (soft && (e->met == s->now + 1u || e->pushed) && !b3Body_IsAwake(e->body) && !island_has_own(s, e->body)) {
         b3Body_SetAwake(e->body, true);
     }
-    if (soft_from_driven) {
+    /* Asleep among bodies of this side's at rest, it stays so: a velocity set would wake the island
+       the guard above left asleep. */
+    if (soft_from_driven && (b3Body_IsAwake(e->body) || !island_has_own(s, e->body))) {
         b3Vec3 v = play.known ? (b3Vec3){play.velocity[0], play.velocity[1], play.velocity[2]} : b3Vec3_zero;
         b3Vec3 w = play.known ? (b3Vec3){play.angular[0], play.angular[1], play.angular[2]} : b3Vec3_zero;
         b3Body_SetLinearVelocity(e->body, v);

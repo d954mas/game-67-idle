@@ -9,6 +9,7 @@
 #include "sync_codec.h"
 #include "box3d/constants.h"
 #include "sync_policy.h"
+#include "sync_playback.h"
 #include "sync_soft.h"
 #include "unity.h"
 
@@ -3163,6 +3164,39 @@ static int pressed_box_awake(bool planted) {
     return awake;
 }
 
+/* Nothing between her copy and her pose: the floor under it is no press against a move along it.
+   The host's copy of her, set 4.5 mm off her pose and a hair above it (the floor's normal then has
+   a share of the error), closes on it as a free copy does, to within a step of the copy grid (a
+   still, awake owner's pose is followed only past one: SYNC_SOFT_HOLD_M). Returns how far apart
+   they stand, horizontally, after 2 s. */
+static float open_floor_gap(void) {
+    settle_interaction();
+    const uint32_t her = BODIES - 1;
+    grant(&guest, id_of(her), BODY_SYNC_HOLD_UNTIL_RELEASE);
+    tick_all();
+    b3Body_SetTransform(guest.bodies[her], (b3Vec3){-6.0f, 0.2f, -6.0f}, b3Quat_identity);
+    b3Body_EnableSleep(guest.bodies[her], false);
+    for (int k = 0; k < 90; k++) {
+        tick_all();
+    }
+    b3Vec3 at = b3Body_GetPosition(guest.bodies[her]);
+    TEST_ASSERT_TRUE_MESSAGE(speed_of(guest.bodies[her]) < 1e-3f && apart(host.bodies[her], guest.bodies[her]) < 1e-3f, "she does not stand still on the host: the case is not met");
+    b3Body_SetTransform(host.bodies[her], (b3Vec3){at.x - 0.0045f, at.y + 0.0002f, at.z}, b3Body_GetRotation(host.bodies[her]));
+    for (int k = 0; k < 120; k++) {
+        tick_all();
+    }
+    b3Vec3 h = b3Body_GetPosition(host.bodies[her]), g = b3Body_GetPosition(guest.bodies[her]);
+    b3Body_EnableSleep(guest.bodies[her], true);
+    return sqrtf((h.x - g.x) * (h.x - g.x) + (h.z - g.z) * (h.z - g.z));
+}
+
+static void test_a_still_character_on_an_open_floor_closes_on_her_pose(void) {
+    float gap = open_floor_gap();
+    char what[96];
+    snprintf(what, sizeof(what), "the host's copy of her stays %.5f m off her pose", (double)gap);
+    TEST_ASSERT_TRUE_MESSAGE(gap <= SYNC_SOFT_HOLD_M, what);
+}
+
 static void test_a_still_character_held_off_its_pose_is_not_pressed_on(void) {
     int awake = pressed_box_awake(false);
     char what[96];
@@ -4264,6 +4298,7 @@ int main(void) {
     RUN_TEST(test_a_hold_planted_kinematic_jolts_the_box_leaning_on_it);
     RUN_TEST(test_a_pinned_copy_freed_of_its_rotation_lock_turns_when_taken);
     RUN_TEST(test_a_destroyed_seam_leaves_no_copy_pinned);
+    RUN_TEST(test_a_still_character_on_an_open_floor_closes_on_her_pose);
     RUN_TEST(test_what_the_hosts_agent_sets_going_stays_the_hosts);
     RUN_TEST(test_an_owned_body_never_takes_a_moving_one);
     RUN_TEST(test_the_host_takes_back_two_guests_touching_bodies);

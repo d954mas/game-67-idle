@@ -998,6 +998,13 @@ static const char *body_label(const body_sync_stand_t *st, uint32_t slot, char *
    type the seam's rule gives it, kinematic exactly while it has a holder or a kinematic base. A
    kinematic body outside the rule nobody moves; a dynamic one outside it falls out of a hand or
    off a mover's route. */
+/* A local body the rest hold left as it holds a copy: dynamic, every axis locked and no mass. */
+static bool left_pinned(b3BodyId body) {
+    b3MotionLocks l = b3Body_GetMotionLocks(body);
+    return b3Body_GetType(body) == b3_dynamicBody && b3Body_GetMass(body) == 0.0f && l.linearX && l.linearY && l.linearZ && l.angularX &&
+           l.angularY && l.angularZ;
+}
+
 static void check_moves(body_sync_stand_t *st, endpoint_t *ep) {
     for (uint32_t slot = 0; ep->built && slot < STAND_BODIES_MAX; slot++) {
         stand_slot_t *s = &ep->world->slots[slot];
@@ -1011,14 +1018,18 @@ static void check_moves(body_sync_stand_t *st, endpoint_t *ep) {
         ep->seen_local[slot] = local;
         ep->seen_number[slot] = a.number;
         bool kinematic = b3Body_GetType(s->body) == b3_kinematicBody;
-        if (!moved || !local || kinematic == (a.holder != BODY_SYNC_ID_NONE || a.base_kinematic)) {
+        bool pinned = left_pinned(s->body);
+        if (!moved || !local || (!pinned && kinematic == (a.holder != BODY_SYNC_ID_NONE || a.base_kinematic))) {
             continue;
         }
         char name[32];
         if (st->move_offenders++ == 0) {
             snprintf(st->move_detail, sizeof(st->move_detail), "endpoint %u %s: %s after a move of authority at tick %u", ep->index,
                      body_label(st, slot, name, sizeof(name)),
-                     kinematic ? "kinematic with no holder and a dynamic base" : "dynamic with a holder or a kinematic base", st->now);
+                     pinned      ? "still pinned (every axis locked, no mass)"
+                     : kinematic ? "kinematic with no holder and a dynamic base"
+                                 : "dynamic with a holder or a kinematic base",
+                     st->now);
         }
     }
 }
@@ -3160,14 +3171,17 @@ static void note_drives(body_sync_stand_t *st) {
     }
 }
 
-/* What a body moves at for the rest measures: nothing asleep, its velocities, or a driven body's
-   over its window (stand_drive_motion): a kinematic copy steps on the copy grid. */
+/* What a body moves at for the rest measures: a driven body's over its window (stand_drive_motion),
+   awake or not, since a kinematic or pinned copy steps on the copy grid; else nothing asleep, or its
+   velocities. */
 static void rest_motion(const endpoint_t *ep, uint32_t slot, float *speed, float *spin) {
     const stand_slot_t *s = &ep->world->slots[slot];
-    if (!b3Body_IsAwake(s->body)) {
-        *speed = *spin = 0.0f;
-    } else if (moves_by_placement(s->body)) {
+    if (moves_by_placement(s->body)) {
+        /* Placed asleep (a pinned copy sleeps with its island, and a transform set keeps it so),
+           it moves all the same: its placements count before the sleep does. */
         stand_drive_motion(&ep->drives[slot], STAND_DT, speed, spin);
+    } else if (!b3Body_IsAwake(s->body)) {
+        *speed = *spin = 0.0f;
     } else {
         b3Vec3 w = b3Body_GetAngularVelocity(s->body);
         *speed = stand_world_speed(ep->world, slot);
@@ -4432,6 +4446,9 @@ static void check_stuck(body_sync_stand_t *st, body_sync_check_metrics_t *c) {
             if (!why && mine && b3Body_GetType(s->body) == b3_kinematicBody && !(s->desc.route != BODY_SYNC_ROUTE_NONE && !s->knocked) &&
                 ep->character.held != id) {
                 why = "kinematic with no holder";
+            }
+            if (!why && mine && left_pinned(s->body)) {
+                why = "still pinned (every axis locked, no mass)";
             }
             if (!why && mine && a.holder != BODY_SYNC_ID_NONE && ep->character.held != id) {
                 why = "names a holder that does not hold it";
