@@ -133,6 +133,9 @@ uint8_t net_link_lane_count(const net_link_t *link);
 /* Reliable bytes one peer may have pending (net_link_stats) before a reliable send is FULL;
    zero when the transport does not say. */
 uint32_t net_link_reliable_capacity(const net_link_t *link);
+/* Seconds of silence after which the transport itself disconnects a connected peer with
+   TIMEOUT; zero when it does not say. */
+float net_link_timeout_s(const net_link_t *link);
 
 /* False when `peer` is not connected. */
 bool net_link_stats(const net_link_t *link, net_link_peer_t peer, net_link_stats_t *out);

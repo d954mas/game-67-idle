@@ -438,6 +438,8 @@ link *open(const steam_net_link_config_t *config, bool host) {
     l->settings = settings;
     l->keepalive_lane = steam_net_link_keepalive_lane(&settings.lanes);
     net_link_init(&l->base, &LINK_OPS, settings.lanes.count, max_unreliable, settings.max_reliable);
+    l->base.reliable_capacity = settings.send_buffer;
+    l->base.timeout_s = static_cast<float>(settings.timeout_ms) / 1000.0F;
     if (!module_attach(l)) {
         free(l);
         return nullptr;

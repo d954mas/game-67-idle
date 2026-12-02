@@ -35,6 +35,9 @@ struct net_link {
     /* net_link_reliable_capacity: zero after net_link_init; a transport that knows its
        per-peer reliable queue sets it. */
     uint32_t reliable_capacity;
+    /* net_link_timeout_s: zero after net_link_init; a transport that ends a silent connected
+       peer after a fixed time sets it. */
+    float timeout_s;
     /* Set through net_link_capture_attach; a transport never touches these. */
     struct net_link_capture *capture;
     uint8_t capture_tag;

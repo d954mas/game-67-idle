@@ -1,4 +1,5 @@
 #include "coop_test_world.h"
+#include "features/net_link/net_link_transport.h"
 #include "unity.h"
 
 #include <string.h>
@@ -209,7 +210,19 @@ static void test_a_silence_timeout_out_of_range_is_refused(void) {
     config.silence_timeout_s = 7200.0F;
     TEST_ASSERT_NULL(coop_session_host(&config));
     config.silence_timeout_s = 10.0F;
+    TEST_ASSERT_NULL(coop_session_config_error(&config, true));
     coop_session_t *session = coop_session_host(&config);
+    TEST_ASSERT_NOT_NULL(session);
+    coop_session_destroy(session);
+    /* A link that ends a silent peer itself must outlast the session's judgement, the default
+       one included. */
+    link->timeout_s = 10.0F;
+    TEST_ASSERT_NOT_NULL(coop_session_config_error(&config, true));
+    TEST_ASSERT_NULL(coop_session_host(&config));
+    config.silence_timeout_s = 0.0F;
+    TEST_ASSERT_NULL(coop_session_host(&config));
+    link->timeout_s = 2.0F * COOP_SILENCE_TIMEOUT_DEFAULT_S;
+    session = coop_session_host(&config);
     TEST_ASSERT_NOT_NULL(session);
     coop_session_destroy(session);
     net_link_destroy(link);

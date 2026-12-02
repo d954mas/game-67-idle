@@ -43,6 +43,9 @@
      by all lanes, has no room. A peer that never reads stays connected and sends to it go on
      answering FULL: closing it is the session's decision;
    - net_link_stats reads Steam's own estimates: they are negative until Steam has measured;
+   - net_link_reliable_capacity is send_buffer_bytes and net_link_timeout_s is timeout_s, so a
+     session above it can close a peer before the buffer fills and refuse a judgement the link
+     would pre-empt;
    - net_link_close hands the connection over and closes it when Steam has everything sent
      before it acknowledged, or after close_wait_s (see steam_net_link_lingering). Either way
      the peer reads the reason; what a large send buffer or a bad path could not deliver within

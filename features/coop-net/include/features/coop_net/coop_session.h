@@ -136,9 +136,10 @@ typedef struct coop_session_config {
        took none of its reliable messages for this long. Judged at end_tick, and only when this
        tick's polls emptied the link, so this side's own stall never reads as the peer's
        silence. Every seated side sends a state packet at least each idle ticks, so silence
-       means a stopped process or a dead path. Give the link a longer timeout of its own (a
-       Steam link's timeout_s) when the session's reason should be the one both sides read;
-       a link that gives up first ends the seat with its own TIMEOUT. Zero:
+       means a stopped process or a dead path. A link that names its own timeout
+       (net_link_timeout_s: a Steam link's timeout_s, 10 s by default) must have a longer one,
+       or the session is refused, since the link would end every seat first with its own
+       TIMEOUT; with a link that cannot tell, keep it longer all the same. Zero:
        COOP_SILENCE_TIMEOUT_DEFAULT_S; 1..3600 otherwise. */
     float silence_timeout_s;
     /* State packets per tick a peer's path delivers to this side's game on average, empty ones
@@ -151,7 +152,11 @@ typedef struct coop_session_config {
     uint32_t state_per_tick_max;
 } coop_session_config_t;
 
-/* NULL when the config is out of range, the link lacks the lanes, or memory is short. */
+/* NULL when the config is valid for that role, else a short English reason: what
+   coop_session_host and coop_session_join refuse before they try for memory. */
+const char *coop_session_config_error(const coop_session_config_t *config, bool host);
+
+/* NULL when coop_session_config_error names a reason or memory is short. */
 coop_session_t *coop_session_host(const coop_session_config_t *config);
 
 /* The guest's link must already be connecting to the host; the session greets the host when

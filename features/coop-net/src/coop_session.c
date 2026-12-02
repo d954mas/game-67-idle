@@ -57,24 +57,38 @@ void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz) {
     coop_clock_reset(&seat->clock, tick_hz);
 }
 
-static bool config_valid(const coop_session_config_t *config, bool host) {
-    if (!config || !config->link || net_link_lane_count(config->link) != COOP_LANE_COUNT) {
-        return false;
+const char *coop_session_config_error(const coop_session_config_t *config, bool host) {
+    if (!config || !config->link) {
+        return "no config or no link";
+    }
+    if (net_link_lane_count(config->link) != COOP_LANE_COUNT) {
+        return "the link does not have the session's lanes";
     }
     if (host && (config->tick_hz < 1 || config->tick_hz > COOP_WIRE_TICK_HZ_MAX)) {
-        return false;
+        return "tick_hz out of range";
+    }
+    if (host && (config->seats < 1 || config->seats > COOP_SEATS_MAX)) {
+        return "seats out of range";
     }
     if (config->world_key_size > COOP_WORLD_KEY_MAX || (config->world_key_size > 0 && !config->world_key)) {
-        return false;
+        return "world key too large or missing";
     }
     if (!isfinite(config->handshake_timeout_s) || config->handshake_timeout_s < 0.0F) {
-        return false;
+        return "handshake_timeout_s out of range";
     }
     if (!(config->silence_timeout_s == 0.0F || (config->silence_timeout_s >= 1.0F && config->silence_timeout_s <= 3600.0F))) {
-        return false;
+        return "silence_timeout_s out of range";
+    }
+    const float silence = config->silence_timeout_s > 0.0F ? config->silence_timeout_s : COOP_SILENCE_TIMEOUT_DEFAULT_S;
+    const float link_timeout = net_link_timeout_s(config->link);
+    if (link_timeout > 0.0F && !(silence < link_timeout)) {
+        return "silence_timeout_s must be below the link's timeout: open the link with a longer one";
     }
     /* A hello with the largest world key and an empty state packet must fit. */
-    return net_link_max_reliable(config->link) >= COOP_WIRE_HELLO_BYTES + COOP_WORLD_KEY_MAX && net_link_max_unreliable(config->link) > COOP_WIRE_STATE_BYTES;
+    if (net_link_max_reliable(config->link) < COOP_WIRE_HELLO_BYTES + COOP_WORLD_KEY_MAX || net_link_max_unreliable(config->link) <= COOP_WIRE_STATE_BYTES) {
+        return "the link's message limits are too small";
+    }
+    return NULL;
 }
 
 static coop_session_t *create(const coop_session_config_t *config, bool host, uint32_t baseline_buffers) {
@@ -131,7 +145,7 @@ static coop_session_t *create(const coop_session_config_t *config, bool host, ui
 }
 
 coop_session_t *coop_session_host(const coop_session_config_t *config) {
-    if (!config_valid(config, true) || config->seats < 1 || config->seats > COOP_SEATS_MAX) {
+    if (coop_session_config_error(config, true)) {
         return NULL;
     }
     uint32_t buffers = config->baseline_max > 0 ? config->seats - 1 : 0;
@@ -146,7 +160,7 @@ coop_session_t *coop_session_host(const coop_session_config_t *config) {
 }
 
 coop_session_t *coop_session_join(const coop_session_config_t *config) {
-    if (!config_valid(config, false)) {
+    if (coop_session_config_error(config, false)) {
         return NULL;
     }
     coop_session_t *session = create(config, false, config->baseline_max > 0 ? 1 : 0);
