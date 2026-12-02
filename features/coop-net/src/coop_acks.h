@@ -49,6 +49,9 @@ typedef enum coop_recv_verdict {
 void coop_send_window_reset(coop_send_window_t *window);
 /* Records a packet leaving at `now_s` and returns its number. */
 uint16_t coop_send_window_push(coop_send_window_t *window, double now_s);
+/* A packet that never left (the link dropped it, or the session held it back) is LOST at once
+   and for good: an acknowledgement of an earlier packet with the same number names that one. */
+uint16_t coop_send_window_push_fate(coop_send_window_t *window, double now_s, coop_packet_fate_t fate);
 coop_packet_fate_t coop_send_window_fate(const coop_send_window_t *window, uint16_t number);
 /* Applies one acknowledgement. Returns the round-trip sample it gives, in seconds, or a
    negative value: only the first word for `ack` itself, with a wait that fit, gives one. An

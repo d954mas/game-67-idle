@@ -65,6 +65,8 @@ typedef struct coop_seat {
     bool state_this_tick; /* the game sent a state packet on this path this tick */
     uint32_t idle;        /* ticks since this side last sent a state packet on this path */
     double state_sent_s;  /* when it last did: a heartbeat goes at least every COOP_HEARTBEAT_S */
+    bool record_refused;     /* the link or the reserve refused a record on this path, last at record_refused_s */
+    double record_refused_s;
     uint32_t state_sent;
     uint32_t state_received;
     uint32_t state_stale;
@@ -201,6 +203,8 @@ void coop_host_set_time(coop_session_t *session);
    path to `peer`: true when the link names no capacity. */
 bool coop_session_room_for(const coop_session_t *session, net_link_peer_t peer, uint32_t size);
 void coop_host_end_tick(coop_session_t *session, bool judge);
+/* Hands baseline pieces to the links ahead of the tick's heartbeats. */
+void coop_host_feed_baselines(coop_session_t *session);
 /* A long gap between two set_time calls, or between two judged ticks: this side's own pause. */
 double coop_session_gap_max(const coop_session_t *session);
 /* Silence and stalls are judged only when this tick's polls emptied the link. */

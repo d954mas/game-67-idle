@@ -329,6 +329,12 @@ void coop_session_set_time(coop_session_t *session, double now_s) {
 
 uint32_t coop_session_tick(const coop_session_t *session) { return session ? session->tick : 0; }
 
+/* A record the link refused waits for the next message slot; the refusal speaks for a heartbeat at
+   most, since a game may give the record up. */
+static bool record_waits(const coop_session_t *session, const coop_seat_t *path) {
+    return path->record_refused && session->now_s - path->record_refused_s < (double)COOP_HEARTBEAT_S;
+}
+
 /* An empty state packet on every path the game left without one this tick. */
 static void keep_acks_flowing(coop_session_t *session) {
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
@@ -344,13 +350,18 @@ static void keep_acks_flowing(coop_session_t *session) {
             path->state_this_tick = false;
             continue; /* the session's own messages go first: a heartbeat would take their room */
         }
-        if (path->idle >= coop_session_idle_limit(session) || session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S) {
+        /* While reliable work waits on the path (a baseline's pieces, records the link refused) a
+           heartbeat goes only when one is due by the clock: idle ticks would take every message
+           slot the guest frees. */
+        const bool beat_due = session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S;
+        const bool reliable_waits = path->baseline_busy || record_waits(session, path);
+        if (beat_due || (!reliable_waits && path->idle >= coop_session_idle_limit(session))) {
             coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick};
             coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
             uint32_t size = coop_wire_write(&msg, session->scratch, session->scratch_size);
             net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, size);
             if (result == NET_LINK_SEND_OK || result == NET_LINK_SEND_DROPPED) {
-                coop_send_window_push(&path->send, session->now_s);
+                coop_send_window_push_fate(&path->send, session->now_s, result == NET_LINK_SEND_OK ? COOP_PACKET_PENDING : COOP_PACKET_LOST);
                 path->sent_count++;
                 path->idle = 0;
                 path->state_sent_s = session->now_s;
@@ -416,6 +427,9 @@ void coop_session_end_tick(coop_session_t *session) {
         return;
     }
     coop_session_flush_outboxes(session);
+    if (session->host) {
+        coop_host_feed_baselines(session);
+    }
     keep_acks_flowing(session);
     const bool judge = may_judge(session);
     if (session->host) {
@@ -611,10 +625,10 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
         return COOP_SEND_TOO_LARGE;
     }
     coop_session_flush_outboxes(session);
-    if (path->outbox_count > 0) {
-        /* The session's own messages wait for the link's room first: dropped, as if lost, with a
-           number of its own like any dropped packet. */
-        uint16_t dropped = coop_send_window_push(&path->send, session->now_s);
+    if (path->outbox_count > 0 || record_waits(session, path)) {
+        /* The session's own messages and a refused record take the link's next room first, so the
+           state is dropped, as if lost, with a number of its own like any dropped packet. */
+        uint16_t dropped = coop_send_window_push_fate(&path->send, session->now_s, COOP_PACKET_LOST);
         path->sent_count++;
         path->state_sent++;
         path->state_this_tick = true;
@@ -631,7 +645,7 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     }
     net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, wire_size);
     if (result == NET_LINK_SEND_OK || result == NET_LINK_SEND_DROPPED) {
-        uint16_t sent = coop_send_window_push(&path->send, session->now_s);
+        uint16_t sent = coop_send_window_push_fate(&path->send, session->now_s, result == NET_LINK_SEND_OK ? COOP_PACKET_PENDING : COOP_PACKET_LOST);
         path->sent_count++;
         path->state_sent++;
         path->state_this_tick = true;
@@ -659,9 +673,14 @@ coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t sea
         return COOP_SEND_TOO_LARGE;
     }
     if (path->outbox_count > 0 || !coop_session_room_for(session, path->peer, wire_size)) {
+        path->record_refused = true;
+        path->record_refused_s = session->now_s;
         return COOP_SEND_FULL; /* behind the session's own messages, or into its reserve */
     }
-    return from_link(coop_session_link_send(session, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size));
+    net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size);
+    path->record_refused = result == NET_LINK_SEND_FULL;
+    path->record_refused_s = session->now_s;
+    return from_link(result);
 }
 
 coop_send_result_t coop_session_send_baseline(coop_session_t *session, uint8_t seat, const void *data, uint32_t size) {
@@ -790,18 +809,21 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
         return;
     }
     seat->state_credit -= 1.0;
+    /* Newer than every earlier packet of the peer's, by its own number: only such a packet
+       speaks for the peer's progress; a reordered or repeated one carries an older word. */
+    const bool fresh = !seat->recv.any || (int16_t)(uint16_t)(msg->number - seat->recv.newest) > 0;
     if (msg->has_ack) {
-        /* Read by continuity from the last one: the packet a step of 1..65535 numbers ahead of it,
+        /* Read by continuity from the last one: the packet a step of 1..32767 numbers ahead of it,
            if this side sent it; any other is old or doubled and moves nothing. The first is read
            against the newest sent. Progress survives any wrap of the 16-bit numbers. */
-        if (seat->sent_count > 0) {
+        if (fresh && seat->sent_count > 0) {
             const uint64_t newest = seat->sent_count - 1U;
             uint64_t named = 0;
             bool ahead = false;
             if (seat->ack_known) {
                 const uint16_t step = (uint16_t)(msg->ack - (uint16_t)seat->ack_newest);
                 named = seat->ack_newest + step;
-                ahead = step > 0 && named <= newest;
+                ahead = step > 0 && step < 0x8000U && named <= newest;
             } else {
                 const uint16_t age = (uint16_t)((uint16_t)(seat->send.next - 1U) - msg->ack);
                 ahead = (uint64_t)age <= newest;

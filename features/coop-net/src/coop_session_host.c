@@ -319,14 +319,17 @@ static void judge_guests(coop_session_t *session) {
     }
 }
 
-void coop_host_end_tick(coop_session_t *session, bool judge) {
-    if (judge) {
-        judge_guests(session);
-    }
+void coop_host_feed_baselines(coop_session_t *session) {
     for (uint8_t seat = 1; seat < session->seats; seat++) {
         if (session->seat[seat].seated && session->seat[seat].baseline_busy) {
             feed_baseline(session, &session->seat[seat]);
         }
+    }
+}
+
+void coop_host_end_tick(coop_session_t *session, bool judge) {
+    if (judge) {
+        judge_guests(session);
     }
 }
 

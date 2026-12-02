@@ -20,8 +20,12 @@ static bool has_newest(const coop_send_window_t *window) { return window->has_ne
 void coop_send_window_reset(coop_send_window_t *window) { memset(window, 0, sizeof(*window)); }
 
 uint16_t coop_send_window_push(coop_send_window_t *window, double now_s) {
+    return coop_send_window_push_fate(window, now_s, COOP_PACKET_PENDING);
+}
+
+uint16_t coop_send_window_push_fate(coop_send_window_t *window, double now_s, coop_packet_fate_t fate) {
     uint16_t number = window->next;
-    window->fate[slot_of(number)] = COOP_PACKET_PENDING;
+    window->fate[slot_of(number)] = (uint8_t)fate;
     window->send_time[slot_of(number)] = now_s;
     window->next = (uint16_t)(number + 1U);
     if (window->sent < COOP_FATE_WINDOW) {
