@@ -554,6 +554,9 @@ holds on a guest (`src/sync_soft.h`):
   step of 3.4 mm in a tick is 0.2 m/s, which drags what lies on the copy and wakes it.
   A remainder within the render offset's least step (2 cm a tick, Playback), which the
   offset would close whole at the next apply, is drawn at once; a larger one glides.
+  Known limit: when the moving snapshots between two rests one grid step apart are lost,
+  the copy stays on the old rest pose (up to one grid step, 0.25 mm) until the body moves
+  again; placing the copy on every new rest disturbed piles, so this is kept.
 - **Soft.** Every body of this side's moving faster than a lean (0.25 m/s at
   any point, spin times its extent counted: its own character and bodies, soft
   copies a hit set going, a copy in flight; not a copy in the rest hold, whose step
@@ -1725,7 +1728,9 @@ than they came and play on the other guest, none early; one origin's flood of
 relayed cues leaves another origin's held cue to play once, on time. `cues_relay` (three guests
 at RTT 100, 200 and 300 ms with loss, doubles and reordering, each punching one
 box, the host too) and `cues_refused` (a punch at a dummy already down: played
-by its guest, refused by the host, played nowhere else) check `expect
+by its guest, refused by the host, played nowhere else; valid only from about 200 ms
+RTT, because its second punch at 450 ms needs a high RTT before the fall shows, and at
+low RTT it honestly misses) check `expect
 cues_once`, no relayed cue played early, a late bound derived from one record
 lane resend a leg plus the longest playback delay (54 and 38 ticks), and, in
 `cues_relay`, a floor of cues every guest heard from others; the punch and
