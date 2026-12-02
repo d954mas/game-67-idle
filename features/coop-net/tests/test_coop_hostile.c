@@ -648,7 +648,7 @@ static void step_raw(raw_end_t *raw, int steps) {
     }
 }
 
-static void send_state(raw_end_t *raw, uint16_t number, uint32_t tick) {
+static void send_state(raw_end_t *raw, uint32_t number, uint32_t tick) {
     packet_t packet = wire((coop_wire_msg_t){.kind = COOP_WIRE_STATE, .number = number, .tick = tick, .bytes = PAYLOAD, .size = 1});
     send_packet(raw->link, raw->peer, &packet);
 }
@@ -672,7 +672,7 @@ static void test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path(voi
     uint32_t delivered[3] = {0};
     for (int round = 0; round < 3; round++) {
         uint32_t before = count.states;
-        for (uint16_t n = 100; n < 140; n++) {
+        for (uint32_t n = 100; n < 140; n++) {
             send_state(&raw, n, 1000U + n);
             step_raw(&raw, 1);
         }

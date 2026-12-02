@@ -2303,7 +2303,7 @@ static void send_all(body_sync_stand_t *st, endpoint_t *ep) {
         uint32_t left = limited ? budget : UINT32_MAX;
         bool sent_state = false;
         while (due && left >= floor && body_sync_write_state(ep->sync, seat, st->packet, left < cap_state ? left : cap_state, &size)) {
-            uint16_t number = 0;
+            uint32_t number = 0;
             flushed += size;
             if (limited) {
                 left -= size;
@@ -2320,7 +2320,7 @@ static void send_all(body_sync_stand_t *st, endpoint_t *ep) {
         if (sent_state && is_host_ep(ep) && guest >= 0) {
             stand_metrics_state_tick(&st->metrics, (uint32_t)guest, st->now);
         }
-        uint16_t numbers[64];
+        uint32_t numbers[64];
         uint32_t n = body_sync_unresolved(ep->sync, seat, numbers, 64);
         for (uint32_t i = 0; i < n; i++) {
             coop_packet_fate_t fate = coop_session_packet_fate(ep->session, seat, numbers[i]);

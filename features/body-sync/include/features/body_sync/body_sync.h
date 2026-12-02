@@ -418,13 +418,13 @@ uint32_t body_sync_state_budget_min(const body_sync_t *sync);
 
 /* The packet last written for `seat` left with this session number (coop_session_send_state);
    call nothing when the send failed, the packet then counts as lost. */
-void body_sync_state_sent(body_sync_t *sync, uint8_t seat, uint16_t number);
+void body_sync_state_sent(body_sync_t *sync, uint8_t seat, uint32_t number);
 
 /* Packet numbers sent to `seat` whose fate the seam still wants; the caller answers each with
    body_sync_resolve from coop_session_packet_fate once it is final. The stub wants them only for
    the round trip its contact claims' grace is built from. */
-uint32_t body_sync_unresolved(const body_sync_t *sync, uint8_t seat, uint16_t *numbers, uint32_t max);
-void body_sync_resolve(body_sync_t *sync, uint8_t seat, uint16_t number, bool arrived);
+uint32_t body_sync_unresolved(const body_sync_t *sync, uint8_t seat, uint32_t *numbers, uint32_t max);
+void body_sync_resolve(body_sync_t *sync, uint8_t seat, uint32_t number, bool arrived);
 
 /* The oldest seam record owed to `seat`, copied out without removing it: false when none
    waits or it does not fit `capacity`. Pop it once the session took it; a record the session

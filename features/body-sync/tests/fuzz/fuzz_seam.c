@@ -35,7 +35,7 @@ typedef struct side {
 
 static side_t host, guest;
 static uint8_t packet[PACKET];
-static uint16_t numbers[2];
+static uint32_t numbers[2];
 static uint32_t tick_no;
 
 static int abort_on_assert(const char *condition, const char *file, int line) {
@@ -120,7 +120,7 @@ static void states(side_t *from, side_t *to, keep_fn keep) {
         /* Hostile bytes accepted earlier may leave the honest side out of step: FORMAT is then a
            refusal, not a fault. */
         expect_ok_or_format(body_sync_receive_state(to->sync, from_seat, tick_no, packet, size));
-        uint16_t n = numbers[seat == BODY_SYNC_SEAT_HOST ? 1 : 0]++;
+        uint32_t n = numbers[seat == BODY_SYNC_SEAT_HOST ? 1 : 0]++;
         body_sync_state_sent(from->sync, seat, n);
         body_sync_resolve(from->sync, seat, n, true);
     }

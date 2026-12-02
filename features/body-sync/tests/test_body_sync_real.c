@@ -25,7 +25,7 @@ typedef struct side {
     b3BodyId bodies[BODIES];
     body_sync_t *sync;
     uint8_t seat;
-    uint16_t numbers[SEATS];
+    uint32_t numbers[SEATS];
 } side_t;
 
 static side_t host, guest, other;
@@ -137,7 +137,7 @@ static uint32_t fate_delay = 0;
 static struct {
     side_t *from;
     uint8_t seat;
-    uint16_t number;
+    uint32_t number;
     uint32_t due;
 } fates[256];
 static uint32_t fate_count;
@@ -155,7 +155,7 @@ static void state(side_t *from, side_t *to) {
     if (body_sync_write_state(from->sync, to->seat, packet, 1200, &size)) {
         TEST_ASSERT_TRUE(size <= 1000);
         TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_OK, body_sync_receive_state(to->sync, from->seat, tick_no, packet, size), body_sync_last_error(to->sync));
-        uint16_t n = from->numbers[to->seat]++;
+        uint32_t n = from->numbers[to->seat]++;
         body_sync_state_sent(from->sync, to->seat, n);
         if (fate_delay == 0 || fate_count == 256) {
             body_sync_resolve(from->sync, to->seat, n, !(lose_guest_fates && from == &guest));
@@ -818,7 +818,7 @@ static void test_a_relayed_state_carries_its_age(void) {
             if (n <= 20) {
                 TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(other.sync, BODY_SYNC_SEAT_HOST, tick_no, packet, size));
             }
-            uint16_t number = host.numbers[OTHER]++;
+            uint32_t number = host.numbers[OTHER]++;
             body_sync_state_sent(host.sync, OTHER, number);
             body_sync_resolve(host.sync, OTHER, number, false); /* lost: it goes again, older */
         }

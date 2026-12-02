@@ -84,11 +84,10 @@ typedef struct coop_seat {
     bool watched;
     double heard_s;
     double acked_s;
-    /* The newest state packet of this side's the peer acknowledged, by its 16-bit number,
-       whatever the fate window still remembers. */
+    /* The newest state packet of this side's the peer acknowledged, whatever the fate window
+       still remembers. */
     bool ack_known;
-    uint64_t ack_newest;  /* extended: counted like sent_count */
-    uint64_t sent_count;  /* state packets transmitted on this path, empty ones too: only those take a number */
+    uint32_t ack_newest;
     coop_outbox_entry_t outbox[COOP_OUTBOX_MAX];
     uint8_t outbox_head;
     uint8_t outbox_count;
@@ -210,6 +209,9 @@ void coop_host_feed_baselines(coop_session_t *session);
 /* A heartbeat is due on `path` by the clock and has not gone: it takes the next message slot,
    before records and baseline pieces. */
 bool coop_seat_beat_due(const coop_session_t *session, const coop_seat_t *path);
+/* Sends the path's heartbeat if it is due; true when none is due any more, so the reliable
+   work that asked may take the next slot. */
+bool coop_seat_beat_first(coop_session_t *session, coop_seat_t *path);
 /* A reliable send on `path` was refused (true) or went (false): see reliable_refused. */
 void coop_seat_reliable_result(coop_session_t *session, coop_seat_t *path, bool refused);
 /* A long gap between two set_time calls, or between two judged ticks: this side's own pause. */

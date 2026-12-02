@@ -35,7 +35,7 @@ enum { CAPACITY = 16000 };
 enum { CAPACITY = 1200 };
 #endif
 static uint8_t packet[CAPACITY + 64];
-static uint16_t numbers[SEATS][SEATS];
+static uint32_t numbers[SEATS][SEATS];
 static uint32_t tick_back[SEATS]; /* a seat whose session restarted stamps fewer ticks */
 static uint32_t tick_no = 100;
 static int box3d_asserts;
@@ -123,7 +123,7 @@ static uint32_t state(side_t *from, side_t *to) {
     while (body_sync_write_state(from->sync, to->seat, packet, CAPACITY, &size)) {
         TEST_ASSERT_TRUE(size <= CAPACITY && size > 0);
         TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(to->sync, from->seat, tick_no - tick_back[from->seat], packet, size));
-        uint16_t n = numbers[from->seat][to->seat]++;
+        uint32_t n = numbers[from->seat][to->seat]++;
         body_sync_state_sent(from->sync, to->seat, n);
         body_sync_resolve(from->sync, to->seat, n, true);
         packets++;

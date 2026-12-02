@@ -25,7 +25,7 @@ static sync_record_t decoded[BODY_SYNC_BODIES_MAX];
 static sync_receiver_t peer;
 static uint32_t last_seen[BODY_SYNC_BODIES_MAX]; /* tick of the newest packet that carried the body */
 static uint32_t tick_now;
-static uint16_t number;
+static uint32_t number;
 static float loss;
 static uint64_t rng;
 static uint32_t capacity;
@@ -33,7 +33,7 @@ static uint32_t packets_with_every_character;
 static uint32_t packets;
 
 typedef struct fate {
-    uint16_t number;
+    uint32_t number;
     uint32_t at;
     bool arrived;
 } fate_t;
@@ -45,7 +45,7 @@ static float uniform(void) {
     return (float)(rng >> 40) / 16777216.0f;
 }
 
-static void start(uint32_t budget, uint32_t cap, float lose, uint64_t seed, uint16_t first_number) {
+static void start(uint32_t budget, uint32_t cap, float lose, uint64_t seed, uint32_t first_number) {
     TEST_ASSERT_TRUE(sync_codec_init(&codec, &STAND));
     sync_sender_init(&sender, &codec, SEATS, budget);
     sync_sender_seat(&sender, GUEST, true);
@@ -177,7 +177,7 @@ static void test_a_slow_body_goes_out_by_the_age_limit(void) {
    loss, and stop being sent once a packet carrying the rest pose is acknowledged. */
 static void test_a_rest_pose_arrives_at_ten_percent_loss(void) {
     for (uint64_t seed = 1; seed <= 20; seed++) {
-        start(0, 1200, 0.10f, seed, (uint16_t)(seed * 977u));
+        start(0, 1200, 0.10f, seed, (uint32_t)(seed * 977u));
         for (uint16_t s = 0; s < 40; s++) {
             body(s, -10.0f + 0.5f * (float)s, 1.0f, false);
         }
@@ -291,10 +291,10 @@ static void test_a_record_larger_than_the_room_is_left_out_whole(void) {
     TEST_ASSERT_TRUE(peer.bodies[0].has);
 }
 
-/* Card edge 3: the 16-bit packet number wraps; acknowledgements keep working across it, and a
-   number not in the window acknowledges nothing. */
+/* The 32-bit packet number wraps; acknowledgements keep working across it, and a number not in
+   the window acknowledges nothing. */
 static void test_the_packet_number_wraps(void) {
-    start(0, 1200, 0.0f, 21, 65000);
+    start(0, 1200, 0.0f, 21, 0xFFFFFFFFu - 5000u);
     for (uint16_t s = 0; s < 10; s++) {
         body(s, (float)s, 2.0f, false);
     }
@@ -312,7 +312,7 @@ static void test_the_packet_number_wraps(void) {
             }
         }
     }
-    TEST_ASSERT_TRUE(number < 65000u); /* it wrapped */
+    TEST_ASSERT_TRUE(number < 0xFFFFFFFFu - 5000u); /* it wrapped */
     TEST_ASSERT_TRUE(sender.bodies[GUEST][20].rest_acked);
     /* A rest pose acknowledged only by a number never sent stays unacknowledged. */
     body(20, 4.0f, 0.0f, false);
@@ -322,15 +322,15 @@ static void test_the_packet_number_wraps(void) {
         tick_now++;
         sync_sender_tick(&sender, tick_now, input, send_to);
         TEST_ASSERT_TRUE(sync_sender_write(&sender, GUEST, false, packet, capacity) > 0);
-        sync_sender_sent(&sender, GUEST, (uint16_t)(number + 1000u + k));
+        sync_sender_sent(&sender, GUEST, number + 1000u + k);
     }
     for (uint16_t k = 0; k < 2; k++) {
-        sync_sender_resolve(&sender, GUEST, (uint16_t)(number + 1000u + k + 64u), true);
-        sync_sender_resolve(&sender, GUEST, (uint16_t)(number + 1000u + k + 65536u - 64u), true);
+        sync_sender_resolve(&sender, GUEST, number + 1000u + k + 64u, true);
+        sync_sender_resolve(&sender, GUEST, number + 1000u + k + 0x80000000u, true);
     }
     TEST_ASSERT_FALSE_MESSAGE(sender.bodies[GUEST][20].rest_acked, "a number not in the window acknowledged a rest pose");
     for (uint16_t k = 0; k < 2; k++) {
-        sync_sender_resolve(&sender, GUEST, (uint16_t)(number + 1000u + k), true);
+        sync_sender_resolve(&sender, GUEST, number + 1000u + k, true);
     }
     TEST_ASSERT_TRUE(sender.bodies[GUEST][20].rest_acked);
 }
@@ -349,9 +349,9 @@ static void test_an_unsent_packet_acknowledges_nothing(void) {
     sync_sender_resolve(&sender, GUEST, 100, true);
     sync_sender_resolve(&sender, GUEST, 0, true);
     TEST_ASSERT_FALSE(sender.bodies[GUEST][5].rest_acked);
-    uint16_t pending[SYNC_SENT_WINDOW];
+    uint32_t pending[SYNC_SENT_WINDOW];
     TEST_ASSERT_EQUAL_UINT32(1, sync_sender_unresolved(&sender, GUEST, pending, SYNC_SENT_WINDOW));
-    TEST_ASSERT_EQUAL_UINT16(101, pending[0]);
+    TEST_ASSERT_EQUAL_UINT32(101, pending[0]);
 }
 
 /* A rare group is acknowledged only by a packet that carried its current version: an older
@@ -441,7 +441,7 @@ static void test_a_lost_packet_acknowledges_no_rest_pose(void) {
         tick_now++;
         sync_sender_tick(&sender, tick_now, input, send_to);
         sent += sync_sender_write(&sender, GUEST, false, packet, capacity) > 0 ? 1u : 0u;
-        sync_sender_sent(&sender, GUEST, (uint16_t)(41u + t));
+        sync_sender_sent(&sender, GUEST, 41u + t);
     }
     TEST_ASSERT_TRUE(sent >= 1);
 }

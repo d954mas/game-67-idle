@@ -42,19 +42,19 @@ static const net_link_conditions_t ROUGH = {.delay_ms = 30, .jitter_ms = 20, .lo
 static void test_receive_window_places_duplicates_reorder_and_wrap(void) {
     coop_recv_window_t window;
     coop_recv_window_reset(&window);
-    TEST_ASSERT_EQUAL_INT(COOP_RECV_NEW, coop_recv_window_accept(&window, 65530, 100, 0.0));
-    TEST_ASSERT_EQUAL_INT(COOP_RECV_AGAIN, coop_recv_window_accept(&window, 65530, 100, 0.0));
-    TEST_ASSERT_EQUAL_INT(COOP_RECV_NEW, coop_recv_window_accept(&window, 3, 100, 0.25)); /* across the wrap */
-    TEST_ASSERT_EQUAL_INT(COOP_RECV_NEW, coop_recv_window_accept(&window, 65535, 100, 0.3));
-    TEST_ASSERT_EQUAL_INT(COOP_RECV_AGAIN, coop_recv_window_accept(&window, 65535, 100, 0.3));
+    TEST_ASSERT_EQUAL_INT(COOP_RECV_NEW, coop_recv_window_accept(&window, 0xFFFFFFFAU, 100, 0.0));
+    TEST_ASSERT_EQUAL_INT(COOP_RECV_AGAIN, coop_recv_window_accept(&window, 0xFFFFFFFAU, 100, 0.0));
+    TEST_ASSERT_EQUAL_INT(COOP_RECV_NEW, coop_recv_window_accept(&window, 3, 100, 0.25)); /* across the 32-bit wrap */
+    TEST_ASSERT_EQUAL_INT(COOP_RECV_NEW, coop_recv_window_accept(&window, 0xFFFFFFFFU, 100, 0.3));
+    TEST_ASSERT_EQUAL_INT(COOP_RECV_AGAIN, coop_recv_window_accept(&window, 0xFFFFFFFFU, 100, 0.3));
     bool has_ack = false;
-    uint16_t ack = 0;
+    uint32_t ack = 0;
     uint32_t mask = 0;
     uint16_t wait = 0;
     coop_recv_window_ack(&window, 0.5, &has_ack, &ack, &mask, &wait);
     TEST_ASSERT_TRUE(has_ack);
     TEST_ASSERT_EQUAL_UINT16(3, ack);
-    /* 65535 is 4 behind 3 (bit 3), 65530 is 9 behind (bit 8). */
+    /* 0xFFFFFFFF is 4 behind 3 (bit 3), 0xFFFFFFFA is 9 behind (bit 8). */
     TEST_ASSERT_EQUAL_HEX32((1U << 3) | (1U << 8), mask);
     TEST_ASSERT_EQUAL_UINT16(1000, wait); /* 0.25 s in quarter milliseconds */
     coop_recv_window_ack(&window, 0.25 + 0.00076, &has_ack, &ack, &mask, &wait);
@@ -83,35 +83,35 @@ static void test_send_window_fates_and_samples(void) {
     TEST_ASSERT_NOT_NULL(window);
     coop_send_window_reset(window);
     TEST_ASSERT_EQUAL_INT(COOP_PACKET_LOST, coop_send_window_fate(window, 0));
-    /* Start just before the wrap. */
-    window->next = 65520;
+    /* Start just before the 32-bit wrap. */
+    window->next = 0xFFFFFFF0U;
     for (int i = 0; i < 40; i++) {
         coop_send_window_push(window, 1.0 + 0.01 * i);
     }
-    uint16_t newest = (uint16_t)(65520 + 39);
+    uint32_t newest = (uint32_t)(0xFFFFFFF0U + 39U);
     TEST_ASSERT_EQUAL_INT(COOP_PACKET_PENDING, coop_send_window_fate(window, newest));
     /* An ack for a number never sent is ignored. */
-    TEST_ASSERT_TRUE(coop_send_window_ack(window, (uint16_t)(newest + 1), 0xFFFFFFFFU, 0, 2.0) < 0.0);
+    TEST_ASSERT_TRUE(coop_send_window_ack(window, (uint32_t)(newest + 1), 0xFFFFFFFFU, 0, 2.0) < 0.0);
     TEST_ASSERT_EQUAL_INT(COOP_PACKET_PENDING, coop_send_window_fate(window, newest));
     /* newest named, the mask names all of the 32 before but 5 and 20 back. */
     uint32_t mask = 0xFFFFFFFFU & ~(1U << 4) & ~(1U << 19);
     double sample = coop_send_window_ack(window, newest, mask, 400, 1.6);
     TEST_ASSERT_TRUE(in_band(sample, 0.11 - 1e-9, 0.11 + 1e-9));
     TEST_ASSERT_EQUAL_INT(COOP_PACKET_ARRIVED, coop_send_window_fate(window, newest));
-    TEST_ASSERT_EQUAL_INT(COOP_PACKET_PENDING, coop_send_window_fate(window, (uint16_t)(newest - 5)));
-    TEST_ASSERT_EQUAL_INT(COOP_PACKET_PENDING, coop_send_window_fate(window, (uint16_t)(newest - 20)));
-    TEST_ASSERT_EQUAL_INT(COOP_PACKET_ARRIVED, coop_send_window_fate(window, (uint16_t)(newest - 32)));
+    TEST_ASSERT_EQUAL_INT(COOP_PACKET_PENDING, coop_send_window_fate(window, (uint32_t)(newest - 5)));
+    TEST_ASSERT_EQUAL_INT(COOP_PACKET_PENDING, coop_send_window_fate(window, (uint32_t)(newest - 20)));
+    TEST_ASSERT_EQUAL_INT(COOP_PACKET_ARRIVED, coop_send_window_fate(window, (uint32_t)(newest - 32)));
     /* More than 32 behind the newest acknowledged: never to be named again. */
     for (int back = 33; back < 40; back++) {
-        TEST_ASSERT_EQUAL_INT(COOP_PACKET_LOST, coop_send_window_fate(window, (uint16_t)(newest - back)));
+        TEST_ASSERT_EQUAL_INT(COOP_PACKET_LOST, coop_send_window_fate(window, (uint32_t)(newest - (uint32_t)back)));
     }
     /* A late, older acknowledgement may still name a pending packet; a sample comes once. */
-    TEST_ASSERT_TRUE(coop_send_window_ack(window, (uint16_t)(newest - 4), 1U << 0, 0, 1.7) < 0.0);
-    TEST_ASSERT_EQUAL_INT(COOP_PACKET_ARRIVED, coop_send_window_fate(window, (uint16_t)(newest - 5)));
+    TEST_ASSERT_TRUE(coop_send_window_ack(window, (uint32_t)(newest - 4), 1U << 0, 0, 1.7) < 0.0);
+    TEST_ASSERT_EQUAL_INT(COOP_PACKET_ARRIVED, coop_send_window_fate(window, (uint32_t)(newest - 5)));
     TEST_ASSERT_TRUE(coop_send_window_ack(window, newest, mask, 0, 1.8) < 0.0);
     /* ...but never one already lost. */
-    coop_send_window_ack(window, (uint16_t)(newest - 4), 0xFFFFFFFFU, 0, 1.9);
-    TEST_ASSERT_EQUAL_INT(COOP_PACKET_LOST, coop_send_window_fate(window, (uint16_t)(newest - 36)));
+    coop_send_window_ack(window, (uint32_t)(newest - 4), 0xFFFFFFFFU, 0, 1.9);
+    TEST_ASSERT_EQUAL_INT(COOP_PACKET_LOST, coop_send_window_fate(window, (uint32_t)(newest - 36)));
     float loss = coop_send_window_loss(window);
     TEST_ASSERT_TRUE(loss > 0.0F && loss < 0.3F);
     /* Past the window everything answers LOST. */
@@ -162,14 +162,14 @@ static void test_send_window_after_a_long_silence(void) {
     for (int i = 0; i < 33000; i++) {
         coop_send_window_push(window, 1.0);
     }
-    uint16_t newest = (uint16_t)(window->next - 1U);
-    coop_send_window_ack(window, (uint16_t)(newest - 1U), 0, 0, 1.1);
-    TEST_ASSERT_EQUAL_INT(COOP_PACKET_ARRIVED, coop_send_window_fate(window, (uint16_t)(newest - 1U)));
+    uint32_t newest = (uint32_t)(window->next - 1U);
+    coop_send_window_ack(window, (uint32_t)(newest - 1U), 0, 0, 1.1);
+    TEST_ASSERT_EQUAL_INT(COOP_PACKET_ARRIVED, coop_send_window_fate(window, (uint32_t)(newest - 1U)));
     TEST_ASSERT_EQUAL_INT(COOP_PACKET_PENDING, coop_send_window_fate(window, newest));
     for (uint16_t back = 2; back <= 33; back++) {
-        TEST_ASSERT_EQUAL_INT_MESSAGE(COOP_PACKET_PENDING, coop_send_window_fate(window, (uint16_t)(newest - back)), "a packet the peer may still name read LOST");
+        TEST_ASSERT_EQUAL_INT_MESSAGE(COOP_PACKET_PENDING, coop_send_window_fate(window, (uint32_t)(newest - back)), "a packet the peer may still name read LOST");
     }
-    TEST_ASSERT_EQUAL_INT(COOP_PACKET_LOST, coop_send_window_fate(window, (uint16_t)(newest - 40U)));
+    TEST_ASSERT_EQUAL_INT(COOP_PACKET_LOST, coop_send_window_fate(window, (uint32_t)(newest - 40U)));
     free(window);
 }
 
@@ -196,7 +196,7 @@ static void test_receive_window_restarts_only_for_a_newer_stamp(void) {
     /* Copies from before the restart stay out. */
     TEST_ASSERT_EQUAL_INT(COOP_RECV_OLD, coop_recv_window_accept(&window, 49, 1016, 1.0));
     bool has_ack = false;
-    uint16_t ack = 0;
+    uint32_t ack = 0;
     uint32_t mask = 0;
     uint16_t wait = 0;
     coop_recv_window_ack(&window, 1.0, &has_ack, &ack, &mask, &wait);
@@ -349,7 +349,7 @@ enum { FATE_PACKETS = 70500 };
 
 typedef struct fate_run {
     uint32_t sent;
-    uint16_t number[FATE_PACKETS];
+    uint32_t number[FATE_PACKETS];
     uint8_t delivered[FATE_PACKETS];
     uint8_t seen[FATE_PACKETS]; /* coop_packet_fate_t once it left PENDING, else 0 */
     uint32_t delivered_count;
@@ -372,11 +372,11 @@ static void fate_tick(void *context, coop_world_t *w, int side) {
     }
     {
         put_u32(payload, run->sent);
-        uint16_t number = 0;
+        uint32_t number = 0;
         coop_send_result_t result = coop_session_send_state(w->host, 1, payload, sizeof(payload), &number);
         TEST_ASSERT_TRUE(result == COOP_SEND_OK || result == COOP_SEND_DROPPED);
         if (run->sent > 0) {
-            TEST_ASSERT_EQUAL_UINT16((uint16_t)(run->number[0] + run->sent), number); /* empty packets before took numbers too */
+            TEST_ASSERT_EQUAL_UINT32((uint32_t)(run->number[0] + run->sent), number); /* empty packets before took numbers too */
         }
         run->number[run->sent++] = number;
     }
@@ -666,7 +666,7 @@ static void test_peer_tick_on_both_sides(void) {
 
 typedef struct quiet_run {
     uint32_t sent;
-    uint16_t number[6000];
+    uint32_t number[6000];
     uint8_t delivered[6000];
     uint8_t seen[6000];
 } quiet_run_t;
@@ -678,7 +678,7 @@ static void quiet_tick(void *context, coop_world_t *w, int side) {
     }
     uint8_t payload[4];
     put_u32(payload, run->sent);
-    uint16_t number = 0;
+    uint32_t number = 0;
     coop_send_result_t result = coop_session_send_state(w->host, 1, payload, sizeof(payload), &number);
     TEST_ASSERT_TRUE(result == COOP_SEND_OK || result == COOP_SEND_DROPPED);
     run->number[run->sent++] = number;
@@ -763,11 +763,11 @@ static void test_a_dropped_state_packet_takes_no_number(void) {
     coop_world_run(&world, 0.3);
     world.frozen = 1;
     static uint8_t payload[200];
-    uint16_t last = 0;
+    uint32_t last = 0;
     bool any = false;
     uint32_t sent = 0, dropped_count = 0;
     for (int i = 0; i < 60; i++) {
-        uint16_t number = 0xBEEF;
+        uint32_t number = 0xBEEF;
         coop_send_result_t result = coop_session_send_state(world.host, 1, payload, sizeof(payload), &number);
         TEST_ASSERT_TRUE(result == COOP_SEND_OK || result == COOP_SEND_DROPPED);
         if (result == COOP_SEND_DROPPED) {
@@ -775,7 +775,7 @@ static void test_a_dropped_state_packet_takes_no_number(void) {
             dropped_count++;
         } else {
             if (any) {
-                TEST_ASSERT_TRUE((uint16_t)(number - last) >= 1U);
+                TEST_ASSERT_TRUE((uint32_t)(number - last) >= 1U);
             }
             last = number;
             any = true;
@@ -1121,14 +1121,14 @@ static void test_idle_ticks_leave_the_packet_rate_to_the_game(void) {
         coop_world_run(&world, 0.5);
         coop_session_set_idle_ticks(world.host, idle);
         uint8_t payload[4] = {0};
-        uint16_t last = 0;
+        uint32_t last = 0;
         uint32_t gaps = 0;
         for (int step = 0; step < 120; step++) {
             if (step % 2 == 0) {
-                uint16_t number = 0;
+                uint32_t number = 0;
                 TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_state(world.host, 1, payload, sizeof(payload), &number));
                 if (step > 0) {
-                    gaps += (uint16_t)(number - last) - 1U;
+                    gaps += (uint32_t)(number - last) - 1U;
                 }
                 last = number;
             }

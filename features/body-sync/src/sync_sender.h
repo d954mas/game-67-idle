@@ -33,11 +33,11 @@
    it is the pose the worlds agree on and the one a new owner starts from.
 
    Acknowledgement: a packet's rest poses and rare groups are remembered per seat for
-   SYNC_SENT_WINDOW packets under the 16-bit number the session gave it. ARRIVED acknowledges a
+   SYNC_SENT_WINDOW packets under the 32-bit number the session gave it. ARRIVED acknowledges a
    rest pose when the body is still in the sleep it was sent for, and a rare group when the
    group still has the version it carried. LOST, a packet never handed to the session, and one
    that leaves the window unresolved acknowledge nothing. Numbers are matched exactly inside
-   the window, far shorter than the 16-bit wrap. "Changed" means changed on the wire: a body
+   the window. "Changed" means changed on the wire: a body
    that falls asleep again on the quantized pose already acknowledged is not sent again, unless
    a moving record of it went out after that acknowledgement (the peer then holds that one).
    Without fates (no body_sync_resolve) nothing is ever acknowledged: sleeping bodies stay due
@@ -110,7 +110,7 @@ typedef struct sync_sent_record {
 
 typedef struct sync_sent_packet {
     bool used;
-    uint16_t number;
+    uint32_t number;
     uint32_t tick;
     uint16_t count;
     sync_sent_record_t records[SYNC_SENT_RECORDS];
@@ -175,12 +175,12 @@ void sync_sender_tick(sync_sender_t *sender, uint32_t tick, const sync_body_inpu
 uint32_t sync_sender_write(sync_sender_t *sender, uint8_t seat, bool sim, uint8_t *buffer, uint32_t capacity);
 
 /* The packet just written left under `number`: it enters the window, evicting the oldest. */
-void sync_sender_sent(sync_sender_t *sender, uint8_t seat, uint16_t number);
+void sync_sender_sent(sync_sender_t *sender, uint8_t seat, uint32_t number);
 
 /* Numbers in the window whose fate is awaited, oldest first. */
-uint32_t sync_sender_unresolved(const sync_sender_t *sender, uint8_t seat, uint16_t *numbers, uint32_t max);
+uint32_t sync_sender_unresolved(const sync_sender_t *sender, uint8_t seat, uint32_t *numbers, uint32_t max);
 /* A final fate; a number not in the window changes nothing. */
-void sync_sender_resolve(sync_sender_t *sender, uint8_t seat, uint16_t number, bool arrived);
+void sync_sender_resolve(sync_sender_t *sender, uint8_t seat, uint32_t number, bool arrived);
 /* The round trip to a seat in ticks, as the fates measure it (send to acknowledgement, which
    includes the other side's wait to acknowledge); 0 before the first fate. */
 float sync_sender_round_trip(const sync_sender_t *sender, uint8_t seat);

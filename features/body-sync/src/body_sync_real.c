@@ -3202,18 +3202,18 @@ uint32_t body_sync_state_budget_min(const body_sync_t *s) {
     return bytes < 64u ? 64u : (uint32_t)bytes;
 }
 
-void body_sync_state_sent(body_sync_t *s, uint8_t seat, uint16_t number) {
+void body_sync_state_sent(body_sync_t *s, uint8_t seat, uint32_t number) {
     if (seat < s->config.seats) {
         sync_sender_sent(&s->sender, seat, number);
         s->traffic[seat].packets_sent++;
     }
 }
 
-uint32_t body_sync_unresolved(const body_sync_t *s, uint8_t seat, uint16_t *numbers, uint32_t max) {
+uint32_t body_sync_unresolved(const body_sync_t *s, uint8_t seat, uint32_t *numbers, uint32_t max) {
     return sync_sender_unresolved(&s->sender, seat, numbers, max);
 }
 
-void body_sync_resolve(body_sync_t *s, uint8_t seat, uint16_t number, bool arrived) { sync_sender_resolve(&s->sender, seat, number, arrived); }
+void body_sync_resolve(body_sync_t *s, uint8_t seat, uint32_t number, bool arrived) { sync_sender_resolve(&s->sender, seat, number, arrived); }
 
 bool body_sync_peek_record(const body_sync_t *s, uint8_t seat, uint8_t *buffer, uint32_t capacity, uint32_t *size) {
     *size = 0;

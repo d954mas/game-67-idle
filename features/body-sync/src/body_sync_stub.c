@@ -32,7 +32,7 @@ enum {
 
 typedef struct sent_packet {
     bool used;
-    uint16_t number;
+    uint32_t number;
     uint32_t tick;
 } sent_packet_t;
 
@@ -837,7 +837,7 @@ bool body_sync_write_state(body_sync_t *s, uint8_t seat, uint8_t *buffer, uint32
     return true;
 }
 
-void body_sync_state_sent(body_sync_t *s, uint8_t seat, uint16_t number) {
+void body_sync_state_sent(body_sync_t *s, uint8_t seat, uint32_t number) {
     if (seat < s->config.seats) {
         s->traffic[seat].packets_sent++;
         s->sent[seat][s->sent_next[seat]] = (sent_packet_t){.used = true, .number = number, .tick = s->now};
@@ -845,7 +845,7 @@ void body_sync_state_sent(body_sync_t *s, uint8_t seat, uint16_t number) {
     }
 }
 
-uint32_t body_sync_unresolved(const body_sync_t *s, uint8_t seat, uint16_t *numbers, uint32_t max) {
+uint32_t body_sync_unresolved(const body_sync_t *s, uint8_t seat, uint32_t *numbers, uint32_t max) {
     uint32_t n = 0;
     for (uint32_t i = 0; seat < s->config.seats && numbers && i < SENT_WINDOW && n < max; i++) {
         if (s->sent[seat][i].used) {
@@ -855,7 +855,7 @@ uint32_t body_sync_unresolved(const body_sync_t *s, uint8_t seat, uint16_t *numb
     return n;
 }
 
-void body_sync_resolve(body_sync_t *s, uint8_t seat, uint16_t number, bool arrived) {
+void body_sync_resolve(body_sync_t *s, uint8_t seat, uint32_t number, bool arrived) {
     for (uint32_t i = 0; seat < s->config.seats && i < SENT_WINDOW; i++) {
         sent_packet_t *p = &s->sent[seat][i];
         if (!p->used || p->number != number) {

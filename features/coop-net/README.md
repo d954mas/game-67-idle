@@ -226,8 +226,7 @@ emptied the link, so its own stall never reads as the peer's silence:
 - **Stall.** A host closes with `STALLED` (the seat kept as for any end but a
   kick) a guest whose game acknowledged no newer state packet of the host's for
   `silence_timeout_s`, this tick's acknowledgements included, judged on the
-  newest acknowledged packet, counted over the whole path (64 bits) so neither
-  the fate window nor a wrap of the 16-bit numbers hides progress.
+  newest packet it acknowledged, whatever the fate window still remembers.
   A session acknowledges a packet only once its poll took it, so this is the game
   reading, whatever its transport acknowledged into a receive buffer (Steam
   does, while the game does not poll). The host sends a state packet at least
@@ -240,8 +239,8 @@ emptied the link, so its own stall never reads as the peer's silence:
   that path, state packets and heartbeats included (a state send answers
   `DROPPED` meanwhile), retried at every `end_tick`. Each `end_tick` then gives
   a path's message slots in this order: the outbox, a heartbeat due by the
-  clock (`COOP_HEARTBEAT_S`; while it is due a record answers `FULL` and
-  baseline pieces wait, so it takes the next free slot), baseline pieces, and an idle heartbeat only when
+  clock (`COOP_HEARTBEAT_S`; a record or a baseline piece sends a due one
+  first, and is refused `FULL` only when it cannot go), baseline pieces, and an idle heartbeat only when
   no reliable work waits. A record or baseline piece the link refused takes the
   next slot before the game's state (for a heartbeat at most), so state and
   pieces take turns on a link of one slot. A guest's hello the link
@@ -304,8 +303,9 @@ takeover.
 ## Acknowledgements and packet fates
 
 Per seat and direction, the receiver keeps the newest state number it got, `R`,
-and a 32-bit mask: bit `i` set when `R - 1 - i` arrived. Numbers wrap at
-2^16 and are compared modulo 2^16 (`a` is newer when `(int16_t)(a - b) > 0`). A
+and a 32-bit mask: bit `i` set when `R - 1 - i` arrived. Numbers are 32 bits
+(`a` is newer when `(int32_t)(a - b) > 0`), which is exact while a path sends
+fewer than 2^31 packets: twelve days at 2000 a second. A
 packet is taken when it is newer than `R` (the mask shifts), or within the 32
 before `R` and not yet in the mask. `R` itself or a packet with its bit set is a
 duplicate, and one more than 32 behind `R` cannot be placed: both are dropped
@@ -327,11 +327,9 @@ long `R` waited on this side before this packet left, in quarter milliseconds,
 `0xFFFF` when it does not fit (no round-trip sample then).
 
 The sender keeps the fate of its last `COOP_FATE_WINDOW` (256) packets. Only a
-packet of the peer's that the receive window takes as new, by its number and
-its tick, carries acknowledgements that count. A path never has more than
-`COOP_UNACKED_MAX` (16384, a quarter of the numbers) state packets transmitted
-past the newest acknowledged one; past it it holds them (`DROPPED`, no number),
-so every genuine acknowledgement steps less than that and none is ambiguous. On an acknowledgement that names a
+packet of the peer's newer than every earlier one, and one the receive window
+takes by its number and its tick, carries acknowledgements that count: a
+reordered packet carries an older word. On an acknowledgement that names a
 packet it sent within that window:
 
 - `ack` and every packet named in the mask become `ARRIVED`, if still
@@ -505,11 +503,11 @@ All four suites run on `net_link_sim` in virtual time, label `core`:
   loss over resolved packets, RTT smoothing, the clock alone (best per bucket,
   pause, wrap); 13 000 records once and in order at 5% loss with jitter,
   duplicates and reorder, three seats, both ways; 70 500 state packets across
-  the 16-bit wrap where every `ARRIVED` was delivered, every delivered one ends
+  the 32-bit wrap where every `ARRIVED` was delivered, every delivered one ends
   `ARRIVED`, no fate flips; fates that resolve with a game that sends no state;
   a `DROPPED` packet that takes no number; no packet twice on a network with
   30% duplicates, reorder by 2.5 s and a host that pauses; a receiver frozen
-  past the 16-bit wrap that takes fresh packets at once; idle ticks that leave
+  past 33000 packets that takes fresh packets at once; idle ticks that leave
   the packet rate to the game; RTT within its band on six path
   settings, with a side that steps ten times a second and at a 10 Hz tick rate;
   the handshake seed; a stalled side and a loop that stops reading; the peer tick on both roles within bands at 59.5, 60 and 60.5

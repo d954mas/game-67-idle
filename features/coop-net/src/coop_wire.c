@@ -128,10 +128,10 @@ uint32_t coop_wire_write(const coop_wire_msg_t *msg, uint8_t *out, uint32_t capa
         if (!msg->has_ack && (msg->ack != 0 || msg->ack_mask != 0 || msg->ack_wait != 0)) {
             return 0;
         }
-        net_bits_write(&writer, msg->number, 16);
+        net_bits_write(&writer, msg->number, 32);
         net_bits_write(&writer, msg->tick, 32);
         net_bits_write(&writer, msg->has_ack ? 1U : 0U, 1);
-        net_bits_write(&writer, msg->ack, 16);
+        net_bits_write(&writer, msg->ack, 32);
         net_bits_write(&writer, msg->ack_mask, 32);
         net_bits_write(&writer, msg->ack_wait, 16);
         break;
@@ -224,10 +224,10 @@ bool coop_wire_parse(const uint8_t *data, uint32_t size, uint8_t lane, bool reli
         out->tick = net_bits_read(&reader, 32);
         break;
     case COOP_WIRE_STATE:
-        out->number = (uint16_t)net_bits_read(&reader, 16);
+        out->number = net_bits_read(&reader, 32);
         out->tick = net_bits_read(&reader, 32);
         out->has_ack = net_bits_read(&reader, 1) != 0;
-        out->ack = (uint16_t)net_bits_read(&reader, 16);
+        out->ack = net_bits_read(&reader, 32);
         out->ack_mask = net_bits_read(&reader, 32);
         out->ack_wait = (uint16_t)net_bits_read(&reader, 16);
         if (!out->has_ack && (out->ack != 0 || out->ack_mask != 0 || out->ack_wait != 0)) {

@@ -258,12 +258,11 @@ between two packets that carry it, overflow or not. `stale_ticks.max` and
 `deferred.count` measure it in a scenario.
 
 Acknowledgement: a packet's rest poses and rare groups are kept for 64
-packets per seat under the session's 16-bit number. ARRIVED acknowledges a
+packets per seat under the session's 32-bit number. ARRIVED acknowledges a
 rest pose while the body is still in that sleep, and a rare group while it
 still has the version the packet carried; LOST, a packet never handed to the
 session (no `body_sync_state_sent` before the next write) and one that leaves
-the window acknowledge nothing. Numbers match exactly inside the window, far
-shorter than the wrap. "Changed" is on the wire: a body that sleeps again on
+the window acknowledge nothing. Numbers match exactly inside the window. "Changed" is on the wire: a body that sleeps again on
 the quantized pose already acknowledged is not sent again, unless a moving
 record of it went out since. A body's priority and age reset when its packet
 is handed to the session, not when it is written. Without fates (no
@@ -1719,7 +1718,7 @@ reused slot is covered at the seam only (`test_body_sync_stub`, both
 implementations: a guest's state and release of another generation after the
 host binds the slot again under her seat and number are stale, and a
 generation equal modulo 16 is refused for the quarantine). More moving bodies
-than a budget allows is `load_overflow`, the 16-bit packet number's wrap is
+than a budget allows is `load_overflow`, the 32-bit packet number's wrap is
 `test_body_sync_sender`'s, and a guest pushing a stack or standing on a host's
 body is the second layer's (`layer_push`, `layer_stand`). Not yet covered: a
 table larger than one baseline a seat may hold (a scene past about a thousand
@@ -1806,7 +1805,7 @@ ones and a thinned buffer; the drive limits; the render offset; the rate of a
 peer: no moving body starves when the budget overflows; a slow body goes out
 by the age limit; a rest pose arrives at 10 % loss and then goes quiet; a
 packet never exceeds the capacity up to the link's limit; ten seconds of
-overflow; a record larger than the room is left out whole; the 16-bit number
+overflow; a record larger than the room is left out whole; the 32-bit number
 wraps; an unsent packet, a lost packet and an older version acknowledge
 nothing; a rest on the acknowledged pose is not resent; the receiver.
 `test_body_sync_real` (core) runs three real seams with Box3D: rest poses

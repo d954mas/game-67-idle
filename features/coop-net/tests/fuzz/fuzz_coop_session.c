@@ -369,7 +369,7 @@ static void write_seeds(void) {
         seed_tick(3);
         for (uint32_t k = 0; k <= s; k++) {
             seed_msg((coop_wire_msg_t){.kind = COOP_WIRE_RECORD, .tick = 10 + k, .bytes = payload, .size = 1 + k * 5});
-            seed_msg((coop_wire_msg_t){.kind = COOP_WIRE_STATE, .number = (uint16_t)k, .tick = 10 + k, .has_ack = k > 0, .ack = 0, .ack_mask = 0, .bytes = payload,
+            seed_msg((coop_wire_msg_t){.kind = COOP_WIRE_STATE, .number = (uint32_t)k, .tick = 10 + k, .has_ack = k > 0, .ack = 0, .ack_mask = 0, .bytes = payload,
                                        .size = k * 3});
             seed_bytes[seed_size++] = 3;
             seed_tick(1);

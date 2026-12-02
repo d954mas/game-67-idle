@@ -25,7 +25,7 @@
 typedef struct coop_session coop_session_t;
 
 enum {
-    COOP_SESSION_PROTOCOL = 3, /* of the session's own packets; another number is refused with VERSION */
+    COOP_SESSION_PROTOCOL = 4, /* of the session's own packets; another number is refused with VERSION */
     COOP_SEATS_MAX = 8,
     COOP_SEAT_HOST = 0,
     COOP_SEAT_NONE = 0xFF,
@@ -39,10 +39,6 @@ enum {
     /* The longest a path may go without a state packet from this side; see
        coop_session_set_idle_ticks. */
     COOP_IDLE_TICKS_MAX = 16,
-    /* State packets a path may have transmitted past the newest the peer acknowledged: a quarter
-       of the 16-bit numbers, so every genuine acknowledgement steps less than this past the last
-       and none is ever ambiguous across a wrap. Past it a path holds its state packets. */
-    COOP_UNACKED_MAX = 16384,
     /* The default of config.state_per_tick_max: an acknowledgement names at most 33 packets,
        so a peer that sends more a tick gains nothing but LOST fates. */
     COOP_STATE_PER_TICK_DEFAULT = 33,
@@ -336,11 +332,11 @@ uint32_t coop_session_record_max(const coop_session_t *session);
    number: on COOP_SEND_OK `number`, when not NULL, gets it for coop_session_packet_fate; on any
    other result it is left as it was. DROPPED also when the session's own messages, or a record
    or baseline piece the link refused, wait for the path's next message slot. */
-coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat, const void *data, uint32_t size, uint16_t *number);
+coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat, const void *data, uint32_t size, uint32_t *number);
 
-/* One reliable record to `seat`, stamped with this side's tick. FULL when the session's own
-   messages wait for that path's link (they go first, in order), when a heartbeat is due on it
-   (end_tick sends that first), when the record would take the
+/* One reliable record to `seat`, stamped with this side's tick. A heartbeat due on that path
+   goes first, in this call. FULL when that heartbeat cannot go, when the session's own messages
+   wait for the path's link (they go first, in order), when the record would take the
    session's reserve (COOP_SESSION_RESERVE bytes), or when the link refused it: not sent, nothing
    closes, and the game decides (wait, merge, kick). */
 coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t seat, const void *data, uint32_t size);
@@ -358,7 +354,7 @@ coop_send_result_t coop_session_send_baseline(coop_session_t *session, uint8_t s
    flight. */
 bool coop_session_baseline_progress(const coop_session_t *session, uint8_t seat, uint32_t *done, uint32_t *total);
 
-/* What became of a state packet sent to `seat`. Numbers wrap at 16 bits; the session knows
+/* What became of a state packet sent to `seat`. Numbers are 32 bits; the session knows
    the fate of the last COOP_FATE_WINDOW packets it sent to a seat, older ones answer LOST:
    read a fate before it ages out. A packet is LOST once the peer acknowledged a packet more
    than 32 newer without it; ARRIVED and LOST are final. A receiver that takes more than 33
@@ -369,7 +365,7 @@ typedef enum coop_packet_fate {
     COOP_PACKET_ARRIVED,     /* the other side acknowledged it */
     COOP_PACKET_LOST,        /* never acknowledged while the session could still tell */
 } coop_packet_fate_t;
-coop_packet_fate_t coop_session_packet_fate(const coop_session_t *session, uint8_t seat, uint16_t number);
+coop_packet_fate_t coop_session_packet_fate(const coop_session_t *session, uint8_t seat, uint32_t number);
 
 /* ---- measurements ---- */
 

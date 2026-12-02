@@ -286,7 +286,7 @@ uint32_t sync_sender_write(sync_sender_t *s, uint8_t seat, bool sim, uint8_t *bu
     return size;
 }
 
-void sync_sender_sent(sync_sender_t *s, uint8_t seat, uint16_t number) {
+void sync_sender_sent(sync_sender_t *s, uint8_t seat, uint32_t number) {
     if (seat >= s->seats || !s->staged_valid[seat]) {
         return;
     }
@@ -313,7 +313,7 @@ void sync_sender_sent(sync_sender_t *s, uint8_t seat, uint16_t number) {
 
 float sync_sender_round_trip(const sync_sender_t *s, uint8_t seat) { return seat < s->seats ? s->round_trip[seat] : 0.0f; }
 
-uint32_t sync_sender_unresolved(const sync_sender_t *s, uint8_t seat, uint16_t *numbers, uint32_t max) {
+uint32_t sync_sender_unresolved(const sync_sender_t *s, uint8_t seat, uint32_t *numbers, uint32_t max) {
     if (seat >= s->seats) {
         return 0;
     }
@@ -327,7 +327,7 @@ uint32_t sync_sender_unresolved(const sync_sender_t *s, uint8_t seat, uint16_t *
     return n;
 }
 
-void sync_sender_resolve(sync_sender_t *s, uint8_t seat, uint16_t number, bool arrived) {
+void sync_sender_resolve(sync_sender_t *s, uint8_t seat, uint32_t number, bool arrived) {
     if (seat >= s->seats) {
         return;
     }
