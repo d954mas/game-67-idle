@@ -1,4 +1,5 @@
 #include "coop_test_world.h"
+#include "coop_session_internal.h"
 #include "coop_wire.h"
 #include "unity.h"
 
@@ -471,6 +472,39 @@ static void test_a_baseline_waits_for_the_records_it_counts(void) {
     coop_world_close(&world);
 }
 
+/* The wire counts records in 32 bits and wraps; a baseline cut across the wrap is still handed
+   out once the records before it have come. */
+static void test_a_baseline_cut_across_the_record_count_wrap_is_handed_out(void) {
+    attacks = 0;
+    coop_world_open(&world, 84, 4, NULL);
+    host_end = (raw_end_t){.link = net_link_sim_host(world.sim, 100, 4)};
+    TEST_ASSERT_NOT_NULL(host_end.link);
+    packet_t record = wire(record_msg());
+    coop_side_config_t side = {.identity = 970, .player_key = 1, .build_key = BUILD, .baseline_max = 64};
+    host_end.messages = 0;
+    coop_session_t *guest = coop_world_join(&world, 0, &side);
+    for (int step = 0; step < SETTLE_STEPS && host_end.messages == 0; step++) {
+        coop_world_step(&world);
+        raw_poll(&host_end);
+    }
+    raw_host_welcome();
+    settle_guest(5, false);
+    guest->records_from_host = 0xFFFFFFFEull;
+    for (int i = 0; i < 3; i++) {
+        send_packet(host_end.link, host_end.peer, &record);
+    }
+    settle_guest(10, false);
+    packet_t whole = wire((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .total = 4, .records_before = 0xFFFFFFFFu, .bytes = PAYLOAD, .size = 4});
+    send_packet(host_end.link, host_end.peer, &whole);
+    settle_guest(10, false);
+    TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(&world.guest_log[0], COOP_EVENT_CLOSED));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE), "a baseline held past the count wrap");
+    coop_world_drop(&world, 0);
+    settle_guest(5, false);
+    net_link_destroy(host_end.link);
+    coop_world_close(&world);
+}
+
 // #endregion
 
 // #region forged stamps
@@ -551,6 +585,7 @@ int main(void) {
     RUN_TEST(test_a_host_closes_every_offender_and_keeps_the_others);
     RUN_TEST(test_a_guest_closes_a_host_that_breaks_the_protocol);
     RUN_TEST(test_a_baseline_waits_for_the_records_it_counts);
+    RUN_TEST(test_a_baseline_cut_across_the_record_count_wrap_is_handed_out);
     RUN_TEST(test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path);
     return UNITY_END();
 }

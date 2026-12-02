@@ -98,7 +98,7 @@ struct coop_session {
     /* Whole, waiting for the host's seat and for the records sent before its cut: it is handed
        out only once every one of its records_before has come. */
     bool baseline_held;
-    uint32_t records_from_host; /* RECORD events from the host since the welcome */
+    uint64_t records_from_host; /* RECORD events from the host since the welcome; wider than the wire's 32-bit count */
     uint32_t baseline_total;
     uint32_t baseline_got;
     uint32_t baseline_tick;
