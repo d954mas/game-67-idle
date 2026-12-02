@@ -1,0 +1,142 @@
+#include "features/coop_net/coop_pace.h"
+#include "unity.h"
+
+#include <string.h>
+
+void setUp(void) {}
+void tearDown(void) {}
+
+#define HZ 60U
+#define BUDGET_MAX 1000U
+#define BUDGET_MIN 120U
+#define SEAT 1U
+
+/* One path whose channel carries `capacity` bytes a second; what the sender hands it beyond
+   that waits in the link's queue. */
+typedef struct channel {
+    coop_pace_t pace;
+    coop_session_stats_t stats;
+    double queue;
+    double capacity;
+    uint32_t tick;
+    uint32_t ups, downs;
+    uint32_t last_interval, last_budget;
+} channel_t;
+
+static void open_channel(channel_t *c, double capacity) {
+    memset(c, 0, sizeof(*c));
+    coop_pace_config_t config = {.tick_hz = HZ, .budget_max = BUDGET_MAX, .budget_min = BUDGET_MIN};
+    TEST_ASSERT_TRUE(coop_pace_init(&c->pace, &config));
+    c->stats.path[SEAT] = true;
+    c->stats.seats[SEAT].rtt_ms = 50.0F;
+    c->capacity = capacity;
+    c->last_interval = 1;
+    c->last_budget = BUDGET_MAX;
+}
+
+static void run(channel_t *c, double seconds) {
+    for (uint32_t n = 0; n < (uint32_t)(seconds * HZ); n++, c->tick++) {
+        double now = (double)c->tick / HZ;
+        coop_pace_update(&c->pace, &c->stats, now);
+        uint32_t interval = coop_pace_interval(&c->pace, SEAT), budget = coop_pace_budget(&c->pace, SEAT);
+        bool slower = interval > c->last_interval || budget < c->last_budget;
+        bool faster = interval < c->last_interval || budget > c->last_budget;
+        c->downs += slower ? 1U : 0U;
+        c->ups += faster ? 1U : 0U;
+        c->last_interval = interval;
+        c->last_budget = budget;
+        double sent = coop_pace_due(&c->pace, SEAT, c->tick) ? (double)budget : 0.0;
+        c->stats.seats[SEAT].sent_bytes[COOP_LANE_STATE] += (uint64_t)sent;
+        c->queue += sent - c->capacity / HZ;
+        c->queue = c->queue > 0.0 ? c->queue : 0.0;
+        c->stats.seats[SEAT].unreliable_queued_bytes = (uint32_t)c->queue;
+    }
+}
+
+static void test_a_channel_with_room_keeps_full_pace(void) {
+    static channel_t c;
+    open_channel(&c, 2.0 * BUDGET_MAX * HZ);
+    run(&c, 20.0);
+    TEST_ASSERT_EQUAL_UINT32(1, coop_pace_interval(&c.pace, SEAT));
+    TEST_ASSERT_EQUAL_UINT32(BUDGET_MAX, coop_pace_budget(&c.pace, SEAT));
+    TEST_ASSERT_EQUAL_UINT32(0, c.downs);
+}
+
+static void test_a_narrow_channel_halves_the_rate_before_the_budget_and_its_queue_drains(void) {
+    static channel_t c;
+    /* Room for the full budget every other tick and a little more. */
+    open_channel(&c, 0.6 * BUDGET_MAX * HZ);
+    run(&c, 10.0);
+    TEST_ASSERT_EQUAL_UINT32(2, coop_pace_interval(&c.pace, SEAT));
+    TEST_ASSERT_EQUAL_UINT32(BUDGET_MAX, coop_pace_budget(&c.pace, SEAT));
+    TEST_ASSERT_TRUE(c.queue < 3.0 * BUDGET_MAX);
+}
+
+static void test_a_starved_channel_lowers_the_budget_to_its_floor_never_below(void) {
+    static channel_t c;
+    open_channel(&c, 0.1 * BUDGET_MAX * HZ);
+    run(&c, 20.0);
+    TEST_ASSERT_EQUAL_UINT32(2, coop_pace_interval(&c.pace, SEAT));
+    TEST_ASSERT_TRUE(coop_pace_budget(&c.pace, SEAT) < BUDGET_MAX);
+    TEST_ASSERT_TRUE(coop_pace_budget(&c.pace, SEAT) >= BUDGET_MIN);
+    open_channel(&c, 1.0);
+    run(&c, 20.0);
+    TEST_ASSERT_EQUAL_UINT32(BUDGET_MIN, coop_pace_budget(&c.pace, SEAT));
+}
+
+static void test_a_channel_that_frees_returns_to_full_pace(void) {
+    static channel_t c;
+    open_channel(&c, 0.3 * BUDGET_MAX * HZ);
+    run(&c, 10.0);
+    TEST_ASSERT_TRUE(coop_pace_budget(&c.pace, SEAT) < BUDGET_MAX);
+    c.capacity = 4.0 * BUDGET_MAX * HZ;
+    run(&c, 60.0);
+    TEST_ASSERT_EQUAL_UINT32(1, coop_pace_interval(&c.pace, SEAT));
+    TEST_ASSERT_EQUAL_UINT32(BUDGET_MAX, coop_pace_budget(&c.pace, SEAT));
+}
+
+/* A channel just below full pace: each probe up fills the queue again. The probes grow rarer
+   instead of swinging every few seconds. */
+static void test_a_channel_at_the_edge_is_probed_ever_more_rarely(void) {
+    static channel_t c;
+    open_channel(&c, 0.9 * BUDGET_MAX * HZ);
+    run(&c, 60.0);
+    uint32_t ups_first = c.ups;
+    c.ups = 0;
+    run(&c, 120.0);
+    TEST_ASSERT_TRUE(ups_first >= 1);
+    TEST_ASSERT_TRUE_MESSAGE(c.ups * 120U <= (uint32_t)(120.0 / COOP_PACE_CLEAR_MAX_S + 1.0) * 120U, "the pace swings at the edge");
+}
+
+static void test_a_path_that_ends_starts_over_at_full_pace(void) {
+    static channel_t c;
+    open_channel(&c, 0.1 * BUDGET_MAX * HZ);
+    run(&c, 10.0);
+    TEST_ASSERT_EQUAL_UINT32(2, coop_pace_idle_ticks(&c.pace));
+    c.stats.path[SEAT] = false;
+    coop_pace_update(&c.pace, &c.stats, 100.0);
+    TEST_ASSERT_EQUAL_UINT32(1, coop_pace_interval(&c.pace, SEAT));
+    TEST_ASSERT_EQUAL_UINT32(BUDGET_MAX, coop_pace_budget(&c.pace, SEAT));
+    TEST_ASSERT_EQUAL_UINT32(1, coop_pace_idle_ticks(&c.pace));
+}
+
+static void test_configs_out_of_range_are_refused(void) {
+    coop_pace_t pace;
+    TEST_ASSERT_FALSE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 0, .budget_max = 10, .budget_min = 1}));
+    TEST_ASSERT_FALSE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 60, .budget_max = 10, .budget_min = 11}));
+    TEST_ASSERT_FALSE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 60, .budget_max = 10, .budget_min = 0}));
+    TEST_ASSERT_FALSE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 60, .budget_max = 10, .budget_min = 1, .interval_max = 17}));
+    TEST_ASSERT_TRUE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 60, .budget_max = 10, .budget_min = 1}));
+}
+
+int main(void) {
+    UNITY_BEGIN();
+    RUN_TEST(test_a_channel_with_room_keeps_full_pace);
+    RUN_TEST(test_a_narrow_channel_halves_the_rate_before_the_budget_and_its_queue_drains);
+    RUN_TEST(test_a_starved_channel_lowers_the_budget_to_its_floor_never_below);
+    RUN_TEST(test_a_channel_that_frees_returns_to_full_pace);
+    RUN_TEST(test_a_channel_at_the_edge_is_probed_ever_more_rarely);
+    RUN_TEST(test_a_path_that_ends_starts_over_at_full_pace);
+    RUN_TEST(test_configs_out_of_range_are_refused);
+    return UNITY_END();
+}

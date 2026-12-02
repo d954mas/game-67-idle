@@ -11,6 +11,7 @@ add_library(coop_net STATIC
     src/coop_acks.c
     src/coop_clock.c
     src/coop_stats_format.c
+    src/coop_pace.c
     src/coop_capture_report.c)
 target_include_directories(coop_net PUBLIC include)
 target_compile_features(coop_net PUBLIC c_std_11)

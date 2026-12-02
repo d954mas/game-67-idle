@@ -1,4 +1,4 @@
-foreach(test_name test_coop_wire test_coop_session test_coop_traffic test_coop_hostile test_coop_stats test_coop_resilience)
+foreach(test_name test_coop_wire test_coop_session test_coop_traffic test_coop_hostile test_coop_stats test_coop_resilience test_coop_pace)
     add_executable(${test_name} ${test_name}.c coop_test_world.c)
     # The wire parser is internal; its tests feed it bytes directly and craft illegal ones with net-bits.
     target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../src")
@@ -7,7 +7,7 @@ foreach(test_name test_coop_wire test_coop_session test_coop_traffic test_coop_h
     nt_set_sanitizer_flags(${test_name})
     add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
-set_tests_properties(test_coop_wire test_coop_session test_coop_traffic test_coop_hostile test_coop_stats test_coop_resilience PROPERTIES LABELS "core")
+set_tests_properties(test_coop_wire test_coop_session test_coop_traffic test_coop_hostile test_coop_stats test_coop_resilience test_coop_pace PROPERTIES LABELS "core")
 
 # The report's command line refuses a window that is not a number in range: exit 2 and the
 # usage text, before any file is read.
