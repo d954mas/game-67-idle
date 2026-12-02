@@ -107,8 +107,11 @@ struct coop_session {
     uint64_t baselines_begun;
     uint64_t baseline_whole; /* the number of the whole baseline not handed out yet; 0: none */
     uint64_t baselines_out;  /* the number of the last baseline handed out */
-    /* While cuts_read > baselines_out, the host's records after the oldest open cut, and the
-       later cuts, wait here; once a baseline is out, its records come out one per poll. */
+    /* Cuts whose span is over: their baseline went out, or the next baseline began first. */
+    uint64_t cuts_done;
+    /* While cuts_read > cuts_done, the host's records after the oldest open cut, and the later
+       cuts, wait here; once a baseline is out, its records come out one per poll. The first
+       entry is the oldest open cut's, except while those records come out. */
     coop_hold_t hold;
     bool releasing;
 

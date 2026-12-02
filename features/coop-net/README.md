@@ -323,10 +323,11 @@ own lane, so records overtake them; the guest puts the order back:
   the records held behind its CUT follow it, one per poll, up to the next open
   CUT. The game sees the records before the cut, `BASELINE`, the records after
   it; it counts nothing.
-- The guest has room for one baseline. A newer baseline that is whole before
-  an older one's CUT came replaces it (a game sending baselines back to back on
-  a lossy path): the records between their cuts are inside the newer one and
-  are not handed out.
+- The guest has room for one baseline. A baseline is replaced when the next
+  baseline's first piece arrives before its own CUT was read (a game sending
+  baselines back to back on a lossy path), whether it was whole or not: the
+  records between the two cuts are inside the newer one and are dropped as they
+  come, never held, so they cannot fill the hold.
 - The hold is bounded: `record_hold_max` bytes (zero: `baseline_max`; never
   less than one CUT and one largest record behind it), each record or CUT held
   costing 9 bytes more.

@@ -554,6 +554,48 @@ static void test_cut_orders_a_host_may_send(void) {
     coop_world_close(&world);
 }
 
+/* A baseline replaced by the next one's first piece before its cut came: the records between its
+   cut and the next are inside the newer one, so they are dropped as they come, never held, and
+   the newer one still goes out, partial when its predecessor's cut arrives or whole. */
+static void test_records_of_a_replaced_baseline_are_never_held(void) {
+    net_link_sim_config_t small = {.max_reliable_bytes = SMALL_RELIABLE};
+    coop_world_open(&world, 86, 4, &small);
+    host_end = (raw_end_t){.link = net_link_sim_host(world.sim, 100, 4)};
+    TEST_ASSERT_NOT_NULL(host_end.link);
+    packet_t cut_here = wire((coop_wire_msg_t){.kind = COOP_WIRE_CUT});
+    static uint8_t newer[8] = {41, 0, 0, 0, 0, 0, 0, 0};
+    packet_t newer_first = wire((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .total = 8, .tick = 7, .bytes = newer, .size = 4});
+    packet_t newer_rest = wire((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_PIECE, .bytes = newer + 4, .size = 4});
+    char story[256];
+    for (int whole_first = 0; whole_first < 2; whole_first++) {
+        guest_of_raw_host(990u + (uint32_t)whole_first, 64, 0);
+        send_all((packet_t[]){numbered_record(1), whole_baseline(40)}, 2);
+        send_all(whole_first ? (packet_t[]){newer_first, newer_rest} : (packet_t[]){newer_first}, whole_first ? 2 : 1);
+        send_all((packet_t[]){cut_here}, 1);
+        /* Far more than the hold takes: all of them inside the newer baseline. */
+        for (int n = 0; n < 10 && !host_end.disconnected; n++) {
+            packet_t batch[10];
+            for (int i = 0; i < 10; i++) {
+                batch[i] = numbered_record(2);
+            }
+            send_all(batch, 10);
+        }
+        guest_story(story, sizeof(story));
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("R1 ", story, "a replaced baseline's records were held or handed out");
+        send_all((packet_t[]){cut_here, numbered_record(3)}, 2);
+        if (!whole_first) {
+            send_all((packet_t[]){newer_rest}, 1);
+        }
+        send_all((packet_t[]){numbered_record(4)}, 1);
+        guest_story(story, sizeof(story));
+        TEST_ASSERT_EQUAL_STRING("R1 B41 R3 R4 ", story);
+        coop_world_drop(&world, 0);
+        settle_guest(5, false);
+    }
+    net_link_destroy(host_end.link);
+    coop_world_close(&world);
+}
+
 /* The hold's floor is one largest record behind the open cut, whatever the guest asked for. */
 static void test_one_largest_record_fits_behind_a_cut(void) {
     net_link_sim_config_t small = {.max_reliable_bytes = SMALL_RELIABLE};
@@ -664,6 +706,7 @@ int main(void) {
     RUN_TEST(test_a_guest_closes_a_host_that_breaks_the_protocol);
     RUN_TEST(test_cut_orders_a_host_may_send);
     RUN_TEST(test_one_largest_record_fits_behind_a_cut);
+    RUN_TEST(test_records_of_a_replaced_baseline_are_never_held);
     RUN_TEST(test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path);
     return UNITY_END();
 }

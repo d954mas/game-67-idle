@@ -237,9 +237,10 @@ typedef enum coop_event_type {
        the baseline travels, up to config.record_hold_max, and closes with BACKLOG past it. The
        session never times a join out: a host may hold its baseline forever, so the game must
        end a join that has no baseline within its own limit. Between WELCOME and BASELINE, state
-       packets describe a world this side does not hold yet. A newer baseline that is whole
-       before an older one could be handed out replaces it: the records between their cuts are
-       inside the newer one and are not handed out. */
+       packets describe a world this side does not hold yet. The guest has room for one
+       baseline: when the next baseline's first piece arrives before a baseline's cut was read,
+       the next one replaces it, and the records between the two cuts, inside the newer one,
+       are dropped as they come, never held. */
     COOP_EVENT_BASELINE,
 } coop_event_type_t;
 

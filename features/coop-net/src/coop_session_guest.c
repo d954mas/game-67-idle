@@ -10,7 +10,9 @@
 
    A baseline goes out once it is whole and its CUT has been read; records read after a CUT whose
    baseline is not out yet are held, then follow it. The k-th CUT cuts the k-th baseline, both
-   lanes keeping their order, so either may come first. */
+   lanes keeping their order, so either may come first. The guest has room for one baseline:
+   when the next one's first piece comes before a baseline's CUT was read, that baseline is
+   replaced, and the records between its cut and the next, inside the newer one, are dropped. */
 
 static void closed(coop_session_t *session, uint32_t reason) {
     coop_event_t event = {.type = COOP_EVENT_CLOSED, .seat = COOP_SEAT_HOST, .reason = reason};
@@ -34,22 +36,31 @@ static bool host_joined(const coop_session_t *session) {
     return session->phase == COOP_GUEST_SEATED && (session->roster & (1U << COOP_SEAT_HOST));
 }
 
-static bool holding(const coop_session_t *session) { return session->cuts_read > session->baselines_out; }
+static bool holding(const coop_session_t *session) { return session->cuts_read > session->cuts_done; }
 
-/* The whole baseline goes out once its CUT has been read. What the hold kept up to that CUT is
-   inside it: the records after its own cut, and those after any older cut whose baseline it
-   replaced. The records after it come out of the hold one per poll, up to the next cut. */
+/* Every cut before `newer` is over: a held cut of a replaced baseline goes with its records. */
+static void replace_cuts_before(coop_session_t *session, uint64_t newer) {
+    uint64_t last = session->cuts_read < newer ? session->cuts_read : newer - 1;
+    coop_held_t held;
+    while (session->cuts_done < last && coop_hold_peek(&session->hold, &held)) {
+        coop_hold_pop(&session->hold); /* the cut */
+        session->cuts_done++;
+        while (coop_hold_peek(&session->hold, &held) && !held.cut) {
+            coop_hold_pop(&session->hold);
+        }
+    }
+}
+
+/* The whole baseline goes out once its CUT has been read; every older cut is over by then, so its
+   own cut leads the hold. The records after it come out one per poll, up to the next cut. */
 static void hand_out_baseline(coop_session_t *session) {
     uint64_t number = session->baseline_whole;
     if (number == 0 || session->cuts_read < number) {
         return;
     }
-    uint64_t cuts = number - session->baselines_out;
-    coop_held_t held;
-    while (cuts > 0 && coop_hold_peek(&session->hold, &held)) {
-        cuts -= held.cut ? 1U : 0U;
-        coop_hold_pop(&session->hold);
-    }
+    replace_cuts_before(session, number);
+    coop_hold_pop(&session->hold); /* its own cut */
+    session->cuts_done = number;
     session->baseline_whole = 0;
     session->baselines_out = number;
     session->releasing = true;
@@ -77,8 +88,8 @@ bool coop_guest_release(coop_session_t *session, coop_event_t *out) {
     return true;
 }
 
-/* False on a protocol break. A baseline whole while an older one still waits for its CUT
-   replaces it: the guest has room for one, and the newer one holds all the older one did. */
+/* False on a protocol break. A first piece replaces every older baseline not out yet: the
+   guest has room for one, and the newer one holds all the older ones did. */
 static bool take_piece(coop_session_t *session, const coop_wire_msg_t *msg) {
     if (msg->kind == COOP_WIRE_BASELINE_FIRST) {
         if (session->baseline_open || msg->total > session->baseline_max) {
@@ -87,6 +98,7 @@ static bool take_piece(coop_session_t *session, const coop_wire_msg_t *msg) {
         session->baseline_open = true;
         session->baseline_whole = 0;
         session->baselines_begun++;
+        replace_cuts_before(session, session->baselines_begun);
         session->baseline_total = msg->total;
         session->baseline_got = 0;
         session->baseline_tick = msg->tick;
@@ -108,6 +120,12 @@ static bool take_cut(coop_session_t *session) {
     if (!host_joined(session) || session->hold.cap == 0) {
         return false;
     }
+    if (session->cuts_read + 1 < session->baselines_begun) {
+        /* Its baseline was replaced already; every older cut is over too. */
+        session->cuts_read++;
+        session->cuts_done = session->cuts_read;
+        return true;
+    }
     if (!coop_hold_push(&session->hold, true, 0, NULL, 0)) {
         fatal(session, COOP_CLOSE_BACKLOG);
         return true;
@@ -123,6 +141,9 @@ static void take_record(coop_session_t *session, const coop_wire_msg_t *msg) {
             fatal(session, COOP_CLOSE_BACKLOG);
         }
         return;
+    }
+    if (session->cuts_read > session->baselines_out) {
+        return; /* after a replaced baseline's cut: inside the newer one */
     }
     coop_event_t record = {.type = COOP_EVENT_RECORD, .seat = COOP_SEAT_HOST, .tick = msg->tick, .data = msg->bytes, .size = msg->size};
     coop_session_push(session, &record);
