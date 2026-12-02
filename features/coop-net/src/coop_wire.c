@@ -35,6 +35,7 @@ uint32_t coop_wire_header_bytes(coop_wire_kind_t kind) {
     case COOP_WIRE_STATE: return COOP_WIRE_STATE_BYTES;
     case COOP_WIRE_BASELINE_FIRST: return COOP_WIRE_BASELINE_FIRST_BYTES;
     case COOP_WIRE_BASELINE_PIECE: return COOP_WIRE_BASELINE_PIECE_BYTES;
+    case COOP_WIRE_CUT: return COOP_WIRE_CUT_BYTES;
     }
     return 0;
 }
@@ -45,6 +46,7 @@ bool coop_wire_route(coop_wire_kind_t kind, uint8_t *lane, bool *reliable) {
     case COOP_WIRE_WELCOME:
     case COOP_WIRE_JOINED:
     case COOP_WIRE_LEFT:
+    case COOP_WIRE_CUT:
     case COOP_WIRE_RECORD: *lane = COOP_LANE_RECORDS; *reliable = true; return true;
     case COOP_WIRE_STATE: *lane = COOP_LANE_STATE; *reliable = false; return true;
     case COOP_WIRE_BASELINE_FIRST:
@@ -54,12 +56,13 @@ bool coop_wire_route(coop_wire_kind_t kind, uint8_t *lane, bool *reliable) {
 }
 
 static bool from_host_only(coop_wire_kind_t kind) {
-    return kind == COOP_WIRE_WELCOME || kind == COOP_WIRE_JOINED || kind == COOP_WIRE_LEFT || kind == COOP_WIRE_BASELINE_FIRST || kind == COOP_WIRE_BASELINE_PIECE;
+    return kind == COOP_WIRE_WELCOME || kind == COOP_WIRE_JOINED || kind == COOP_WIRE_LEFT || kind == COOP_WIRE_BASELINE_FIRST || kind == COOP_WIRE_BASELINE_PIECE ||
+           kind == COOP_WIRE_CUT;
 }
 
 /* Kinds whose bytes run to the end of the packet; the others end at their header. */
 static bool carries_bytes(coop_wire_kind_t kind) {
-    return kind != COOP_WIRE_JOINED && kind != COOP_WIRE_LEFT;
+    return kind != COOP_WIRE_JOINED && kind != COOP_WIRE_LEFT && kind != COOP_WIRE_CUT;
 }
 
 uint32_t coop_wire_write(const coop_wire_msg_t *msg, uint8_t *out, uint32_t capacity) {
@@ -138,10 +141,9 @@ uint32_t coop_wire_write(const coop_wire_msg_t *msg, uint8_t *out, uint32_t capa
         }
         net_bits_write(&writer, msg->total, 32);
         net_bits_write(&writer, msg->tick, 32);
-        net_bits_write(&writer, (uint32_t)msg->records_before, 32);
-        net_bits_write(&writer, (uint32_t)(msg->records_before >> 32), 32);
         break;
     case COOP_WIRE_BASELINE_PIECE:
+    case COOP_WIRE_CUT:
         break;
     }
     if (net_bits_writer_finish(&writer) != header) {
@@ -235,13 +237,12 @@ bool coop_wire_parse(const uint8_t *data, uint32_t size, uint8_t lane, bool reli
     case COOP_WIRE_BASELINE_FIRST:
         out->total = net_bits_read(&reader, 32);
         out->tick = net_bits_read(&reader, 32);
-        out->records_before = net_bits_read(&reader, 32);
-        out->records_before |= (uint64_t)net_bits_read(&reader, 32) << 32;
         if (out->total == 0) {
             return false;
         }
         break;
     case COOP_WIRE_BASELINE_PIECE:
+    case COOP_WIRE_CUT:
         break;
     }
     if (!read_padding(&reader)) {

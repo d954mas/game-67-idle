@@ -35,6 +35,7 @@ const char *coop_close_name(uint32_t reason) {
     case COOP_CLOSE_KICKED: return "kicked";
     case COOP_CLOSE_REPLACED: return "replaced";
     case COOP_CLOSE_STALLED: return "stalled";
+    case COOP_CLOSE_BACKLOG: return "backlog";
     default: break;
     }
     if (reason >= COOP_CLOSE_GAME_FIRST && reason <= COOP_CLOSE_GAME_LAST) {
@@ -147,6 +148,18 @@ coop_session_t *coop_session_join(const coop_session_config_t *config) {
         return NULL;
     }
     session->player_key = config->player_key;
+    if (config->baseline_max > 0) {
+        uint32_t floor = session->reliable_max + COOP_HOLD_ENTRY_BYTES;
+        uint32_t cap = config->record_hold_max > 0 ? config->record_hold_max : config->baseline_max;
+        session->hold.cap = cap > floor ? cap : floor;
+        session->hold.bytes = malloc(session->hold.cap);
+        if (!session->hold.bytes) {
+            free(session->baseline_in);
+            free(session->scratch);
+            free(session);
+            return NULL;
+        }
+    }
     session->seats = 0;
     session->phase = COOP_GUEST_CONNECTING;
     session->seat[COOP_SEAT_HOST].seated = true;
@@ -163,6 +176,7 @@ void coop_session_destroy(coop_session_t *session) {
     } else {
         coop_guest_destroy(session);
         free(session->baseline_in);
+        free(session->hold.bytes);
     }
     free(session->scratch);
     free(session);
@@ -340,6 +354,9 @@ bool coop_session_poll(coop_session_t *session, coop_event_t *out) {
         if (!session->host && session->phase == COOP_GUEST_CLOSED) {
             return false;
         }
+        if (!session->host && coop_guest_release(session, out)) {
+            return true;
+        }
         if (session->batch_next >= session->batch_count) {
             session->batch_count = net_link_poll(session->link, session->batch, COOP_LINK_BATCH);
             session->batch_next = 0;
@@ -433,11 +450,7 @@ coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t sea
     if (wire_size == 0) {
         return COOP_SEND_TOO_LARGE;
     }
-    coop_send_result_t result = from_link(net_link_send(session->link, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size));
-    if (result == COOP_SEND_OK) {
-        path->records_sent++;
-    }
-    return result;
+    return from_link(net_link_send(session->link, path->peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, session->scratch, wire_size));
 }
 
 coop_send_result_t coop_session_send_baseline(coop_session_t *session, uint8_t seat, const void *data, uint32_t size) {
@@ -454,12 +467,15 @@ coop_send_result_t coop_session_send_baseline(coop_session_t *session, uint8_t s
     if (path->baseline_busy) {
         return COOP_SEND_FULL;
     }
+    coop_wire_msg_t cut = {.kind = COOP_WIRE_CUT};
+    if (!coop_session_send_wire(session, path->peer, &cut)) {
+        return COOP_SEND_FULL;
+    }
     memcpy(path->baseline, data, size);
     path->baseline_busy = true;
     path->baseline_size = size;
     path->baseline_sent = 0;
     path->baseline_tick = session->tick;
-    path->baseline_records_before = path->records_sent;
     return COOP_SEND_OK;
 }
 
@@ -476,7 +492,7 @@ bool coop_session_baseline_progress(const coop_session_t *session, uint8_t seat,
         *total = path->baseline_size;
         return true;
     }
-    if (seat != COOP_SEAT_HOST || session->phase == COOP_GUEST_CLOSED || !(session->baseline_open || session->baseline_held)) {
+    if (seat != COOP_SEAT_HOST || session->phase == COOP_GUEST_CLOSED || !(session->baseline_open || session->baseline_whole != 0)) {
         return false;
     }
     *done = session->baseline_got;

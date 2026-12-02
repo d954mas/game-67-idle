@@ -25,7 +25,7 @@
 typedef struct coop_session coop_session_t;
 
 enum {
-    COOP_SESSION_PROTOCOL = 2, /* of the session's own packets; another number is refused with VERSION */
+    COOP_SESSION_PROTOCOL = 3, /* of the session's own packets; another number is refused with VERSION */
     COOP_SEATS_MAX = 8,
     COOP_SEAT_HOST = 0,
     COOP_SEAT_NONE = 0xFF,
@@ -67,6 +67,7 @@ enum {
     COOP_CLOSE_KICKED = 1010,
     COOP_CLOSE_REPLACED = 1011, /* the same player connected again and took the seat over */
     COOP_CLOSE_STALLED = 1012,  /* the peer stopped taking reliable messages: a session message did not fit */
+    COOP_CLOSE_BACKLOG = 1013,  /* guest: the records held behind a baseline passed config.record_hold_max */
     COOP_CLOSE_GAME_FIRST = 1500,
     COOP_CLOSE_GAME_LAST = 1999,
 };
@@ -99,6 +100,10 @@ typedef struct coop_session_config {
        value travels in its hello; the host refuses a larger baseline for it with TOO_LARGE.
        Zero: no baselines. */
     uint32_t baseline_max;
+    /* Bytes of the host's records a guest holds back between a baseline's cut and the baseline
+       (see COOP_EVENT_BASELINE); each record or cut held costs 9 more. Past it the guest closes
+       with BACKLOG. Zero: baseline_max. Never less than one largest record. Guest only. */
+    uint32_t record_hold_max;
     /* A connected peer that has not sent a valid hello after this long is closed with
        HANDSHAKE; a guest not welcomed in this time closes with HANDSHAKE. Zero: 5 seconds. */
     float handshake_timeout_s;
@@ -225,17 +230,15 @@ typedef enum coop_event_type {
        come once and in the order sent. */
     COOP_EVENT_RECORD,
     /* Guest: a whole baseline from the host, stamped with the host's `tick` when it was sent.
-       Lanes do not wait for each other, so records overtake a baseline on its way, and the
-       session does not hold them back. Count the RECORD events from the host since WELCOME:
-       the first `records_before` of them were sent before the baseline was cut and are already
-       inside it; the later ones follow it and must be applied after it. The session hands the
-       baseline out only once all `records_before` have come, so the count never names a record
-       still to come: one past what the host sent (a peer's word) holds the baseline back for
-       good. The session never times a join out: a host may hold its baseline forever, so the
-       game must end a join that has no baseline within its own limit. Between WELCOME and
-       BASELINE, state packets describe a world this side does not hold yet, and the records the
-       game keeps to apply after the baseline are the host's to grow: the game must cap them, in
-       count and in bytes, and end the join once they pass it. */
+       The host's records keep the order of the cut: every RECORD before BASELINE was sent
+       before coop_session_send_baseline and is already inside it; every later one was sent
+       after and applies on top of it, in order. The session holds the later records back while
+       the baseline travels, up to config.record_hold_max, and closes with BACKLOG past it. The
+       session never times a join out: a host may hold its baseline forever, so the game must
+       end a join that has no baseline within its own limit. Between WELCOME and BASELINE, state
+       packets describe a world this side does not hold yet. A newer baseline that is whole
+       before an older one could be handed out replaces it: the records between their cuts are
+       inside the newer one and are not handed out. */
     COOP_EVENT_BASELINE,
 } coop_event_type_t;
 
@@ -248,7 +251,6 @@ typedef struct coop_event {
     uint32_t tick;       /* WELCOME, STATE, RECORD, BASELINE */
     const uint8_t *data; /* readable until the next coop_session_poll */
     uint32_t size;
-    uint64_t records_before; /* BASELINE */
     bool kept;           /* SEAT_LEFT on the host: the seat is kept for this player, see coop_session_free_seat */
 } coop_event_t;
 
@@ -280,9 +282,12 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
 /* One reliable record to `seat`, stamped with this side's tick. */
 coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t seat, const void *data, uint32_t size);
 
-/* A baseline to one guest: the whole world as the game packs it, sent on the low-priority
-   lane in pieces of at most COOP_RELIABLE_CAP and handed to the guest whole. One baseline per
-   guest at a time; a second call before the first has left returns FULL. Host only. */
+/* A baseline to one guest: the whole world as the game packs it, cut at this call. A small
+   cut message goes on the records lane at once, so the guest learns which records the baseline
+   holds; the bytes follow on the low-priority lane in pieces of at most COOP_RELIABLE_CAP and
+   reach the guest's game whole. One baseline per guest at a time; a second call before the
+   first has left returns FULL, as does a records lane with no room for the cut (nothing is
+   sent then). Host only. */
 coop_send_result_t coop_session_send_baseline(coop_session_t *session, uint8_t seat, const void *data, uint32_t size);
 
 /* A baseline on its way: on the host, bytes of `seat`'s baseline handed to the link so far;

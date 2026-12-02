@@ -235,11 +235,13 @@ possibility, not a feature.
   added first. Builds without the Steamworks SDK (`STEAMWORKS_SDK_DIR`, never
   in git) and runs without a Steam client, both as silent solo.
   [Install](steam-platform/INSTALL.md).
-- [Coop net](coop-net/README.md) (`L1`, `0.3.0`, opt-in, depends on
+- [Coop net](coop-net/README.md) (`L1`, `0.4.0`, opt-in, depends on
   `net-link` and `net-bits`): a co-op session on any link: seats and a
-  handshake that refuses another protocol, build or world with a reason,
+  handshake that refuses another protocol, build or world with a reason, seats
+  kept for a returning player at the game's choice,
   numbered state packets with a 32-bit acknowledgement mask and packet fates,
-  reliable records stamped with the tick, baselines on a low-priority lane,
+  reliable records stamped with the tick, baselines on a low-priority lane
+  with the host's records kept on their side of its cut,
   RTT and per-peer tick estimates. The game owns the loop; peer bytes are
   untrusted. [Install](coop-net/INSTALL.md).
 - [Body sync](body-sync/README.md) (`L2`, `0.13.0`, opt-in, depends on `box3d`,

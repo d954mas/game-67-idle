@@ -5,6 +5,7 @@
 
 #include "coop_acks.h"
 #include "coop_clock.h"
+#include "coop_hold.h"
 #include "coop_pending.h"
 #include "coop_wire.h"
 
@@ -16,7 +17,8 @@ enum {
        hands one out before the game can act, and the game's calls (kick, a guest's handshake
        timeout) raise at most one SEAT_LEFT per guest still seated; seats refill only from link
        events. A takeover with k stalls leaves k + 1 queued and 7 - k seated: COOP_SEATS_MAX at
-       most. A guest holds at most WELCOME, a held BASELINE and CLOSED. Twice that, for room. */
+       most. A guest raises at most one event per link event, and CLOSED; the records it held
+       come out of the hold one per poll, never through the queue. Twice that, for room. */
     COOP_EVENT_QUEUE = 2 * COOP_SEATS_MAX,
     /* Baseline bytes a host keeps queued on the link per guest, so a baseline never takes the
        queue room records need. */
@@ -45,15 +47,13 @@ typedef struct coop_seat {
     uint32_t state_sent;
     uint32_t state_received;
     uint32_t state_stale;
-    /* Host: what this guest accepts, the records sent to it, the baseline cut for it. */
+    /* Host: what this guest accepts and the baseline cut for it. */
     uint32_t accept_baseline;
-    uint64_t records_sent;
     uint8_t *baseline;
     bool baseline_busy;
     uint32_t baseline_size;
     uint32_t baseline_sent;
     uint32_t baseline_tick;
-    uint64_t baseline_records_before;
 } coop_seat_t;
 
 typedef enum coop_guest_phase {
@@ -97,15 +97,20 @@ struct coop_session {
     double greet_s;         /* when the hello left, and when the handshake timer started */
     double handshake_rtt_s; /* hello to welcome; negative until then */
     uint8_t *baseline_in;
-    bool baseline_open;     /* a first piece came and the last has not */
-    /* Whole, waiting for the host's seat and for the records sent before its cut: it is handed
-       out only once every one of its records_before has come. */
-    bool baseline_held;
-    uint64_t records_from_host; /* RECORD events from the host since the welcome */
+    bool baseline_open; /* a first piece came and the last has not */
     uint32_t baseline_total;
     uint32_t baseline_got;
     uint32_t baseline_tick;
-    uint64_t baseline_records_before;
+    /* Cuts pair with baselines by their order: the k-th CUT on the records lane cuts the k-th
+       baseline on its own lane. 64-bit: they never wrap. */
+    uint64_t cuts_read;
+    uint64_t baselines_begun;
+    uint64_t baseline_whole; /* the number of the whole baseline not handed out yet; 0: none */
+    uint64_t baselines_out;  /* the number of the last baseline handed out */
+    /* While cuts_read > baselines_out, the host's records after the oldest open cut, and the
+       later cuts, wait here; once a baseline is out, its records come out one per poll. */
+    coop_hold_t hold;
+    bool releasing;
 
     /* Events for the game, in order; their data points into `batch` or `baseline_in`. */
     coop_event_t queue[COOP_EVENT_QUEUE];
@@ -134,6 +139,8 @@ bool coop_host_free_seat(coop_session_t *session, uint8_t seat);
 void coop_host_destroy(coop_session_t *session);
 
 void coop_guest_handle(coop_session_t *session, const net_link_event_t *event);
+/* The next record held behind a baseline that is out; false when none is due. */
+bool coop_guest_release(coop_session_t *session, coop_event_t *out);
 void coop_guest_set_time(coop_session_t *session);
 void coop_guest_destroy(coop_session_t *session);
 

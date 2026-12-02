@@ -3,6 +3,7 @@
 #include "coop_wire.h"
 #include "unity.h"
 
+#include <stdio.h>
 #include <string.h>
 
 /* A peer without a session throws garbage, cut packets and well-formed packets that break the
@@ -49,7 +50,7 @@ static packet_t garbage(uint64_t *seed) {
         packet.data[i] = (uint8_t)coop_test_rand(seed);
     }
     if (coop_test_rand(seed) & 1U) {
-        packet.data[0] = (uint8_t)((packet.data[0] & 0xF0U) | (1U + coop_test_rand(seed) % 8U));
+        packet.data[0] = (uint8_t)((packet.data[0] & 0xF0U) | (1U + coop_test_rand(seed) % 9U));
     }
     packet.lane = (uint8_t)(coop_test_rand(seed) % COOP_LANE_COUNT);
     packet.reliable = (coop_test_rand(seed) & 1U) != 0;
@@ -331,7 +332,8 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
     packet_t welcome = wire((coop_wire_msg_t){.kind = COOP_WIRE_WELCOME, .seat = 1, .seats = 4, .tick = 500, .tick_hz = 60});
     packet_t hello = wire((coop_wire_msg_t){.kind = COOP_WIRE_HELLO, .protocol = COOP_SESSION_PROTOCOL, .build_key = BUILD});
     /* Before the welcome: lane 0 must open with it. */
-    packet_t early[] = {record, wire((coop_wire_msg_t){.kind = COOP_WIRE_JOINED, .seat = 0}), wire((coop_wire_msg_t){.kind = COOP_WIRE_LEFT, .seat = 2}), hello};
+    packet_t cut_here = wire((coop_wire_msg_t){.kind = COOP_WIRE_CUT});
+    packet_t early[] = {record, cut_here, wire((coop_wire_msg_t){.kind = COOP_WIRE_JOINED, .seat = 0}), wire((coop_wire_msg_t){.kind = COOP_WIRE_LEFT, .seat = 2}), hello};
     for (size_t i = 0; i < sizeof(early) / sizeof(early[0]); i++) {
         attack_guest(&early[i], 1, false, false);
     }
@@ -355,6 +357,8 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
         left_of_host(),                                                /* the host's seat, announced */
         joined_padded,
         on_lane(record, COOP_LANE_BASELINE, true),
+        on_lane(cut_here, COOP_LANE_BASELINE, true),
+        on_lane(cut_here, COOP_LANE_RECORDS, false),
         on_lane(record, COOP_LANE_RECORDS, false),
         on_lane(state, COOP_LANE_STATE, true),
         on_lane(state, COOP_LANE_RECORDS, true),
@@ -369,6 +373,7 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
     /* Welcomed, but the host's seat never joined: the record lane carries the JOINED before any
        record, so a record ahead of it is a break. */
     attack_guest((packet_t[]){welcome, record}, 2, false, false);
+    attack_guest((packet_t[]){welcome, cut_here}, 2, false, false);
     attack_guest((packet_t[]){first_of_50, first_of_50}, 2, true, false); /* a first piece mid-baseline */
     attack_guest((packet_t[]){first_of_8, piece_of_6}, 2, true, false);   /* past the announced size */
     uint64_t seed = 0xFEED;
@@ -379,7 +384,8 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
     TEST_ASSERT_TRUE(format_closes > attacks * 3 / 4);
 
     /* What may overtake the welcome or the host's JOINED on other lanes is not a break: early
-       state is dropped, an early baseline waits for the host's seat to join. */
+       state is dropped, an early baseline waits for its CUT, which comes behind the host's
+       JOINED. */
     attacks++;
     coop_side_config_t side = {.identity = 990, .player_key = 1, .build_key = BUILD, .baseline_max = 64};
     host_end.messages = 0;
@@ -403,6 +409,9 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
     packet_t host_seat = wire((coop_wire_msg_t){.kind = COOP_WIRE_JOINED, .seat = 0});
     send_packet(host_end.link, host_end.peer, &host_seat);
     settle_guest(5, false);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, world.guest_log[0].count, "a baseline came before its cut");
+    send_packet(host_end.link, host_end.peer, &cut_here);
+    settle_guest(5, false);
     TEST_ASSERT_EQUAL_UINT32(3, world.guest_log[0].count);
     TEST_ASSERT_EQUAL_INT(COOP_EVENT_SEAT_JOINED, world.guest_log[0].items[1].event.type);
     TEST_ASSERT_EQUAL_UINT8(COOP_SEAT_HOST, world.guest_log[0].items[1].event.seat);
@@ -418,100 +427,133 @@ static void test_a_guest_closes_a_host_that_breaks_the_protocol(void) {
     coop_world_close(&world);
 }
 
-/* A baseline's records_before is the host's word: one past every record it sends never reaches
-   the game, so the game drops no record as inside it; an honest count hands the baseline out
-   right after its last record. */
-static void test_a_baseline_waits_for_the_records_it_counts(void) {
-    attacks = 0;
-    coop_world_open(&world, 83, 4, NULL);
-    host_end = (raw_end_t){.link = net_link_sim_host(world.sim, 100, 4)};
-    TEST_ASSERT_NOT_NULL(host_end.link);
-    packet_t record = wire(record_msg());
-    const uint64_t counts[] = {UINT64_MAX, 0x100000000ull, 2u};
-    for (int round = 0; round < 3; round++) {
-        uint64_t before = counts[round];
-        coop_side_config_t side = {.identity = 960u + (uint32_t)round, .player_key = 1, .build_key = BUILD, .baseline_max = 64};
-        host_end.messages = 0;
-        coop_world_join(&world, 0, &side);
-        for (int step = 0; step < SETTLE_STEPS && host_end.messages == 0; step++) {
-            coop_world_step(&world);
-            raw_poll(&host_end);
-        }
-        raw_host_welcome();
-        settle_guest(5, false);
-        packet_t whole = wire((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .total = 4, .records_before = before, .bytes = PAYLOAD, .size = 4});
-        send_packet(host_end.link, host_end.peer, &whole);
-        settle_guest(5, false);
-        TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE));
-        for (int i = 0; i < 3; i++) {
-            send_packet(host_end.link, host_end.peer, &record);
-        }
-        settle_guest(10, false);
-        const coop_log_t *log = &world.guest_log[0];
-        TEST_ASSERT_EQUAL_UINT32(3, coop_log_count(log, COOP_EVENT_RECORD));
-        TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(log, COOP_EVENT_CLOSED));
-        if (before > 3) {
-            TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, coop_log_count(log, COOP_EVENT_BASELINE), "a baseline counting records never sent");
-        } else {
-            uint32_t records = 0;
-            bool after = false;
-            for (uint32_t i = 0; i < log->count; i++) {
-                records += log->items[i].event.type == COOP_EVENT_RECORD ? 1u : 0u;
-                if (log->items[i].event.type == COOP_EVENT_BASELINE) {
-                    TEST_ASSERT_TRUE(before == records);
-                    TEST_ASSERT_TRUE(before == log->items[i].event.records_before);
-                    after = true;
-                }
-            }
-            TEST_ASSERT_TRUE(after);
-        }
-        coop_world_drop(&world, 0);
-        settle_guest(5, false);
-    }
-    net_link_destroy(host_end.link);
-    coop_world_close(&world);
-}
-
-/* The records count is 64-bit on the wire and in the guest: a cut above 2^32 is not mistaken for
-   a low one, whatever the received count's low half says. */
-static void test_a_baseline_cut_above_two_to_the_32_waits_for_that_many_records(void) {
-    attacks = 0;
-    coop_world_open(&world, 84, 4, NULL);
-    host_end = (raw_end_t){.link = net_link_sim_host(world.sim, 100, 4)};
-    TEST_ASSERT_NOT_NULL(host_end.link);
-    packet_t record = wire(record_msg());
-    coop_side_config_t side = {.identity = 970, .player_key = 1, .build_key = BUILD, .baseline_max = 64};
+/* A fresh guest welcomed by the raw host, its host's seat joined. */
+static void guest_of_raw_host(uint64_t identity, uint32_t baseline_max, uint32_t record_hold_max) {
+    coop_side_config_t side = {.identity = identity, .player_key = 1, .build_key = BUILD, .baseline_max = baseline_max};
     host_end.messages = 0;
+    host_end.disconnected = false;
     coop_session_t *guest = coop_world_join(&world, 0, &side);
+    TEST_ASSERT_NOT_NULL(guest);
+    guest->hold.cap = record_hold_max > 0 && record_hold_max < guest->hold.cap ? record_hold_max : guest->hold.cap;
     for (int step = 0; step < SETTLE_STEPS && host_end.messages == 0; step++) {
         coop_world_step(&world);
         raw_poll(&host_end);
     }
     raw_host_welcome();
     settle_guest(5, false);
-    guest->records_from_host = 0xFFFFFFFFull;
-    packet_t whole = wire((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .total = 4, .records_before = 0x100000002ull, .bytes = PAYLOAD, .size = 4});
-    send_packet(host_end.link, host_end.peer, &whole);
-    settle_guest(10, false);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE), "a cut above 2^32 handed out on a count below it");
-    for (int i = 0; i < 2; i++) {
-        send_packet(host_end.link, host_end.peer, &record);
+    TEST_ASSERT_NOT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_SEAT_JOINED, COOP_SEAT_HOST));
+}
+
+static packet_t numbered_record(uint8_t number) {
+    static uint8_t bytes[1];
+    bytes[0] = number;
+    return wire((coop_wire_msg_t){.kind = COOP_WIRE_RECORD, .tick = 9, .bytes = bytes, .size = 1});
+}
+
+/* The game's view: R<n> for a record numbered n, B<first byte> for a baseline, from WELCOME on. */
+static void guest_story(char *out, size_t capacity) {
+    const coop_log_t *log = &world.guest_log[0];
+    size_t at = 0;
+    out[0] = '\0';
+    for (uint32_t i = 0; i < log->count && i < COOP_WORLD_LOG && at + 8 < capacity; i++) {
+        const coop_logged_t *item = &log->items[i];
+        if (item->event.type == COOP_EVENT_RECORD) {
+            at += (size_t)snprintf(out + at, capacity - at, "R%u ", (unsigned)item->data[0]);
+        } else if (item->event.type == COOP_EVENT_BASELINE) {
+            at += (size_t)snprintf(out + at, capacity - at, "B%u ", (unsigned)item->data[0]);
+        } else if (item->event.type == COOP_EVENT_CLOSED) {
+            at += (size_t)snprintf(out + at, capacity - at, "X ");
+        }
+    }
+}
+
+static packet_t whole_baseline(uint8_t first_byte) {
+    static uint8_t bytes[4];
+    bytes[0] = first_byte;
+    return wire((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .total = 4, .tick = 7, .bytes = bytes, .size = 4});
+}
+
+static void send_all(const packet_t *packets, int count) {
+    for (int i = 0; i < count; i++) {
+        send_packet(host_end.link, host_end.peer, &packets[i]);
     }
     settle_guest(10, false);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE), "handed out one record before its cut");
-    send_packet(host_end.link, host_end.peer, &record);
-    settle_guest(10, false);
+}
+
+/* Cuts and baselines pair by their order on their own lanes, whichever comes first; records keep
+   their side of their cut; a cut with no baseline holds every later record, within the cap. */
+static void test_cut_orders_a_host_may_send(void) {
+    attacks = 0;
+    coop_world_open(&world, 83, 4, NULL);
+    host_end = (raw_end_t){.link = net_link_sim_host(world.sim, 100, 4)};
+    TEST_ASSERT_NOT_NULL(host_end.link);
+    packet_t cut_here = wire((coop_wire_msg_t){.kind = COOP_WIRE_CUT});
+    char story[256];
+
+    /* Two cuts back to back, each with a record behind it, the baselines behind both. */
+    guest_of_raw_host(960, 64, 0);
+    send_all((packet_t[]){numbered_record(1), cut_here, numbered_record(2), cut_here, numbered_record(3)}, 5);
+    guest_story(story, sizeof(story));
+    TEST_ASSERT_EQUAL_STRING("R1 ", story);
+    send_all((packet_t[]){whole_baseline(10)}, 1);
+    guest_story(story, sizeof(story));
+    TEST_ASSERT_EQUAL_STRING("R1 B10 R2 ", story);
+    send_all((packet_t[]){whole_baseline(11), numbered_record(4)}, 2);
+    guest_story(story, sizeof(story));
+    TEST_ASSERT_EQUAL_STRING("R1 B10 R2 B11 R3 R4 ", story);
+    coop_world_drop(&world, 0);
+    settle_guest(5, false);
+
+    /* Baselines ahead of their cuts: the k-th cut hands out the k-th baseline, a newer whole one
+       replaces an older one still waiting, and the records between their cuts are inside it. */
+    guest_of_raw_host(961, 64, 0);
+    send_all((packet_t[]){whole_baseline(20), numbered_record(1)}, 2);
+    guest_story(story, sizeof(story));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("R1 ", story, "a baseline with no cut reached the game");
+    send_all((packet_t[]){whole_baseline(21)}, 1);
+    send_all((packet_t[]){cut_here, numbered_record(2)}, 2);
+    guest_story(story, sizeof(story));
+    TEST_ASSERT_EQUAL_STRING_MESSAGE("R1 ", story, "the second baseline went out on the first cut");
+    send_all((packet_t[]){cut_here, numbered_record(3)}, 2);
+    guest_story(story, sizeof(story));
+    TEST_ASSERT_EQUAL_STRING("R1 B21 R3 ", story);
     TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(&world.guest_log[0], COOP_EVENT_CLOSED));
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE), "a baseline held past its count");
+    coop_world_drop(&world, 0);
+    settle_guest(5, false);
+
+    /* A cut whose baseline never comes: no later record reaches the game, and the hold's cap
+       closes the session with BACKLOG. */
+    guest_of_raw_host(962, 64, 100);
+    send_all((packet_t[]){cut_here}, 1);
+    for (uint8_t n = 1; n <= 20 && !host_end.disconnected; n++) {
+        send_all((packet_t[]){numbered_record(n)}, 1);
+    }
+    guest_story(story, sizeof(story));
+    TEST_ASSERT_EQUAL_STRING("X ", story);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_BACKLOG, coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE)->event.reason);
+    TEST_ASSERT_TRUE(host_end.disconnected);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_BACKLOG, host_end.reason);
+    coop_world_drop(&world, 0);
+    settle_guest(5, false);
+
+    /* So do cuts alone. */
+    guest_of_raw_host(963, 64, 100);
+    for (int n = 0; n < 20 && !host_end.disconnected; n++) {
+        send_all((packet_t[]){cut_here}, 1);
+    }
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_BACKLOG, host_end.reason);
+    coop_world_drop(&world, 0);
+    settle_guest(5, false);
+
+    /* A guest that takes no baselines has no cut to read. */
+    guest_of_raw_host(964, 0, 0);
+    send_all((packet_t[]){cut_here}, 1);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_FORMAT, host_end.reason);
     coop_world_drop(&world, 0);
     settle_guest(5, false);
     net_link_destroy(host_end.link);
     coop_world_close(&world);
 }
-
-// #endregion
-
-// #region forged stamps
 
 typedef struct state_count {
     uint32_t states;
@@ -588,8 +630,7 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_host_closes_every_offender_and_keeps_the_others);
     RUN_TEST(test_a_guest_closes_a_host_that_breaks_the_protocol);
-    RUN_TEST(test_a_baseline_waits_for_the_records_it_counts);
-    RUN_TEST(test_a_baseline_cut_above_two_to_the_32_waits_for_that_many_records);
+    RUN_TEST(test_cut_orders_a_host_may_send);
     RUN_TEST(test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path);
     return UNITY_END();
 }

@@ -1073,7 +1073,9 @@ static void test_a_takeover_stall_cascade_and_a_kick(void) {
     coop_world_close(&world);
 }
 
-static void test_records_refused_before_a_baseline_are_not_counted(void) {
+/* The cut goes on the records lane: when that lane has no room the baseline is refused whole,
+   and once it has, every record taken before the call comes before the baseline. */
+static void test_a_baseline_whose_cut_does_not_fit_is_not_taken(void) {
     net_link_sim_config_t small = {.max_reliable_bytes = 2048, .reliable_queue_bytes = 2100};
     coop_world_open(&world, 42, 1, &small);
     coop_side_config_t host = host_side(2);
@@ -1083,24 +1085,25 @@ static void test_records_refused_before_a_baseline_are_not_counted(void) {
     coop_world_run(&world, 0.3);
     world.frozen = 1;
     fill_queue(1); /* twenty records taken, then one FULL */
-    static uint8_t record[100];
-    for (int i = 0; i < 5; i++) {
-        TEST_ASSERT_EQUAL(COOP_SEND_FULL, coop_session_send_record(world.host, 1, record, sizeof(record)));
-    }
     uint8_t bytes[64] = {0};
-    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(world.host, 1, bytes, sizeof(bytes)));
+    uint32_t done = 0;
+    uint32_t total = 0;
+    TEST_ASSERT_EQUAL(COOP_SEND_FULL, coop_session_send_baseline(world.host, 1, bytes, sizeof(bytes)));
+    TEST_ASSERT_FALSE(coop_session_baseline_progress(world.host, 1, &done, &total));
     coop_log_clear(&world.guest_log[0]);
     world.frozen = 0;
     coop_world_run(&world, 0.5);
-    const coop_logged_t *baseline = coop_log_find(&world.guest_log[0], COOP_EVENT_BASELINE, 0);
-    TEST_ASSERT_NOT_NULL(baseline);
-    TEST_ASSERT_EQUAL_UINT32(20, baseline->event.records_before);
     TEST_ASSERT_EQUAL_UINT32(20, coop_log_count(&world.guest_log[0], COOP_EVENT_RECORD));
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(world.host, 1, bytes, sizeof(bytes)));
+    coop_world_run(&world, 0.5);
+    TEST_ASSERT_EQUAL_UINT32(1, coop_log_count(&world.guest_log[0], COOP_EVENT_BASELINE));
+    TEST_ASSERT_EQUAL_INT(COOP_EVENT_BASELINE, last_of(&world.guest_log[0], COOP_EVENT_BASELINE)->event.type);
+    TEST_ASSERT_EQUAL_INT(COOP_EVENT_BASELINE, world.guest_log[0].items[20].event.type);
     coop_world_close(&world);
 }
 
 static void test_close_names(void) {
-    const uint32_t codes[] = {COOP_CLOSE_LEFT, COOP_CLOSE_HOST_LEFT, COOP_CLOSE_VERSION, COOP_CLOSE_BUILD, COOP_CLOSE_WORLD, COOP_CLOSE_FULL, COOP_CLOSE_SHUT, COOP_CLOSE_FORMAT, COOP_CLOSE_HANDSHAKE, COOP_CLOSE_KICKED, COOP_CLOSE_REPLACED, COOP_CLOSE_STALLED, NET_LINK_REASON_NONE, NET_LINK_REASON_REMOTE_CLOSE, NET_LINK_REASON_TIMEOUT, NET_LINK_REASON_REFUSED, NET_LINK_REASON_UNREACHABLE, NET_LINK_REASON_TRANSPORT};
+    const uint32_t codes[] = {COOP_CLOSE_LEFT, COOP_CLOSE_HOST_LEFT, COOP_CLOSE_VERSION, COOP_CLOSE_BUILD, COOP_CLOSE_WORLD, COOP_CLOSE_FULL, COOP_CLOSE_SHUT, COOP_CLOSE_FORMAT, COOP_CLOSE_HANDSHAKE, COOP_CLOSE_KICKED, COOP_CLOSE_REPLACED, COOP_CLOSE_STALLED, COOP_CLOSE_BACKLOG, NET_LINK_REASON_NONE, NET_LINK_REASON_REMOTE_CLOSE, NET_LINK_REASON_TIMEOUT, NET_LINK_REASON_REFUSED, NET_LINK_REASON_UNREACHABLE, NET_LINK_REASON_TRANSPORT};
     size_t count = sizeof(codes) / sizeof(codes[0]);
     for (size_t i = 0; i < count; i++) {
         const char *name = coop_close_name(codes[i]);
@@ -1114,7 +1117,7 @@ static void test_close_names(void) {
     TEST_ASSERT_EQUAL_STRING("game", coop_close_name(COOP_CLOSE_GAME_LAST));
     TEST_ASSERT_EQUAL_STRING("unknown", coop_close_name(COOP_CLOSE_GAME_LAST + 1));
     TEST_ASSERT_EQUAL_STRING("unknown", coop_close_name(1000));
-    TEST_ASSERT_EQUAL_STRING("unknown", coop_close_name(1013));
+    TEST_ASSERT_EQUAL_STRING("unknown", coop_close_name(1014));
 }
 
 int main(void) {
@@ -1151,7 +1154,7 @@ int main(void) {
     RUN_TEST(test_the_waiting_table_pushes_out_the_oldest);
     RUN_TEST(test_two_nameless_guests_in_one_tick_both_take_a_seat);
     RUN_TEST(test_a_takeover_stall_cascade_and_a_kick);
-    RUN_TEST(test_records_refused_before_a_baseline_are_not_counted);
+    RUN_TEST(test_a_baseline_whose_cut_does_not_fit_is_not_taken);
     RUN_TEST(test_close_names);
     return UNITY_END();
 }

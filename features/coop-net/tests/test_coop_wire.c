@@ -15,7 +15,7 @@ void tearDown(void) {}
 static const uint8_t KEY[5] = {9, 8, 7, 6, 5};
 static const uint8_t PAYLOAD[7] = {1, 2, 3, 4, 5, 6, 7};
 
-enum { KINDS = 8, GUARD = 16 };
+enum { KINDS = 9, GUARD = 16 };
 
 /* One valid message of every kind. */
 static coop_wire_msg_t sample(coop_wire_kind_t kind) {
@@ -63,7 +63,6 @@ static coop_wire_msg_t sample(coop_wire_kind_t kind) {
     case COOP_WIRE_BASELINE_FIRST:
         msg.total = 100;
         msg.tick = 5;
-        msg.records_before = 0x1234ABCDEF01ULL;
         msg.bytes = PAYLOAD;
         msg.size = sizeof(PAYLOAD);
         break;
@@ -71,11 +70,13 @@ static coop_wire_msg_t sample(coop_wire_kind_t kind) {
         msg.bytes = PAYLOAD;
         msg.size = sizeof(PAYLOAD);
         break;
+    case COOP_WIRE_CUT:
+        break;
     }
     return msg;
 }
 
-static bool is_from_host(coop_wire_kind_t kind) { return kind == COOP_WIRE_WELCOME || kind == COOP_WIRE_JOINED || kind == COOP_WIRE_LEFT || kind == COOP_WIRE_BASELINE_FIRST || kind == COOP_WIRE_BASELINE_PIECE; }
+static bool is_from_host(coop_wire_kind_t kind) { return kind == COOP_WIRE_WELCOME || kind == COOP_WIRE_JOINED || kind == COOP_WIRE_LEFT || kind == COOP_WIRE_BASELINE_FIRST || kind == COOP_WIRE_BASELINE_PIECE || kind == COOP_WIRE_CUT; }
 
 /* Parses an exact-size heap copy, so a read past the end is a sanitizer error. */
 static bool parse_copy(const uint8_t *data, uint32_t size, uint8_t lane, bool reliable, bool from_host, coop_wire_msg_t *out) {
@@ -115,7 +116,7 @@ static void test_every_kind_round_trips(void) {
         coop_wire_msg_t msg = sample(kind);
         uint8_t buffer[512];
         uint32_t size = coop_wire_write(&msg, buffer, sizeof(buffer));
-        uint32_t bytes = (kind == COOP_WIRE_JOINED || kind == COOP_WIRE_LEFT) ? 0 : msg.size;
+        uint32_t bytes = (kind == COOP_WIRE_JOINED || kind == COOP_WIRE_LEFT || kind == COOP_WIRE_CUT) ? 0 : msg.size;
         TEST_ASSERT_EQUAL_UINT32(coop_wire_header_bytes(kind) + bytes, size);
         coop_wire_msg_t back;
         uint8_t lane = 0;
@@ -132,7 +133,6 @@ static void test_every_kind_round_trips(void) {
         TEST_ASSERT_EQUAL_UINT32(msg.reason, back.reason);
         TEST_ASSERT_EQUAL_UINT32(msg.total, back.total);
         TEST_ASSERT_EQUAL_UINT32(msg.baseline_max, back.baseline_max);
-        TEST_ASSERT_TRUE(msg.records_before == back.records_before);
         TEST_ASSERT_EQUAL_UINT16(msg.number, back.number);
         TEST_ASSERT_EQUAL(msg.has_ack, back.has_ack);
         TEST_ASSERT_EQUAL_UINT16(msg.ack, back.ack);
@@ -147,12 +147,12 @@ static void test_every_kind_round_trips(void) {
 
 static void test_header_sizes_match_the_bits(void) {
     /* Kind 4 bits plus each kind's fields, rounded up to bytes. */
-    const uint32_t bits[KINDS + 1] = {0, 4 + 32 + 16 + 64 + 64 + 32 + 9, 4 + 3 + 3 + 32 + 16 + 9, 4 + 3 + 64, 4 + 3 + 32, 4 + 32, 4 + 16 + 32 + 1 + 16 + 32 + 16, 4 + 32 + 32 + 64, 4};
+    const uint32_t bits[KINDS + 1] = {0, 4 + 32 + 16 + 64 + 64 + 32 + 9, 4 + 3 + 3 + 32 + 16 + 9, 4 + 3 + 64, 4 + 3 + 32, 4 + 32, 4 + 16 + 32 + 1 + 16 + 32 + 16, 4 + 32 + 32, 4, 4};
     for (int k = 1; k <= KINDS; k++) {
         TEST_ASSERT_EQUAL_UINT32((bits[k] + 7) / 8, coop_wire_header_bytes((coop_wire_kind_t)k));
     }
     TEST_ASSERT_EQUAL_UINT32(0, coop_wire_header_bytes((coop_wire_kind_t)0));
-    TEST_ASSERT_EQUAL_UINT32(0, coop_wire_header_bytes((coop_wire_kind_t)9));
+    TEST_ASSERT_EQUAL_UINT32(0, coop_wire_header_bytes((coop_wire_kind_t)10));
 }
 
 static void test_hello_starts_with_kind_magic_protocol(void) {
@@ -164,7 +164,7 @@ static void test_hello_starts_with_kind_magic_protocol(void) {
     TEST_ASSERT_EQUAL_HEX8(0xF4, buffer[1]);
     TEST_ASSERT_EQUAL_HEX8(0xF4, buffer[2]);
     TEST_ASSERT_EQUAL_HEX8(0x04, buffer[3]);
-    TEST_ASSERT_EQUAL_HEX8(0x25, buffer[4]);
+    TEST_ASSERT_EQUAL_HEX8(0x35, buffer[4]);
 }
 
 static void test_writer_refusals(void) {
@@ -193,7 +193,7 @@ static void test_writer_refusals(void) {
     msg = sample(COOP_WIRE_BASELINE_FIRST);
     msg.total = 3;
     TEST_ASSERT_EQUAL_UINT32(0, coop_wire_write(&msg, buffer, sizeof(buffer)));
-    msg = (coop_wire_msg_t){.kind = (coop_wire_kind_t)9};
+    msg = (coop_wire_msg_t){.kind = (coop_wire_kind_t)10};
     TEST_ASSERT_EQUAL_UINT32(0, coop_wire_write(&msg, buffer, sizeof(buffer)));
 }
 
@@ -252,7 +252,7 @@ static void test_trailing_bytes_and_set_padding_are_refused(void) {
         coop_wire_msg_t back;
         /* A byte past the end: payload kinds take it as payload, the others refuse it. */
         buffer[size] = 0;
-        bool sized = kind == COOP_WIRE_JOINED || kind == COOP_WIRE_LEFT || kind == COOP_WIRE_HELLO || kind == COOP_WIRE_WELCOME;
+        bool sized = kind == COOP_WIRE_JOINED || kind == COOP_WIRE_LEFT || kind == COOP_WIRE_CUT || kind == COOP_WIRE_HELLO || kind == COOP_WIRE_WELCOME;
         if (sized) {
             TEST_ASSERT_FALSE(parse_routed(buffer, size + 1, kind, &back));
         }
@@ -410,7 +410,7 @@ static void test_seeded_garbage_never_reads_or_writes_outside(void) {
         bool ok = coop_wire_parse(size > 0 ? data : NULL, size, lane, reliable, from_host, &back);
         if (ok) {
             accepted++;
-            TEST_ASSERT_TRUE(back.kind >= COOP_WIRE_HELLO && back.kind <= COOP_WIRE_BASELINE_PIECE);
+            TEST_ASSERT_TRUE(back.kind >= COOP_WIRE_HELLO && back.kind <= COOP_WIRE_CUT);
             TEST_ASSERT_TRUE(back.size <= size);
             if (back.size > 0) {
                 TEST_ASSERT_TRUE(back.bytes >= data && back.bytes + back.size <= data + size);

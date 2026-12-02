@@ -6,6 +6,7 @@ add_library(coop_net STATIC
     src/coop_session_host.c
     src/coop_session_guest.c
     src/coop_pending.c
+    src/coop_hold.c
     src/coop_wire.c
     src/coop_acks.c
     src/coop_clock.c)

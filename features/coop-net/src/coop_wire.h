@@ -20,6 +20,7 @@ typedef enum coop_wire_kind {
     COOP_WIRE_STATE = 6,          /* both ways, state lane, unreliable */
     COOP_WIRE_BASELINE_FIRST = 7, /* host to guest, baseline lane */
     COOP_WIRE_BASELINE_PIECE = 8, /* host to guest, baseline lane */
+    COOP_WIRE_CUT = 9,            /* host to guest, records lane: a baseline was cut here */
 } coop_wire_kind_t;
 
 enum {
@@ -32,8 +33,9 @@ enum {
     COOP_WIRE_LEFT_BYTES = 5,
     COOP_WIRE_RECORD_BYTES = 5,
     COOP_WIRE_STATE_BYTES = 15,
-    COOP_WIRE_BASELINE_FIRST_BYTES = 17,
+    COOP_WIRE_BASELINE_FIRST_BYTES = 9,
     COOP_WIRE_BASELINE_PIECE_BYTES = 1,
+    COOP_WIRE_CUT_BYTES = 1,
     COOP_WIRE_ACK_WAIT_UNITS_PER_S = 4000, /* quarter milliseconds */
     COOP_WIRE_ACK_WAIT_TOO_LONG = 0xFFFF,  /* the wait did not fit: no round-trip sample */
     COOP_WIRE_TICK_HZ_MAX = 0xFFFF,
@@ -54,7 +56,6 @@ typedef struct coop_wire_msg {
     uint32_t tick;       /* WELCOME, RECORD, STATE, BASELINE_FIRST */
     uint32_t reason;     /* LEFT */
     uint32_t total;      /* BASELINE_FIRST: the whole baseline, in bytes */
-    uint64_t records_before; /* BASELINE_FIRST: records the host sent to this seat before the cut */
     uint16_t number;     /* STATE */
     bool has_ack;        /* STATE: false when the sender has received no state packet yet */
     uint16_t ack;        /* STATE: the newest packet received */

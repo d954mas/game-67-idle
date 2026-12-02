@@ -264,7 +264,6 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
             .kind = first ? COOP_WIRE_BASELINE_FIRST : COOP_WIRE_BASELINE_PIECE,
             .total = path->baseline_size,
             .tick = path->baseline_tick,
-            .records_before = path->baseline_records_before,
             .bytes = path->baseline + path->baseline_sent,
             .size = chunk,
         };

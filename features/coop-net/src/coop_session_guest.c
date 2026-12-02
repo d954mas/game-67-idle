@@ -5,15 +5,21 @@
 /* The guest: hello, welcome, the roster the host announces, and baselines put back together.
    The host's seat joins with the JOINED right behind the welcome on the record lane, and nothing
    of the host's reaches the game before it. Lanes do not wait for each other, so a state packet
-   or a baseline may overtake that JOINED: state that early is dropped as if lost, a baseline is
-   held until it. A record cannot overtake it on its own lane, so one before it is a break. */
+   or a baseline may overtake that JOINED: state that early is dropped as if lost. A record or a
+   CUT cannot overtake it on its own lane, so one before it is a break.
+
+   A baseline goes out once it is whole and its CUT has been read; records read after a CUT whose
+   baseline is not out yet are held, then follow it. The k-th CUT cuts the k-th baseline, both
+   lanes keeping their order, so either may come first. */
 
 static void closed(coop_session_t *session, uint32_t reason) {
     coop_event_t event = {.type = COOP_EVENT_CLOSED, .seat = COOP_SEAT_HOST, .reason = reason};
     coop_session_push(session, &event);
     session->phase = COOP_GUEST_CLOSED;
     session->baseline_open = false;
-    session->baseline_held = false;
+    session->baseline_whole = 0;
+    session->releasing = false;
+    coop_hold_clear(&session->hold);
 }
 
 static void fatal(coop_session_t *session, uint32_t reason) {
@@ -23,52 +29,67 @@ static void fatal(coop_session_t *session, uint32_t reason) {
     closed(session, reason);
 }
 
-/* The host's seat joined: its records, state and baseline may reach the game. */
+/* The host's seat joined: its records, state and cuts may reach the game. */
 static bool host_joined(const coop_session_t *session) {
     return session->phase == COOP_GUEST_SEATED && (session->roster & (1U << COOP_SEAT_HOST));
 }
 
-static void push_baseline(coop_session_t *session) {
+static bool holding(const coop_session_t *session) { return session->cuts_read > session->baselines_out; }
+
+/* The whole baseline goes out once its CUT has been read. What the hold kept up to that CUT is
+   inside it: the records after its own cut, and those after any older cut whose baseline it
+   replaced. The records after it come out of the hold one per poll, up to the next cut. */
+static void hand_out_baseline(coop_session_t *session) {
+    uint64_t number = session->baseline_whole;
+    if (number == 0 || session->cuts_read < number) {
+        return;
+    }
+    uint64_t cuts = number - session->baselines_out;
+    coop_held_t held;
+    while (cuts > 0 && coop_hold_peek(&session->hold, &held)) {
+        cuts -= held.cut ? 1U : 0U;
+        coop_hold_pop(&session->hold);
+    }
+    session->baseline_whole = 0;
+    session->baselines_out = number;
+    session->releasing = true;
     coop_event_t event = {
         .type = COOP_EVENT_BASELINE,
         .seat = COOP_SEAT_HOST,
         .tick = session->baseline_tick,
         .data = session->baseline_in,
         .size = session->baseline_total,
-        .records_before = session->baseline_records_before,
     };
     coop_session_push(session, &event);
 }
 
-/* A whole baseline goes out once the host's seat joined and every record sent before its cut has
-   come: those are inside it, and the reliable lane delivers each of them in order or the peer
-   disconnects. The guest never learns a count beyond what arrives, so a records_before past the
-   records the host really sent holds the baseline back for good instead of having the game drop
-   records that were never inside it. Both counts are 64-bit and never wrap, so a plain
-   comparison cannot tell an old cut from a future one wrongly. */
-static bool records_arrived(const coop_session_t *session) {
-    return session->records_from_host >= session->baseline_records_before;
-}
-
-static void hand_out_baseline(coop_session_t *session) {
-    if (session->baseline_held && host_joined(session) && records_arrived(session)) {
-        session->baseline_held = false;
-        push_baseline(session);
+bool coop_guest_release(coop_session_t *session, coop_event_t *out) {
+    coop_held_t held;
+    if (!session->releasing) {
+        return false;
     }
+    if (!coop_hold_peek(&session->hold, &held) || held.cut) {
+        session->releasing = false; /* the next cut is open: the hold keeps the rest */
+        return false;
+    }
+    coop_hold_pop(&session->hold);
+    *out = (coop_event_t){.type = COOP_EVENT_RECORD, .seat = COOP_SEAT_HOST, .tick = held.tick, .data = held.data, .size = held.size};
+    return true;
 }
 
-/* False on a protocol break. */
+/* False on a protocol break. A baseline whole while an older one still waits for its CUT
+   replaces it: the guest has room for one, and the newer one holds all the older one did. */
 static bool take_piece(coop_session_t *session, const coop_wire_msg_t *msg) {
     if (msg->kind == COOP_WIRE_BASELINE_FIRST) {
         if (session->baseline_open || msg->total > session->baseline_max) {
             return false;
         }
         session->baseline_open = true;
-        session->baseline_held = false;
+        session->baseline_whole = 0;
+        session->baselines_begun++;
         session->baseline_total = msg->total;
         session->baseline_got = 0;
         session->baseline_tick = msg->tick;
-        session->baseline_records_before = msg->records_before;
     } else if (!session->baseline_open || msg->size > session->baseline_total - session->baseline_got) {
         return false;
     }
@@ -76,10 +97,35 @@ static bool take_piece(coop_session_t *session, const coop_wire_msg_t *msg) {
     session->baseline_got += msg->size;
     if (session->baseline_got == session->baseline_total) {
         session->baseline_open = false;
-        session->baseline_held = true;
+        session->baseline_whole = session->baselines_begun;
         hand_out_baseline(session);
     }
     return true;
+}
+
+/* False on a protocol break, and closes with BACKLOG when the hold is full. */
+static bool take_cut(coop_session_t *session) {
+    if (!host_joined(session) || session->hold.cap == 0) {
+        return false;
+    }
+    if (!coop_hold_push(&session->hold, true, 0, NULL, 0)) {
+        fatal(session, COOP_CLOSE_BACKLOG);
+        return true;
+    }
+    session->cuts_read++;
+    hand_out_baseline(session);
+    return true;
+}
+
+static void take_record(coop_session_t *session, const coop_wire_msg_t *msg) {
+    if (holding(session)) {
+        if (!coop_hold_push(&session->hold, false, msg->tick, msg->bytes, msg->size)) {
+            fatal(session, COOP_CLOSE_BACKLOG);
+        }
+        return;
+    }
+    coop_event_t record = {.type = COOP_EVENT_RECORD, .seat = COOP_SEAT_HOST, .tick = msg->tick, .data = msg->bytes, .size = msg->size};
+    coop_session_push(session, &record);
 }
 
 static bool take_welcome(coop_session_t *session, const coop_wire_msg_t *msg) {
@@ -113,9 +159,6 @@ static bool take_joined(coop_session_t *session, const coop_wire_msg_t *msg) {
     path->identity = seat == COOP_SEAT_HOST ? net_link_identity(session->link, session->host_peer) : msg->identity;
     coop_event_t event = {.type = COOP_EVENT_SEAT_JOINED, .seat = seat, .identity = path->identity};
     coop_session_push(session, &event);
-    if (seat == COOP_SEAT_HOST) {
-        hand_out_baseline(session);
-    }
     return true;
 }
 
@@ -150,12 +193,10 @@ static void message(coop_session_t *session, const net_link_event_t *event) {
     case COOP_WIRE_RECORD:
         ok = host;
         if (ok) {
-            coop_event_t record = {.type = COOP_EVENT_RECORD, .seat = COOP_SEAT_HOST, .tick = msg.tick, .data = msg.bytes, .size = msg.size};
-            coop_session_push(session, &record);
-            session->records_from_host++;
-            hand_out_baseline(session);
+            take_record(session, &msg);
         }
         break;
+    case COOP_WIRE_CUT: ok = take_cut(session); break;
     case COOP_WIRE_STATE:
         if (host) {
             coop_seat_take_state(session, &session->seat[COOP_SEAT_HOST], &msg, COOP_SEAT_HOST);

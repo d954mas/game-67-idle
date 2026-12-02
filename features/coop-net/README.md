@@ -29,7 +29,7 @@ contract.
 | Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy` |
 | Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_set_world_key` (host) |
 | Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks`, `_peer_tick` |
-| Events | `coop_session_poll`: `WELCOME`, `SEAT_JOINED`, `SEAT_LEFT`, `CLOSED`, `STATE`, `RECORD`, `BASELINE` (with `records_before`) |
+| Events | `coop_session_poll`: `WELCOME`, `SEAT_JOINED`, `SEAT_LEFT`, `CLOSED`, `STATE`, `RECORD`, `BASELINE` (records keep their side of its cut) |
 | Sending | `coop_session_send_state` (unreliable, numbered), `_send_record` (reliable, ordered), `_send_baseline` (host), `_baseline_progress`, `_state_max`, `_record_max`, `_packet_fate` |
 | Measures | `coop_session_seat_stats` (RTT, its deviation, loss, counters), `coop_session_peer` (for `net_link_stats`) |
 | Reasons | `COOP_CLOSE_*` app codes, `coop_close_name` |
@@ -37,14 +37,15 @@ contract.
 | Lane | Kind | Carries | Priority when the path is short of room |
 |---|---|---|---|
 | 0 `COOP_LANE_STATE` | unreliable | state packets, the common traffic: Steam adds a small overhead to every message on a lane other than 0 | second |
-| 1 `COOP_LANE_RECORDS` | reliable | handshake, seat notices, records | first |
+| 1 `COOP_LANE_RECORDS` | reliable | handshake, seat notices, records, baseline cuts | first |
 | 2 `COOP_LANE_BASELINE` | reliable | baseline pieces | last |
 
 Results a caller can rely on:
 
 - `STATE` packets may be missing and out of order, never twice. `RECORD`s of one
   seat come once and in the order sent. `SEAT_JOINED` precedes anything from a
-  seat and `SEAT_LEFT` is its last event.
+  seat and `SEAT_LEFT` is its last event. On a guest, every host record sent
+  before a baseline comes before its `BASELINE` and every later one after it.
 - Event `data` stays readable until the next `coop_session_poll`.
 - Send results: `INVALID` for no bytes or a call the role lacks; `NO_SEAT` for
   an empty seat, the host's own seat as a target, a guest's seat other than 0,
@@ -110,21 +111,22 @@ values go as two 32-bit halves, low half first.
 | 4 LEFT | 1 | host | seat `int[0..7]` 3, reason 32 | 5 | nothing |
 | 5 RECORD | 1 | both | sender tick 32 | 5 | payload, 1 byte or more |
 | 6 STATE | 0 | both | number 16, sender tick 32, has_ack 1, ack 16, ack mask 32, ack wait 16 | 15 | payload; none in the session's empty packet |
-| 7 BASELINE_FIRST | 2 | host | total bytes 32, host tick 32, records_before 64 | 17 | first piece, 1..total bytes |
+| 7 BASELINE_FIRST | 2 | host | total bytes 32, host tick 32 | 9 | first piece, 1..total bytes |
 | 8 BASELINE_PIECE | 2 | host | none | 1 | next piece, 1 byte or more |
+| 9 CUT | 1 | host | none | 1 | nothing |
 
 The magic is "COOP" as little-endian bytes (`43 4F 4F 50`), but it sits
 behind the 4-bit kind, so on the wire every byte of it is shifted by four bits:
-a HELLO of protocol 2 starts `31 F4 F4 04 25` (kind 1 in the low nibble of byte
+a HELLO of protocol 3 starts `31 F4 F4 04 35` (kind 1 in the low nibble of byte
 0 and the magic's low nibble above it; the magic's top nibble and the
 protocol's low nibble in byte 4). Lanes 1 and 2 are reliable, lane 0
 unreliable.
 
 A packet is malformed (the peer is closed with `FORMAT`) when: the kind is 0 or
-past 8; it came on another lane or with the other reliability; it came from the
-wrong side (a guest sending kinds 2-4 or 7-8, a host sending 1); a field is out
-of its range or a read runs past the end; a padding bit is set; JOINED or LEFT
-has bytes after its header; a world key's bytes differ in count from its size;
+past 9; it came on another lane or with the other reliability; it came from the
+wrong side (a guest sending kinds 2-4 or 7-9, a host sending 1); a field is out
+of its range or a read runs past the end; a padding bit is set; JOINED, LEFT or
+CUT has bytes after its header; a world key's bytes differ in count from its size;
 a payload is empty (STATE excepted). Field rules: HELLO's magic must match;
 WELCOME needs `seats >= 2`, `1 <= seat < seats`, `tick_hz >= 1`; LEFT never
 names seat 0; STATE with `has_ack = 0` carries zero ack, mask and wait;
@@ -140,13 +142,15 @@ Rules of the session on top of a well-formed packet, also `FORMAT`:
 - Guest: lane 1 opens with exactly one WELCOME; JOINED names a seat below
   `seats` that is not the guest's own and was not announced; LEFT names an
   announced seat other than the host's (its end closes the session); RECORD only after the host's seat joined (the JOINED of seat
-  0, which an honest host sends right behind the welcome on the same lane). A
+  0, which an honest host sends right behind the welcome on the same lane); CUT
+  only then too, and only to a guest whose `baseline_max` is not zero. A
   BASELINE_FIRST while a baseline is open, a total above the guest's
   `baseline_max`, a PIECE with no baseline open or past the total.
 - Lanes do not wait for each other, so a STATE or a baseline may overtake the
   welcome and the host's JOINED. A STATE before the host's seat joined is
-  dropped as if lost; a baseline is put together and handed out right after
-  that JOINED, so `SEAT_JOINED` of seat 0 precedes everything of the host's.
+  dropped as if lost; a baseline is put together and waits for its CUT, which
+  comes behind that JOINED, so `SEAT_JOINED` of seat 0 precedes everything of
+  the host's.
 
 ## Handshake
 
@@ -305,18 +309,33 @@ The guest puts the pieces together in its own buffer and hands out one
 `BASELINE` event with the host tick of the send. `coop_session_baseline_progress`
 reports bytes handed over (host) or received (guest).
 
-Records overtake a baseline in flight, since lanes do not wait for each other,
-and the session does not hold them back. BASELINE_FIRST carries how many records
-the host had sent to that seat before the call; the event reports it as
-`records_before`. The guest counts the RECORD events from the host since
-WELCOME: the first `records_before` of them precede the baseline's cut and are
-already inside it, the later ones follow it and must be applied after it. The
-session hands a whole baseline out only once every one of those records has
-come (the reliable lane delivers them in order, or the peer disconnects), so a
-game never waits on a record the count names. The count is the host's word: one
-past what it sent holds the baseline back for good instead of having the game
-drop every later record as inside it, and the game's own wait for a baseline
-ends the join. Between WELCOME and BASELINE, state packets describe a world the
+`coop_session_send_baseline` cuts the baseline: it sends a CUT on the records
+lane at once, ordered with the records, and refuses the baseline whole (`FULL`)
+when that lane has no room for it. Records sent before the call are inside the
+baseline; records sent after it apply on top of it. The bytes travel on their
+own lane, so records overtake them; the guest puts the order back:
+
+- The k-th CUT on the records lane cuts the k-th baseline on the baseline lane;
+  both lanes keep their order, so either may arrive first.
+- From the moment the guest reads a CUT whose baseline is not out yet, it holds
+  every later host record (and any later CUT) in arrival order.
+- A baseline goes out as `BASELINE` once it is whole and its CUT has been read;
+  the records held behind its CUT follow it, one per poll, up to the next open
+  CUT. The game sees the records before the cut, `BASELINE`, the records after
+  it; it counts nothing.
+- The guest has room for one baseline. A newer baseline that is whole before
+  an older one's CUT came replaces it (a game sending baselines back to back on
+  a lossy path): the records between their cuts are inside the newer one and
+  are not handed out.
+- The hold is bounded: `record_hold_max` bytes (zero: `baseline_max`; never
+  less than one largest record), each record or CUT held costing 9 bytes more.
+  Past it the guest closes with `BACKLOG`. A CUT whose baseline never comes
+  ends there, or at the game's own limit for a join with no baseline: the
+  session never times a join out. A baseline whose CUT never comes is never
+  handed out.
+
+Seat notices are not held: `SEAT_JOINED` and `SEAT_LEFT` reach the game when
+they arrive. Between WELCOME and BASELINE, state packets describe a world the
 guest does not hold yet.
 
 ## Memory
@@ -324,8 +343,8 @@ guest does not hold yet.
 All of it is taken in `coop_session_host` / `coop_session_join`: about 24 KB of
 fixed state for 8 seats (2.6 KB per seat, mostly the fate window, and the
 table of 32 waiting peers), one scratch
-buffer of the larger of the state limit and `COOP_RELIABLE_CAP`, and the
-baseline buffers above.
+buffer of the larger of the state limit and `COOP_RELIABLE_CAP`, the
+baseline buffers above, and on a guest that takes baselines the record hold.
 
 ## Validation
 
@@ -349,7 +368,7 @@ All four suites run on `net_link_sim` in virtual time, label `core`:
   `STALLED` for a notice and for a welcome; the event queue at its worst case (a
   takeover whose notices stall six guests, then a kick while they are handed
   out; every seat kicked between two polls; a stall cascade; a full link batch);
-  records refused before a baseline not counted in `records_before`; the
+  a baseline whose cut finds no room is refused whole; the
   leave-code relay; time that goes back; nothing leaves
   without `end_tick`; exact size limits; one baseline at a time and the guest's
   limit; role and argument errors; configs out of range; every close name.
@@ -368,15 +387,19 @@ All four suites run on `net_link_sim` in virtual time, label `core`:
   the handshake seed; a stalled side and a loop that stops reading; the peer tick on both roles within bands at 59.5, 60 and 60.5
   Hz and jitter up to 60 ms; a 150 KB baseline whole under loss and a rate limit
   behind records; a 500 KB baseline on Steam-sized link limits with records
-  flowing; `records_before` and progress; a baseline of a leaving seat dropped.
+  flowing; records sent before and after a baseline's cut keep their side of it
+  though the later ones overtake it, and progress; a baseline of a leaving seat
+  dropped.
 - `test_coop_hostile`: a raw link throws garbage, cut packets and well-formed
   illegal ones at a host (before and after its handshake) and at a guest (from
   a raw host link); each offender is closed with `FORMAT`, the session goes on
   and the seats that behave keep their traffic; a peer that replays its numbers
   and stamps is heard once, and a forged stamp never makes its peer tick
-  negative; a baseline whose `records_before` counts records never sent never
-  reaches the game while every record does, and an honest count hands it out
-  right after its last record.
+  negative; CUT before the host's seat joined, on the wrong lane or to a guest
+  that takes no baselines closes with `FORMAT`; two cuts back to back each keep
+  their records; a baseline ahead of its cut waits for it and a newer one
+  replaces it; a cut with no baseline, or cuts alone, fill the hold and close
+  with `BACKLOG`, no later record reaching the game.
 
 `node features/validate_contracts.mjs` checks this contract.
 
@@ -409,7 +432,9 @@ FUZZ_SEED_DIR=corpus/fuzz_coop_wire ~/g67-fuzz/coop-net/fuzz_coop_wire
   sizes in range, WELCOME first with a seat in 1..seats-1, SEAT_JOINED before
   anything from a seat and SEAT_LEFT its last, nothing after CLOSED, an honest
   seat's records once and in order and its states never twice, each with the
-  bytes sent, and no attack that closes the honest guest or unseats it.
+  bytes sent, an honest host's baseline after every record before its cut and
+  before every record after it, and no attack that closes the honest guest or
+  unseats it.
 
 ## Compatibility
 

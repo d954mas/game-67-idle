@@ -36,10 +36,8 @@ enum {
     LAG_TICKS = 60,           /* the layer's longest pause: a copy touched within it may still move */
     STUCK_TICKS = 120,        /* 2 s */
     CONNECT_TICKS_MAX = 600,  /* 10 s for each guest to be seated, and for a late one to hold the table */
-    /* What a late joiner keeps of the host's records until its table comes: lanes do not wait for
-       each other, so records sent after the table may arrive before it. Their bytes are sized for
-       that many of the session's largest records, so the count alone ever runs out. */
-    HELD_RECORDS_MAX = 64,
+    /* Bytes of the host's records a late joiner's session holds while its table travels. */
+    RECORD_HOLD_MAX = 1u << 20,
     BLOB_MAX = 65536, /* a `send`'s largest record, the parser's limit */
     KNOCK_FLAG = 1u << 0,     /* seam flag bit the stand gives a knocked mannequin */
     /* An owner's poses kept per body for the playback measures: the deepest a copy plays
@@ -161,17 +159,7 @@ typedef struct endpoint {
     bool joining;        /* a join is due: it connects once the network has a place for it */
     bool late;           /* connected after tick 0: its world waits for the host's table */
     bool awaiting_table;
-    bool before_known;   /* the table came, and with it the host's records_before */
     uint32_t join_tick;
-    uint64_t records_before;
-    uint64_t records_seen; /* RECORD events of the host since its welcome */
-    uint32_t held_count, held_used, held_capacity;
-    struct {
-        uint8_t seat;
-        uint32_t tick, at, size;
-        uint64_t seq;
-    } held[HELD_RECORDS_MAX];
-    uint8_t *held_bytes; /* held_capacity, while late */
     uint8_t index; /* endpoint 0 is the host, g its seat */
     stand_world_t *world;
     body_sync_t *sync;
@@ -2079,38 +2067,11 @@ static void host_greet(body_sync_stand_t *st, uint8_t seat) {
     }
 }
 
-static bool hold_record(endpoint_t *ep, const coop_event_t *ev) {
-    if (!ep->held_bytes || ep->held_count >= HELD_RECORDS_MAX || ev->size > ep->held_capacity - ep->held_used) {
-        return false;
-    }
-    memcpy(ep->held_bytes + ep->held_used, ev->data, ev->size);
-    uint32_t i = ep->held_count++;
-    ep->held[i].seat = ev->seat;
-    ep->held[i].tick = ev->tick;
-    ep->held[i].at = ep->held_used;
-    ep->held[i].size = ev->size;
-    ep->held[i].seq = ep->records_seen;
-    ep->held_used += ev->size;
-    return true;
-}
-
-/* The table is in: the records sent after it, held until now, follow it in their order; the first
-   records_before of the session were cut into the table and are dropped. */
-static void table_taken(body_sync_stand_t *st, endpoint_t *ep, uint64_t records_before) {
-    ep->records_before = records_before;
-    ep->before_known = true;
+/* The table is in: the host's records from here on follow it. */
+static void table_taken(body_sync_stand_t *st, endpoint_t *ep) {
     ep->awaiting_table = false;
     ep->built = true;
     st->left[ep->index] = false;
-    for (uint32_t i = 0; i < ep->held_count && ep->active; i++) {
-        if (ep->held[i].seq > records_before &&
-            !record_in(st, ep, ep->held[i].seat, ep->held[i].tick, ep->held_bytes + ep->held[i].at, ep->held[i].size)) {
-            close_peer(st, ep, ep->held[i].seat);
-        }
-    }
-    ep->held_count = ep->held_used = 0;
-    free(ep->held_bytes);
-    ep->held_bytes = NULL;
 }
 
 static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
@@ -2167,17 +2128,8 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
             }
             break;
         case COOP_EVENT_RECORD:
-            if (ep->late) {
-                ep->records_seen++;
-                if (ep->before_known && ep->records_seen <= ep->records_before) {
-                    break;
-                }
-                if (ep->awaiting_table) {
-                    if (!hold_record(ep, &ev)) {
-                        guest_leave(st, ep->index); /* its order cannot be kept */
-                    }
-                    break;
-                }
+            if (ep->awaiting_table) {
+                break; /* sent before the table was cut: inside it */
             }
             if (!record_in(st, ep, ev.seat, ev.tick, ev.data, ev.size)) {
                 close_peer(st, ep, ev.seat);
@@ -2192,7 +2144,7 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
                 guest_leave(st, ep->index);
                 break;
             }
-            table_taken(st, ep, ev.records_before);
+            table_taken(st, ep);
             break;
         }
     }
@@ -2777,13 +2729,8 @@ static void try_join(body_sync_stand_t *st, uint8_t g) {
     }
     ep->ticks_run = due(ep, st->now);
     ep->session = guest_session(st, ep, st->start_tick[g] + ep->ticks_run);
-    ep->held_capacity = ep->session ? HELD_RECORDS_MAX * coop_session_record_max(ep->session) : 0u;
-    ep->held_bytes = ep->session ? malloc(ep->held_capacity) : NULL;
-    if (!ep->held_bytes) {
-        /* Out of memory: it stays away, and a session it would never poll closes, or the host
-           would hold a seat for it. */
-        coop_session_destroy(ep->session);
-        ep->session = NULL;
+    if (!ep->session) {
+        /* Out of memory: it stays away. */
         net_link_destroy(ep->link);
         ep->link = NULL;
         return;
@@ -5181,7 +5128,6 @@ static void endpoint_free(endpoint_t *ep) {
     free(ep->drawn_rings);
     free(ep->drawn_paused);
     free(ep->drawn_turns);
-    free(ep->held_bytes);
     if (ep->world) {
         stand_world_destroy(ep->world);
         free(ep->world);
@@ -5246,7 +5192,8 @@ static const uint64_t STAND_BUILD_KEY = 0xB0D75A11C0DEull ^ BODY_SYNC_TICK_HZ;
 
 static coop_session_t *guest_session(body_sync_stand_t *st, endpoint_t *ep, uint32_t tick) {
     coop_session_config_t gc = {.link = ep->link, .build_key = STAND_BUILD_KEY, .player_key = ep->index, .world_key = st->scene.name,
-                                .world_key_size = (uint32_t)strlen(st->scene.name), .tick = tick, .baseline_max = BODY_SYNC_TABLE_MAX};
+                                .world_key_size = (uint32_t)strlen(st->scene.name), .tick = tick, .baseline_max = BODY_SYNC_TABLE_MAX,
+                                .record_hold_max = RECORD_HOLD_MAX};
     return ep->link ? coop_session_join(&gc) : NULL;
 }
 

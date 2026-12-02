@@ -54,7 +54,9 @@ typedef struct run {
     double now;
 } run_t;
 
+/* An honest baseline: the count of records sent before its cut, four bytes, then this. */
 static uint8_t baseline[BASELINE_MAX];
+static uint8_t baseline_out[BASELINE_MAX];
 
 static void honest_bytes(uint8_t *bytes, uint32_t count, uint32_t size) {
     for (uint32_t i = 0; i < size; i++) {
@@ -100,7 +102,14 @@ static void check_event(run_t *r, int which, const coop_session_t *session, cons
         return;
     case COOP_EVENT_BASELINE:
         FUZZ_CHECK(!host && w->welcomed && w->joined[COOP_SEAT_HOST] && e->size <= BASELINE_MAX);
-        FUZZ_CHECK(!w->honest[COOP_SEAT_HOST] || memcmp(e->data, baseline, e->size) == 0);
+        if (w->honest[COOP_SEAT_HOST]) {
+            FUZZ_CHECK(e->size >= 4 && memcmp(e->data + 4, baseline + 4, e->size - 4) == 0);
+            uint32_t cut = (uint32_t)e->data[0] | ((uint32_t)e->data[1] << 8) | ((uint32_t)e->data[2] << 16) | ((uint32_t)e->data[3] << 24);
+            /* No record sent after the cut came before it; the next one is the first after the
+               cut (later than next_record only when a newer baseline replaced an older one). */
+            FUZZ_CHECK(cut >= w->next_record[COOP_SEAT_HOST]);
+            w->next_record[COOP_SEAT_HOST] = cut;
+        }
         return;
     default:
         break;
@@ -197,7 +206,13 @@ static void honest_send(run_t *r, uint8_t what) {
                 if (coop_session_seated(session, seat)) {
                     honest_to(r, which, seat, what);
                     if (what & 1u) {
-                        coop_session_send_baseline(session, seat, baseline, 1 + (uint32_t)what * 13u % BASELINE_MAX);
+                        uint32_t cut = r->records_sent[which][seat];
+                        uint32_t size = 1 + (uint32_t)what * 13u % BASELINE_MAX; /* 14 or more: `what` is odd */
+                        memcpy(baseline_out, baseline, size);
+                        for (int i = 0; i < 4; i++) {
+                            baseline_out[i] = (uint8_t)(cut >> (8 * i));
+                        }
+                        coop_session_send_baseline(session, seat, baseline_out, size);
                     }
                 }
             }
@@ -326,7 +341,10 @@ static void write_seeds(void) {
         }
         seed_tick(2);
         uint32_t total = 20 + s * 30;
-        seed_msg((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .tick = 501, .total = total, .records_before = s, .bytes = payload, .size = 20});
+        if (s % 3 != 2) {
+            seed_msg((coop_wire_msg_t){.kind = COOP_WIRE_CUT});
+        }
+        seed_msg((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .tick = 501, .total = total, .bytes = payload, .size = 20});
         for (uint32_t at = 20; at < total; at += 30) {
             seed_msg((coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_PIECE, .bytes = payload, .size = total - at < 30 ? total - at : 30});
         }

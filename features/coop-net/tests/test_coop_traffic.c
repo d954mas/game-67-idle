@@ -896,13 +896,15 @@ static void test_a_baseline_on_a_link_with_steam_limits(void) {
 }
 
 typedef struct cut_run {
-    uint32_t records;            /* RECORD events from the host since WELCOME */
-    uint32_t records_at_baseline;
-    uint64_t records_before;
+    uint32_t records;   /* RECORD events from the host since WELCOME */
+    uint32_t next;      /* the number the next record must carry */
+    uint32_t out_of_order;
+    uint32_t before_baseline; /* records handed out before BASELINE */
     bool baseline;
     uint32_t guest_progress_seen;
 } cut_run_t;
 
+/* Each record carries its number, four bytes little-endian. */
 static void cut_event(void *context, coop_world_t *w, int side, const coop_event_t *event) {
     cut_run_t *run = context;
     (void)w;
@@ -910,15 +912,27 @@ static void cut_event(void *context, coop_world_t *w, int side, const coop_event
         return;
     }
     if (event->type == COOP_EVENT_RECORD) {
+        uint32_t number = 0;
+        if (event->size == 4) {
+            memcpy(&number, event->data, 4);
+        }
+        run->out_of_order += number != run->next ? 1U : 0U;
+        run->next = number + 1;
         run->records++;
+        run->before_baseline += run->baseline ? 0U : 1U;
     } else if (event->type == COOP_EVENT_BASELINE) {
         run->baseline = true;
-        run->records_at_baseline = run->records;
-        run->records_before = event->records_before;
     }
 }
 
-static void test_records_before_a_baseline_and_its_progress(void) {
+static void send_numbered(uint32_t *sent) {
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, sent, 4));
+    (*sent)++;
+}
+
+/* The game reads every record sent before the baseline's cut before it and every later one after
+   it, though the later ones overtake the baseline on their faster lane. */
+static void test_records_keep_their_side_of_the_cut(void) {
     static uint8_t baseline[60000];
     static cut_run_t run;
     memset(&run, 0, sizeof(run));
@@ -936,18 +950,17 @@ static void test_records_before_a_baseline_and_its_progress(void) {
     uint32_t total = 0;
     TEST_ASSERT_FALSE(coop_session_baseline_progress(world.host, 1, &done, &total));
     TEST_ASSERT_FALSE(coop_session_baseline_progress(world.guest[0], COOP_SEAT_HOST, &done, &total));
-    uint8_t record = 1;
+    uint32_t sent = 0;
     for (int i = 0; i < 5; i++) {
-        TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, &record, 1));
+        send_numbered(&sent);
     }
+    uint32_t cut = sent;
     TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(world.host, 1, baseline, sizeof(baseline)));
     TEST_ASSERT_TRUE(coop_session_baseline_progress(world.host, 1, &done, &total));
     TEST_ASSERT_TRUE(done == 0 && total == sizeof(baseline));
     uint32_t host_done = 0;
-    uint32_t sent = 5;
     for (int step = 0; step < 120 && !run.baseline; step++) {
-        TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, &record, 1));
-        sent++;
+        send_numbered(&sent);
         coop_world_step(&world);
         if (coop_session_baseline_progress(world.host, 1, &done, &total)) {
             TEST_ASSERT_TRUE(done >= host_done && done < total);
@@ -960,18 +973,19 @@ static void test_records_before_a_baseline_and_its_progress(void) {
     }
     TEST_ASSERT_TRUE(run.baseline);
     TEST_ASSERT_TRUE(run.guest_progress_seen > 10);
-    TEST_ASSERT_EQUAL_UINT32(5, run.records_before);
-    /* Records sent while it travelled overtook it. */
-    TEST_ASSERT_TRUE(run.records_at_baseline > run.records_before + 10);
+    /* The later records were on their way long before the baseline was whole... */
+    TEST_ASSERT_TRUE(sent > cut + 10);
+    /* ...and still none of them came before it. */
+    TEST_ASSERT_EQUAL_UINT32(cut, run.before_baseline);
     TEST_ASSERT_FALSE(coop_session_baseline_progress(world.host, 1, &done, &total));
     TEST_ASSERT_FALSE(coop_session_baseline_progress(world.guest[0], COOP_SEAT_HOST, &done, &total));
     for (int step = 0; step < 30; step++) {
-        TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, 1, &record, 1));
-        sent++;
+        send_numbered(&sent);
         coop_world_step(&world);
     }
     coop_world_run(&world, 0.5);
     TEST_ASSERT_EQUAL_UINT32(sent, run.records);
+    TEST_ASSERT_EQUAL_UINT32(0, run.out_of_order);
     coop_world_close(&world);
 }
 
@@ -1352,7 +1366,7 @@ int main(void) {
     RUN_TEST(test_the_handshake_seeds_the_round_trip_until_state_flows);
     RUN_TEST(test_a_stalled_side_does_not_measure_its_stall);
     RUN_TEST(test_a_baseline_on_a_link_with_steam_limits);
-    RUN_TEST(test_records_before_a_baseline_and_its_progress);
+    RUN_TEST(test_records_keep_their_side_of_the_cut);
     RUN_TEST(test_no_state_packet_comes_twice_on_a_repeating_network);
     RUN_TEST(test_a_receiver_frozen_past_the_wrap_takes_fresh_packets);
     RUN_TEST(test_idle_ticks_leave_the_packet_rate_to_the_game);
