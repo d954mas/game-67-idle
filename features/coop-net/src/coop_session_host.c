@@ -21,12 +21,13 @@ static void drop_pending(coop_session_t *session, int slot, uint32_t reason) {
     session->pending[slot] = (coop_pending_t){0};
 }
 
-/* Sends `msg` to every seated guest but `except`; a guest whose queue refuses it is closed,
-   since its view of the seats would differ from the host's from then on. */
+/* Sends `msg` to every seated guest but `except`, through its outbox; a guest whose outbox is
+   full stopped reading and is closed, since its view of the seats would differ from the host's
+   from then on. */
 static void tell_guests(coop_session_t *session, uint8_t except, const coop_wire_msg_t *msg) {
     uint32_t stalled = 0;
     for (uint8_t seat = 1; seat < session->seats; seat++) {
-        if (seat != except && session->seat[seat].seated && !coop_session_send_wire(session, session->seat[seat].peer, msg)) {
+        if (seat != except && session->seat[seat].seated && !coop_session_send_session(session, &session->seat[seat], msg)) {
             stalled |= 1U << seat;
         }
     }
@@ -105,9 +106,9 @@ static uint8_t open_seat(const coop_session_t *session) {
     return COOP_SEAT_NONE;
 }
 
-/* Welcome and roster for the newcomer: false when its queue refused them. */
+/* Welcome and roster for the newcomer, through its outbox: false only when that is full. */
 static bool welcome(coop_session_t *session, uint8_t seat) {
-    net_link_peer_t peer = session->seat[seat].peer;
+    coop_seat_t *to = &session->seat[seat];
     coop_wire_msg_t msg = {
         .kind = COOP_WIRE_WELCOME,
         .seat = seat,
@@ -117,7 +118,7 @@ static bool welcome(coop_session_t *session, uint8_t seat) {
         .bytes = session->world_key,
         .size = session->world_key_size,
     };
-    if (!coop_session_send_wire(session, peer, &msg)) {
+    if (!coop_session_send_session(session, to, &msg)) {
         return false;
     }
     for (uint8_t other = 0; other < session->seats; other++) {
@@ -126,7 +127,7 @@ static bool welcome(coop_session_t *session, uint8_t seat) {
             continue;
         }
         coop_wire_msg_t notice = {.kind = COOP_WIRE_JOINED, .seat = other, .identity = path->identity};
-        if (!coop_session_send_wire(session, peer, &notice)) {
+        if (!coop_session_send_session(session, to, &notice)) {
             return false;
         }
     }
@@ -268,7 +269,10 @@ static void feed_baseline(coop_session_t *session, coop_seat_t *path) {
         if (!net_link_stats(session->link, path->peer, &stats)) {
             return;
         }
-        /* Waits for room: a piece never takes the session's reserve or meets FULL. */
+        /* Waits for room, and behind the session's own messages (its cut first). */
+        if (path->outbox_count > 0) {
+            return;
+        }
         if (stats.pending_reliable_bytes > 0 && (uint64_t)stats.pending_reliable_bytes + header + chunk > baseline_ceiling(session)) {
             return;
         }

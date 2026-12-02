@@ -222,22 +222,29 @@ emptied the link, so its own stall never reads as the peer's silence:
   heartbeat, its silence and stall clocks start over.
 - **Stall.** A host closes with `STALLED` (the seat kept as for any end but a
   kick) a guest whose game acknowledged no newer state packet of the host's for
-  `silence_timeout_s`, this tick's acknowledgements included. A session
-  acknowledges a packet only once its poll took it, so this is the game
+  `silence_timeout_s`, this tick's acknowledgements included, judged on the
+  newest acknowledged packet number however far behind the fate window it is.
+  A session acknowledges a packet only once its poll took it, so this is the game
   reading, whatever its transport acknowledged into a receive buffer (Steam
   does, while the game does not poll). The host sends a state packet at least
   every heartbeat, so a reading guest acknowledges within about a second; a
   path that delivers none for the timeout counts as stalled, unplayable all
   the same.
-- **Full.** Every path keeps `COOP_SESSION_RESERVE` reliable bytes (a welcome
-  with the largest world key, a JOINED and a LEFT for every other seat, a cut,
-  twice over for framing) free of the game's sends. A record that would take
-  that reserve, or that the link refuses, is answered `COOP_SEND_FULL` and not
-  sent; nothing closes and the game decides. Baseline pieces wait for room the
-  same way. A session message that still does not fit, which only a guest that
-  stopped reading can cause, closes it `STALLED`. A link whose reliable
-  capacity is known and holds fewer than three largest messages, or no largest
-  message beside the reserve, is refused at create.
+- **Full.** The session's own reliable messages (welcome and roster, seat
+  notices, a baseline's cut) never close anyone on `FULL`: one the link cannot
+  take waits in the path's outbox and goes, in order, before anything later on
+  that path, retried at every `end_tick`. The outbox holds `COOP_OUTBOX_MAX`
+  messages (24 at 8 seats): a welcome and the roster, a cut, and a LEFT and a
+  JOINED for several changes of other seats while the guest cannot take them;
+  only a guest that stopped reading fills it, and then it is closed `STALLED`.
+  Every path also keeps `COOP_SESSION_RESERVE` reliable bytes free of the
+  game's sends. A record while the outbox is not empty, one that would take
+  the reserve, or one the link refuses is answered `COOP_SEND_FULL` and not
+  sent; nothing closes and the game decides. Baseline pieces wait the same
+  way, behind their cut. A link whose reliable capacity is known and holds
+  fewer than three largest messages, or no largest message beside the
+  reserve, is refused at create. The only closes are the acknowledgement
+  deadline (`STALLED`), silence (`TIMEOUT`) and a full outbox.
 - **Flood.** A path delivers at most `state_per_tick_max` state packets a tick
   (default 33, all an acknowledgement can name) on this side's clock, empty
   ones included; unused allowance carries over for `COOP_STATE_BURST_TICKS`

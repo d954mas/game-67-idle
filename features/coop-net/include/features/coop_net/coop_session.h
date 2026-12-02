@@ -83,8 +83,8 @@ enum {
     COOP_CLOSE_KICKED = 1010,
     COOP_CLOSE_REPLACED = 1011, /* the same player connected again and took the seat over */
     /* The peer's game stopped reading: it acknowledged no newer state packet for
-       config.silence_timeout_s, or a session message did not fit its queue (only a guest that
-       stopped reading fills the session's reserve). */
+       config.silence_timeout_s, or the session's messages waiting for its link filled the
+       path's outbox (only a guest that stopped reading fills it). */
     COOP_CLOSE_STALLED = 1012,
     COOP_CLOSE_BACKLOG = 1013,  /* guest: the records held behind a baseline passed config.record_hold_max */
     COOP_CLOSE_TIMEOUT = 1014,  /* nothing came from the peer for config.silence_timeout_s */
@@ -332,9 +332,10 @@ uint32_t coop_session_record_max(const coop_session_t *session);
    packet's number for coop_session_packet_fate. */
 coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat, const void *data, uint32_t size, uint16_t *number);
 
-/* One reliable record to `seat`, stamped with this side's tick. FULL when the record would take
-   the session's reserve on that path (COOP_SESSION_RESERVE bytes kept for its own messages) or
-   the link refused it: not sent, nothing closes, and the game decides (wait, merge, kick). */
+/* One reliable record to `seat`, stamped with this side's tick. FULL when the session's own
+   messages wait for that path's link (they go first, in order), when the record would take the
+   session's reserve (COOP_SESSION_RESERVE bytes), or when the link refused it: not sent, nothing
+   closes, and the game decides (wait, merge, kick). */
 coop_send_result_t coop_session_send_record(coop_session_t *session, uint8_t seat, const void *data, uint32_t size);
 
 /* A baseline to one guest: the whole world as the game packs it, cut at this call. A small

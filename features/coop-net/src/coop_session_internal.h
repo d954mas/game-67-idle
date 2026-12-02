@@ -29,6 +29,19 @@ enum {
    own messages: a welcome with the largest world key, a JOINED and a LEFT notice for every other
    seat (a takeover cascade), a baseline's cut, all twice for a transport's framing. Only a guest
    that stopped reading ever fills it, and then a notice that does not fit closes it STALLED. */
+/* Session messages one path holds while its link has no room for them, sent in order before
+   anything later on that path: a welcome and the roster (COOP_SEATS_MAX), a cut, and two notices
+   (a LEFT and a JOINED) for each change of another seat while the guest cannot take them. Only
+   a guest that stopped reading fills it; past it, that guest is closed STALLED. */
+enum {
+    COOP_OUTBOX_MAX = 2 * COOP_SEATS_MAX + 16,
+    COOP_OUTBOX_ENTRY_MAX = COOP_WIRE_WELCOME_BYTES + COOP_WORLD_KEY_MAX, /* the largest: a welcome */
+};
+typedef struct coop_outbox_entry {
+    uint8_t lane;
+    uint16_t size;
+    uint8_t bytes[COOP_OUTBOX_ENTRY_MAX];
+} coop_outbox_entry_t;
 #define COOP_SESSION_RESERVE \
     (2U * (COOP_WIRE_WELCOME_BYTES + COOP_WORLD_KEY_MAX + 2U * COOP_SEATS_MAX * COOP_WIRE_JOINED_BYTES + COOP_WIRE_CUT_BYTES))
 /* A side that went longer than this between two set_time calls measured its own stall:
@@ -66,6 +79,13 @@ typedef struct coop_seat {
     bool watched;
     double heard_s;
     double acked_s;
+    /* The newest state packet of this side's the peer acknowledged, by its 16-bit number,
+       whatever the fate window still remembers. */
+    bool ack_known;
+    uint16_t ack_newest;
+    coop_outbox_entry_t outbox[COOP_OUTBOX_MAX];
+    uint8_t outbox_head;
+    uint8_t outbox_count;
     /* Bytes handed to the link for this path and taken from it, per lane, session headers in. */
     uint64_t sent_bytes[COOP_LANE_COUNT];
     uint64_t received_bytes[COOP_LANE_COUNT];
@@ -113,6 +133,7 @@ struct coop_session {
     uint32_t scratch_size;
     uint32_t reliable_max; /* the link's reliable limit, capped at COOP_RELIABLE_CAP */
     uint32_t reserve_bytes; /* COOP_SESSION_RESERVE: kept free of game sends on every path */
+    uint32_t outbox_max;    /* COOP_OUTBOX_MAX */
 
     coop_seat_t seat[COOP_SEATS_MAX];
     coop_pending_t pending[COOP_PENDING_MAX];
@@ -158,6 +179,11 @@ net_link_send_result_t coop_session_link_send(coop_session_t *session, net_link_
                                               uint32_t size);
 /* Counts a message the link delivered from `peer`. */
 void coop_session_count_in(coop_session_t *session, const net_link_event_t *event);
+/* Sends one reliable session message on `path`, or holds it in the path's outbox while the link
+   has no room or earlier ones wait; false only when the outbox is full. */
+bool coop_session_send_session(coop_session_t *session, coop_seat_t *path, const coop_wire_msg_t *msg);
+/* Sends what the outboxes hold, in order, while their links take it. */
+void coop_session_flush_outboxes(coop_session_t *session);
 /* Sends one session message; false when the link did not take it. */
 bool coop_session_send_wire(coop_session_t *session, net_link_peer_t peer, const coop_wire_msg_t *msg);
 void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz);

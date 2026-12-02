@@ -458,14 +458,15 @@ static void test_a_kept_seat_survives_a_stalled_return(void) {
     coop_world_join(&world, 1, &other);
     coop_world_run(&world, 0.3);
     TEST_ASSERT_EQUAL_UINT8(2, welcomed_seat(1));
-    /* Now the roster has one JOINED more than the queue takes. */
+    /* Now the roster has one JOINED more than the queue takes: the rest waits in the outbox and
+       the returning player takes its kept seat. */
     coop_log_clear(&world.host_log);
     coop_world_join(&world, 2, &player);
-    coop_world_run(&world, 0.3);
-    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, closed_reason(2));
-    TEST_ASSERT_EQUAL_UINT32(0, world.host_log.count);
-    TEST_ASSERT_FALSE(coop_session_seated(world.host, 1));
-    TEST_ASSERT_TRUE_MESSAGE(coop_session_free_seat(world.host, 1), "the stalled return lost the kept seat");
+    coop_world_run(&world, 0.5);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(2));
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[2], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    TEST_ASSERT_NOT_NULL(coop_log_find(&world.guest_log[2], COOP_EVENT_SEAT_JOINED, 2));
     coop_world_close(&world);
 }
 
@@ -820,6 +821,7 @@ static void test_waiting_peers_never_turn_an_honest_guest_away(void) {
 static void fill_queue(uint8_t seat) {
     static uint8_t record[100];
     world.host->reserve_bytes = 0; /* records may take the session's reserve here: the notices must not fit */
+    world.host->outbox_max = 0;    /* and none waits: the outbox's overflow, a guest that stopped reading */
     for (int i = 0; i < 20; i++) {
         TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_record(world.host, seat, record, sizeof(record)));
     }
@@ -855,17 +857,18 @@ static void test_a_guest_that_stops_reading_is_closed_with_stalled(void) {
     TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, closed_reason(0));
     coop_world_close(&world);
 
-    /* A welcome and roster that cannot fit the newcomer's queue: one message at a time. */
+    /* A welcome and roster that cannot fit the newcomer's queue at once: one message at a time.
+       They wait in its outbox and arrive in order; nobody is closed. */
     net_link_sim_config_t tiny = {.queue_messages = 1};
     coop_world_open(&world, 32, 2, &tiny);
     coop_side_config_t keyed = host_side(4);
     coop_world_host(&world, &keyed);
     coop_side_config_t c = guest_side(3203, 1);
     coop_world_join(&world, 0, &c);
-    coop_world_run(&world, 0.3);
-    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, closed_reason(0));
-    TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(&world.host_log, COOP_EVENT_SEAT_JOINED));
-    TEST_ASSERT_FALSE(coop_session_seated(world.host, 1));
+    coop_world_run(&world, 0.5);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
     coop_world_close(&world);
 }
 

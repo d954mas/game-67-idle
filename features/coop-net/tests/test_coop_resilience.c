@@ -524,6 +524,121 @@ static void test_heartbeats_follow_the_clock_through_slow_frames(void) {
     coop_world_close(&world);
 }
 
+/* Ten state packets a tick over a half-second round trip: every acknowledgement names a packet
+   older than the fate window, yet each one is newer than the last, so the guest is reading. */
+static uint32_t burst_per_tick;
+static void send_burst(void *context, coop_world_t *w, int side) {
+    (void)context;
+    static const uint8_t payload[8] = {1};
+    coop_session_t *session = side == COOP_WORLD_HOST ? w->host : w->guest[side];
+    for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
+        if (coop_session_seated(session, seat) && seat != coop_session_seat(session)) {
+            for (uint32_t i = 0; i < (side == COOP_WORLD_HOST ? burst_per_tick : 1U); i++) {
+                (void)coop_session_send_state(session, seat, payload, sizeof(payload), NULL);
+            }
+        }
+    }
+}
+
+static void test_acknowledgements_past_the_fate_window_still_count(void) {
+    net_link_sim_config_t roomy = {.queue_messages = 8192, .unreliable_queue_bytes = 1U << 20};
+    coop_world_open(&world, 30, 2, &roomy);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &guest);
+    net_link_conditions_t far = {.delay_ms = 250.0F};
+    coop_world_conditions(&world, 0, &far, &far);
+    coop_world_run(&world, 2.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    burst_per_tick = 10;
+    world.on_tick = send_burst;
+    coop_world_run(&world, (double)COOP_SILENCE_TIMEOUT_DEFAULT_S + 10.0);
+    TEST_ASSERT_NULL(host_left(1));
+    coop_world_close(&world);
+}
+
+/* 2048 one-byte records take every message slot of the link; a baseline then waits for its cut
+   in the session's outbox instead of closing the guest, and arrives once the guest reads. */
+static void test_a_cut_the_link_cannot_take_waits_in_the_outbox(void) {
+    world_with(31, 0, 0, 10.0F);
+    static const uint8_t one[1] = {7};
+    for (int i = 0; i < 2048; i++) {
+        (void)coop_session_send_record(world.host, 1, one, 1);
+    }
+    static const uint8_t base[1] = {9};
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_baseline(world.host, 1, base, 1));
+    TEST_ASSERT_EQUAL_UINT8(1, world.host->seat[1].outbox_count); /* the cut waits */
+    coop_world_run(&world, 2.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
+    /* The guest's log keeps only its first events, the records: the host shows the rest left. */
+    TEST_ASSERT_EQUAL_UINT8(0, world.host->seat[1].outbox_count);
+    TEST_ASSERT_FALSE(world.host->seat[1].baseline_busy);
+    TEST_ASSERT_TRUE(world.guest_log[0].count > COOP_WORLD_LOG);
+    coop_world_close(&world);
+}
+
+/* A deaf guest whose link takes nothing while players keep coming and going: its outbox fills,
+   and only then is it closed STALLED. */
+static void test_a_deaf_guests_full_outbox_closes_it(void) {
+    net_link_sim_config_t tight = {.queue_messages = 4};
+    coop_world_open(&world, 33, 3, &tight);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_side_config_t a = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &a);
+    coop_world_run(&world, 0.5);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    coop_log_clear(&world.host_log);
+    world.deaf = 1U;
+    uint32_t churns = 0;
+    for (; churns < COOP_OUTBOX_MAX && !host_left(1); churns++) {
+        coop_side_config_t b = guest_side(OTHER_ID);
+        coop_world_join(&world, 1, &b);
+        coop_world_run(&world, 0.2);
+        coop_world_drop(&world, 1);
+        coop_world_run(&world, 0.2);
+    }
+    const coop_logged_t *left = host_left(1);
+    TEST_ASSERT_NOT_NULL(left);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_STALLED, left->event.reason);
+    TEST_ASSERT_TRUE(churns >= (COOP_OUTBOX_MAX - 4U) / 2U);
+    coop_world_close(&world);
+}
+
+/* A guest frozen for 30 s while its link's slots fill with the host's state and other players
+   come and go: the notices wait in the outbox and reach it after the freeze; nobody is closed. */
+static void test_notices_during_a_freeze_wait_in_the_outbox(void) {
+    net_link_sim_config_t config = {0};
+    coop_world_open(&world, 32, 3, &config);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_side_config_t a = guest_side(GUEST_ID);
+    coop_world_join(&world, 0, &a);
+    coop_world_run(&world, 0.5);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    burst_per_tick = 2;
+    world.on_tick = send_burst;
+    world.frozen = 1U;
+    coop_world_run(&world, 20.0);
+    coop_side_config_t b = guest_side(OTHER_ID);
+    coop_world_join(&world, 1, &b);
+    coop_world_run(&world, 3.0);
+    coop_world_drop(&world, 1);
+    coop_world_run(&world, 7.0);
+    coop_log_clear(&world.guest_log[0]);
+    world.frozen = 0;
+    coop_world_run(&world, 2.0);
+    TEST_ASSERT_NULL(host_left(1));
+    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
+    /* The guest's log fills with the host's state packets; the outbox shows the notices left. */
+    TEST_ASSERT_EQUAL_UINT8(0, world.host->seat[1].outbox_count);
+    TEST_ASSERT_FALSE(coop_session_seated(world.guest[0], 2));
+    coop_world_close(&world);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_guest_stalled_shorter_than_the_timeout_keeps_its_seat);
@@ -546,5 +661,9 @@ int main(void) {
     RUN_TEST(test_a_link_too_small_for_three_largest_messages_is_refused);
     RUN_TEST(test_stalled_follows_what_the_guests_game_acknowledged);
     RUN_TEST(test_heartbeats_follow_the_clock_through_slow_frames);
+    RUN_TEST(test_acknowledgements_past_the_fate_window_still_count);
+    RUN_TEST(test_a_cut_the_link_cannot_take_waits_in_the_outbox);
+    RUN_TEST(test_notices_during_a_freeze_wait_in_the_outbox);
+    RUN_TEST(test_a_deaf_guests_full_outbox_closes_it);
     return UNITY_END();
 }
