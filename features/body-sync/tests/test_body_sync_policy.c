@@ -367,7 +367,7 @@ static void test_a_grant_needs_a_touch_a_budget_and_a_guest(void) {
 /* The host spends a seat's take budget per claim, refills it per tick and keeps the bound of
    owned bodies as a running count. */
 static void test_the_host_bounds_a_seats_takes_per_tick(void) {
-    sync_authority_t h;
+    static sync_authority_t h;
     char err[128];
     sync_authority_init(&h, BODY_SYNC_SEAT_HOST, SEATS, err, sizeof(err));
     h.mode = SYNC_POLICY_INTERACTION;
@@ -652,11 +652,51 @@ static void test_a_duplicate_take_moves_nothing(void) {
 }
 
 static uint32_t gap_calls;
-static float counting_gap(void *context, uint8_t seat, uint32_t slot, uint32_t tick, float *reach) {
-    (void)context, (void)seat, (void)slot, (void)tick;
+static float counting_gap(void *context, uint8_t seat, uint32_t slot, uint32_t tick, float *reach, float at[3]) {
+    (void)context, (void)seat, (void)slot, (void)tick, (void)at;
     gap_calls++;
     *reach = SYNC_POLICY_TAKE_SLOP_M;
     return 0.0f;
+}
+
+/* The shell's measure of a take: touching unless `gap_far`, the body at (slot, tick, seat). */
+static bool gap_far;
+static float placing_gap(void *context, uint8_t seat, uint32_t slot, uint32_t tick, float *reach, float at[3]) {
+    (void)context;
+    *reach = SYNC_POLICY_TAKE_SLOP_M;
+    at[0] = (float)slot;
+    at[1] = (float)tick;
+    at[2] = (float)seat;
+    return gap_far ? INFINITY : 0.0f;
+}
+
+/* The pose a take was judged at is kept only for a take granted, for that ownership: a refused
+   take, another seat's, or any later move leaves none. */
+static void test_a_take_pose_is_kept_only_for_its_granted_take(void) {
+    static sync_authority_t h;
+    char err[128];
+    host_with_bodies(&h, err, sizeof(err), 8);
+    h.take_gap = placing_gap;
+    const body_sync_id_t box = body_sync_id_make(2, 1);
+    const sync_authority_body_t *b = sync_authority_body(&h, box);
+    uint16_t sequence = 1;
+    gap_far = true;
+    send_claim(&h, GUEST, box, BODY_SYNC_HOLD_UNTIL_REST, sequence++);
+    TEST_ASSERT_EQUAL_UINT8(BODY_SYNC_SEAT_HOST, b->seat);
+    TEST_ASSERT_FALSE_MESSAGE(b->take_pose_known, "a refused take left its pose");
+    gap_far = false;
+    const uint16_t granted = sequence++;
+    send_claim(&h, OTHER, box, BODY_SYNC_HOLD_UNTIL_REST, granted);
+    TEST_ASSERT_EQUAL_UINT8(OTHER, b->seat);
+    TEST_ASSERT_TRUE(b->take_pose_known);
+    TEST_ASSERT_EQUAL_UINT32(1000u + 8u * granted, b->take_tick);
+    TEST_ASSERT_TRUE(b->take_at[0] == 2.0f && b->take_at[1] == (float)(1000u + 8u * granted) && b->take_at[2] == (float)OTHER);
+    gap_far = true;
+    send_claim(&h, GUEST, box, BODY_SYNC_HOLD_UNTIL_REST, sequence++); /* refused: the pose stays the grant's */
+    TEST_ASSERT_EQUAL_UINT8(OTHER, b->seat);
+    TEST_ASSERT_TRUE(b->take_pose_known && b->take_at[2] == (float)OTHER);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_assign(&h, box, GUEST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_FALSE_MESSAGE(b->take_pose_known, "a move kept the take's pose");
 }
 
 /* The evidence scans every body on the real seam: a take any cheaper rule refuses never asks it,
@@ -832,6 +872,7 @@ int main(void) {
     RUN_TEST(test_the_owned_count_matches_the_slots_after_any_sequence);
     RUN_TEST(test_a_duplicate_take_moves_nothing);
     RUN_TEST(test_the_evidence_is_asked_last);
+    RUN_TEST(test_a_take_pose_is_kept_only_for_its_granted_take);
     RUN_TEST(test_a_take_granted_after_another_seats_refusal_gets_its_declared_number);
     RUN_TEST(test_a_refused_takes_late_states_never_pass_a_later_grant);
     RUN_TEST(test_refused_takes_move_no_number);

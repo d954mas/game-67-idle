@@ -157,6 +157,7 @@ typedef struct sync_buffered {
 
 typedef struct sync_playback {
     float dt; /* seconds a sample tick lasts at its sender: the Hermite tangents' scale */
+    float max_speed; /* m/s, body_sync_config_t.max_speed: the most a copy record's line plays */
     uint8_t delay_min, delay_max;
     uint32_t local_tick;
     sync_timeline_t timelines[BODY_SYNC_SEATS_MAX];
@@ -164,7 +165,7 @@ typedef struct sync_playback {
 } sync_playback_t;
 
 /* Delay bounds in ticks, 0 for the defaults. */
-void sync_playback_init(sync_playback_t *p, uint32_t tick_hz, uint32_t delay_min, uint32_t delay_max);
+void sync_playback_init(sync_playback_t *p, uint32_t tick_hz, uint32_t delay_min, uint32_t delay_max, float max_speed);
 void sync_playback_forget_body(sync_playback_t *p, uint16_t slot);
 /* The newest snapshot tick a body holds; false when none. */
 bool sync_playback_newest(const sync_playback_t *p, uint16_t slot, uint32_t *tick);

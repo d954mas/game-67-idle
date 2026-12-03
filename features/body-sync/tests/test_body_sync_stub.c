@@ -1068,6 +1068,33 @@ static void test_locks_follow_the_last_owner_on_a_forced_move(void) {
     TEST_ASSERT_EQUAL_INT(0, angular_locks(&other));
 }
 
+/* A body gone from the guest to the host and on to the other guest: the host relays nothing of
+   the guest's old states under the new owner, so no copy goes back to where the guest left it. */
+static void test_no_copy_goes_back_to_an_old_owners_pose(void) {
+    tick_all();
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    for (int i = 0; i < 10; i++) {
+        tick_all();
+    }
+    const b3Vec3 old = b3Body_GetPosition(guest.bodies[0]);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    records(&host, &guest);
+    records(&host, &other);
+    tick_all();
+    b3Body_SetTransform(host.bodies[0], (b3Vec3){old.x + 5.0f, old.y, old.z}, b3Quat_identity);
+    for (int i = 0; i < 30; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_TRUE(fabsf(b3Body_GetPosition(guest.bodies[0]).x - old.x) > 4.0f);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, OTHER, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    records(&host, &guest);
+    records(&host, &other);
+    for (int i = 0; i < 30; i++) {
+        tick_all();
+        TEST_ASSERT_TRUE_MESSAGE(fabsf(b3Body_GetPosition(guest.bodies[0]).x - old.x) > 4.0f, "a copy went back to the old owner's pose");
+    }
+}
+
 /* Steps every world with no state packet delivered: only reliable records move. */
 static void tick_dark(void) {
     tick_no++;
@@ -2448,6 +2475,7 @@ int main(void) {
     RUN_TEST(test_locks_follow_the_last_owner_when_a_settled_hold_returns);
     RUN_TEST(test_locks_follow_the_last_owner_when_its_seat_leaves);
     RUN_TEST(test_locks_follow_the_last_owner_on_a_forced_move);
+    RUN_TEST(test_no_copy_goes_back_to_an_old_owners_pose);
     RUN_TEST(test_a_handover_carries_flags_and_locks);
     RUN_TEST(test_a_grant_of_the_hosts_body_carries_the_hosts_flags);
     RUN_TEST(test_a_grant_as_an_unclaimable_hold_is_refused);

@@ -109,6 +109,11 @@ typedef struct sync_authority_body {
     uint8_t agent_ring; /* host: its agent ring's index plus one (sync_authority_set_agent), 0 none */
     /* Host: a guest owns it by a take this side granted, until that ownership ends. */
     bool granted_take;
+    /* Host: where the shell had the body when it granted that take, at the take's tick: where a
+       contact the new owner claims before its first state finds it. Forgotten at any move. */
+    bool take_pose_known;
+    uint32_t take_tick;
+    float take_at[3];
     /* Guest: the rest episode this ownership's body is in (its owner's tick the rest began on its
        pose, sync_authority_rest_episode), and whether the host's word for exactly that episode
        came. Both are forgotten whenever authority moves or the hold enters or leaves UNTIL_REST. */
@@ -272,9 +277,10 @@ typedef struct sync_authority {
        holder. Never set outside tests. */
     bool plant_table_drops_hold;
     bool plant_seat_left_keeps_bodies;
-    /* Host: the shell's measure of a take's evidence (sync_policy_grant_in_t agent_gap, *reach).
-       None: every take counts as touching, for the parts tested without a world. */
-    float (*take_gap)(void *context, uint8_t seat, uint32_t slot, uint32_t tick, float *reach);
+    /* Host: the shell's measure of a take's evidence (sync_policy_grant_in_t agent_gap, *reach),
+       and where it has the body now (`at`, kept only if the take is granted). None: every take
+       counts as touching, for the parts tested without a world. */
+    float (*take_gap)(void *context, uint8_t seat, uint32_t slot, uint32_t tick, float *reach, float at[3]);
     void *take_context;
     char *error; /* the shell's last-error text, written on INVALID */
     size_t error_size;

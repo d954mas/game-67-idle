@@ -553,6 +553,26 @@ static void test_evidence_follows_the_path_the_host_saw(void) {
     path_end();
 }
 
+/* A target box with a coordinate that is not a number lies nowhere: no contact on any axis. */
+static void test_a_target_off_the_numbers_is_never_touched(void) {
+    path_start();
+    flying_states();
+    path_host->now = 503;
+    path_contact = 102;
+    TEST_ASSERT_TRUE(accepts(measure_at(0.3f, 0.0f, 0.0f)));
+    const float broken[4] = {NAN, INFINITY, -INFINITY, 0.3f};
+    for (int axis = 0; axis < 3; axis++) {
+        for (int k = 0; k < 3; k++) {
+            float c[3] = {0.3f, 0.0f, 0.0f};
+            c[axis] = broken[k];
+            path_verdict_t v = measure_at(c[0], c[1], c[2]);
+            TEST_ASSERT_FALSE_MESSAGE(accepts(v), "a target off the numbers was touched");
+            TEST_ASSERT_TRUE(!v.any || isinf(v.gap));
+        }
+    }
+    path_end();
+}
+
 /* A seat that stops sending leaves its agent's last state: after 1 s, 10 s and 100 s it is no
    evidence at all; while the seat is still heard it places only a contact a chord's spacing after
    it, never one grown by the time since, and only while the claim's lag allows. */
@@ -1324,5 +1344,6 @@ int main(int argc, char **argv) {
     RUN_TEST(test_contact_of_a_refused_take_never_counts);
     RUN_TEST(test_contact_fuzzed_ids_are_stale);
     RUN_TEST(test_evidence_is_capped_and_broken_boxes_never_touch);
+    RUN_TEST(test_a_target_off_the_numbers_is_never_touched);
     return UNITY_END();
 }

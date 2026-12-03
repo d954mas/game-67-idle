@@ -3,9 +3,10 @@
 
 #include "sync_playback.h"
 
-void sync_playback_init(sync_playback_t *p, uint32_t tick_hz, uint32_t delay_min, uint32_t delay_max) {
+void sync_playback_init(sync_playback_t *p, uint32_t tick_hz, uint32_t delay_min, uint32_t delay_max, float max_speed) {
     memset(p, 0, sizeof(*p));
     p->dt = 1.0f / (float)(tick_hz ? tick_hz : 60u);
+    p->max_speed = max_speed;
     p->delay_min = (uint8_t)(delay_min ? delay_min : SYNC_DELAY_MIN);
     p->delay_max = (uint8_t)(delay_max ? delay_max : SYNC_DELAY_MAX);
     if (p->delay_max < p->delay_min) {
@@ -438,6 +439,23 @@ static void normalize(float q[4]) {
     }
 }
 
+/* A copy record's velocity is the line between two of its sender's poses, the sender's word:
+   no faster than max_speed, as a sim record's own is limited on the wire. */
+static void line_velocity(const sync_playback_t *p, const sync_snapshot_t *s0, const sync_snapshot_t *s1, float ticks, float out[3]) {
+    float length = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        out[i] = (s1->position[i] - s0->position[i]) / (ticks * p->dt);
+        length += out[i] * out[i];
+    }
+    length = sqrtf(length);
+    if (!(length <= p->max_speed)) {
+        float k = isfinite(length) && length > 0.0f ? p->max_speed / length : 0.0f;
+        for (int i = 0; i < 3; i++) {
+            out[i] *= k;
+        }
+    }
+}
+
 static void hold(const sync_snapshot_t *s, sync_play_t *out) {
     memcpy(out->position, s->position, sizeof(out->position));
     memcpy(out->rotation, s->rotation, sizeof(out->rotation));
@@ -487,8 +505,8 @@ void sync_playback_sample(const sync_playback_t *p, uint16_t slot, sync_play_t *
             memcpy(out->angular, s0->angular, sizeof(out->angular));
             const sync_snapshot_t *prev = last > 0 ? &b->snapshots[last - 1] : NULL;
             int32_t back = prev ? (int32_t)(s0->tick - prev->tick) : 0;
-            for (int i = 0; !s0->sim && back > 0 && i < 3; i++) {
-                out->velocity[i] = (s0->position[i] - prev->position[i]) / ((float)back * p->dt); /* as below */
+            if (!s0->sim && back > 0) {
+                line_velocity(p, prev, s0, (float)back, out->velocity); /* as below */
             }
         }
         return;
@@ -524,11 +542,11 @@ void sync_playback_sample(const sync_playback_t *p, uint16_t slot, sync_play_t *
     for (int i = 0; i < 3; i++) {
         out->velocity[i] = s0->velocity[i] + (s1->velocity[i] - s0->velocity[i]) * u;
         out->angular[i] = s0->angular[i] + (s1->angular[i] - s0->angular[i]) * u;
-        /* Copy records carry no velocity: the line between the two gives it, for a hold that
-           feeds its owner's motion forward. */
-        if (!s0->sim || !s1->sim) {
-            out->velocity[i] = (s1->position[i] - s0->position[i]) / ((float)span * p->dt);
-        }
+    }
+    /* Copy records carry no velocity: the line between the two gives it, for a hold that feeds
+       its owner's motion forward. */
+    if (!s0->sim || !s1->sim) {
+        line_velocity(p, s0, s1, (float)span, out->velocity);
     }
 }
 

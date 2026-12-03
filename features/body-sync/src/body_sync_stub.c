@@ -784,7 +784,8 @@ static bool eligible(const body_sync_t *s, uint32_t slot, uint8_t seat, stub_bod
         *out = e->out;
         return true;
     }
-    if (!e->has_in) {
+    /* Never an earlier owner's or number's state, stamped as the owner's now. */
+    if (!e->has_in || e->in_from != a->seat || e->in.number != a->number) {
         return false;
     }
     *out = e->in;

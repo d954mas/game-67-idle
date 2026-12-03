@@ -1019,6 +1019,64 @@ static void test_a_forged_relay_is_refused(void) {
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no, packet, size));
 }
 
+/* A guest hears two timelines of a body: the host's and, relayed, its guest owner's, whose
+   sample ticks run behind the host's by the relay's age. A relayed state after the host's own is
+   taken: it is not ordered against the host's clock. */
+static void test_a_relayed_state_after_the_hosts_own_is_taken(void) {
+    tick_all();
+    body_sync_traffic_t t0, t1;
+    uint32_t size = forge(5, 1.0f, 0, 0);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 1u, packet, size));
+    body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &t0);
+    size = forge(5, 1.2f, OTHER, 15);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 2u, packet, size));
+    body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &t1);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(t0.stale, t1.stale, "a relayed state was ordered against the host's timeline");
+    TEST_ASSERT_EQUAL_UINT32(t0.rejected, t1.rejected);
+}
+
+/* A body gone from one guest to the host and on to the other guest: until the new owner's first
+   state comes, the host relays nothing of it, never the old owner's pose stamped as the new one's. */
+static void test_the_host_relays_no_old_owners_state_under_a_new_owner(void) {
+    tick_all();
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    for (int i = 0; i < 10; i++) {
+        tick_all();
+    }
+    const b3Vec3 old = b3Body_GetPosition(guest.bodies[0]);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    records(&host, &guest);
+    records(&host, &other);
+    tick_all();
+    b3Body_SetTransform(host.bodies[0], (b3Vec3){old.x + 5.0f, old.y, old.z}, b3Quat_identity);
+    for (int i = 0; i < 3; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, OTHER, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    records(&host, &guest);
+    records(&host, &other);
+    static sync_codec_t codec;
+    static sync_record_t got[BODY_SYNC_BODIES_MAX];
+    TEST_ASSERT_TRUE(sync_codec_init(&codec, &LIMITS));
+    for (int n = 0; n < 4; n++) {
+        tick_no++;
+        step(&host);
+        uint32_t size = 0;
+        while (body_sync_write_state(host.sync, GUEST, packet, 1200, &size)) {
+            uint32_t count = 0;
+            char why[96];
+            TEST_ASSERT_TRUE(sync_packet_read(&codec, SEATS, packet, size, got, BODY_SYNC_BODIES_MAX, &count, why, sizeof(why)));
+            for (uint32_t k = 0; k < count; k++) {
+                TEST_ASSERT_FALSE_MESSAGE(got[k].slot == 0 && got[k].origin.relayed && fabsf(got[k].position[0] - old.x) < 1.0f,
+                                          "the host relayed the old owner's pose under the new owner");
+            }
+            uint32_t number = host.numbers[GUEST]++;
+            body_sync_state_sent(host.sync, GUEST, number);
+            body_sync_resolve(host.sync, GUEST, number, true);
+        }
+    }
+}
+
 /* A tick far ahead of the clock is dropped and counted, and moves no copy; records the seam does
    not take (here for a body of another generation) do not feed the clock. */
 static void test_only_honest_taken_records_move_a_timeline(void) {
@@ -4309,6 +4367,8 @@ int main(void) {
     RUN_TEST(test_a_copy_again_plays_what_came_while_it_was_local);
     RUN_TEST(test_a_copy_again_does_not_replay_old_snapshots);
     RUN_TEST(test_a_forged_relay_is_refused);
+    RUN_TEST(test_a_relayed_state_after_the_hosts_own_is_taken);
+    RUN_TEST(test_the_host_relays_no_old_owners_state_under_a_new_owner);
     RUN_TEST(test_only_honest_taken_records_move_a_timeline);
     RUN_TEST(test_a_copy_again_keeps_its_drawn_pose);
     RUN_TEST(test_the_data_rides_in_the_handover);

@@ -107,9 +107,6 @@ typedef struct entry {
     float owner_speed; /* m/s, its owner's at the playback pose, as of the last apply as a copy */
     /* Host: where its own world had it when a guest's take was judged, and the take's stamp: the
        target a claim of that guest's contact names, before the take moved it. */
-    bool take_pose_known;
-    uint32_t take_tick;
-    float take_at[3];
     /* A local body's pose its sleep is measured from: the last read awake, or the last move (body_rests). */
     bool sleep_anchored;
     float sleep_at[3], sleep_turn[4];
@@ -257,7 +254,7 @@ static void contact_boxes(b3AABB target, b3AABB agent, b3Vec3 at, sync_contact_s
    the one that comes nearest within its reach; never the velocity they declare
    (sync_authority_contact_measure). The target travelled a round trip, a delay and a tick since
    the touch at most. */
-static float take_gap(void *context, uint8_t seat, uint32_t slot, uint32_t tick, float *reach) {
+static float take_gap(void *context, uint8_t seat, uint32_t slot, uint32_t tick, float *reach, float at[3]) {
     body_sync_t *s = context;
     entry_t *e = &s->entries[slot];
     *reach = 0.0f;
@@ -265,11 +262,9 @@ static float take_gap(void *context, uint8_t seat, uint32_t slot, uint32_t tick,
         return INFINITY;
     }
     b3Vec3 here = b3Body_GetPosition(e->body);
-    e->take_pose_known = true;
-    e->take_tick = tick;
-    e->take_at[0] = here.x;
-    e->take_at[1] = here.y;
-    e->take_at[2] = here.z;
+    at[0] = here.x;
+    at[1] = here.y;
+    at[2] = here.z;
     b3AABB box = b3Body_ComputeAABB(e->body);
     float ticks = evidence_ticks(s, seat), best = INFINITY;
     sync_contact_scene_t scene = {.target_speed = speed_of(e->body), .tick_hz = s->config.tick_hz, .max_speed = s->config.max_speed,
@@ -369,7 +364,7 @@ body_sync_t *body_sync_create(const body_sync_config_t *config) {
     s->authority.mode = config->authority == BODY_SYNC_AUTHORITY_INTERACTION ? SYNC_POLICY_INTERACTION : SYNC_POLICY_HOST;
     sync_sender_init(&s->sender, &s->codec, (uint8_t)config->seats, config->state_budget);
     sync_receiver_init(&s->receiver, config->tick_hz, config->max_speed);
-    sync_playback_init(&s->playback, config->tick_hz, config->delay_min, config->delay_max);
+    sync_playback_init(&s->playback, config->tick_hz, config->delay_min, config->delay_max, config->max_speed);
     for (uint32_t i = 0; i < BODY_SYNC_BODIES_MAX; i++) {
         sync_offset_clear(&s->entries[i].offset);
     }
@@ -403,13 +398,23 @@ void body_sync_destroy(body_sync_t *sync) {
     free(sync);
 }
 
+/* The states received from `seat`: on a guest the host's seat brings every timeline, its own
+   and those it relays. */
+static void forget_received(body_sync_t *s, uint8_t seat, bool keep_states) {
+    for (uint8_t timeline = 0; timeline < BODY_SYNC_SEATS_MAX; timeline++) {
+        if (timeline == seat || (!is_host(s) && seat == BODY_SYNC_SEAT_HOST)) {
+            sync_receiver_forget_seat(&s->receiver, timeline, keep_states);
+        }
+    }
+}
+
 void body_sync_seat_joined(body_sync_t *s, uint8_t seat) {
     if (!s || !seat_ok(s, seat) || (!is_host(s) && seat != BODY_SYNC_SEAT_HOST)) {
         return;
     }
     sync_authority_seat_joined(&s->authority, seat);
     sync_sender_seat(&s->sender, seat, true);
-    sync_receiver_forget_seat(&s->receiver, seat, false);
+    forget_received(s, seat, false);
     sync_playback_forget_seat(&s->playback, seat, false);
     s->joined[seat] = true;
 }
@@ -420,7 +425,7 @@ void body_sync_seat_left(body_sync_t *s, uint8_t seat) {
     }
     s->joined[seat] = false;
     sync_sender_seat(&s->sender, seat, false);
-    sync_receiver_forget_seat(&s->receiver, seat, true);
+    forget_received(s, seat, true);
     sync_playback_forget_seat(&s->playback, seat, true);
     sync_authority_seat_left(&s->authority, seat);
 }
@@ -585,8 +590,8 @@ body_sync_contact_verdict_t body_sync_check_contact(const body_sync_t *s, uint8_
     const sync_authority_body_t *tb = sync_authority_body_const(&s->authority, target);
     const sync_authority_pose_t *then = tb ? sync_authority_pose_at(&s->authority, tb, seat, contact_tick, (uint32_t)ceilf(ticks)) : NULL;
     /* Before its first state, the claimant took it at the contact: where the host had it then. */
-    bool taken_then = !then && tb && tb->seat == seat && t->take_pose_known &&
-                      (contact_tick - t->take_tick <= SYNC_POLICY_CHORD_TICKS_MAX || t->take_tick - contact_tick <= SYNC_POLICY_CHORD_TICKS_MAX);
+    bool taken_then = !then && tb && tb->seat == seat && tb->granted_take && tb->take_pose_known &&
+                      (contact_tick - tb->take_tick <= SYNC_POLICY_CHORD_TICKS_MAX || tb->take_tick - contact_tick <= SYNC_POLICY_CHORD_TICKS_MAX);
     /* Otherwise it is the host's body as it is now, put back along its own velocity. */
     b3Vec3 v = b3Body_GetLinearVelocity(t->body);
     scene.target_velocity[0] = v.x;
@@ -594,7 +599,7 @@ body_sync_contact_verdict_t body_sync_check_contact(const body_sync_t *s, uint8_
     scene.target_velocity[2] = v.z;
     scene.rewind = !then && !taken_then;
     if (then || taken_then) {
-        const float *at = then ? then->position : t->take_at;
+        const float *at = then ? then->position : tb->take_at;
         b3Vec3 now = b3Body_GetPosition(t->body), d = {at[0] - now.x, at[1] - now.y, at[2] - now.z};
         target_box.lowerBound = b3Add(target_box.lowerBound, d);
         target_box.upperBound = b3Add(target_box.upperBound, d);
@@ -909,14 +914,16 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
                    a refusal then leaves a copy holding what the host holds (a hold its agents set
                    going), not the groups from before the take. Its motion is the claimant's own
                    until then (sync_authority_note_motion). */
-                if (sync_receiver_merge_rare(&s->receiver, seat, sample, r)) {
+                if (sync_receiver_merge_rare(&s->receiver, timeline, sample, r)) {
                     note_received(s, a, &s->receiver.bodies[r->slot], r, a->has_in ? a->in_hold : (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE,
                                   a->has_in ? a->in_flags : a->flags, false, t);
                 }
                 continue;
             }
         }
-        if (!sync_receiver_store(&s->receiver, seat, sample, r)) {
+        /* Ordered on the timeline its sample is on: on a guest, the host's or a relayed guest
+           owner's, whose ticks run behind the host's by the relay's age. */
+        if (!sync_receiver_store(&s->receiver, timeline, sample, r)) {
             t->stale++;
             continue;
         }
@@ -2727,12 +2734,14 @@ static void read_local(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
 }
 
 /* Host: a guest's body relayed to the other guests from the state that guest sent, stamped
-   with its age so it plays on that guest's timeline; too old a state is not relayed. */
+   with its age so it plays on that guest's timeline; too old a state is not relayed, nor one of
+   an earlier owner or number, which would go out stamped as the owner's now. */
 static void read_relayed(body_sync_t *s, uint32_t slot, uint32_t tick, sync_body_input_t *in) {
     const sync_authority_body_t *a = &s->authority.bodies[slot];
     const sync_received_t *got = &s->receiver.bodies[slot];
     uint32_t arrived = 0;
-    if (!sync_playback_line_tick(&s->playback, got->from, got->tick, &arrived)) {
+    if (got->from != a->seat || s->entries[slot].in_number != a->number ||
+        !sync_playback_line_tick(&s->playback, got->from, got->tick, &arrived)) {
         return;
     }
     int32_t age = (int32_t)(tick - arrived);

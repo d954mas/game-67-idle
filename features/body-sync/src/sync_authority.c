@@ -162,6 +162,7 @@ static void host_move_to(sync_authority_t *a, sync_authority_body_t *b, uint8_t 
     bool was_local = sync_authority_local(a, b);
     uint32_t slot = slot_of(a, b);
     b->released = false;
+    b->take_pose_known = false;
     /* A body leaving the host goes on from the host's base until the new owner's states come. */
     if (was_local && seat != BODY_SYNC_SEAT_HOST) {
         b->in_base_kinematic = b->base_kinematic;
@@ -819,8 +820,11 @@ static void touch_claim(sync_authority_t *a, uint8_t seat, sync_authority_body_t
     /* The evidence is the one input that scans every body: it is asked only of a take that every
        other rule grants, and a duplicate needs none. */
     bool granted = sync_policy_grants(&in);
+    bool measured = false;
+    float at[3] = {0.0f, 0.0f, 0.0f};
     if (granted && b->seat != seat && a->take_gap) {
-        in.agent_gap = a->take_gap(a->take_context, seat, slot, tick, &in.agent_reach);
+        measured = true;
+        in.agent_gap = a->take_gap(a->take_context, seat, slot, tick, &in.agent_reach, at);
         in.agent_reach = a->plant_take_reach_unbounded ? INFINITY : in.agent_reach;
         granted = sync_policy_grants(&in);
     }
@@ -834,6 +838,9 @@ static void touch_claim(sync_authority_t *a, uint8_t seat, sync_authority_body_t
         host_move_to(a, b, seat, BODY_SYNC_HOLD_UNTIL_REST, sequence, false, (uint8_t)(1u << seat), SYNC_END_ARBITRATED);
         b->holder = BODY_SYNC_ID_NONE;
         b->granted_take = true;
+        b->take_pose_known = measured;
+        b->take_tick = tick;
+        memcpy(b->take_at, at, sizeof(b->take_at));
     } else {
         a->refused_takes[seat]++;
         /* The number stays (sync_authority_declared_number): the next move to this seat skips the
@@ -1136,10 +1143,14 @@ body_sync_contact_verdict_t sync_authority_check_contact(const sync_authority_t 
 static float length3(const float v[3]) { return sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
 
 /* The point's distance to the box `lo`..`hi`: the target's box grown by the agent's, so a point
-   of the agent's path stands for its whole box. */
+   of the agent's path stands for its whole box. A coordinate that is not a finite number lies
+   nowhere: every comparison with NaN is false, which would read as inside. */
 static float point_gap(const float lo[3], const float hi[3], const float p[3]) {
     float d2 = 0.0f;
     for (int i = 0; i < 3; i++) {
+        if (!isfinite(lo[i]) || !isfinite(hi[i]) || !isfinite(p[i])) {
+            return INFINITY;
+        }
         float d = p[i] < lo[i] ? lo[i] - p[i] : p[i] > hi[i] ? p[i] - hi[i] : 0.0f;
         d2 += d * d;
     }

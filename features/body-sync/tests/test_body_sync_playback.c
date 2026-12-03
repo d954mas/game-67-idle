@@ -52,7 +52,7 @@ typedef struct flight {
    sample, and moves at most rate x SYNC_PACE_FAST a tick except at a jump it reports; the copy
    it gives sits on the owner's path. */
 static void test_playback_time_is_monotone_and_bounded(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     static flight_t queue[8192];
     uint32_t queued = 0;
     double last = -1e300;
@@ -97,7 +97,7 @@ static void test_playback_time_is_monotone_and_bounded(void) {
 
 /* A duplicate says nothing about the path's jitter: the delay stays at its floor. */
 static void test_a_duplicate_is_not_jitter(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t local = 0; local < 300; local++) {
         deliver(0, 100u + local, local, 1);
         if (local >= 10) {
@@ -107,7 +107,7 @@ static void test_a_duplicate_is_not_jitter(void) {
     }
     TEST_ASSERT_EQUAL_UINT8(SYNC_DELAY_MIN, pb.timelines[0].delay);
     /* The same late samples unseen are jitter: the delay grows. */
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t local = 0; local < 300; local++) {
         if (local % 2 == 0) {
             deliver(0, 100u + local, local, 1);
@@ -122,7 +122,7 @@ static void test_a_duplicate_is_not_jitter(void) {
 /* Before the clock has its samples the delay is the longest; it then settles to what the path
    needs. A seat that rejoins starts a new timeline, from its new ticks. */
 static void test_the_clock_before_it_knows_and_after_a_rejoin(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     deliver(0, 1000, 0, 3);
     sync_playback_advance(&pb, 0);
     const sync_timeline_t *t = &pb.timelines[0];
@@ -160,7 +160,7 @@ static void test_the_clock_before_it_knows_and_after_a_rejoin(void) {
    a silent timeline waits at its newest sample, and when packets come again far ahead it
    jumps once and says so. */
 static void test_freeze_and_jump(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     uint32_t local = 0;
     for (; local < 100; local++) {
         deliver(0, local, local, 2);
@@ -209,7 +209,7 @@ static void file_at(uint16_t slot, uint32_t tick, const sync_record_t *r) {
 /* Sim snapshots by cubic Hermite (a ballistic arc is a cubic: met exactly), copy snapshots by
    a straight line. */
 static void test_hermite_for_sim_linear_for_copy(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     const float g = -12.0f, v0 = 6.0f, dt = 1.0f / 60.0f;
     for (uint32_t k = 10; k <= 14; k += 4) {
         float tau = (float)k * dt;
@@ -257,7 +257,7 @@ static void test_a_still_owner_is_not_corrected_for_a_hair(void) {
 
 /* Rotation turns the shorter way, even when the owner's quaternion changed sign. */
 static void test_rotation_takes_the_shorter_arc(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     sync_record_t r = moving(4, 0);
     file_at(4, 10, &r);
     float half = 0.5f * 20.0f * 3.14159265f / 180.0f;
@@ -274,7 +274,7 @@ static void test_rotation_takes_the_shorter_arc(void) {
 /* A rest snapshot gives its pose to the bit and stops the copy; past the newest snapshot the
    copy freezes after SYNC_FREEZE_TICKS. */
 static void test_a_rest_pose_is_exact(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     sync_record_t r = moving(5, 0);
     r.position[0] = 1.2345679f;
     r.position[2] = -0.1f;
@@ -301,7 +301,7 @@ static void test_a_rest_pose_is_exact(void) {
 /* Rare groups play at their snapshot's time and stay; a late record keeps only groups newer
    than those played. */
 static void test_rare_groups_play_on_time_and_stay(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     sync_record_t r = moving(6, 0);
     r.rare.groups = SYNC_RARE_FLAGS | SYNC_RARE_DATA;
     r.rare.flags = 3;
@@ -337,7 +337,7 @@ static void test_rare_groups_play_on_time_and_stay(void) {
 /* A full buffer keeps its span when everything is still to play, and a dropped snapshot's
    rare groups are not lost. */
 static void test_a_full_buffer_thins_and_keeps_its_span(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     set_playback(0.5);
     for (uint32_t k = 1; k <= 30; k++) {
         sync_record_t r = moving(8, k);
@@ -516,7 +516,7 @@ static void test_render_offset(void) {
 
 /* The rate of a sender at 60 Hz heard by a 59.5 Hz endpoint, and the line a relay ages by. */
 static void test_rate_and_line(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t local = 0; local < 600; local++) {
         uint32_t sample = (uint32_t)(((uint64_t)local * 60000u) / 59500u);
         deliver(0, 2000u + sample, local, 1);
@@ -524,7 +524,7 @@ static void test_rate_and_line(void) {
     }
     NEAR(0.002f, 60.0f / 59.5f, pb.timelines[0].rate);
     TEST_ASSERT_TRUE(pb.timelines[0].delay <= SYNC_DELAY_MIN + 1);
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t local = 0; local < 200; local++) {
         uint32_t late = local % 3 == 0 ? 2u : 0u; /* a third of the packets two ticks late */
         sync_playback_arrival(&pb, 1, 500u + local, local + late);
@@ -538,7 +538,7 @@ static void test_rate_and_line(void) {
 /* The line tick of a sample half the circle from the window, or of a timeline whose far run
    restarted its clock, is unknown rather than a step past int32. */
 static void test_a_line_tick_off_the_window_is_unknown(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     sync_playback_arrival(&pb, 1, 500, 0);
     sync_playback_arrival(&pb, 1, 503, 1); /* the line runs 2 ticks above the first sample */
     uint32_t at = 0;
@@ -552,7 +552,7 @@ static void test_a_line_tick_off_the_window_is_unknown(void) {
 /* A stream that starts 600 ticks before the owner's 32-bit tick wraps plays on through the wrap:
    one arithmetic for time, relative to the timeline. */
 static void test_time_runs_through_the_wrap(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     const uint32_t start = 0xFFFFFFFFu - 600u;
     double last = -1.0, total = 0.0;
     for (uint32_t local = 0; local < 1200; local++) {
@@ -581,7 +581,7 @@ static void test_time_runs_through_the_wrap(void) {
 /* The jitter is the 95th percentile, not the median: a tenth of the packets six ticks late sets
    the delay, plus its margin of a tick. 30 ticks keep the rate at 1, so the lag is exact. */
 static void test_the_delay_follows_the_late_tail(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t local = 0; local < 30; local++) {
         uint32_t late = local % 10 == 0 ? 6u : 0u;
         sync_playback_arrival(&pb, 0, 100u + local, local + late);
@@ -592,7 +592,7 @@ static void test_the_delay_follows_the_late_tail(void) {
 
 /* A sender three times faster than this endpoint reads at the rate's bound. */
 static void test_the_rate_is_bounded(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t local = 0; local < 200; local++) {
         sync_playback_arrival(&pb, 0, 100u + 3u * local, local);
         sync_playback_advance(&pb, local);
@@ -603,7 +603,7 @@ static void test_the_rate_is_bounded(void) {
 /* A seat that leaves keeps its bodies' snapshots (the host takes them back from there); one that
    joins forgets them. A snapshot exactly at playback time is still to play, not late. */
 static void test_leave_keeps_and_a_sample_at_playback_is_taken(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t local = 0; local < 50; local++) {
         deliver(1, local, local, 6);
         sync_playback_advance(&pb, local);
@@ -612,7 +612,7 @@ static void test_leave_keeps_and_a_sample_at_playback_is_taken(void) {
     TEST_ASSERT_TRUE(pb.bodies[6].has && pb.bodies[6].count > 0);
     sync_playback_forget_seat(&pb, 1, false);
     TEST_ASSERT_FALSE(pb.bodies[6].has);
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     set_playback(20.0);
     sync_record_t r = moving(6, 20);
     TEST_ASSERT_EQUAL(SYNC_FILE_TAKEN, sync_playback_file(&pb, 0, 20, &r));
@@ -620,7 +620,7 @@ static void test_leave_keeps_and_a_sample_at_playback_is_taken(void) {
 
 /* A fast body that stopped dead between two snapshots is never drawn past where it stopped. */
 static void test_hermite_stays_between_its_snapshots(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     sync_record_t a0 = moving(9, 0), a1 = moving(9, 0);
     a0.position[0] = 0.0f;
     a0.velocity[0] = 50.0f;
@@ -639,7 +639,7 @@ static void test_hermite_stays_between_its_snapshots(void) {
 /* Once the clock knows the path, a sample far ahead of its line moves nothing: not the newest,
    not playback. */
 static void test_the_clock_ignores_a_far_sample(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t local = 0; local < 100; local++) {
         deliver(0, 500u + local, local, 1);
         sync_playback_advance(&pb, local);
@@ -666,7 +666,7 @@ static uint32_t silence_then_ahead(uint32_t l) { return (l >= 300 && l < 700) ? 
 static uint32_t early_far(uint32_t l) { return l == 5 ? 5000u + l + 100000u : 5000u + l; }
 
 static void stream(arrive_fn f, uint32_t ticks) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t l = 1; l <= ticks; l++) {
         uint32_t sample = f(l);
         if (sample != UINT32_MAX) {
@@ -697,7 +697,7 @@ static void test_the_far_rule_drops_a_lone_tick_and_follows_a_run(void) {
 
 /* A rebase moves the base and playback together: the owner tick goes on without a step. */
 static void test_a_rebase_keeps_the_owner_tick(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t l = 0; l < 60; l++) {
         deliver(0, 7000u + l, l, 2);
         sync_playback_advance(&pb, l);
@@ -718,7 +718,7 @@ static void test_a_rebase_keeps_the_owner_tick(void) {
    that snapshot's motion for a dynamic hold. With every snapshot dropped it plays nothing, and
    reports no owner tick: its timeline's would name a picture it does not show. */
 static void test_forget_until_and_a_waiting_copys_motion(void) {
-    sync_playback_init(&pb, 60, 0, 0);
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
     for (uint32_t k = 10; k <= 14; k++) {
         sync_record_t r = moving(3, k);
         file_at(3, k, &r);
@@ -756,6 +756,35 @@ static void test_the_locked_turn(void) {
     TEST_ASSERT_FALSE(sync_drive_locked_turn(now, hair, 1u, out));
 }
 
+/* Copy records carry no velocity, so the line between two gives it: a sender's two poses 60 m
+   apart a tick apart would say 3600 m/s. The line plays at most max_speed, between the two and
+   while waiting past the newest. */
+static void test_a_copy_line_is_never_faster_than_max_speed(void) {
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
+    uint32_t known = 0;
+    for (uint32_t local = 0; local < 40; local++) {
+        if (local < 2) {
+            sync_record_t r;
+            memset(&r, 0, sizeof(r));
+            r.slot = 3;
+            r.position[0] = local == 0 ? -30.0f : 30.0f;
+            r.rotation[3] = 1.0f;
+            sync_playback_arrival(&pb, 1, 100u + local, local);
+            sync_playback_file(&pb, 1, 100u + local, &r);
+        }
+        sync_playback_advance(&pb, local);
+        sync_play_t play;
+        sync_playback_sample(&pb, 3, &play);
+        if (!play.known) {
+            continue;
+        }
+        known++;
+        float v = sqrtf(play.velocity[0] * play.velocity[0] + play.velocity[1] * play.velocity[1] + play.velocity[2] * play.velocity[2]);
+        TEST_ASSERT_TRUE_MESSAGE(v <= 100.0f + 1e-3f, "a copy line played past max_speed");
+    }
+    TEST_ASSERT_TRUE(known > 0);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_playback_time_is_monotone_and_bounded);
@@ -783,5 +812,6 @@ int main(void) {
     RUN_TEST(test_a_rebase_keeps_the_owner_tick);
     RUN_TEST(test_forget_until_and_a_waiting_copys_motion);
     RUN_TEST(test_the_locked_turn);
+    RUN_TEST(test_a_copy_line_is_never_faster_than_max_speed);
     return UNITY_END();
 }

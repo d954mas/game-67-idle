@@ -12,24 +12,29 @@ net g3 rtt 200ms jitter 40ms loss 5%
 p0 walk load200
 p0 grab load200 as a0
 p0 wait 300ms
-p0 throw 0 0.5 0 speed 9
+p0 throw 0 0.5 0 speed 9 as t0
 p1 walk load290
 p1 grab load290 as a1
 p1 wait 300ms
-p1 throw 0 0.5 0 speed 9
+p1 throw 0 0.5 0 speed 9 as t1
 p2 walk load209
 p2 grab load209 as a2
 p2 wait 300ms
-p2 throw 0 0.5 0 speed 9
+p2 throw 0 0.5 0 speed 9 as t2
 p3 walk load299
 p3 grab load299 as a3
 p3 wait 300ms
-p3 throw 0 0.5 0 speed 9
+p3 throw 0 0.5 0 speed 9 as t3
 
 expect result a0 granted
 expect result a1 granted
 expect result a2 granted
 expect result a3 granted
+# Each player threw what it took: a throw of a box it lost before the throw fails.
+expect result t0 done
+expect result t1 done
+expect result t2 done
+expect result t3 done
 # Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
 # and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
 expect own_ticks.max <= 0t
