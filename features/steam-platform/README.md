@@ -202,8 +202,13 @@ in hand, keepalives, ledger and certificate wait. What differs:
   asks it too (`steam_net_link_promotion_refused`), as Steam's callback can be
   read first in a frame past the deadline.
 - A connect Steam refuses at once, in the open or after the wait, reads
-  DISCONNECTED with TRANSPORT on the first poll, in both modes: the open never
-  answers by whether the keys happened to be ready.
+  DISCONNECTED on the first poll, in both modes: the open never answers by
+  whether the keys happened to be ready. The reason is TRANSPORT, except for a
+  P2P dial to this account's own SteamID (`steam_net_link_dial_refused`): Steam
+  joins those only to a listen socket of this process and refuses one at once
+  when none listens on that port, also from a second process of the account,
+  so it reads UNREACHABLE. Two processes of one account never connect over
+  P2P; two accounts are needed.
 - A guest that ends before CONNECTED keeps the identity Steam reports when the
   host answered (REFUSED, an app code) and zero otherwise, as net-link asks.
 - The route is Steam's and the player's: the link sets no
@@ -364,6 +369,14 @@ nothing of ours per message or event. Steam allocates its own messages.
 - `steam_net_link_contract` (only with the SDK, `slow`, exit 77 skips): the
   16 cases of net-link's contract suite on this transport, host and guests in
   one process over 127.0.0.1, with the cut done by Steam's fake loss.
+  `steam_net_link_contract_p2p` is the same executable with `--p2p`: the
+  host opens with `steam_net_link_host_p2p` on virtual ports from 300 up, the
+  guests dial this account's own SteamID with `steam_net_link_join_p2p`, and
+  REFUSED must name the host. Steam joins such a connect inside the process
+  (route LOCAL), past the packet layer where its fake loss works, so the two
+  cut cases are skipped there; 14 of 16 run. Forcing the relay through the test
+  hook still reads LOCAL, so the relay is proven only by
+  `steam_net_link_p2p_check` between two accounts.
 - `steam_net_link_probe` (only with the SDK, `slow`, 20 cases): an unreliable
   message of `max_unreliable` sent alone leaves in one UDP packet on lane 7 of
   8 by Steam's packet trace and one byte more is TOO_LARGE; a 524288-byte

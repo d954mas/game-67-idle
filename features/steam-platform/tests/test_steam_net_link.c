@@ -732,6 +732,13 @@ static void test_a_connected_read_past_the_deadline_is_a_dial_past_it(void) {
     TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_promotion_refused(true, deadline + 60 * SECOND, 0));
 }
 
+static void test_a_dial_refused_at_once_is_unreachable_only_for_this_accounts_own_p2p_id(void) {
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, steam_net_link_dial_refused(true, true));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TRANSPORT, steam_net_link_dial_refused(true, false));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TRANSPORT, steam_net_link_dial_refused(false, true));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TRANSPORT, steam_net_link_dial_refused(false, false));
+}
+
 static void test_the_route_reads_steams_buffers_before_its_relay(void) {
     TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_DIRECT, steam_net_link_route_of(0));
     TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_DIRECT, steam_net_link_route_of(~(STEAM_NET_LINK_INFO_RELAYED | STEAM_NET_LINK_INFO_LOOPBACK)));
@@ -808,6 +815,7 @@ int main(void) {
     RUN_TEST(test_a_failed_relay_is_asked_again_once_a_second);
     RUN_TEST(test_one_deadline_holds_from_the_open_to_connected);
     RUN_TEST(test_a_connected_read_past_the_deadline_is_a_dial_past_it);
+    RUN_TEST(test_a_dial_refused_at_once_is_unreachable_only_for_this_accounts_own_p2p_id);
     RUN_TEST(test_the_route_reads_steams_buffers_before_its_relay);
     RUN_TEST(test_a_virtual_port_key_never_equals_an_address_key);
     RUN_TEST(test_fake_values_are_clamped);

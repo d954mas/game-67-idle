@@ -76,6 +76,8 @@ if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK AND TARGET net_link_contract
     target_link_libraries(steam_net_link_contract PRIVATE net_link_contract)
     add_test(NAME steam_net_link_contract COMMAND steam_net_link_contract)
     set_tests_properties(steam_net_link_contract PROPERTIES LABELS "slow" SKIP_RETURN_CODE 77 TIMEOUT 400)
+    add_test(NAME steam_net_link_contract_p2p COMMAND steam_net_link_contract --p2p)
+    set_tests_properties(steam_net_link_contract_p2p PROPERTIES LABELS "slow" SKIP_RETURN_CODE 77 TIMEOUT 400)
 endif()
 
 if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK)

@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "steam-platform",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "title": "Steam platform",
   "status": "opt-in",
   "kind": "platform-integration",
@@ -27,5 +27,5 @@
     "test_with_sdk": "cmake -E env STEAM_PLATFORM_REQUIRE_CLIENT=1 ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify-steam -j4 -R \"steam\" -L \"core|slow\" --output-on-failure",
     "skip_reason": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify-steam -R steam -V (or --output-junit <file>): CTest shows a skip only as Skipped"
   },
-  "registers": {"cmake_targets": ["steam_platform", "steam_net_link"], "ctest_targets": ["test_steam_platform", "test_steam_platform_dispatch", "steam_platform_probe", "test_steam_net_link", "test_steam_net_link_sdk", "steam_net_link_contract", "steam_net_link_probe", "steam_net_link_closes_live", "steam_net_link_two_windows", "steam_live_no_client_skips", "steam_live_no_client_fails_when_required"]}
+  "registers": {"cmake_targets": ["steam_platform", "steam_net_link"], "ctest_targets": ["test_steam_platform", "test_steam_platform_dispatch", "steam_platform_probe", "test_steam_net_link", "test_steam_net_link_sdk", "steam_net_link_contract", "steam_net_link_contract_p2p", "steam_net_link_probe", "steam_net_link_closes_live", "steam_net_link_two_windows", "steam_live_no_client_skips", "steam_live_no_client_fails_when_required"]}
 }

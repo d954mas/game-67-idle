@@ -1,5 +1,7 @@
-/* net-link's contract suite on the Steam link, host and guests in this one process over real
-   UDP on 127.0.0.1. Needs a running Steam client; exit 77 is a skip. */
+/* net-link's contract suite on the Steam link, host and guests in this one process: over real
+   UDP on 127.0.0.1, or with --p2p over P2P opens, the guests dialling this account's own SteamID
+   (Steam joins the two ends inside the process). Needs a running Steam client; exit 77 is a
+   skip. */
 
 #include "features/steam_platform/steam_net_link.h"
 #include "features/net_link/net_link_transport.h"
@@ -7,7 +9,10 @@
 #include "steam_live.hpp"
 #include "unity.h"
 
+#include <steam/isteamnetworkingutils.h>
+
 #include <stdlib.h>
+#include <string.h>
 
 void setUp(void) { steam_live::case_began(); }
 void tearDown(void) { steam_live::case_ended(Unity.CurrentTestName); }
@@ -49,6 +54,8 @@ struct env_state {
     int count;
     uint16_t next_port;
     uint16_t host_port;
+    bool p2p;
+    uint64_t self;
 };
 
 env_state s_env;
@@ -63,6 +70,14 @@ steam_net_link_config_t config_for(uint32_t max_peers) {
     config.timeout_s = static_cast<float>(TIMEOUT_S);
     config.connect_timeout_s = 3.0F;
     return config;
+}
+
+/* Virtual ports belong to the account, so a P2P run takes its own range: the UDP block's offset
+   into 0..999, apart from the probe's 100.. */
+int virtual_port_of(uint16_t port) { return 300 + (port - steam_live::port_block(steam_live::BLOCK_CONTRACT)); }
+
+net_link_t *open_host(const steam_net_link_config_t &config, uint16_t port) {
+    return s_env.p2p ? steam_net_link_host_p2p(&config, virtual_port_of(port)) : steam_net_link_host_ip(&config, "127.0.0.1", port);
 }
 
 net_link_t *wrap(net_link_t *link) {
@@ -108,7 +123,7 @@ net_link_t *env_host(void *, uint64_t, uint32_t max_peers) {
         if (!steam_live::port_in_block(steam_live::BLOCK_CONTRACT, port)) {
             TEST_FAIL_MESSAGE("the contract ran out of its block of ports");
         }
-        if (net_link_t *host = steam_net_link_host_ip(&config, "127.0.0.1", port)) {
+        if (net_link_t *host = open_host(config, port)) {
             s_env.host_port = port;
             return wrap(host);
         }
@@ -118,6 +133,9 @@ net_link_t *env_host(void *, uint64_t, uint32_t max_peers) {
 
 net_link_t *env_guest(void *, uint64_t) {
     const steam_net_link_config_t config = config_for(1);
+    if (s_env.p2p) {
+        return wrap(steam_net_link_join_p2p(&config, s_env.self, virtual_port_of(s_env.host_port)));
+    }
     return wrap(steam_net_link_join_ip(&config, "127.0.0.1", s_env.host_port));
 }
 
@@ -139,6 +157,17 @@ int main(int argc, char **argv) {
         return started;
     }
     s_env.next_port = steam_live::port_block(steam_live::BLOCK_CONTRACT);
+    for (int i = 1; i < argc; i++) {
+        s_env.p2p = s_env.p2p || strcmp(argv[i], "--p2p") == 0;
+    }
+    if (s_env.p2p) {
+        s_env.self = steam_platform_user();
+        /* The relay network comes once per start, in seconds; the cases' own deadlines are for
+           the link, not for that. */
+        SteamNetworkingUtils()->InitRelayNetworkAccess();
+        steam_live::pass_until(30.0, [] { return SteamNetworkingUtils()->GetRelayNetworkStatus(nullptr) == k_ESteamNetworkingAvailability_Current; }, 0.05);
+        printf("P2P mode: relay network %s\n", SteamNetworkingUtils()->GetRelayNetworkStatus(nullptr) == k_ESteamNetworkingAvailability_Current ? "ready" : "not ready");
+    }
     UNITY_BEGIN();
     net_link_contract_env_t env{};
     env.begin = env_begin;
@@ -160,11 +189,14 @@ int main(int argc, char **argv) {
     env.silence_s = TIMEOUT_S * 1.25;
     /* Two windows of one account share a SteamID. */
     env.exact_identity = false;
-    /* A refusing host tells the guest nothing about itself. */
-    env.refused_names_host = false;
+    /* A refusing host tells an IP guest nothing about itself; a P2P guest dialled it by its
+       SteamID. */
+    env.refused_names_host = s_env.p2p;
     env.unreliable_arrives = true;
     env.guest_links = 4;
-    env.cut = env_cut;
+    /* Steam joins the two ends of a P2P connect to this account inside the process, past the
+       packet layer, so its fake loss cannot cut them; the cut cases need a real path. */
+    env.cut = s_env.p2p ? nullptr : env_cut;
     /* The configured timeout plus one keepalive round. */
     env.timeout_s = TIMEOUT_S + 1.0;
     net_link_contract_use(&env);
