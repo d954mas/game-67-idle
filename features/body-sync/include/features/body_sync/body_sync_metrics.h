@@ -49,9 +49,8 @@ extern "C" {
      play, its own step. A placement the render offset takes moves nothing drawn and is no jump;
      the offset's glide is, tick by tick. return_jump is the largest over a return window: from
      the tick a picture's owner of a body turns from a guest to the host, that tick counted, until
-     16 ticks after the picture first plays a host-owned state with no render offset left (its
-     playback clock closing onto the new timeline: 1.25 times the owner's rate over the 15-tick
-     delay range); host, thrower and other guests each draw their own. A window closed before
+     the delay and a tick after the picture first plays a host-owned state with no render offset
+     left (its playback clock closing onto the new timeline at most 1.25 times the owner's rate); host, thrower and other guests each draw their own. A window closed before
      that (the run's end, the body gone or taken again) is unmeasured and fails a check of it.
      switch_jump is the host's at the tick a body it simulated turns into a guest's copy.
    - jerk: for each copy the guest draws, |d(t) - d(t-1)| where d(t) is the drawn position's
@@ -85,6 +84,8 @@ extern "C" {
      return_jump.max switch_jump.max [m]   return_jump.count [windows]: a handover's jump (below);
        a guest with none measured, or with a return window unmeasured, fails a check of the max
      step.count offset_step.count snap.count [body-ticks]   behind_ticks.max behind_ticks.p95 [ticks]
+     stall.count [body-ticks]: a copy's playback stood still while its owner moved on from the
+       pose it shows (an empty buffer)
      catchup_ticks.max [ticks]: the longest run of consecutive ticks one body this guest draws (or the
        host draws of this guest's) sat more than 1 cm or 2 degrees off its physics by its render offset
      carry_gap.max [m]: the farthest the host shows a body this guest's character carries from
@@ -196,7 +197,7 @@ typedef struct body_sync_guest_metrics {
     uint32_t jerk_frames_over;
     double lag_divergence_max_m, lag_divergence_p95_m;
     double path_error_max_m, path_error_p95_m;
-    uint32_t step_count, offset_step_count, snap_count;
+    uint32_t step_count, offset_step_count, snap_count, stall_count;
     double jump_max_m;
     /* return_jump: per return of a body to the host, the largest per-tick jump of each picture of it
        over the return window; host: the host's picture of this guest's returns, own: this guest's

@@ -34,8 +34,8 @@ enum {
     EFFECTS_MAX = 256,
     CUES_MAX = 512, /* cues the run records; one more fails cues_once */
     /* The longest a relayed cue waits for its origin's picture, ticks: the picture trails the
-       record lane by the playback delay (at most 15 ticks) and the state lane's jitter; twice the
-       delay. Past it the cue plays early, counted. */
+       record lane by the playback delay (6 ticks at 60 Hz) and the state lane's jitter; 30 ticks
+       cover both. Past it the cue plays early, counted. */
     CUE_HOLD_TICKS = 30,
     EFFECT_SPAWNS_MAX = STAND_BREAK_SPAWNS_MAX,
     PACKET_MAX = 2048,
@@ -3126,9 +3126,9 @@ static void sample_local(body_sync_stand_t *st) {
 
 /* After a picture first plays a host-owned state with no render offset left, the hand-over can
    still show while its playback clock closes onto the new owner's timeline: at most 1.25 times the
-   owner's pace (README "Playback") over the delay, SYNC_PLAYBACK_DELAY ticks, and the tick that
+   owner's pace (README "Playback") over the delay, and the tick that
    draws it. */
-#define RETURN_SETTLE_TICKS ((uint32_t)SYNC_PLAYBACK_DELAY + 1u)
+#define RETURN_SETTLE_TICKS (sync_ticks_of(SYNC_PLAYBACK_DELAY_S, BODY_SYNC_TICK_HZ) + 1u)
 
 /* A window closed before its picture settled (the run's end, the body gone or taken again) saw
    the hand-over only in part: it counts as unmeasured, and a check of return_jump fails on it. */
@@ -3344,6 +3344,11 @@ static void sample_playback(body_sync_stand_t *st) {
                     d[i] = drawn[i] - t->drawn[i] - (stepped ? truth[i] - before[i] : 0.0f);
                 }
                 stand_metrics_correction(&st->metrics, gi, (double)sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+            }
+            float next[3];
+            if (t->valid && t->id == id && t->owner == a.seat && played <= t->played && owner_at(ring, played + 1.0, next) &&
+                stand_distance3(next, truth) > STAND_INV_MOVING_M) {
+                stand_metrics_stall(&st->metrics, gi);
             }
             const endpoint_t *owner = &st->ep[a.seat];
             double behind = owner->ring_any ? (double)owner->ring_newest - played : 0.0;
@@ -4320,12 +4325,12 @@ static int32_t label_index(const body_sync_stand_t *st, const char *label) {
 
 /* The ticks the network may hold back what the walker meets, against the reference where every
    player shares one world: another guest's body crosses two one-way paths (to the host, which
-   relays it at once, and on to her) and her playback delay (SYNC_PLAYBACK_DELAY); a cut, a
+   relays it at once, and on to her) and her playback delay (SYNC_PLAYBACK_DELAY_S); a cut, a
    stall or a deaf spell holds a path for its length on top. Her own steps and her answers to
    what she touches are local on both runs, so nothing else of the sync may slow her. */
 static uint32_t pace_lag_ticks(const body_sync_stand_t *st) {
     uint32_t way = (uint32_t)ceilf(st->one_way_max_ms * (float)BODY_SYNC_TICK_HZ / 1000.0f);
-    return 2u * way + SYNC_PLAYBACK_DELAY + st->frozen_max;
+    return 2u * way + sync_ticks_of(SYNC_PLAYBACK_DELAY_S, BODY_SYNC_TICK_HZ) + st->frozen_max;
 }
 
 static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, bool local, body_sync_error_t *error);
@@ -4611,9 +4616,11 @@ static void evaluate(body_sync_stand_t *st) {
                          x->at_least ? ">=" : "<=", c->limit);
                 break;
             }
-            c->limit = x->limit;
-            c->passed = d >= 0.0 && (x->at_least ? d >= c->limit : d <= c->limit);
-            snprintf(c->detail, sizeof(c->detail), "%s moved %.3g m on the host, expected %s %.3g m", x->body, d, x->at_least ? ">=" : "<=", c->limit);
+            double of = x->of[0] ? travel_of(st, host, x->of) : 1.0;
+            c->limit = x->limit * of;
+            c->passed = d >= 0.0 && of >= 0.0 && (x->at_least ? d >= c->limit : d <= c->limit);
+            snprintf(c->detail, sizeof(c->detail), "%s moved %.3g m on the host, expected %s %.3g m%s%s", x->body, d, x->at_least ? ">=" : "<=", c->limit,
+                     x->of[0] ? ", a share of " : "", x->of);
             break;
         }
         case BODY_SYNC_EXPECT_PACE:
@@ -4758,9 +4765,9 @@ static bool check_scenario(const body_sync_stand_t *st, body_sync_error_t *error
     for (uint32_t i = 0; i < s->expect_count; i++) {
         const body_sync_expect_t *x = &s->expects[i];
         if ((x->kind == BODY_SYNC_EXPECT_MOVED || x->kind == BODY_SYNC_EXPECT_EFFECT || x->kind == BODY_SYNC_EXPECT_HELD) &&
-            body_sync_scene_find_body(&st->scene, x->body) == UINT32_MAX) {
+            (body_sync_scene_find_body(&st->scene, x->body) == UINT32_MAX || (x->of[0] && body_sync_scene_find_body(&st->scene, x->of) == UINT32_MAX))) {
             char text[BODY_SYNC_ERROR_TEXT_MAX];
-            snprintf(text, sizeof(text), "the scene has no body '%s'", x->body);
+            snprintf(text, sizeof(text), "the scene has no body '%s'", body_sync_scene_find_body(&st->scene, x->body) == UINT32_MAX ? x->body : x->of);
             error_text(error, x->line, text);
             return false;
         }

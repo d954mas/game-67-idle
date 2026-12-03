@@ -7,6 +7,9 @@ void sync_playback_init(sync_playback_t *p, uint32_t tick_hz, float max_speed) {
     memset(p, 0, sizeof(*p));
     p->tick_hz = tick_hz ? tick_hz : 60u;
     p->dt = 1.0f / (float)p->tick_hz;
+    p->delay = sync_ticks_of(SYNC_PLAYBACK_DELAY_S, p->tick_hz);
+    p->jump = sync_ticks_of(SYNC_JUMP_S, p->tick_hz);
+    p->freeze = sync_ticks_of(SYNC_FREEZE_S, p->tick_hz);
     p->max_speed = max_speed;
 }
 
@@ -77,7 +80,6 @@ void sync_playback_arrival(sync_playback_t *p, uint8_t timeline, uint32_t sample
     }
     double o = at(t, sample) - local_at(t, local);
     t->latest = o;
-    t->heard = local;
     if (!t->timed || o > t->offset) {
         t->offset = o;
         t->timed = true;
@@ -151,28 +153,24 @@ void sync_playback_advance(sync_playback_t *p, uint32_t local) {
             t->base = t->newest;
             t->local_base = local;
         }
-        if (t->timed && (double)(int32_t)(local - t->heard) > SYNC_SILENCE_S * (double)p->tick_hz) {
-            t->timed = false;
-        }
         if (!t->timed) {
             continue; /* waits at its newest sample for the next one to set the offset */
         }
         double sunk = t->offset - SYNC_OFFSET_DECAY_TICKS / (double)p->tick_hz;
         t->offset = sunk > t->latest ? sunk : t->latest;
-        double target = local_at(t, local) + t->offset - (double)SYNC_PLAYBACK_DELAY;
+        double target = local_at(t, local) + t->offset - (double)p->delay;
         double newest = at(t, t->newest);
         if (!t->started) {
             t->playback = target < newest ? target : newest;
             t->started = true;
             t->pace = 1.0f;
-        } else if (target - t->playback > (double)SYNC_JUMP_TICKS) {
+        } else if (target - t->playback > (double)p->jump) {
             /* Waiting at the newest sample through a cut is no jump: only a move forward is. */
             double to = target < newest ? target : newest;
             if (to > t->playback) {
                 t->playback = to;
                 t->jumps++;
                 t->jumped_at = local + 1u;
-                t->timed = false;
                 jumped[i] = true;
             }
         } else {
@@ -182,8 +180,11 @@ void sync_playback_advance(sync_playback_t *p, uint32_t local) {
             t->pace = (float)pace;
             t->playback += pace;
         }
-        if (t->playback > newest) {
+        if (t->playback >= newest) {
             t->playback = newest;
+            /* Underrun: the path is slower than the offset says. The next sample sets it anew;
+               all up to the newest plays this tick, so the wait holds nothing back. */
+            t->timed = target <= newest;
         }
     }
     for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
@@ -377,7 +378,7 @@ void sync_playback_sample(const sync_playback_t *p, uint16_t slot, sync_play_t *
     }
     if (last + 1 >= b->count) {
         hold(s0, out);
-        out->frozen = b->ended || now - at(t, s0->tick) > (double)SYNC_FREEZE_TICKS;
+        out->frozen = b->ended || now - at(t, s0->tick) > (double)p->freeze;
         if (!out->frozen) {
             /* Waiting for the next snapshot the pose holds; the owner's last motion is kept for a
                dynamic hold, which would otherwise brake every time playback catches up. */

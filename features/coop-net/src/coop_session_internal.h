@@ -194,12 +194,11 @@ void coop_session_flush_outboxes(coop_session_t *session, bool beat);
 /* Sends one session message; false when the link did not take it. */
 bool coop_session_send_wire(coop_session_t *session, net_link_peer_t peer, const coop_wire_msg_t *msg);
 void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz);
-/* One state packet on a path: its acknowledgements and round-trip sample, the sender's tick
-   for the clock, then the packet for the game unless it is empty, came before or is too old
-   to place. */
 /* Unreliable bytes held back to a peer past which the session sends that peer no state packet:
    two largest state packets. */
 enum { COOP_STATE_QUEUE_PACKETS = 2 };
+/* One state packet on a path: its acknowledgements and round-trip sample, then the packet for
+   the game unless it is empty, came before or is too old to place. */
 void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop_wire_msg_t *msg, uint8_t seat_index);
 
 void coop_host_handle(coop_session_t *session, const net_link_event_t *event);

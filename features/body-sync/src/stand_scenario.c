@@ -692,11 +692,18 @@ static bool expect(parser_t *p, const line_words_t *w) {
     } else if (strcmp(what, "moved") == 0) {
         e.kind = BODY_SYNC_EXPECT_MOVED;
         e.solo = w->count == 6 && strcmp(w->word[4], "solo") == 0;
-        if ((w->count != 5 && !e.solo) || !name_word(w->word[2], BODY_SYNC_NAME_MAX - 1) || (strcmp(w->word[3], "<=") != 0 && strcmp(w->word[3], ">=") != 0)) {
-            return refuse(p, "moved reads: expect moved <body> <=|>= <length> | <=|>= solo <length>%s", "");
+        const bool of = w->count == 7 && strcmp(w->word[5], "of") == 0;
+        if ((w->count != 5 && !e.solo && !of) || !name_word(w->word[2], BODY_SYNC_NAME_MAX - 1) ||
+            (strcmp(w->word[3], "<=") != 0 && strcmp(w->word[3], ">=") != 0) || (of && !name_word(w->word[6], BODY_SYNC_NAME_MAX - 1))) {
+            return refuse(p, "moved reads: expect moved <body> <=|>= <length> | <=|>= solo <length> | <=|>= <share> of <body>%s", "");
         }
         float m;
-        if (!length_word(p, w->word[e.solo ? 5 : 4], &m)) {
+        if (of) {
+            if (!share_word(p, w->word[4], &m)) {
+                return false;
+            }
+            copy_text(e.of, sizeof(e.of), w->word[6]);
+        } else if (!length_word(p, w->word[e.solo ? 5 : 4], &m)) {
             return false;
         }
         copy_text(e.body, sizeof(e.body), w->word[2]);

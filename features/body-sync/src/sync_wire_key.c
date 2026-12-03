@@ -14,7 +14,9 @@ static uint64_t mix(uint64_t hash, uint32_t word) {
     return hash;
 }
 
+/* -0.0 and 0.0 are one limit: their bits would refuse two builds that agree. */
 static uint32_t bits_of(float f) {
+    f = f == 0.0f ? 0.0f : f;
     uint32_t u;
     memcpy(&u, &f, sizeof(u));
     return u;

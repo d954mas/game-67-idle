@@ -136,7 +136,7 @@ static float speed_of(b3BodyId body) {
 /* Ticks the host's copy of `seat`'s agents may trail that guest's contact: a round trip, a
    playback delay and a tick, capped (SYNC_POLICY_TAKE_SLOP_M derives it). */
 static float evidence_ticks(const body_sync_t *s, uint8_t seat) {
-    return sync_policy_evidence_ticks(sync_sender_round_trip(&s->sender, seat), (float)SYNC_PLAYBACK_DELAY, s->config.tick_hz);
+    return sync_policy_evidence_ticks(sync_sender_round_trip(&s->sender, seat), (float)s->playback.delay, s->config.tick_hz);
 }
 
 /* The boxes a contact claim is measured with: the target's, and the agent's about its position. */
@@ -761,7 +761,7 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
         sync_authority_describe(&s->authority, a, &now);
         note_received(s, a, &s->receiver.bodies[r->slot], r, (uint8_t)now.hold, a->flags, true, t);
         if (is_host(s)) {
-            sync_authority_received_pose(&s->authority, a, seat, tick, SYNC_PLAYBACK_DELAY,
+            sync_authority_received_pose(&s->authority, a, seat, tick, s->playback.delay,
                                          s->config.max_speed / (float)s->config.tick_hz, s->receiver.bodies[r->slot].newest.position);
         }
     }
@@ -1573,7 +1573,7 @@ static void release_filters(body_sync_t *s) {
         }
         /* The hold arrives with its packet, the throw's motion a playback delay later: a copy
            waits that long, and its coast, for the speed that makes it a throw. */
-        const bool waits = !local && s->now - (e->carrier_left - 1u) < (uint32_t)(SYNC_PLAYBACK_DELAY + SYNC_FREEZE_TICKS);
+        const bool waits = !local && s->now - (e->carrier_left - 1u) < s->playback.delay + s->playback.freeze;
         if (!waits) {
             e->carrier = BODY_SYNC_ID_NONE;
         }

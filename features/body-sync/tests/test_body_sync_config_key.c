@@ -89,6 +89,14 @@ static void test_an_equal_config_is_seated(void) {
     TEST_ASSERT_FALSE(refused(body_sync_config_key(&a), body_sync_config_key(&b)));
 }
 
+/* A limit written -0.0 on one side and 0.0 on the other is one limit. */
+static void test_a_signed_zero_is_zero(void) {
+    body_sync_config_t a = base_config(), b = base_config();
+    a.bounds_max[1] = 0.0f;
+    b.bounds_max[1] = -0.0f;
+    TEST_ASSERT_TRUE(body_sync_config_key(&a) == body_sync_config_key(&b));
+}
+
 static void test_another_tick_rate_is_refused(void) {
     body_sync_config_t c = base_config();
     c.tick_hz = 30;
@@ -148,6 +156,7 @@ static void test_another_wire_version_is_refused(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_an_equal_config_is_seated);
+    RUN_TEST(test_a_signed_zero_is_zero);
     RUN_TEST(test_another_tick_rate_is_refused);
     RUN_TEST(test_another_authority_mode_is_refused);
     RUN_TEST(test_another_box_is_refused);

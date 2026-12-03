@@ -43,7 +43,7 @@ bool sync_policy_flight_returns(const sync_policy_flight_in_t *in);
 /* The longest the host's evidence may trail a guest, seconds. A guest that acknowledges late
    raises its measured round trip, and with it a take's and a contact's reach and a contact
    claim's grace: past this neither grows. Above the stand's slowest honest path (a 300 ms round
-   trip, the default longest delay of 15 ticks at 60 Hz and a tick: 0.57 s). */
+   trip, the 0.1 s playback delay and a tick: 0.42 s). */
 #define SYNC_POLICY_EVIDENCE_AGE_MAX_S 1.0f
 /* Ticks the host's copy of a guest's agent trails that guest: a round trip, a playback delay
    and a tick, at most SYNC_POLICY_EVIDENCE_AGE_MAX_S. */

@@ -347,26 +347,27 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
 - **The clock.** One offset per timeline: each arriving sample gives
   o = sample tick - local tick. A sample above the offset raises it at once (the
   fastest path); otherwise the offset sinks 1 tick a second, never below the
-  latest sample's o. A jump of playback, or more than a second without a sample,
-  forgets the offset and the next sample sets it, so a fast path from before a
-  cut or a hitch never holds the target ahead of what arrives. The target is
-  local + offset - 6 ticks (100 ms at 60 Hz). Each tick playback moves by pace,
+  latest sample's o. The target is local + offset - the delay, 0.1 s (6 ticks at
+  60 Hz). Each tick playback moves by pace,
   pace = 1 + (target - playback - 1) / 20 in [0.9, 1.25], and never passes the
-  newest sample: it waits there, it never extrapolates. Every well-formed sample
-  is filed; a forged far tick is a forged value the clock does not defend
-  against. Time is counted from each timeline's base with wrap-aware
-  differences, so the owner's 32-bit tick may wrap. A path that gets slower is
-  followed at 1 tick a second; until then playback waits at the newest sample
-  and the copies coast and freeze as below.
-- **A new timeline.** Playback starts 6 ticks behind its first sample and the
+  newest sample: it waits there, it never extrapolates. An underrun (playback at
+  the newest sample with the target past it) forgets the offset, and the next
+  sample sets it: a path that got slower (a latency rise, a sender's hitch, a cut)
+  is followed from its first sample after, and the 0.9 pace rebuilds the delay in
+  a second, however much slower the path got. Every well-formed sample is filed;
+  a forged far tick is a forged value the clock does not defend against. Time is
+  counted from each timeline's base with wrap-aware differences, so the owner's
+  32-bit tick may wrap. Spans are seconds (delay 0.1 s, jump 1 s, freeze 0.133 s),
+  in whole ticks of the seam's tick_hz, at least 2.
+- **A new timeline.** Playback starts the delay behind its first sample and the
   copy holds its first snapshot's pose until playback reaches it. A seat that
   rejoins starts a new timeline the same way, its old snapshots forgotten (a
   seat that leaves keeps them; its clock starts over).
 - **Bounds.** Playback never decreases, never passes the newest sample, and
-  grows at most 1.25 a tick, except at a jump: more than 60 ticks behind its
+  grows at most 1.25 a tick, except at a jump: more than a second behind its
   target it jumps forward to the target (a cut, a long hitch, a latency drop),
   says so, and drops every snapshot it jumped over but each body's newest. A body
-  whose newest snapshot is 8 ticks behind playback freezes there until its next
+  whose newest snapshot is 0.133 s (8 ticks at 60 Hz) behind playback freezes there until its next
   snapshot comes, then plays on.
 - **The buffer.** 16 snapshots a body. Position by cubic Hermite between two sim
   snapshots (their velocities as tangents), linearly otherwise; rotation by
@@ -881,6 +882,7 @@ expect moved <body> <=|>= <length>  # the body's travel on the host, first tick 
 expect effect <body>                # a knockdown or break took the body on the host, shown once on every guest
 expect held <body> <player> ...     # at one tick every endpoint shows the body in one named player's hand, and no endpoint but her own ever shows another named one holding it
 expect moved <body> <=|>= solo <length>  # the body's travel on the host against the solo run's, plus or less the margin
+expect moved <body> <=|>= <share> of <body>  # the body's travel on the host against a share of another's
 expect pace <label>                 # a walk to a point keeps up with a local reference run
 expect <metric> <=|>= <value>
 ```
@@ -984,7 +986,7 @@ tick by tick from its start. At every tick the walk must be no more than 0.2 m
 (a walk's arrival distance) behind the reference's progress L ticks earlier,
 where L is what the network may hold back of what the walker meets: two of the
 run's slowest one-way paths (another guest's body crosses to the host and on to
-her), her playback delay at most (15 ticks), and the longest cut, stall or deaf
+her), her playback delay (0.1 s), and the longest cut, stall or deaf
 spell. What the others do reaches her world up to L ticks late, and a body met
 later is met elsewhere on her path: a guest's throw the host plays late can
 leave debris in her way that the same throw on time had cleared, or line chairs
@@ -1129,7 +1131,7 @@ player sees, not as an error of the sync. The definitions are in
 `body_sync_metrics.h`.
 
 **Same-tick divergence grows with the playback delay, by design.** A copy now
-plays 4 to 15 ticks behind its newest snapshot, so a body moving at v diverges
+plays the delay behind its newest snapshot, so a body moving at v diverges
 by v times that delay more than under the old receiver: on `two_walk` (walking
 at up to 3.6 m/s, 100 ms) the p95 went from 0.24 m on a receiver that applied the
 newest state to 0.58 m with playback, 0.34 m, which is 3.6 m/s over 5 or 6 ticks. It is not a regression:
@@ -1145,7 +1147,9 @@ move less the owner's, largest; the tick a copy's owner changes, its drawn move
 less, as a vector, the new owner's move over one owner tick at the tick it
 shows, all of it when the new owner has no tick before: a flight caught moving
 is no jump by its own speed), `snap.count` (drawn moves past 5 m, the
-offset's reach, not counted as jumps), `catchup_ticks.max` (the longest run of
+offset's reach, not counted as jumps), `stall.count` (body-ticks a copy's
+playback stood still while its owner moved on from the pose it shows: an
+empty buffer), `catchup_ticks.max` (the longest run of
 consecutive ticks one body is drawn more than 1 cm or 2 degrees off its physics
 by its render offset, on every body a guest draws and on the host's pictures of
 that guest's bodies: one offset closes in at most 50 ticks, so a longer run is
@@ -1228,10 +1232,10 @@ tick at the tick it shows), otherwise the body's own step. A placement the
 render offset takes moves nothing drawn; the offset's glide counts tick by tick.
 `return_jump` takes the largest from the tick each picture (the host's, the
 thrower's, another guest's: the JSON keeps the three apart) shows the host as
-the owner again, that tick counted, until 16 ticks after the picture first plays
+the owner again, that tick counted, until the delay and a tick after the picture first plays
 a host-owned state with no render offset left: its playback clock may still be
 closing onto the new timeline, at most 1.25 times the owner's rate over the
-15-tick delay range. A sample after several steps at once measures no move but
+delay and the tick that draws it (7 ticks at 60 Hz). A sample after several steps at once measures no move but
 still opens or keeps a window. A window closed before its picture settled (the
 run's end, the body gone or taken again) is unmeasured (`return_unsettled` in
 the JSON) and fails a check of `return_jump.max`, as a guest with none measured
@@ -1430,8 +1434,8 @@ defects, the must-fail scenarios and the scenario words `light_mass`,
 `authority`, `agree_at_rest`, `no_stuck`, `effects_once` and the `stub`,
 `layer` and `interaction` bounds), judges every run by six invariants, adds
 the rough network column (`--net rough`, `net` in the JSON) and renames the
-JSON object `layer` to `carry`; 0.20.0 plays on a fixed 6-tick delay behind one
-offset per timeline and replaces `body_sync_wire_key` with
+JSON object `layer` to `carry`; 0.20.0 plays a fixed 0.1 s delay behind one
+offset per timeline, which an underrun forgets, and replaces `body_sync_wire_key` with
 `body_sync_config_key(config)`, removing `delay_min`, `delay_max`,
 the set-peer-tick call, the far rule and the tick-rate fit; 0.3.0 changed what the seam promises (writes
 clamped to the limits, no inherited holder, stale releases); 0.4.0 added a

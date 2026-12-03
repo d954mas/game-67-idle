@@ -12,6 +12,10 @@
 #include "sync_codec.h"
 #include "unity.h"
 
+/* The seam's spans in ticks at the tests' 60 Hz. */
+#define DELAY ((int)sync_ticks_of(SYNC_PLAYBACK_DELAY_S, 60u))
+#define FREEZE ((int)sync_ticks_of(SYNC_FREEZE_S, 60u))
+
 /* The seam on three endpoints that pass bytes by hand: the contract, case by case, on real Box3D
    bodies. Each case names the behaviour it pins. */
 
@@ -207,18 +211,18 @@ static void test_every_body_reaches_the_guest_within_the_packet_limit(void) {
 
 /* A copy is driven to its pose at the step's speed, not teleported and not at another rate. */
 static void test_copy_is_driven_over_one_step(void) {
-    for (int i = 0; i < SYNC_PLAYBACK_DELAY + 2; i++) {
+    for (int i = 0; i < DELAY + 2; i++) {
         tick_all(); /* the copy has been placed on its first pose */
     }
-    b3Vec3 sent[SYNC_PLAYBACK_DELAY + 2];
-    for (int i = 0; i < SYNC_PLAYBACK_DELAY + 2; i++) {
+    b3Vec3 sent[64];
+    for (int i = 0; i < DELAY + 2; i++) {
         b3Body_SetLinearVelocity(host.bodies[0], (b3Vec3){3.0f, 0.0f, 0.0f});
         tick_all();
         sent[i] = b3Body_GetPosition(host.bodies[0]);
     }
-    /* The apply a tick past the last of them plays the pose sent SYNC_PLAYBACK_DELAY ticks back. */
+    /* The apply a tick past the last of them plays the pose sent DELAY ticks back. */
     tick_no++;
-    const b3Vec3 target = sent[(SYNC_PLAYBACK_DELAY + 2) - SYNC_PLAYBACK_DELAY];
+    const b3Vec3 target = sent[(DELAY + 2) - DELAY];
     body_sync_apply(guest.sync, tick_no);
     TEST_ASSERT_TRUE_MESSAGE(speed_of(guest.bodies[0]) > 1.0f, "the copy was snapped, not driven");
     b3World_Step(guest.world, 1.0f / 60.0f, 4);
@@ -233,7 +237,7 @@ static void test_an_older_state_is_stale(void) {
     b3Body_SetTransform(host.bodies[0], (b3Vec3){5.0f, 0.2f, 5.0f}, b3Quat_identity);
     b3Body_SetLinearVelocity(host.bodies[0], (b3Vec3){4.0f, 0.0f, 0.0f}); /* due at once on a budgeted sender too */
     body_sync_collect(host.sync, tick_no);
-    tick_no += 2 * SYNC_PLAYBACK_DELAY; /* far enough ahead that playback starts on this pose */
+    tick_no += 2u * (uint32_t)DELAY; /* far enough ahead that playback starts on this pose */
     state(&host, &guest);
     b3Body_SetTransform(host.bodies[0], (b3Vec3){9.0f, 0.2f, 9.0f}, b3Quat_identity);
     body_sync_collect(host.sync, tick_no);
@@ -1114,7 +1118,7 @@ static void test_a_grant_of_the_hosts_body_carries_the_hosts_flags(void) {
     const uint8_t mine = 1, hosts = 2;
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_flags(guest.sync, ID0, 0x05));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_data(guest.sync, ID0, &mine, 1));
-    for (int i = 0; i < SYNC_PLAYBACK_DELAY + 6; i++) {
+    for (int i = 0; i < DELAY + 6; i++) {
         tick_all();
     }
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(0x05, body_sync_flags(host.sync, ID0), "the guest's flags never reached the host: the case proves nothing");
@@ -1222,7 +1226,7 @@ static void test_a_late_packet_changes_nothing(void) {
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(t0.rejected, t1.rejected, "a late packet made the host reject the owner's poses");
     /* 30 ticks carry the guest's body over a metre; the copy trails it by its playback delay. */
     b3Vec3 g = b3Body_GetPosition(guest.bodies[0]), h = b3Body_GetPosition(host.bodies[0]);
-    TEST_ASSERT_TRUE_MESSAGE(fabsf(g.x - h.x) < 0.1f + 3.0f * (float)(SYNC_PLAYBACK_DELAY + 1) / 60.0f, "the host's copy froze");
+    TEST_ASSERT_TRUE_MESSAGE(fabsf(g.x - h.x) < 0.1f + 3.0f * (float)(DELAY + 1) / 60.0f, "the host's copy froze");
 }
 
 /* A copy holds still without news, and one placed far away does not drift on the velocity it
@@ -1230,14 +1234,14 @@ static void test_a_late_packet_changes_nothing(void) {
 static void test_a_copy_stops_without_news_and_after_a_jump(void) {
     tick_all();
     tick_all();
-    for (int i = 0; i < SYNC_PLAYBACK_DELAY + 3; i++) {
+    for (int i = 0; i < DELAY + 3; i++) {
         b3Body_SetLinearVelocity(host.bodies[0], (b3Vec3){3.0f, 0.0f, 0.0f});
         tick_all();
     }
     TEST_ASSERT_TRUE(speed_of(guest.bodies[0]) > 1.0f); /* driven */
     const b3Vec3 sent = b3Body_GetPosition(host.bodies[0]);
     /* Without news it plays out what it holds, waits the coast and stops at the newest pose. */
-    for (int i = 0; i < SYNC_PLAYBACK_DELAY + SYNC_FREEZE_TICKS + 2; i++) {
+    for (int i = 0; i < DELAY + FREEZE + 2; i++) {
         tick_dark();
     }
     b3Vec3 now = b3Body_GetPosition(guest.bodies[0]);
@@ -1296,7 +1300,7 @@ static void test_a_rejoined_guest_with_new_ticks_is_heard(void) {
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(t0.stale, t1.stale, "the rejoined guest's packets read as stale");
     /* 30 ticks carry the body 0.75 m; the copy trails it by its playback delay. */
     b3Vec3 g = b3Body_GetPosition(guest.bodies[0]), h = b3Body_GetPosition(host.bodies[0]);
-    TEST_ASSERT_TRUE_MESSAGE(fabsf(g.x - h.x) < 0.1f + 1.5f * (float)(SYNC_PLAYBACK_DELAY + 1) / 60.0f, "the host froze the rejoined guest's body");
+    TEST_ASSERT_TRUE_MESSAGE(fabsf(g.x - h.x) < 0.1f + 1.5f * (float)(DELAY + 1) / 60.0f, "the host froze the rejoined guest's body");
 }
 
 /* A body its owner carried (kinematic, at its driver's velocity) that the host takes back with no
@@ -2135,7 +2139,7 @@ static void test_a_recall_keeps_what_the_host_does_after_it(void) {
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED);
     tick_all();
     b3Body_SetLinearVelocity(guest.bodies[0], (b3Vec3){0.0f, 5.0f, -6.0f}); /* no body lies at negative z */
-    for (int i = 0; i < SYNC_PLAYBACK_DELAY + 8; i++) {
+    for (int i = 0; i < DELAY + 8; i++) {
         tick_all();
     }
     TEST_ASSERT_TRUE_MESSAGE(apart_from(host.bodies[0], home) > 0.5f, "the host never showed the flight");

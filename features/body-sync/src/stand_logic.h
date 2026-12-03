@@ -307,7 +307,7 @@ typedef struct stand_metrics {
     float series_div_mean[BODY_SYNC_GUESTS_MAX][BODY_SYNC_STAND_TICKS_MAX];
     float series_jerk_max[BODY_SYNC_GUESTS_MAX][BODY_SYNC_STAND_TICKS_MAX];
     stand_hist_t lag[BODY_SYNC_GUESTS_MAX], path[BODY_SYNC_GUESTS_MAX], behind[BODY_SYNC_GUESTS_MAX];
-    uint32_t steps[BODY_SYNC_GUESTS_MAX], offset_steps[BODY_SYNC_GUESTS_MAX], snaps[BODY_SYNC_GUESTS_MAX];
+    uint32_t steps[BODY_SYNC_GUESTS_MAX], offset_steps[BODY_SYNC_GUESTS_MAX], snaps[BODY_SYNC_GUESTS_MAX], stalls[BODY_SYNC_GUESTS_MAX];
     double jump_max[BODY_SYNC_GUESTS_MAX];
     /* Returns to the host: each window's largest jump, by picture (STAND_PICTURE_*), and how many
        windows; the host's switch of a body it simulated to a guest's copy, likewise. */
@@ -351,6 +351,8 @@ void stand_metrics_playback(stand_metrics_t *metrics, uint32_t guest, double lag
 /* A drawn move no owner's move explains (a predicted copy's correction, a copy's move the tick its
    owner changes): into jump.max, or a snap past STAND_SNAP_M. */
 void stand_metrics_correction(stand_metrics_t *metrics, uint32_t guest, double correction_m);
+/* A copy whose playback stood still a tick while its owner moved on from the pose it shows. */
+void stand_metrics_stall(stand_metrics_t *metrics, uint32_t guest);
 /* Who draws a returned body: the host, the guest that owned it, or another guest. */
 typedef enum stand_picture {
     STAND_PICTURE_HOST = 0,

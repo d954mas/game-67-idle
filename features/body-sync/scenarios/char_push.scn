@@ -3,10 +3,10 @@
 # and is held by the 80 kg cabinet's friction (0.6 x 80 kg x g = 470 N) like the guest's own
 # character. On the guest the brick is a LIGHT copy its own character passes
 # (character_category); the host's simulation moves it. No push of 60 kg at walking speed
-# overcomes that friction, yet each round of the latency loop (the host's cabinet moves, the
-# guest's copy of it shows that, her character follows, the host's copy of her follows) creeps
-# the cabinet by a few millimetres: about 3 cm over the press at the 6-tick playback delay. The
-# bounds hold the creep to that order; the brick's 0.3 m is a tenth of the walk.
+# overcomes that friction. The latency loop (the host's cabinet moves, the guest's copy of it
+# shows that, her character follows, the host's copy of her follows) creeps it a few centimetres
+# as the press starts; a press held ten times as long moves it no further, so it does not slide.
+# The bounds are that ordering: a body that slid would travel with the walk, as the brick does.
 scenario char_push
 scene cabinet_mug
 seed 5
@@ -21,5 +21,5 @@ p1 wait 1s
 
 expect result push done
 expect moved brick >= 0.3m
-expect moved cabinet <= 0.05m
-expect moved mug <= 0.05m
+expect moved cabinet <= 5% of brick
+expect moved mug <= 5% of brick

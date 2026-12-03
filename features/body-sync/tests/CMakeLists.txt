@@ -53,7 +53,7 @@ box3d_enable(test_body_sync_free_step)
 set(BODY_SYNC_CORE_SCENARIOS two_walk)
 set(BODY_SYNC_SLOW_SCENARIOS stack_punch pile_throw cabinet_carry mannequin_hits grab_dispute breakables_break load_four
     edge_throw_cut edge_stall edge_deaf load_overflow pile_settle_loss10 throw_catch
-    bounce_wall cut_short cut_long hitch_guest hitch_host two_ping latency_drop
+    bounce_wall cut_short cut_long hitch_guest hitch_host two_ping latency_drop latency_rise
     throw_dummy throw_glass_door throw_walker recall_flight recall_carry remove_owned
     catch_guest_throw_100 catch_guest_throw_250 catch_guest_throw_250_resend catch_race catch_miss return_rest cues_relay cues_refused
     sleep_hit_take record_large seat_join_late seat_rejoin seat_host_leave edge_minimize_guest edge_minimize_host

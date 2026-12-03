@@ -48,7 +48,7 @@ enum {
     /* The longest an open session holds a record (net-link's path timeout, coop-net's stall
        close), seconds. */
     BODY_SYNC_CUE_LAG_MAX_S = 10,
-    /* A playback delay bound in ticks, past the real seam's (SYNC_PLAYBACK_DELAY). */
+    /* A playback delay bound in ticks, past the real seam's (SYNC_PLAYBACK_DELAY_S). */
     BODY_SYNC_CUE_DELAY_MAX_TICKS = 60,
     /* Cues one origin may wait with in a hold: a flood of one origin pushes out its own oldest,
        never another origin's. Above the cap one tick of the host's may relay (27 at 60 Hz). An

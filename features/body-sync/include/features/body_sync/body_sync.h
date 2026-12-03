@@ -84,7 +84,7 @@ body_sync_t *body_sync_create(const body_sync_config_t *config);
    builds that disagree are refused at the handshake (BUILD) before any state: the byte layouts of
    the state records, the reliable records and the late joiner's table, tick_hz, the authority
    mode, the box and the speed limits. Seat, seats and the rest of the config are this endpoint's
-   own. */
+   own; a guest takes its seats from the host's WELCOME, so they agree without the key. */
 uint64_t body_sync_config_key(const body_sync_config_t *config);
 /* Puts back the mask bits it took off LIGHT copies (character_category); everything else a
    copy has stays as the seam set it: its pose, velocities, motion type and locks as a copy.

@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Times past this are a caller bug; the clock's bucket arithmetic stays exact below it. */
+/* Times past this are a caller bug; below it a double keeps a time to better than a millisecond. */
 #define COOP_TIME_MAX_S 1.0e12
 
 net_link_lanes_t coop_session_lanes(void) {

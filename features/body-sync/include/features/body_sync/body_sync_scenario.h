@@ -291,6 +291,7 @@ typedef struct body_sync_expect {
     char body[BODY_SYNC_NAME_MAX]; /* MOVED, EFFECT, HELD: the scene body */
     bool at_least;                 /* MOVED: >= rather than <= */
     bool solo;                     /* MOVED: against the solo run's travel, `limit` the margin */
+    char of[BODY_SYNC_NAME_MAX];   /* MOVED: against this body's travel, `limit` the share of it */
     uint8_t players;               /* HELD: a bit per player whose hand passes */
 } body_sync_expect_t;
 

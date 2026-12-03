@@ -11,6 +11,10 @@
 #include "sync_playback.h"
 #include "unity.h"
 
+/* The seam's spans in ticks at the tests' 60 Hz. */
+#define DELAY ((int)sync_ticks_of(SYNC_PLAYBACK_DELAY_S, 60u))
+#define FREEZE ((int)sync_ticks_of(SYNC_FREEZE_S, 60u))
+
 /* The real seam with Box3D on three endpoints, every state packet's fate answered at once:
    records with rare groups, take-overs from the receiver, and untrusted bytes through apply,
    step and collect. */
@@ -249,11 +253,11 @@ static void test_a_guests_body_comes_back_moving(void) {
     tick_all();
     b3Body_SetTransform(guest.bodies[0], (b3Vec3){3.0f, 2.0f, 3.0f}, b3Quat_identity);
     b3Body_SetLinearVelocity(guest.bodies[0], (b3Vec3){8.0f, 0.0f, 0.0f});
-    for (int i = 0; i < SYNC_PLAYBACK_DELAY + 2; i++) {
+    for (int i = 0; i < DELAY + 2; i++) {
         tick_all();
     }
     /* The copy trails the owner by its playback delay, the relayed one by two. */
-    const float lag = 8.0f * (float)SYNC_PLAYBACK_DELAY / 60.0f;
+    const float lag = 8.0f * (float)DELAY / 60.0f;
     TEST_ASSERT_TRUE_MESSAGE(apart(host.bodies[0], guest.bodies[0]) < 0.5f + lag, "the host did not take the guest's poses");
     tick_all(); /* the host relays what it took a tick later */
     TEST_ASSERT_TRUE_MESSAGE(apart(other.bodies[0], guest.bodies[0]) < 1.0f + 2.0f * lag, "the host did not relay the guest's body");
@@ -266,8 +270,8 @@ static void test_a_guests_body_comes_back_moving(void) {
 }
 
 /* A guest lets its flight go in mid-air and the host does not hear of it for 20 ticks, while her
-   character's states go on: playback passes the flight's newest state, waits, and freezes at
-   SYNC_FREEZE_TICKS. The host's copy flies on its own motion throughout, as the body did; driven
+   character's states go on: playback passes the flight's newest state, waits, and freezes past
+   its freeze span. The host's copy flies on its own motion throughout, as the body did; driven
    back to the frozen pose it would turn round toward where it was. The host's velocity along the
    throw at the end, `planted` with the frozen flight driven. */
 static void throw_and_release_unheard(uint32_t ticks) {
@@ -523,7 +527,7 @@ static void test_carried_bodies_characters_and_relayed_flags(void) {
     tick_all();
     tick_all();
     body_sync_set_holder(host.sync, body_sync_id_make(6, 1), body_sync_id_make(39, 1));
-    for (int i = 0; i < 12 + SYNC_PLAYBACK_DELAY; i++) {
+    for (int i = 0; i < 12 + DELAY; i++) {
         float x = 2.0f + 0.05f * (float)i;
         b3Body_SetTransform(host.bodies[6], (b3Vec3){x, 1.0f, 2.0f}, b3Quat_identity);
         b3Body_SetLinearVelocity(host.bodies[6], (b3Vec3){0.0f, 0.0f, 0.0f});
@@ -531,8 +535,8 @@ static void test_carried_bodies_characters_and_relayed_flags(void) {
         b3Body_SetLinearVelocity(host.bodies[39], (b3Vec3){0.0f, 0.0f, 0.0f});
         tick_all();
         /* Every tick moves 5 cm; the copy trails by its playback delay and no more. */
-        if (i > SYNC_PLAYBACK_DELAY + 2) {
-            const float lag = 0.15f + 0.05f * (float)SYNC_PLAYBACK_DELAY;
+        if (i > DELAY + 2) {
+            const float lag = 0.15f + 0.05f * (float)DELAY;
             TEST_ASSERT_TRUE_MESSAGE(apart(host.bodies[6], guest.bodies[6]) < lag, "a carried body lagged its rate");
             TEST_ASSERT_TRUE_MESSAGE(apart(host.bodies[39], guest.bodies[39]) < lag, "a character lagged its rate");
         }
@@ -634,7 +638,7 @@ static void claim_a_gliding_copy(bool onto_her, int ground, float *offset_left, 
     b3Body_SetTransform(host.bodies[2], (b3Vec3){at.x + 3.0f, at.y, at.z}, b3Quat_identity);
     b3Body_SetAwake(host.bodies[2], true);
     float o[3] = {0}, turn[4];
-    for (int i = 0; i < 10 + SYNC_PLAYBACK_DELAY && sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) < 1.0f; i++) {
+    for (int i = 0; i < 10 + DELAY && sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) < 1.0f; i++) {
         tick_all();
         body_sync_render_offset(guest.sync, id, o, turn);
     }
@@ -727,7 +731,7 @@ static void test_a_copy_is_never_driven_past_max_speed(void) {
     b3Vec3 at = b3Body_GetPosition(host.bodies[3]);
     b3Body_SetTransform(host.bodies[3], (b3Vec3){at.x + 1.8f, at.y, at.z}, b3Quat_identity); /* 1.8 m > 100 m/s / 60 */
     float most = 0.0f;
-    for (int i = 0; i < 4 + SYNC_PLAYBACK_DELAY; i++) {
+    for (int i = 0; i < 4 + DELAY; i++) {
         tick_all();
         b3Vec3 v = b3Body_GetLinearVelocity(guest.bodies[3]);
         TEST_ASSERT_TRUE_MESSAGE(sqrtf(v.x * v.x + v.y * v.y + v.z * v.z) <= 100.0f + 1e-3f, "a copy was driven past max_speed");
@@ -895,7 +899,7 @@ static void test_a_copy_again_plays_what_came_while_it_was_local(void) {
     tick_all();
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE));
     b3Body_SetTransform(host.bodies[0], (b3Vec3){6.0f, 0.2f, 6.0f}, b3Quat_identity);
-    for (int i = 0; i < 4 + SYNC_PLAYBACK_DELAY; i++) { /* the host moves it and says so; the guest is still local */
+    for (int i = 0; i < 4 + DELAY; i++) { /* the host moves it and says so; the guest is still local */
         tick_no++;
         step(&host);
         step(&guest);
@@ -908,7 +912,7 @@ static void test_a_copy_again_plays_what_came_while_it_was_local(void) {
         TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &c, false));
     }
     records(&host, &guest);
-    for (int i = 0; i < 4 + SYNC_PLAYBACK_DELAY; i++) { /* nothing more from the host: the buffer is all it has */
+    for (int i = 0; i < 4 + DELAY; i++) { /* nothing more from the host: the buffer is all it has */
         tick_no++;
         step(&guest);
     }
@@ -1652,7 +1656,7 @@ static void test_the_data_rides_in_the_handover(void) {
 
 /* Flags and data on a copy read as of its playback time, not as of the newest packet. */
 static void test_a_copy_reads_its_groups_at_playback_time(void) {
-    for (int i = 0; i < SYNC_PLAYBACK_DELAY + 2; i++) {
+    for (int i = 0; i < DELAY + 2; i++) {
         tick_all(); /* the copy plays its first groups */
     }
     const body_sync_id_t id = body_sync_id_make(8, 1);
@@ -1663,7 +1667,7 @@ static void test_a_copy_reads_its_groups_at_playback_time(void) {
     uint8_t got[BODY_SYNC_DATA_MAX];
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, body_sync_flags(guest.sync, id), "flags read as of the newest packet");
     TEST_ASSERT_EQUAL_UINT32(0, body_sync_data(guest.sync, id, got, sizeof(got)));
-    for (int i = 0; i < SYNC_PLAYBACK_DELAY + 1; i++) {
+    for (int i = 0; i < DELAY + 1; i++) {
         tick_all();
     }
     TEST_ASSERT_EQUAL_UINT8(5, body_sync_flags(guest.sync, id));
@@ -1709,7 +1713,7 @@ static void test_a_far_dynamic_copy_is_placed_moving(void) {
     b3Body_SetTransform(guest.bodies[0], (b3Vec3){at.x, at.y, at.z - 3.0f}, b3Quat_identity);
     b3Body_SetLinearVelocity(guest.bodies[0], (b3Vec3){2.0f, 0.0f, 0.0f});
     bool placed = false;
-    for (int i = 0; i < 6 + SYNC_PLAYBACK_DELAY && !placed; i++) { /* a slow body's snapshots come every other tick */
+    for (int i = 0; i < 6 + DELAY && !placed; i++) { /* a slow body's snapshots come every other tick */
         tick_all();
         placed = apart(host.bodies[0], guest.bodies[0]) < 0.15f;
     }

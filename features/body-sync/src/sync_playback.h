@@ -14,14 +14,15 @@
 
    Clock, per timeline: one offset, o = sample tick - local tick of each arriving sample. A
    sample above the offset raises it at once (the fastest path so far); otherwise it sinks by
-   SYNC_OFFSET_DECAY_TICKS a second, never below the latest sample's o, so a path that got
-   slower is followed within seconds. A forward jump of playback or SYNC_SILENCE_S without a
-   sample forgets the offset, and the next sample sets it: a stale fast path never holds the
-   target ahead of what arrives. Target = local + offset - SYNC_PLAYBACK_DELAY.
+   SYNC_OFFSET_DECAY_TICKS a second, never below the latest sample's o. Target = local + offset
+   - delay. An underrun forgets the offset: playback reached the newest sample while the target
+   lies past it, so the path got slower (a latency rise, a sender's hitch, a silence) and the
+   next sample sets the offset from where it is; pace SYNC_PACE_SLOW then rebuilds the delay
+   in delay / (1 - SYNC_PACE_SLOW) ticks, a second, however much slower the path got.
    Each local tick playback += pace, pace = clamp(1 + (target - playback - 1) / 20,
    SYNC_PACE_SLOW, SYNC_PACE_FAST); then playback = min(playback, newest sample): it waits at
    the newest sample, never extrapolates. A new timeline starts at min(target, newest).
-   Behind the target by more than SYNC_JUMP_TICKS it jumps forward to min(target, newest),
+   Behind the target by more than the jump span it jumps forward to min(target, newest),
    reports the jump (the shell hands the move to the render offset) and drops every snapshot
    the jump passed but a body's newest: a path from before the jump is no picture of now.
    Invariant: playback never decreases, never exceeds the newest sample seen, and grows by at
@@ -40,7 +41,7 @@
    none, the line's between the two snapshots)
    linearly. Before its first snapshot it holds that one's pose; past its newest it holds that
    pose with that snapshot's velocities (for a dynamic hold; none once frozen); past it, waiting
-   (the seam lets a flight go on its own motion), frozen once t is SYNC_FREEZE_TICKS past it, and is driven on when the
+   (the seam lets a flight go on its own motion), frozen once t is the freeze span past it, and is driven on when the
    next snapshot comes. A rest snapshot at or before t gives its pose exactly and stops it.
    Rare groups (flags, motion, authority, holder, data) are those of the newest snapshot at or
    before t that carried them, of its current timeline only: a new owner's first snapshot
@@ -53,15 +54,21 @@
 
 enum {
     SYNC_PLAYBACK_SNAPSHOTS = 16, /* past the delay at one snapshot a tick, room for jitter */
-    SYNC_PLAYBACK_DELAY = 6,      /* ticks behind the fastest path: 100 ms at 60 a second */
-    SYNC_JUMP_TICKS = 60,         /* further behind than a second, playback jumps */
-    SYNC_FREEZE_TICKS = 8,
     SYNC_REBASE_TICKS = 1 << 20,
 };
+/* Spans in seconds, as jitter and hitches are: sync_playback_t holds them in its ticks. */
+#define SYNC_PLAYBACK_DELAY_S 0.1 /* behind the fastest path */
+#define SYNC_JUMP_S 1.0           /* further behind its target, playback jumps */
+#define SYNC_FREEZE_S (8.0 / 60.0)
 #define SYNC_PACE_SLOW 0.9
 #define SYNC_PACE_FAST 1.25
 #define SYNC_OFFSET_DECAY_TICKS 1.0 /* a second */
-#define SYNC_SILENCE_S 1.0
+
+/* Seconds in whole ticks at tick_hz, at least 2: a span of one tick has no room for a late packet. */
+static inline uint32_t sync_ticks_of(double seconds, uint32_t tick_hz) {
+    uint32_t n = (uint32_t)(seconds * (double)tick_hz + 0.5);
+    return n < 2u ? 2u : n;
+}
 
 /* The render offset's one law, whatever set it: each tick it closes a share of its length that is
    10 % at 60 Hz, 1 - e^(-SYNC_OFFSET_RATE dt), never less than SYNC_OFFSET_SPEED_MIN dt (2 cm at
@@ -108,13 +115,12 @@ typedef struct sync_snapshot {
 typedef struct sync_timeline {
     bool active;
     bool started;
-    bool timed;          /* `offset` holds: a sample came since the last jump or silence */
+    bool timed;          /* `offset` holds: a sample came since the last underrun */
     uint32_t base;       /* a sample tick every time of the timeline is counted from */
     uint32_t local_base; /* the local tick `offset` counts local ticks from */
     double playback;     /* sample ticks after `base` */
     double offset;       /* sample - local, both counted from their bases */
     double latest;       /* the latest sample's sample - local: the offset's floor */
-    uint32_t heard;      /* local tick of the latest sample */
     float pace;
     uint32_t newest;
     uint32_t jumped_at; /* local tick of the last jump, + 1 (0: never) */
@@ -136,6 +142,7 @@ typedef struct sync_playback {
     float dt; /* seconds a sample tick lasts at its sender: the Hermite tangents' scale */
     float max_speed; /* m/s, body_sync_config_t.max_speed: the most a copy record's line plays */
     uint32_t tick_hz;
+    uint32_t delay, jump, freeze; /* ticks: SYNC_PLAYBACK_DELAY_S, SYNC_JUMP_S, SYNC_FREEZE_S */
     uint32_t local_tick;
     sync_timeline_t timelines[BODY_SYNC_SEATS_MAX];
     sync_buffered_t bodies[BODY_SYNC_BODIES_MAX];

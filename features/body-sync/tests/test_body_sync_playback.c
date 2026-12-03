@@ -101,7 +101,7 @@ static void test_the_clock_starts_a_delay_behind_and_after_a_rejoin(void) {
     deliver(0, 1000, 0, 3);
     sync_playback_advance(&pb, 0);
     const sync_timeline_t *t = &pb.timelines[0];
-    SAME(1000.0 - (double)SYNC_PLAYBACK_DELAY, abs_playback(t));
+    SAME(1000.0 - (double)pb.delay, abs_playback(t));
     sync_play_t play;
     sync_playback_sample(&pb, 3, &play);
     TEST_ASSERT_TRUE(play.known); /* before its first snapshot a body holds that pose */
@@ -110,7 +110,7 @@ static void test_the_clock_starts_a_delay_behind_and_after_a_rejoin(void) {
         deliver(0, 1000u + local, local, 3);
         sync_playback_advance(&pb, local);
     }
-    NEAR(0.5, 1199.0 - (double)SYNC_PLAYBACK_DELAY, abs_playback(t));
+    NEAR(0.5, 1199.0 - (double)pb.delay, abs_playback(t));
     /* The seat leaves and joins again: its ticks start over, far below the old ones. */
     sync_playback_forget_seat(&pb, 0, false);
     TEST_ASSERT_FALSE(pb.bodies[3].has);
@@ -118,7 +118,7 @@ static void test_the_clock_starts_a_delay_behind_and_after_a_rejoin(void) {
         deliver(0, 10u + (local - 200u), local, 3);
         sync_playback_advance(&pb, local);
     }
-    NEAR(0.5, 209.0 - (double)SYNC_PLAYBACK_DELAY, abs_playback(t));
+    NEAR(0.5, 209.0 - (double)pb.delay, abs_playback(t));
     sync_playback_sample(&pb, 3, &play);
     TEST_ASSERT_TRUE(play.known && !play.frozen);
     NEAR(2e-3f, 0.05f * (float)abs_playback(t), play.position[0]);
@@ -141,7 +141,7 @@ static void test_freeze_and_jump(void) {
         deliver(0, local, local, 9);
         sync_playback_advance(&pb, local);
         sync_playback_sample(&pb, 2, &play);
-        TEST_ASSERT_EQUAL(abs_playback(&pb.timelines[0]) > (double)last + (double)SYNC_FREEZE_TICKS, play.frozen);
+        TEST_ASSERT_EQUAL(abs_playback(&pb.timelines[0]) > (double)last + (double)pb.freeze, play.frozen);
     }
     TEST_ASSERT_TRUE(play.frozen);
     SAME(0.05f * (float)last, play.position[0]);
@@ -179,16 +179,22 @@ typedef struct trace {
 /* Whatever the trace: playback never goes back and never passes the newest sample; it steps at
    most SYNC_PACE_FAST a tick but at a jump, which goes forward only and leaves no body a
    snapshot at or before playback but its newest; the pace stays in its bounds; and at the end
-   the copy plays within a jump of the newest sample, on the owner's path. */
+   the copy plays within a jump of the newest sample, on the owner's path. On a path whose
+   jitter fits the delay, 1.5 s after the last change (a rise, a cut, a pause) the buffer is
+   back, however large the change was: playback never waits at the newest sample, and lies on
+   average at least half the delay below it. */
 static void test_the_clock_table(void) {
     static const trace_t traces[] = {
         {"steady", 4, 4, 0, 0, 0, 0, 0, 0, 0, false},
         {"jitter, loss, duplicates", 3, 3, 6, 10, 5, 0, 0, 0, 0, false},
         {"latency drop", 18, 3, 2, 2, 0, 0, 0, 0, 0, false},
         {"latency rise", 3, 18, 2, 2, 0, 0, 0, 0, 0, false},
+        {"latency rise of 200 ms", 3, 15, 2, 10, 0, 0, 0, 0, 0, false},
         {"short cut", 4, 4, 2, 5, 0, 300, 330, 0, 0, false},
         {"long cut", 9, 9, 3, 10, 2, 300, 480, 0, 0, false},
         {"sender pause", 4, 4, 2, 2, 0, 0, 0, 300, 420, false},
+        {"sender pause of 0.3 s", 4, 4, 2, 2, 0, 0, 0, 300, 318, false},
+        {"sender pause of 0.9 s", 4, 4, 2, 2, 0, 0, 0, 300, 354, false},
         {"sender hitch", 4, 4, 2, 2, 0, 0, 0, 300, 420, true},
         {"slow rough path", 9, 9, 9, 10, 5, 700, 760, 0, 0, false},
     };
@@ -199,6 +205,13 @@ static void test_the_clock_table(void) {
         rng = 0x2545F4914F6CDD1Dull + row;
         uint32_t queued = 0, sender = 9000u;
         double last = -1e300;
+        uint32_t changed = tr->way_after != tr->way ? 600u : 0u;
+        changed = tr->cut_to > changed ? tr->cut_to : changed;
+        changed = tr->pause_to > changed ? tr->pause_to : changed;
+        const uint32_t refilled = changed + tr->way_after + 90u;
+        const bool fits = tr->jitter + 2u < pb.delay;
+        double least = 1e300, sum = 0.0;
+        uint32_t counted = 0;
         for (uint32_t local = 0; local < 1500; local++) {
             const bool paused = local >= tr->pause_from && local < tr->pause_to;
             if (!paused) {
@@ -242,9 +255,17 @@ static void test_the_clock_table(void) {
                 }
             }
             last = abs_playback(t);
+            if (fits && local >= refilled) {
+                least = fmin(least, (double)t->newest - abs_playback(t));
+                sum += (double)t->newest - abs_playback(t);
+                counted++;
+            }
+        }
+        if (fits) {
+            TEST_ASSERT_TRUE_MESSAGE(least > 0.0 && sum / (double)counted >= 0.5 * (double)pb.delay, tr->name);
         }
         const sync_timeline_t *t = &pb.timelines[0];
-        TEST_ASSERT_TRUE_MESSAGE((double)t->newest - abs_playback(t) <= (double)SYNC_JUMP_TICKS, tr->name);
+        TEST_ASSERT_TRUE_MESSAGE((double)t->newest - abs_playback(t) <= (double)pb.jump, tr->name);
         sync_play_t play;
         sync_playback_sample(&pb, 7, &play);
         TEST_ASSERT_TRUE_MESSAGE(play.known, tr->name);
@@ -254,9 +275,10 @@ static void test_the_clock_table(void) {
     }
 }
 
-/* After more than a second without a sample the offset is forgotten: the first new sample sets
-   it, even one from a slower path than the old offset's, which a rise-only clock would ignore. */
-static void test_after_a_silence_the_next_sample_sets_the_offset(void) {
+/* An underrun forgets the offset: once playback reaches the newest sample with the target past
+   it, the first new sample sets the offset, even one from a path 20 ticks slower, which a
+   rise-only clock would ignore. Until then playback waits where it is. */
+static void test_an_underrun_lets_the_next_sample_set_the_offset(void) {
     sync_playback_init(&pb, 60, 100.0f);
     uint32_t local = 0;
     for (; local < 100; local++) {
@@ -265,14 +287,12 @@ static void test_after_a_silence_the_next_sample_sets_the_offset(void) {
     }
     const sync_timeline_t *t = &pb.timelines[0];
     const double before = t->offset;
+    TEST_ASSERT_TRUE(t->timed);
     for (; local < 100u + 30u; local++) {
         sync_playback_advance(&pb, local);
     }
-    TEST_ASSERT_TRUE_MESSAGE(t->timed, "half a second of silence forgot the offset");
-    for (; local < 100u + 70u; local++) {
-        sync_playback_advance(&pb, local);
-    }
-    TEST_ASSERT_FALSE_MESSAGE(t->timed, "more than a second of silence kept the offset");
+    TEST_ASSERT_FALSE_MESSAGE(t->timed, "an underrun kept the offset");
+    SAME((double)t->newest, abs_playback(t));
     /* The sender went on; its next sample comes 20 ticks slower than the path did. */
     const uint32_t sample = 4000u + local - 20u;
     deliver(0, sample, local, 5);
@@ -281,6 +301,39 @@ static void test_after_a_silence_the_next_sample_sets_the_offset(void) {
     uint32_t line = 0;
     TEST_ASSERT_TRUE(sync_playback_line_tick(&pb, 0, sample, &line));
     TEST_ASSERT_EQUAL_UINT32(local, line);
+}
+
+/* A jump that lands short of a quiet timeline's newest sample still plays it: its rare groups
+   and its rest pose apply though nothing more comes. */
+static void test_a_jump_then_quiet_plays_the_newest(void) {
+    sync_playback_init(&pb, 60, 100.0f);
+    uint32_t local = 0;
+    for (; local < 100; local++) {
+        deliver(0, local, local, 4);
+        sync_playback_advance(&pb, local);
+    }
+    for (; local < 300; local++) { /* a cut; the sender ticks on */
+        sync_playback_advance(&pb, local);
+    }
+    sync_record_t r = moving(4, local);
+    r.at_rest = true;
+    r.rare.groups = SYNC_RARE_FLAGS;
+    r.rare.flags = 0x5u;
+    sync_playback_arrival(&pb, 0, local, local);
+    sync_playback_file(&pb, 0, local, &r);
+    const uint32_t last = local;
+    for (; local < last + 20u; local++) {
+        sync_playback_advance(&pb, local);
+    }
+    TEST_ASSERT_EQUAL_UINT32(1, pb.timelines[0].jumps);
+    uint8_t known = 0;
+    const sync_rare_t *rare = sync_playback_rare(&pb, 4, &known);
+    TEST_ASSERT_TRUE(known & SYNC_RARE_FLAGS);
+    TEST_ASSERT_EQUAL_UINT32(0x5u, rare->flags);
+    sync_play_t play;
+    sync_playback_sample(&pb, 4, &play);
+    TEST_ASSERT_TRUE(play.at_rest);
+    SAME(0.05f * (float)last, play.position[0]);
 }
 
 static void set_playback(double t) {
@@ -359,7 +412,7 @@ static void test_rotation_takes_the_shorter_arc(void) {
 }
 
 /* A rest snapshot gives its pose to the bit and stops the copy; past the newest snapshot the
-   copy freezes after SYNC_FREEZE_TICKS. */
+   copy freezes after its freeze span. */
 static void test_a_rest_pose_is_exact(void) {
     sync_playback_init(&pb, 60, 100.0f);
     sync_record_t r = moving(5, 0);
@@ -377,10 +430,10 @@ static void test_a_rest_pose_is_exact(void) {
     TEST_ASSERT_TRUE(play.at_rest);
     TEST_ASSERT_EQUAL_MEMORY(r.position, play.position, sizeof(r.position));
     TEST_ASSERT_EQUAL_MEMORY(r.rotation, play.rotation, sizeof(r.rotation));
-    set_playback(12.0 + (double)SYNC_FREEZE_TICKS);
+    set_playback(12.0 + (double)pb.freeze);
     sync_playback_sample(&pb, 5, &play);
     TEST_ASSERT_FALSE(play.frozen);
-    set_playback(12.5 + (double)SYNC_FREEZE_TICKS);
+    set_playback(12.5 + (double)pb.freeze);
     sync_playback_sample(&pb, 5, &play);
     TEST_ASSERT_TRUE(play.frozen);
 }
@@ -817,7 +870,8 @@ int main(void) {
     RUN_TEST(test_playback_time_is_monotone_and_bounded);
     RUN_TEST(test_the_clock_starts_a_delay_behind_and_after_a_rejoin);
     RUN_TEST(test_the_clock_table);
-    RUN_TEST(test_after_a_silence_the_next_sample_sets_the_offset);
+    RUN_TEST(test_an_underrun_lets_the_next_sample_set_the_offset);
+    RUN_TEST(test_a_jump_then_quiet_plays_the_newest);
     RUN_TEST(test_freeze_and_jump);
     RUN_TEST(test_hermite_for_sim_linear_for_copy);
     RUN_TEST(test_a_still_owner_is_not_corrected_for_a_hair);

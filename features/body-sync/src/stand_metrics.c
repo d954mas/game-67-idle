@@ -87,6 +87,12 @@ void stand_metrics_jerk(stand_metrics_t *metrics, uint32_t guest, double jerk_m)
     }
 }
 
+void stand_metrics_stall(stand_metrics_t *metrics, uint32_t guest) {
+    if (guest < metrics->guests) {
+        metrics->stalls[guest]++;
+    }
+}
+
 void stand_metrics_playback(stand_metrics_t *metrics, uint32_t guest, double lag_m, double path_m, double behind_ticks, bool moved,
                             double drawn_move_m, double owner_move_m, bool offset_active) {
     if (guest >= metrics->guests || !isfinite(lag_m) || !isfinite(path_m) || !isfinite(behind_ticks)) {
@@ -311,6 +317,7 @@ void stand_metrics_summarize(const stand_metrics_t *metrics, body_sync_report_t 
         out->path_error_max_m = metrics->path[g].max;
         out->path_error_p95_m = stand_hist_quantile(&metrics->path[g], 0.95);
         out->step_count = metrics->steps[g];
+        out->stall_count = metrics->stalls[g];
         out->offset_step_count = metrics->offset_steps[g];
         out->behind_max_ticks = metrics->behind[g].max;
         out->behind_p95_ticks = stand_hist_quantile(&metrics->behind[g], 0.95);
@@ -359,6 +366,7 @@ static const struct {
     {"stale_ticks.max", STAND_UNIT_TICKS},       {"deferred.count", STAND_UNIT_COUNT},
     {"lag_divergence.max", STAND_UNIT_LENGTH},   {"lag_divergence.p95", STAND_UNIT_LENGTH},    {"path_error.max", STAND_UNIT_LENGTH},
     {"path_error.p95", STAND_UNIT_LENGTH},       {"jump.max", STAND_UNIT_LENGTH},              {"step.count", STAND_UNIT_COUNT},
+    {"stall.count", STAND_UNIT_COUNT},
     {"return_jump.max", STAND_UNIT_LENGTH},      {"return_jump.count", STAND_UNIT_COUNT},      {"switch_jump.max", STAND_UNIT_LENGTH},
     {"snap.count", STAND_UNIT_COUNT},         {"offset_step.count", STAND_UNIT_COUNT},     {"behind_ticks.max", STAND_UNIT_TICKS},
     {"behind_ticks.p95", STAND_UNIT_TICKS},      {"catchup_ticks.max", STAND_UNIT_TICKS},     {"aligned_gap.max", STAND_UNIT_LENGTH},      {"aligned_gap.p95", STAND_UNIT_LENGTH},      {"local_correction.max", STAND_UNIT_LENGTH},
@@ -519,7 +527,7 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
         } else if (strcmp(name, "deferred.count") == 0) {
             v = (double)m->deferred;
         } else if (m->playback_samples == 0 && (strncmp(name, "lag_divergence", 14) == 0 || strncmp(name, "path_error", 10) == 0 ||
-                                                strcmp(name, "jump.max") == 0 || strcmp(name, "step.count") == 0 || strcmp(name, "snap.count") == 0 ||
+                                                strcmp(name, "jump.max") == 0 || strcmp(name, "step.count") == 0 || strcmp(name, "snap.count") == 0 || strcmp(name, "stall.count") == 0 ||
                                                 strcmp(name, "offset_step.count") == 0 || strncmp(name, "behind_ticks", 12) == 0)) {
             /* No copy measured is no evidence: the bound cannot hold. */
             if (detail && detail_size) {
@@ -652,6 +660,8 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = (double)m->step_count;
         } else if (strcmp(name, "snap.count") == 0) {
             v = (double)m->snap_count;
+        } else if (strcmp(name, "stall.count") == 0) {
+            v = (double)m->stall_count;
         } else if (strncmp(name, "bytes_per_s.", 12) == 0) {
             const body_sync_bytes_t *b = strcmp(name + 12, "to_guest") == 0 ? &m->to_guest : &m->to_host;
             for (uint32_t k = 0; k < BODY_SYNC_KINDS_ALL; k++) {
@@ -1013,6 +1023,9 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "snaps");
         putf(&j, "%u", gm->snap_count);
+        put(&j, ",");
+        key(&j, "stalls");
+        putf(&j, "%u", gm->stall_count);
         put(&j, ",");
         key(&j, "offset_steps");
         putf(&j, "%u", gm->offset_step_count);
