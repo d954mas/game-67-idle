@@ -123,9 +123,10 @@ extern "C" {
        as refused
      cue_capped.count [claims]: this guest's claims that came past the host's cue cap in one host
        tick: judged as intents without a cue, the cue neither played nor relayed
-     send_rate.min [ticks a second]: the fewest ticks of a whole second in which the host sent this
-       guest a state packet, over the seconds it sent any: below the tick rate once the host's
-       pacing (coop_pace) slowed for a weak channel
+     send_rate.min [ticks a second]: the fewest ticks of a whole second in which the host's session
+       took a state packet to this guest, over the seconds one was due (a second whose every try
+       was refused reads 0): below the tick rate once the host's pacing (coop_pace) slowed for a
+       weak channel. A check over several guests reads the slowest
      send_shortfall.end [ticks]: the tick rate less the ticks of the run's last whole second that
        carried a state packet to this guest: near 0 once the pace came back
      cue_implausible.count [cues]: relayed cues this guest refused, and this guest's claims the

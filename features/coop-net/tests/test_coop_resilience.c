@@ -715,6 +715,98 @@ static void test_a_refused_hello_is_sent_again(void) {
 }
 
 
+/* A link that watches what a session sends: sends to no peer, and the size of the last state
+   packet; it can refuse every send. */
+typedef struct watching_link {
+    net_link_t base;
+    net_link_t *inner;
+    uint32_t to_nobody;
+    uint32_t last_unreliable;
+    bool refuse;
+} watching_link_t;
+static net_link_send_result_t watching_send(net_link_t *link, net_link_peer_t peer, uint8_t lane, uint32_t flags, const void *data, uint32_t size) {
+    watching_link_t *w = (watching_link_t *)link;
+    w->to_nobody += peer == NET_LINK_PEER_NONE ? 1U : 0U;
+    if (w->refuse) {
+        return (flags & NET_LINK_SEND_RELIABLE) ? NET_LINK_SEND_FULL : NET_LINK_SEND_DROPPED;
+    }
+    if (!(flags & NET_LINK_SEND_RELIABLE)) {
+        w->last_unreliable = size;
+    }
+    return net_link_send(w->inner, peer, lane, flags, data, size);
+}
+static uint32_t watching_poll(net_link_t *link, net_link_event_t *events, uint32_t capacity) { return net_link_poll(((watching_link_t *)link)->inner, events, capacity); }
+static void watching_flush(net_link_t *link) { net_link_flush(((watching_link_t *)link)->inner); }
+static void watching_close(net_link_t *link, net_link_peer_t peer, uint32_t reason) { net_link_close(((watching_link_t *)link)->inner, peer, reason); }
+static void watching_destroy(net_link_t *link) { (void)link; } /* the world destroys the inner link */
+static bool watching_stats(const net_link_t *link, net_link_peer_t peer, net_link_stats_t *out) { return net_link_stats(((const watching_link_t *)link)->inner, peer, out); }
+static uint64_t watching_identity(const net_link_t *link, net_link_peer_t peer) { return net_link_identity(((const watching_link_t *)link)->inner, peer); }
+static const net_link_ops_t WATCHING_OPS = {watching_send, watching_poll, watching_flush, watching_close, watching_destroy, watching_stats, watching_identity};
+
+/* Puts a watching link between `session` and its link. */
+static void watch(watching_link_t *w, coop_session_t *session) {
+    memset(w, 0, sizeof(*w));
+    w->inner = session->link;
+    net_link_init(&w->base, &WATCHING_OPS, net_link_lane_count(w->inner), net_link_max_unreliable(w->inner), net_link_max_reliable(w->inner));
+    w->base.reliable_capacity = net_link_reliable_capacity(w->inner);
+    session->link = &w->base;
+}
+
+/* The host's own seat and a guest's view of the other guests are seated but have no path: a
+   heartbeat, overdue or not, never goes to no peer. */
+static void test_no_heartbeat_goes_to_a_seat_without_a_path(void) {
+    coop_world_open(&world, 61, 2, NULL);
+    coop_side_config_t host = host_side();
+    coop_world_host(&world, &host);
+    coop_side_config_t a = guest_side(GUEST_ID), b = guest_side(OTHER_ID);
+    coop_world_join(&world, 0, &a);
+    coop_world_join(&world, 1, &b);
+    coop_world_run(&world, 0.5);
+    TEST_ASSERT_TRUE(coop_session_seated(world.guest[0], 2) || coop_session_seated(world.guest[0], 1));
+    static watching_link_t host_watch, guest_watch;
+    watch(&host_watch, world.host);
+    watch(&guest_watch, world.guest[0]);
+    world.on_tick = send_state;
+    coop_world_run(&world, 5.0);
+    world.on_tick = NULL;
+    coop_world_run(&world, 5.0); /* heartbeats alone */
+    TEST_ASSERT_EQUAL_UINT32(0, host_watch.to_nobody);
+    TEST_ASSERT_EQUAL_UINT32(0, guest_watch.to_nobody);
+    TEST_ASSERT_TRUE(host_watch.last_unreliable > 0 && guest_watch.last_unreliable > 0);
+    coop_world_close(&world);
+}
+
+/* The host's game sends a state and a record to guest 0 every tick. */
+static void state_and_record(void *context, coop_world_t *w, int side) {
+    (void)context;
+    static const uint8_t payload[8] = {1};
+    if (side == COOP_WORLD_HOST) {
+        (void)coop_session_send_state(w->host, 1, payload, sizeof(payload), NULL);
+        (void)coop_session_send_record(w->host, 1, payload, sizeof(payload));
+    }
+}
+
+/* A path overdue for a state packet while a record waits for its turn: the game's own state
+   takes the overdue turn, not an empty heartbeat the session sends ahead of it. */
+static void test_an_overdue_path_takes_the_games_state(void) {
+    seat_one(62, NULL);
+    static watching_link_t host_watch;
+    watch(&host_watch, world.host);
+    world.on_tick = state_and_record;
+    host_watch.refuse = true;
+    coop_world_run(&world, 2.5 * (double)COOP_HEARTBEAT_S);
+    world.on_tick = NULL;
+    host_watch.refuse = false;
+    host_watch.last_unreliable = 0;
+    coop_session_set_time(world.host, world.host->now_s + world.dt);
+    TEST_ASSERT_TRUE(world.host->now_s - world.host->seat[1].state_sent_s >= 2.0 * (double)COOP_HEARTBEAT_S);
+    static const uint8_t payload[32] = {7};
+    uint32_t number = 0;
+    TEST_ASSERT_EQUAL(COOP_SEND_OK, coop_session_send_state(world.host, 1, payload, sizeof(payload), &number));
+    TEST_ASSERT_TRUE(host_watch.last_unreliable >= sizeof(payload));
+    coop_world_close(&world);
+}
+
 /* A state send held back by the outbox transmits nothing, so it takes no number: the caller's is
    left as it was and the next transmitted packet follows the last one by one. */
 static void test_a_state_held_back_by_the_outbox_takes_no_number(void) {
@@ -2064,6 +2156,8 @@ int main(void) {
     RUN_TEST(test_a_deaf_guests_full_outbox_closes_it);
     RUN_TEST(test_acknowledgements_after_a_large_burst_still_count);
     RUN_TEST(test_a_refused_hello_is_sent_again);
+    RUN_TEST(test_no_heartbeat_goes_to_a_seat_without_a_path);
+    RUN_TEST(test_an_overdue_path_takes_the_games_state);
     RUN_TEST(test_a_state_held_back_by_the_outbox_takes_no_number);
     RUN_TEST(test_a_reordered_acknowledgement_moves_nothing);
     RUN_TEST(test_a_long_run_of_local_drops_leaves_the_acknowledgements_whole);

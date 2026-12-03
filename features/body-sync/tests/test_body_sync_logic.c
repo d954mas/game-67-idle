@@ -827,6 +827,40 @@ static void test_histogram_quantiles(void) {
     free(h);
 }
 
+/* The send rate counts the state packets the session took, a second where every try was refused
+   reads zero, and across guests a minimum reads the lowest guest. */
+static void test_the_send_rate_is_the_slowest_guests_admitted_rate(void) {
+    stand_metrics_t *m = calloc(1, sizeof(*m));
+    body_sync_report_t *r = calloc(1, sizeof(*r));
+    stand_metrics_reset(m, 2);
+    const uint32_t seconds = 6;
+    for (uint32_t t = 0; t < seconds * BODY_SYNC_TICK_HZ; t++) {
+        stand_metrics_begin_tick(m);
+        stand_metrics_divergence(m, 0, 0.5, 1.0);
+        stand_metrics_divergence(m, 1, 0.1, 1.0);
+        stand_metrics_end_tick(m);
+        const uint32_t second = t / BODY_SYNC_TICK_HZ;
+        stand_metrics_state_tick(m, 0, t, true);
+        /* guest 1: a third of its tries taken, none in second 3 */
+        stand_metrics_state_tick(m, 1, t, second != 3 && t % 3 == 0);
+    }
+    r->rest_tick = UINT32_MAX;
+    r->tick_hz = BODY_SYNC_TICK_HZ;
+    r->ticks = seconds * BODY_SYNC_TICK_HZ;
+    stand_metrics_summarize(m, r);
+    TEST_ASSERT_EQUAL_UINT32(2, r->guest_count);
+    TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_TICK_HZ, r->guests[0].send_rate_min);
+    TEST_ASSERT_EQUAL_UINT32(0, r->guests[1].send_rate_min);
+    double v = -1.0;
+    char why[64];
+    TEST_ASSERT_TRUE(stand_metric_value(r, m, "send_rate.min", &v, why, sizeof(why)));
+    TEST_ASSERT_TRUE(v < 0.5);
+    TEST_ASSERT_TRUE(stand_metric_value(r, m, "divergence.max", &v, why, sizeof(why)));
+    TEST_ASSERT_TRUE(v > 0.4); /* a maximum still reads the highest guest */
+    free(m);
+    free(r);
+}
+
 static void test_json_is_complete_and_repeatable(void) {
     stand_metrics_t *m = calloc(1, sizeof(*m));
     body_sync_report_t *r = calloc(1, sizeof(*r));
@@ -1037,6 +1071,7 @@ int main(void) {
     RUN_TEST(test_cue_fields_out_of_range_are_refused);
     RUN_TEST(test_new_forms_are_read);
     RUN_TEST(test_unseen_delays_are_unbounded);
+    RUN_TEST(test_the_send_rate_is_the_slowest_guests_admitted_rate);
     RUN_TEST(test_an_own_action_unseen_by_its_actor_is_unbounded);
     RUN_TEST(test_a_driven_body_rests_by_its_window);
     RUN_TEST(test_histogram_quantiles);

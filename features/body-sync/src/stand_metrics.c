@@ -288,9 +288,13 @@ void stand_metrics_end_tick(stand_metrics_t *metrics) {
     }
 }
 
-void stand_metrics_state_tick(stand_metrics_t *metrics, uint32_t guest, uint32_t tick) {
+void stand_metrics_state_tick(stand_metrics_t *metrics, uint32_t guest, uint32_t tick, bool admitted) {
     uint32_t second = tick / BODY_SYNC_TICK_HZ;
-    if (guest < metrics->guests && second < BODY_SYNC_TIME_MAX_S && metrics->state_ticks_second[guest][second] < UINT16_MAX) {
+    if (guest >= metrics->guests || second >= BODY_SYNC_TIME_MAX_S) {
+        return;
+    }
+    metrics->state_tried_second[guest][second] = true;
+    if (admitted && metrics->state_ticks_second[guest][second] < UINT16_MAX) {
         metrics->state_ticks_second[guest][second]++;
     }
 }
@@ -301,8 +305,10 @@ static void summarize_send_rate(const stand_metrics_t *m, uint32_t g, body_sync_
     whole = whole > BODY_SYNC_TIME_MAX_S ? BODY_SYNC_TIME_MAX_S : whole;
     uint32_t lowest = BODY_SYNC_TICK_HZ;
     for (uint32_t s = 1; s < whole; s++) {
+        /* A second with nothing due says nothing of the rate; one where every try was refused is
+           a rate of zero. */
         uint32_t n = m->state_ticks_second[g][s];
-        lowest = n > 0 && n < lowest ? n : lowest;
+        lowest = m->state_tried_second[g][s] && n < lowest ? n : lowest;
     }
     out->send_rate_min = lowest;
     uint32_t last = whole > 0 ? m->state_ticks_second[g][whole - 1] : 0;
@@ -588,6 +594,11 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
         *value = ticks == 0 ? (double)INFINITY : drift;
         return true;
     }
+    /* Across guests a bound reads the worst guest: the highest of a maximum, the lowest of a
+       minimum. */
+    const size_t length = strlen(name);
+    const bool minimum = length > 4 && strcmp(name + length - 4, ".min") == 0;
+    worst = minimum && report->guest_count > 0 ? (double)INFINITY : 0.0;
     for (uint32_t g = 0; g < report->guest_count; g++) {
         const body_sync_guest_metrics_t *m = &report->guests[g];
         double v = 0.0;
@@ -791,7 +802,7 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
         } else if (metrics) {
             v = peak_total(metrics, g, strcmp(name + 17, "to_guest") == 0 ? STAND_DIR_TO_GUEST : STAND_DIR_TO_HOST);
         }
-        worst = v > worst ? v : worst;
+        worst = minimum ? (v < worst ? v : worst) : (v > worst ? v : worst);
     }
     *value = worst;
     return true;

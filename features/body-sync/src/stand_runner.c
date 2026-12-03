@@ -2301,24 +2301,25 @@ static void send_all(body_sync_stand_t *st, endpoint_t *ep) {
         const bool limited = budget < cap_state;
         const uint32_t floor = body_sync_state_budget_min(ep->sync);
         uint32_t left = limited ? budget : UINT32_MAX;
-        bool sent_state = false;
+        bool tried_state = false, sent_state = false;
         while (due && left >= floor && body_sync_write_state(ep->sync, seat, st->packet, left < cap_state ? left : cap_state, &size)) {
             uint32_t number = 0;
             flushed += size;
             if (limited) {
                 left -= size;
             }
+            tried_state = true;
             if (coop_session_send_state(ep->session, seat, st->packet, size, &number) == COOP_SEND_OK) {
                 body_sync_state_sent(ep->sync, seat, number);
+                sent_state = true;
             }
-            sent_state = true;
             /* A flooding guest: the same packet again and again, as fast as its link takes. */
             for (uint32_t n = 0; !is_host_ep(ep) && st->now < ep->kept.flood_until && n < FLOOD_PER_TICK; n++) {
                 (void)coop_session_send_state(ep->session, seat, st->packet, size, NULL);
             }
         }
-        if (sent_state && is_host_ep(ep) && guest >= 0) {
-            stand_metrics_state_tick(&st->metrics, (uint32_t)guest, st->now);
+        if (tried_state && is_host_ep(ep) && guest >= 0) {
+            stand_metrics_state_tick(&st->metrics, (uint32_t)guest, st->now, sent_state);
         }
         uint32_t numbers[64];
         uint32_t n = body_sync_unresolved(ep->sync, seat, numbers, 64);

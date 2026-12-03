@@ -18,7 +18,7 @@ p0 wait 300ms
 p0 throw 1.6 0.6 0.4 speed 6 as throw
 p1 walk -1 -1 speed 2.5
 at 4s p1 walk 1 1 as p1_back
-at 6s p0 walk -1 1
+at 6s p0 walk -1 1 as p0_turn
 
 expect result lift granted
 expect result throw done
@@ -36,3 +36,12 @@ expect send_rate.min <= 45
 # time and a held step halves it, so the climb from the floor ends well inside 31 s and the last
 # whole second sends nearly every tick.
 expect send_shortfall.end <= 6
+# The narrow phase stays playable on the guest, not only once it ends. Measured over 12 seeds:
+# behind_ticks.max 33.0-33.3 (the free channel reads 18, so the maximum is the narrow phase's),
+# seen_ticks.max 18 (every host action, its walk at 6 s inside the phase), lag_divergence.max
+# 0.38 m (the throw's flight, the same on the free channel). With margins that still fail what the
+# bounds are for: the same run on a 600 B/s channel, where the pace cannot keep up, reads 127, 199
+# and 0.60 m.
+expect behind_ticks.max <= 45t
+expect seen_ticks.max <= 45t
+expect lag_divergence.max <= 0.5m
