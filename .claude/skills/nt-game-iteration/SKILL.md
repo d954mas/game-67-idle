@@ -11,6 +11,10 @@ Use the game's own edit/build/check loop. Portal packaging belongs to
 
 ## Before the first edit
 
+- For a new prototype or whenever adding rendering, UI, physics, or audio to a
+  game, load `nt-game-prototype` first: reuse Studio `features/*`, sibling game
+  visual stacks, and shared library / Blender GLB assets instead of hand-rolling
+  renderers, HUD shaders, or code-built primitive art.
 - Use the game's runbook and applicable `AGENTS.md` for commands and presets.
 - Consult accepted decisions in `design/knowledge/` relevant to the change;
   reuse context already established in the session.
@@ -42,8 +46,9 @@ math and catalogs; never pin a design knob.
 For a visible change, launch or reuse the runbook's DevAPI build, discover
 `endpoints`, and use `command.describe` for unfamiliar commands. Drive the
 affected scene, wait a frame, and capture with `capture.frame` or
-`capture.region`. Inspect the image and compare against accepted evidence
-when available. Use
+`capture.region`. Inspect the image and compare against accepted evidence when available (and
+against the Studio's existing games' visual bar for shadows, lighting, real
+meshes, and `ui-kit` HUD). Use
 `pixel_health.py` and `ui_readability.py` from `ai_studio/runtime_automation/`
 when a blank frame or unreadable text is plausible. Use `nt-game-ui-layout`
 for layout changes and its targeted desktop/phone proof.
