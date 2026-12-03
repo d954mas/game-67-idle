@@ -21,7 +21,8 @@ Depends on `net-link` (public) and `net-bits` (private) only.
 
 ## Public surface
 
-`features/coop_net/coop_session.h` and, for recordings,
+`features/coop_net/coop_session.h`, `features/coop_net/coop_lobby.h` for the
+way in through a lobby, and, for recordings,
 `features/coop_net/coop_capture_report.h`; their comments are the contract.
 
 | Group | Calls |
@@ -34,6 +35,7 @@ Depends on `net-link` (public) and `net-bits` (private) only.
 | Sending | `coop_session_send_state` (unreliable, numbered), `_send_record` (reliable, ordered), `_send_baseline` (host), `_baseline_progress`, `_state_max`, `_record_max`, `_packet_fate` |
 | Measures | `coop_session_seat_stats` (RTT, its deviation, loss, counters), `coop_session_peer` (for `net_link_stats`) |
 | Reasons | `COOP_CLOSE_*` app codes, `coop_close_name` |
+| Lobby | `coop_lobby_card_write`, `_card_check`, `coop_lobby_admit`, `_admitted_clear`, `coop_lobby_flow_*`, `COOP_LOBBY_END_*`, `coop_lobby_end_name` |
 
 | Lane | Kind | Carries | Priority when the path is short of room |
 |---|---|---|---|
@@ -214,6 +216,48 @@ protocol fails and names the constant to bump; after the bump, re-record with
 7. When a session message (a welcome, the roster, a notice) does not fit a
    guest's reliable queue, that guest is closed with `STALLED`: its view of the
    seats would differ from the host's from then on.
+
+## Lobby: card, admission, flow
+
+`coop_lobby.h` is the way into a session through a lobby service. It names no
+service and no transport: the caller makes every lobby call and every dial,
+feeds the answers in, and does the one action each call returns (`CREATE`,
+`WRITE_CARD`, `ENTER`, `DIAL`, `LEAVE`).
+
+- **Card.** The host writes `p<COOP_SESSION_PROTOCOL>.b<build_key in 16
+  lowercase hex>` under the lobby key `coop`. A guest checks it before it dials:
+  another protocol reads `VERSION` (the protocol is read first and alone, so a
+  later card format still reads `VERSION`), another build key `BUILD`, anything
+  that does not parse `FORMAT`. One spelling per card; at most 29 characters;
+  the check reads no more than `COOP_LOBBY_CARD_MAX` bytes. Lobby data is
+  untrusted: the card only spares a dial that would be refused, and the
+  handshake still decides.
+- **Admission.** `coop_lobby_admit` admits a current lobby member and anyone
+  already admitted in this run, so a seat stays held until the run ends even
+  after its player leaves the lobby. Anyone else, and identity 0, is refused
+  with `NOT_INVITED` (1015). The host's transport calls it before it accepts a
+  connection, so the session never sees a stranger; the refused guest reads
+  1015 as its link's close reason. `coop_lobby_admitted_clear` at the run's end.
+- **Flow.** Host: `IDLE -> CREATING -> HOSTING`, ended by its own leave
+  (`HOST_LEFT`). Guest: `IDLE -> ENTERING -> CHECKING -> DIALING -> SEATING ->
+  IN_ROOM`. A start while a flow runs is ignored: a join request in the middle
+  of a run is the game's to show. No host migration: a guest whose host is no
+  longer the lobby's owner, or left the lobby, ends with `HOST_LEFT`.
+
+| End | Code | When |
+|---|---|---|
+| `COOP_LOBBY_END_CREATE_FAILED` | 3001 | the service made no lobby |
+| `COOP_LOBBY_END_FULL` | 3002 | no room in the lobby |
+| `COOP_LOBBY_END_GONE` | 3003 | the lobby no longer exists, or has no owner |
+| `COOP_LOBBY_END_DENIED` | 3004 | banned, blocked, limited account |
+| `COOP_LOBBY_END_ENTER_FAILED` | 3005 | the service failed for a reason of its own |
+| `COOP_LOBBY_END_NO_CARD` | 3006 | no card within `card_timeout_s` (5 s) |
+| `COOP_LOBBY_END_TIMEOUT` | 3007 | no create or enter answer within `service_timeout_s` (20 s) |
+| `COOP_LOBBY_END_KICKED` | 3008 | the lobby's owner removed this player |
+| `VERSION`, `BUILD`, `FORMAT` | 1003, 1004, 1008 | the card, before any dial |
+| `HOST_LEFT` | 1002 | the host ended the run, left the lobby or lost its ownership |
+| `NOT_INVITED` | 1015 | the host's admission refused this player |
+| link and session reasons | as they came | `UNREACHABLE`, `TIMEOUT`, `FULL`, ... after the dial |
 
 ## Silence, stalls and floods
 
@@ -650,7 +694,7 @@ different protocols refuse each other with `VERSION`.
 
 ## Extension points
 
-A game chooses the transport, the seats, whether and how long seats are kept, its close codes
+A game chooses the transport, the lobby service (through `coop_lobby.h`), the seats, whether and how long seats are kept, its close codes
 (`COOP_CLOSE_GAME_FIRST..LAST`), the build key (content hash mixed with its
 net-bits table hashes and tick rate), the world key, the baseline size and the
 handshake timeout, and decides what to forward between guests, what to put in

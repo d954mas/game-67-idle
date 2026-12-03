@@ -1,4 +1,4 @@
-foreach(test_name test_coop_wire test_coop_session test_coop_traffic test_coop_hostile test_coop_stats test_coop_resilience test_coop_pace test_coop_slots)
+foreach(test_name test_coop_wire test_coop_session test_coop_traffic test_coop_hostile test_coop_stats test_coop_resilience test_coop_pace test_coop_slots test_coop_lobby)
     add_executable(${test_name} ${test_name}.c coop_test_world.c)
     # The wire parser is internal; its tests feed it bytes directly and craft illegal ones with net-bits.
     target_include_directories(${test_name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../src")
@@ -7,7 +7,7 @@ foreach(test_name test_coop_wire test_coop_session test_coop_traffic test_coop_h
     nt_set_sanitizer_flags(${test_name})
     add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
-set_tests_properties(test_coop_wire test_coop_session test_coop_traffic test_coop_hostile test_coop_stats test_coop_resilience test_coop_pace test_coop_slots PROPERTIES LABELS "core")
+set_tests_properties(test_coop_wire test_coop_session test_coop_traffic test_coop_hostile test_coop_stats test_coop_resilience test_coop_pace test_coop_slots test_coop_lobby PROPERTIES LABELS "core")
 
 # The wire layout's digest, kept as a golden keyed by COOP_SESSION_PROTOCOL in goldens/.
 get_filename_component(COOP_TEST_GOLDENS_DIR "${CMAKE_CURRENT_LIST_DIR}/../../test-goldens" ABSOLUTE)

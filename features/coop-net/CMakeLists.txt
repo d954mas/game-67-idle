@@ -13,7 +13,8 @@ add_library(coop_net STATIC
     src/coop_stats_format.c
     src/coop_pace.c
     src/coop_slots.c
-    src/coop_capture_report.c)
+    src/coop_capture_report.c
+    src/coop_lobby.c)
 target_include_directories(coop_net PUBLIC include)
 target_compile_features(coop_net PUBLIC c_std_11)
 target_link_libraries(coop_net PUBLIC net_link PRIVATE net_bits)

@@ -71,6 +71,7 @@ const char *coop_close_name(uint32_t reason) {
     case COOP_CLOSE_STALLED: return "stalled";
     case COOP_CLOSE_BACKLOG: return "backlog";
     case COOP_CLOSE_TIMEOUT: return "timeout";
+    case COOP_CLOSE_NOT_INVITED: return "not invited";
     default: break;
     }
     if (reason >= COOP_CLOSE_GAME_FIRST && reason <= COOP_CLOSE_GAME_LAST) {

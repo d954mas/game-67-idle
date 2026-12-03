@@ -111,6 +111,9 @@ enum {
     COOP_CLOSE_STALLED = 1012,
     COOP_CLOSE_BACKLOG = 1013,  /* guest: the records held behind a baseline passed config.record_hold_max */
     COOP_CLOSE_TIMEOUT = 1014,  /* nothing came from the peer for config.silence_timeout_s */
+    /* The host admits members of its lobby and players already admitted in this run; anyone
+       else is refused before the session sees it (coop_lobby_admit, sent by the transport). */
+    COOP_CLOSE_NOT_INVITED = 1015,
     COOP_CLOSE_GAME_FIRST = 1500,
     COOP_CLOSE_GAME_LAST = 1999,
 };
