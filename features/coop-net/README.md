@@ -222,7 +222,10 @@ protocol fails and names the constant to bump; after the bump, re-record with
 `coop_lobby.h` is the way into a session through a lobby service. It names no
 service and no transport: the caller makes every lobby call and every dial,
 feeds the answers in, and does the one action each call returns (`CREATE`,
-`WRITE_CARD`, `ENTER`, `DIAL`, `LEAVE`).
+`WRITE_CARD`, `ENTER`, `DIAL`, `LEAVE`). On Steam the lobby calls are
+`steam_lobby.h` and the dial is `steam_net_link_join_p2p` to the lobby's owner,
+both in `features/steam-platform`, whose `steam_lobby_live` runs this flow end
+to end on one account.
 
 - **Card.** The host writes `p<COOP_SESSION_PROTOCOL>.b<build_key in 16
   lowercase hex>` under the lobby key `coop`. A guest checks it before it dials:
@@ -236,8 +239,8 @@ feeds the answers in, and does the one action each call returns (`CREATE`,
   already admitted in this run, so a seat stays held until the run ends even
   after its player leaves the lobby. Anyone else, and identity 0, is refused
   with `NOT_INVITED` (1015). The host's transport calls it before it accepts a
-  connection, so the session never sees a stranger; the refused guest reads
-  1015 as its link's close reason. `coop_lobby_admitted_clear` at the run's end.
+  connection (`steam_net_link_config_t.admit` on Steam), so the session never
+  sees a stranger; the refused guest reads 1015 as its link's close reason. `coop_lobby_admitted_clear` at the run's end.
 - **Flow.** Host: `IDLE -> CREATING -> HOSTING`, ended by its own leave
   (`HOST_LEFT`). Guest: `IDLE -> ENTERING -> CHECKING -> DIALING -> SEATING ->
   IN_ROOM`. A start while a flow runs is ignored: a join request in the middle

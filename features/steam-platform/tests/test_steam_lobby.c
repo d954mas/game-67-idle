@@ -148,6 +148,32 @@ static void test_a_member_change_reads_its_strongest_removal(void) {
     TEST_ASSERT_EQUAL(STEAM_LOBBY_CHANGE_KICKED, steam_lobby_member_change(0x10 | 0x04));
 }
 
+/* Without a started platform (and in a build without the SDK, always) every call refuses. */
+static void test_calls_refuse_while_steam_is_not_started(void) {
+    TEST_ASSERT_FALSE(steam_lobby_start());
+    TEST_ASSERT_FALSE(steam_lobby_create(4));
+    TEST_ASSERT_FALSE(steam_lobby_join(LOBBY));
+    steam_lobby_leave();
+    TEST_ASSERT_TRUE(steam_lobby_current() == 0);
+    TEST_ASSERT_TRUE(steam_lobby_owner() == 0);
+    uint64_t members[2] = {1, 1};
+    TEST_ASSERT_EQUAL_UINT32(0, steam_lobby_members(members, 2));
+    TEST_ASSERT_FALSE(steam_lobby_set_data("coop", "x"));
+    char out[8] = "junk";
+    TEST_ASSERT_FALSE(steam_lobby_data("coop", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("", out);
+    TEST_ASSERT_FALSE(steam_lobby_invite_dialog());
+    TEST_ASSERT_FALSE(steam_lobby_set_join_presence(true));
+    steam_lobby_event_t event;
+    TEST_ASSERT_FALSE(steam_lobby_next_event(&event));
+    TEST_ASSERT_FALSE(steam_lobby_next_event(NULL));
+    char id[32];
+    snprintf(id, sizeof(id), "%llu", (unsigned long long)LOBBY);
+    const char *argv[] = {"game", "+connect_lobby", id};
+    TEST_ASSERT_TRUE(steam_lobby_launch_lobby(3, argv) == LOBBY);
+    TEST_ASSERT_TRUE(steam_lobby_launch_lobby(1, argv) == 0);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_lobby_id_is_a_chat_with_the_lobby_flag);
@@ -158,5 +184,6 @@ int main(void) {
     RUN_TEST(test_keys_and_values_are_printable_and_capped);
     RUN_TEST(test_enter_answers_read_by_kind_and_an_owner_is_always_in);
     RUN_TEST(test_a_member_change_reads_its_strongest_removal);
+    RUN_TEST(test_calls_refuse_while_steam_is_not_started);
     return UNITY_END();
 }

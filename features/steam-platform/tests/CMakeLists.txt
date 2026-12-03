@@ -111,11 +111,20 @@ if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK)
     set_tests_properties(steam_net_link_two_windows PROPERTIES LABELS "slow" SKIP_RETURN_CODE 77 TIMEOUT 240)
 endif()
 
+# Coop-net's way in over a real lobby, where the consumer has coop-net: a test of this feature
+# that composes with the layer above it, as the contract runs compose with net-link's.
+if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK AND TARGET coop_net)
+    _steam_net_link_live(steam_lobby_live steam_lobby_live.cpp)
+    target_link_libraries(steam_lobby_live PRIVATE coop_net)
+    add_test(NAME steam_lobby_live COMMAND steam_lobby_live)
+    set_tests_properties(steam_lobby_live PROPERTIES LABELS "slow" SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
+
 # Every live run, on its simulated no-client path: exit 77 (a skip) as a rule, exit 1 when
 # STEAM_PLATFORM_REQUIRE_CLIENT says the run must have had Steam. No Steam is touched.
 if(STEAM_PLATFORM_HAS_SDK)
     set(_steam_live_runs "$<TARGET_FILE:steam_platform_probe>")
-    foreach(_run IN ITEMS steam_net_link_contract steam_net_link_probe steam_net_link_closes_live steam_net_link_two_windows)
+    foreach(_run IN ITEMS steam_net_link_contract steam_net_link_probe steam_net_link_closes_live steam_net_link_two_windows steam_lobby_live)
         if(TARGET ${_run})
             string(APPEND _steam_live_runs "|$<TARGET_FILE:${_run}>")
         endif()

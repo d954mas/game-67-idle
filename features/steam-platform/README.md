@@ -187,6 +187,63 @@ builds:
   the strongest removal (kicked or banned, then dropped, then left), else
   joined.
 
+The calls, after `steam_lobby_start()` (once per platform start; `stop` leaves
+the lobby and clears the join presence):
+
+| Call | Steam | Notes |
+|---|---|---|
+| `steam_lobby_create(n)` | `CreateLobby(FriendsOnly, n)` -> `LobbyCreated_t` | `n` 1..16 (our cap). Event `CREATED` (`ok`, `result` = EResult). |
+| `steam_lobby_join(id)` | `JoinLobby` -> `LobbyEnter_t` | Event `ENTERED` (`enter`, `member` = owner, `result` = the raw response). The lobby it is already in may be entered again. A refused enter leaves whatever Steam half-held. |
+| `steam_lobby_leave()` | `LeaveLobby` | A create or enter in flight is left when Steam answers, with no event. |
+| `steam_lobby_current/owner/members` | `GetLobbyOwner`, `GetLobbyMemberByIndex` | Only valid individuals are returned. |
+| `steam_lobby_set_data/data` | `SetLobbyData`, `GetLobbyData` | Keys and values checked both ways; a value read back that breaks the rule reads as absent. |
+| `steam_lobby_invite_dialog()` | `ActivateGameOverlayInviteDialog` | Needs the overlay on the game's window. |
+| `steam_lobby_set_join_presence(on)` | `SetRichPresence("connect", "+connect_lobby <id>")` | Off deletes the key (NULL, as the header documents). |
+| `steam_lobby_launch_lobby(argc, argv)` | `GetLaunchCommandLine` | The arguments first, then Steam's launch line; a line Steam had to cut is not read. |
+
+Events (`steam_lobby_next_event`, 16 queued, the oldest dropped): `CREATED`,
+`ENTERED`, `DATA` (`LobbyDataUpdate_t` for the lobby itself), `MEMBER_JOINED`
+and `MEMBER_LEFT` (`LobbyChatUpdate_t`, with how), `OWNER` (the SDK has no
+owner callback: the owner is read again after every chat and data update),
+`KICKED` (`LobbyKicked_t`, or this player's own removal), `JOIN_REQUESTED`
+(`GameLobbyJoinRequested_t`, `GameRichPresenceJoinRequested_t`'s connect
+string, `NewUrlLaunchParameters_t`'s launch line).
+
+Rich presence `connect`: `isteamfriends.h` documents the key as "the
+command-line for how a friend can connect to a game", and Spacewar, the SDK's
+own sample for AppID 480, sets it to `+connect_lobby <id>`
+(`SpaceWarClient.cpp`, `UpdateRichPresenceConnectionInfo`). That a friend's
+list then offers "Join Game" under 480 is not yet seen: it needs a second
+account. `steam_display` is not set: it names a localization token, and
+under 480 only Spacewar's tokens exist.
+
+Live on one account (`steam_lobby_live`, slow, 480; it links coop-net when the
+consumer has it, as the contract runs link net-link's contract):
+
+- a friends-only lobby of 4 is created; this account is its owner and only
+  member; a card written under `coop` reads back; unset keys read ""; a short
+  buffer, a key with a space and a value of 256 characters are refused before
+  Steam; presence and the invite dialog calls are accepted;
+- the owner entering its own lobby again: Steam answers success (1) and the
+  call reads OK; after a leave the empty lobby reads GONE (Steam answers 2),
+  although Steam still names this player its owner, so ownership counts only
+  for the lobby the player is in;
+- coop-net's flow from a `+connect_lobby` string to the room: enter, card
+  checked, a P2P self-dial admitted by membership (`coop_lobby_admit` as the
+  link's `admit`), the session's WELCOME and SEAT_JOINED; after the lobby is
+  left the same dial is still admitted (the seat is held for the run); after
+  the run's admissions are cleared it is refused and the flow ends
+  `not invited` (1015);
+- another build's card, another protocol's and a malformed one end the flow
+  with BUILD, VERSION and FORMAT before any link is opened.
+
+Only the two-account run (one PC with a VM, at the end of the epic) shows: an
+invite received and accepted while running (`JOIN_REQUESTED`) and from a cold
+start (`+connect_lobby` on the command line), "Join Game" from rich presence,
+another member's `MEMBER_JOINED`/`MEMBER_LEFT`, `OWNER` when the host quits or
+drops, admission of a real second identity, a full lobby, and a P2P route other
+than LOCAL.
+
 ### Threading
 
 Single-threaded by contract: every call from the thread that called `start`.
