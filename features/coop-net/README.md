@@ -164,6 +164,13 @@ Rules of the session on top of a well-formed packet, also `FORMAT`:
   comes behind that JOINED, so `SEAT_JOINED` of seat 0 precedes everything of
   the host's.
 
+`test_coop_net_wire_format` (core) guards this layout: it writes every kind
+with each field at its legal maximum and again with distinct middle values, and
+keeps an FNV-1a 64 digest of the bytes in `tests/goldens/wire_format.golden`
+under `coop_session_v<COOP_SESSION_PROTOCOL>`. A layout change under the same
+protocol fails and names the constant to bump; after the bump, re-record with
+`GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop the old key.
+
 ## Handshake
 
 1. The guest's link reports `CONNECTED`; the guest sends HELLO and starts its

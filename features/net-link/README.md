@@ -127,7 +127,13 @@ for copies and held packets, jitter spread, rate and priority for both kinds,
 back-pressure, messages that overtake the accept, a close that lingers past
 destroy, cuts and timeouts, stats and handles.
 `test_net_link_capture` checks the capture against a recorded session and
-refuses cut and garbage files. Both carry the CTest label `core` in the
+refuses cut and garbage files. `test_net_link_wire_format` guards the capture
+file's layout: a file with payloads and one without, each holding a record
+with every field at its legal maximum and one with distinct middle values,
+digested by FNV-1a 64 into `tests/goldens/wire_format.golden` under
+`net_link_capture_v<NET_LINK_CAPTURE_VERSION>`. A layout change under the same
+version fails and names the constant to bump; after the bump, re-record with
+`GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop the old key. All three carry the CTest label `core` in the
 feature consumer, and `node features/validate_contracts.mjs` checks this
 contract.
 

@@ -29,6 +29,9 @@ enum {
     BODY_SYNC_DATA_MAX = 8,
     /* Shapes per body whose collision mask a copy's class may change (character_category). */
     BODY_SYNC_SHAPES_MAX = 4,
+    /* The real seam's state records on the wire. Two endpoints must agree on it and on the record
+       tables their limits build, so the game folds both into coop's build_key. */
+    BODY_SYNC_WIRE_VERSION = 1,
 };
 
 /* A body's network number: slot in the low 16 bits (below BODY_SYNC_BODIES_MAX), generation in

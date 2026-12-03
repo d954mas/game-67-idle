@@ -33,6 +33,15 @@ body_sync_test(test_body_sync_codec LIBS body_sync_parts)
 body_sync_test(test_body_sync_sender LIBS body_sync_parts)
 body_sync_test(test_body_sync_authority LIBS body_sync_parts)
 body_sync_test(test_body_sync_table LIBS body_sync_parts)
+# The byte layouts' digests, kept as goldens keyed by each format's version in goldens/.
+get_filename_component(BODY_SYNC_TEST_GOLDENS_DIR "${BODY_SYNC_DIR}/../test-goldens" ABSOLUTE)
+body_sync_test(test_body_sync_wire_format LIBS body_sync_parts)
+target_sources(test_body_sync_wire_format PRIVATE "${BODY_SYNC_TEST_GOLDENS_DIR}/src/test_goldens.c")
+target_include_directories(test_body_sync_wire_format PRIVATE "${BODY_SYNC_TEST_GOLDENS_DIR}/include")
+if(WIN32)
+    target_compile_definitions(test_body_sync_wire_format PRIVATE _CRT_SECURE_NO_WARNINGS) # the golden bank's getenv and fopen
+endif()
+set_tests_properties(test_body_sync_wire_format PROPERTIES ENVIRONMENT "GAME_GOLDENS_DIR=${CMAKE_CURRENT_LIST_DIR}/goldens")
 if(UNIX)
     target_link_libraries(test_body_sync_table PRIVATE m)
 endif()
@@ -216,7 +225,7 @@ set(BODY_SYNC_REAL_SCENARIOS char_push layer_bounce layer_pile layer_push layer_
 set(BODY_SYNC_TWICE_SCENARIOS two_walk bounce_wall cut_short cut_long hitch_guest hitch_host rate_mismatch rate_rough two_ping)
 set(BODY_SYNC_IMPLS "body_sync_stand_cli|" "body_sync_stand_cli_stub|stub_")
 
-set(core_tests test_body_sync_logic test_body_sync_table test_body_sync_cues test_body_sync_playback test_body_sync_soft test_body_sync_policy test_body_sync_wire test_body_sync_stub test_body_sync_seam_real test_body_sync_codec test_body_sync_sender test_body_sync_authority test_body_sync_real
+set(core_tests test_body_sync_logic test_body_sync_table test_body_sync_wire_format test_body_sync_cues test_body_sync_playback test_body_sync_soft test_body_sync_policy test_body_sync_wire test_body_sync_stub test_body_sync_seam_real test_body_sync_codec test_body_sync_sender test_body_sync_authority test_body_sync_real
     test_body_sync_stand test_body_sync_stand_mf_hold_fixed test_body_sync_stand_mf_heavy_throw_light
     test_body_sync_checks test_body_sync_authority_mf_revoked_as_arbitrated
     test_body_sync_authority_mf_evidence_grows_over_gaps

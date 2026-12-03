@@ -194,6 +194,19 @@ One record, bits:
 On the stand's limits (box 80 x 65 x 80 m, 100 m/s, 200 rad/s) a copy is 96
 bits, a moving sim record 201, a rest record 123, a relayed record 8 more,
 every rare group 52 more and the data group 4 plus 8 a byte.
+
+`test_body_sync_wire_format` (core) guards three layouts by FNV-1a 64 digests
+of canonical samples (each field at its legal maximum, then distinct middle
+values), kept in `tests/goldens/wire_format.golden`: these state records on
+the stand's limits (sim, copy, a stamped rest, relayed, each rare group alone
+and all together) under `body_sync_state_v<BODY_SYNC_WIRE_VERSION>`, the
+stub's state packet and reliable records, which the real seam sends too, under
+`body_sync_stub_v<STUB_WIRE_VERSION>` (the stub's own version byte, 184), and
+the late joiner's table under `body_sync_table_v<BODY_SYNC_TABLE_VERSION>`. A
+layout change under the same version fails and names the constant to bump;
+after the bump, re-record with `GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop
+the old key. `BODY_SYNC_WIRE_VERSION` travels in no packet: the game folds it
+into coop's `build_key` beside its record tables.
 The generation goes as its low **4 bits**: a stale record whose generation
 matches modulo 16 reads as current; records are newest-wins per sender, so
 only a pose sent before a respawn and read after it could pass. The host

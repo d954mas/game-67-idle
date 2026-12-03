@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "coop-net",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "title": "Coop net",
   "status": "opt-in",
   "kind": "network-foundation",
@@ -24,5 +24,5 @@
     "owner": "node ai_studio/feature_testing/run.mjs",
     "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_coop\" --output-on-failure"
   },
-  "registers": {"cmake_targets": ["coop_net"], "ctest_targets": ["test_coop_wire", "test_coop_session", "test_coop_traffic", "test_coop_hostile", "test_coop_stats"]}
+  "registers": {"cmake_targets": ["coop_net"], "ctest_targets": ["test_coop_net_wire_format", "test_coop_wire", "test_coop_session", "test_coop_traffic", "test_coop_hostile", "test_coop_stats"]}
 }
