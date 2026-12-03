@@ -851,6 +851,7 @@ static void test_the_send_rate_is_the_slowest_guests_admitted_rate(void) {
     TEST_ASSERT_EQUAL_UINT32(2, r->guest_count);
     TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_TICK_HZ, r->guests[0].send_rate_min);
     TEST_ASSERT_EQUAL_UINT32(0, r->guests[1].send_rate_min);
+    TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_TICK_HZ, r->guests[1].send_tries_min); /* it tried every tick */
     double v = -1.0;
     char why[64];
     TEST_ASSERT_TRUE(stand_metric_value(r, m, "send_rate.min", &v, why, sizeof(why)));

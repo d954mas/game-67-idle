@@ -127,6 +127,9 @@ extern "C" {
        took a state packet to this guest, over the seconds one was due (a second whose every try
        was refused reads 0): below the tick rate once the host's pacing (coop_pace) slowed for a
        weak channel. A check over several guests reads the slowest
+     send_tries.min [ticks a second]: the same over the ticks in which the host tried one, taken or
+       not: the host's own pacing, which a session refusing an unpaced host's surplus hides from
+       send_rate
      send_shortfall.end [ticks]: the tick rate less the ticks of the run's last whole second that
        carried a state packet to this guest: near 0 once the pace came back
      cue_implausible.count [cues]: relayed cues this guest refused, and this guest's claims the
@@ -332,6 +335,7 @@ typedef struct body_sync_guest_metrics {
     /* Ticks a second the host sent this guest a state packet: the lowest over the whole seconds
        it sent any, and how far the last whole second fell short of every tick. */
     uint32_t send_rate_min;
+    uint32_t send_tries_min;
     uint32_t send_shortfall_end;
     uint32_t state_flooded; /* this guest's state packets the host's session dropped past its cap */
 } body_sync_guest_metrics_t;

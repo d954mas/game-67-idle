@@ -357,7 +357,7 @@ typedef struct stand_metrics {
     uint32_t join_ticks[BODY_SYNC_GUESTS_MAX];
     uint32_t bytes_second[BODY_SYNC_GUESTS_MAX][2][BODY_SYNC_KINDS_ALL][BODY_SYNC_TIME_MAX_S];
     uint16_t state_ticks_second[BODY_SYNC_GUESTS_MAX][BODY_SYNC_TIME_MAX_S]; /* host ticks with a state packet to the guest the link took */
-    bool state_tried_second[BODY_SYNC_GUESTS_MAX][BODY_SYNC_TIME_MAX_S];     /* a state packet to the guest was due and tried */
+    uint16_t state_tried_second[BODY_SYNC_GUESTS_MAX][BODY_SYNC_TIME_MAX_S]; /* host ticks that tried a state packet to the guest */
     uint32_t state_flooded[BODY_SYNC_GUESTS_MAX];
     uint64_t bytes_total[BODY_SYNC_GUESTS_MAX][2][BODY_SYNC_KINDS_ALL];
     double link_rate_sum[BODY_SYNC_GUESTS_MAX][2];

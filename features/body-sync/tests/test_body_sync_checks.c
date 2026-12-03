@@ -1439,18 +1439,18 @@ static body_sync_stand_t *run_named(const char *name, bool pace_off) {
     return stand;
 }
 
-/* rate_host_limited.scn with no endpoint pacing: the host sends every tick into the narrow
-   channel, and the check that the rate dropped must say so. */
-static void test_send_rate_fails_on_a_host_that_does_not_pace(void) {
+/* rate_host_limited.scn with no endpoint pacing: the host tries every tick into the narrow
+   channel, and the check that its tries slowed must say so. */
+static void test_send_tries_fails_on_a_host_that_does_not_pace(void) {
     body_sync_stand_t *clean = run_named("rate_host_limited", false);
     const body_sync_report_t *r = body_sync_stand_report(clean);
     for (uint32_t i = 0; i < r->check_count; i++) {
         TEST_ASSERT_TRUE_MESSAGE(r->checks[i].passed, r->checks[i].detail);
     }
-    uint32_t line = metric_line(clean, "send_rate.min");
+    uint32_t line = metric_line(clean, "send_tries.min");
     body_sync_stand_destroy(clean);
     body_sync_stand_t *planted = run_named("rate_host_limited", true);
-    fails(planted, line, "send_rate.min");
+    fails(planted, line, "send_tries.min");
     body_sync_stand_destroy(planted);
 }
 
@@ -1468,7 +1468,7 @@ static void test_a_flooding_guest_is_capped_by_the_host(void) {
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--pace") == 0) {
         UNITY_BEGIN();
-        RUN_TEST(test_send_rate_fails_on_a_host_that_does_not_pace);
+        RUN_TEST(test_send_tries_fails_on_a_host_that_does_not_pace);
         RUN_TEST(test_a_flooding_guest_is_capped_by_the_host);
         return UNITY_END();
     }

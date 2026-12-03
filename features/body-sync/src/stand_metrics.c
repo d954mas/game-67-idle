@@ -293,7 +293,9 @@ void stand_metrics_state_tick(stand_metrics_t *metrics, uint32_t guest, uint32_t
     if (guest >= metrics->guests || second >= BODY_SYNC_TIME_MAX_S) {
         return;
     }
-    metrics->state_tried_second[guest][second] = true;
+    if (metrics->state_tried_second[guest][second] < UINT16_MAX) {
+        metrics->state_tried_second[guest][second]++;
+    }
     if (admitted && metrics->state_ticks_second[guest][second] < UINT16_MAX) {
         metrics->state_ticks_second[guest][second]++;
     }
@@ -303,14 +305,17 @@ void stand_metrics_state_tick(stand_metrics_t *metrics, uint32_t guest, uint32_t
 static void summarize_send_rate(const stand_metrics_t *m, uint32_t g, body_sync_guest_metrics_t *out) {
     uint32_t whole = m->ticks / BODY_SYNC_TICK_HZ;
     whole = whole > BODY_SYNC_TIME_MAX_S ? BODY_SYNC_TIME_MAX_S : whole;
-    uint32_t lowest = BODY_SYNC_TICK_HZ;
+    uint32_t lowest = BODY_SYNC_TICK_HZ, fewest_tries = BODY_SYNC_TICK_HZ;
     for (uint32_t s = 1; s < whole; s++) {
         /* A second with nothing due says nothing of the rate; one where every try was refused is
            a rate of zero. */
+        uint32_t tries = m->state_tried_second[g][s];
         uint32_t n = m->state_ticks_second[g][s];
-        lowest = m->state_tried_second[g][s] && n < lowest ? n : lowest;
+        lowest = tries > 0 && n < lowest ? n : lowest;
+        fewest_tries = tries > 0 && tries < fewest_tries ? tries : fewest_tries;
     }
     out->send_rate_min = lowest;
+    out->send_tries_min = fewest_tries;
     uint32_t last = whole > 0 ? m->state_ticks_second[g][whole - 1] : 0;
     out->send_shortfall_end = last < BODY_SYNC_TICK_HZ ? BODY_SYNC_TICK_HZ - last : 0;
     out->state_flooded = m->state_flooded[g];
@@ -475,7 +480,7 @@ static const struct {
     {"cues_heard.count", STAND_UNIT_COUNT},      {"cue_early.count", STAND_UNIT_COUNT},       {"cue_shed.count", STAND_UNIT_COUNT},
     {"cue_lead_ticks.max", STAND_UNIT_TICKS},    {"cue_late_ticks.max", STAND_UNIT_TICKS},    {"cue_capped.count", STAND_UNIT_COUNT},    {"claim_timeouts.count", STAND_UNIT_COUNT},
     {"cue_implausible.count", STAND_UNIT_COUNT},
-    {"send_rate.min", STAND_UNIT_COUNT},         {"send_shortfall.end", STAND_UNIT_COUNT},
+    {"send_rate.min", STAND_UNIT_COUNT},         {"send_tries.min", STAND_UNIT_COUNT},         {"send_shortfall.end", STAND_UNIT_COUNT},
 };
 
 bool stand_metric_unit(const char *name, stand_metric_unit_t *unit) {
@@ -786,6 +791,8 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = (double)m->cue_implausible;
         } else if (strcmp(name, "send_rate.min") == 0) {
             v = (double)m->send_rate_min;
+        } else if (strcmp(name, "send_tries.min") == 0) {
+            v = (double)m->send_tries_min;
         } else if (strcmp(name, "send_shortfall.end") == 0) {
             v = (double)m->send_shortfall_end;
         } else if (strcmp(name, "late_drops.count") == 0) {
