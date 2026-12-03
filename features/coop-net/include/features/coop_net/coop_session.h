@@ -83,8 +83,13 @@ struct coop_pace;
    must carry the pace's slowest state, (budget_min + the state header) bytes every interval_max
    ticks with the heartbeats inside it; and the records' share must carry the session's largest
    reliable message (at most COOP_RELIABLE_CAP) within COOP_HEARTBEAT_S, since a link that sends
-   a record whole holds the state behind it. 0 for a NULL session or pace. */
+   a record whole holds the state behind it; and the state's share must drain within
+   COOP_HEARTBEAT_S what the state queue cap admits, the cap and the packet that crosses it, all
+   carrying one old acknowledgement. 0 for a NULL session or pace. */
 uint32_t coop_session_stall_rate_min(const coop_session_t *session, const struct coop_pace *pace);
+/* Unreliable bytes the link may hold back to one peer before a state send is dropped: two of the
+   link's largest unreliable messages. */
+uint32_t coop_session_state_queue_max(const coop_session_t *session);
 
 /* Why a seat or the whole session ended. The values are app codes of net_link, so the other
    side reads the same number. A game closes with codes of its own from COOP_CLOSE_GAME_FIRST. */

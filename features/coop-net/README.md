@@ -246,16 +246,18 @@ emptied the link, so its own stall never reads as the peer's silence:
   `COOP_LANE_WEIGHT_STATE` parts of `COOP_LANE_WEIGHT_STATE +
   COOP_LANE_WEIGHT_RECORDS` of the path, so the guarantee holds for a sender
   paced by `coop_pace` only on a path of at least
-  `coop_session_stall_rate_min(session, pace)`, the larger of two terms. The
+  `coop_session_stall_rate_min(session, pace)`, the largest of three terms. The
   pace term: the slowest pace's cycle, budget_min + `COOP_WIRE_STATE_BYTES`
   every interval_max ticks with the heartbeats inside it, over the state's
   share (today 1 of 8): 19 920 B/s for a 64-byte floor at 60 Hz and interval 2.
   The record term: one largest reliable message (the session's record cap, at
   most `COOP_RELIABLE_CAP`) every `COOP_HEARTBEAT_S` over the records' share
   (7 of 8), since a link that sends a record whole holds the state behind all
-  of it: 18 725 B/s at the full cap. The pace term rules at interval 2; from
-  interval 3 at that floor the record term does (2 490 B/s against 18 725 at
-  interval 16). Below it even the slowest pace queues, its acknowledgements go
+  of it: 18 725 B/s at the full cap. The queue term: the state packets the
+  queue cap admits (`coop_session_state_queue_max` and the one that crosses
+  it) carry one old acknowledgement and must drain within a heartbeat at the
+  state's share: 28 800 B/s for 1200-byte unreliable messages, which rules
+  over both others at those settings. Below it even the slowest pace queues, its acknowledgements go
   stale, and a burst longer than the timeout can close an honest peer
   `STALLED`. A state packet also waits behind no more than two largest state
   packets: while the link holds back that many unreliable bytes to the peer

@@ -202,7 +202,6 @@ void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz);
 /* Unreliable bytes held back to a peer past which the session sends that peer no state packet:
    two largest state packets. */
 enum { COOP_STATE_QUEUE_PACKETS = 2 };
-uint32_t coop_session_state_queue_max(const coop_session_t *session);
 void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop_wire_msg_t *msg, uint8_t seat_index);
 
 void coop_host_handle(coop_session_t *session, const net_link_event_t *event);

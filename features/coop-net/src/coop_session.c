@@ -39,7 +39,13 @@ uint32_t coop_session_stall_rate_min(const coop_session_t *session, const struct
        message a heartbeat at the records' share. */
     const double record = ceil((double)session->reliable_max / (double)COOP_HEARTBEAT_S * (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) /
                                (double)COOP_LANE_WEIGHT_RECORDS);
-    const double path = paced > record ? paced : record;
+    /* The state packets the queue cap admits (the cap and the one that crosses it) carry one old
+       acknowledgement, and the fresh one waits behind them: they must drain within a heartbeat at
+       the state's share. */
+    const double held = (double)coop_session_state_queue_max(session) + (double)net_link_max_unreliable(session->link);
+    const double queued = ceil(held / (double)COOP_HEARTBEAT_S * (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) / (double)COOP_LANE_WEIGHT_STATE);
+    double path = paced > record ? paced : record;
+    path = queued > path ? queued : path;
     return path >= (double)UINT32_MAX ? UINT32_MAX : (uint32_t)path;
 }
 
