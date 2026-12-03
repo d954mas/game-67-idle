@@ -131,7 +131,8 @@ net_link_t *steam_net_link_host_ip(const steam_net_link_config_t *config, const 
 /* `address` is IPv4 or IPv6 text without a port ("127.0.0.1"). Starts connecting; CONNECTED
    or DISCONNECTED follows. A disconnected guest link stays dead: open a new one to return.
    NULL also when the address does not parse or names a port. A connect Steam refuses at once
-   is not NULL: it reads DISCONNECTED with TRANSPORT, as it would after the certificate wait.
+   is not NULL: it reads DISCONNECTED on the first poll, as it would after the certificate
+   wait, with TRANSPORT (P2P has one exception, below).
    The guest is held to connect_timeout_s from the open to CONNECTED as a whole; past it, a host
    that has not answered reads UNREACHABLE. */
 net_link_t *steam_net_link_join_ip(const steam_net_link_config_t *config, const char *address, uint16_t port);
@@ -144,6 +145,11 @@ net_link_t *steam_net_link_join_ip(const steam_net_link_config_t *config, const 
 
    `virtual_port` tells apart listen sockets of one SteamID, 0..STEAM_NET_LINK_VIRTUAL_PORT_MAX
    (Steam asks for a small number; most games use 0).
+
+   A guest may dial its own account's SteamID: Steam then joins it to a listen socket of this
+   process, inside the process. Two processes of one account never connect over P2P; Steam
+   refuses such a dial at once. A refused dial to this account's own SteamID reads UNREACHABLE
+   when no socket of this process holds that port, and TRANSPORT when one does.
 
    The first P2P open of a start asks Steam for the relay network, which takes a few seconds; a
    guest waits for it and for its certificate before it dials, asking Steam again once a second

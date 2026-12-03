@@ -103,6 +103,8 @@ bool closing_take_port(const steam_net_link_address_t &local) {
 
 bool closing_any() { return steam_net_link_closes_any(&s_closes); }
 
+bool closing_holds(const steam_net_link_address_t &local) { return steam_net_link_closes_hold(&s_closes, &local); }
+
 void closing_forget() {
     steam_net_link_closes_forget(&s_closes);
     s_port_due_us = 0;

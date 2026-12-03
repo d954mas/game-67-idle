@@ -165,8 +165,12 @@ uint32_t steam_net_link_promotion_refused(bool host, int64_t now_us, int64_t dea
 /* The reason for a connect Steam refuses at once. A P2P dial to this account's own SteamID can
    only reach a listen socket of this process, and Steam refuses it at once when none listens on
    that port (a second process of the account is refused the same way): nobody hosting there.
-   Any other refusal is this side's failure. */
-uint32_t steam_net_link_dial_refused(bool p2p, bool to_self);
+   With a socket of this process on that port (a host link, or one kept for its closes), Steam
+   refused for a reason of its own; that, and any other refusal, is this side's failure. */
+uint32_t steam_net_link_dial_refused(bool p2p, bool to_self, bool port_held_here);
+
+/* True while a close in hand keeps a destroyed host's listen socket on `local`. */
+bool steam_net_link_closes_hold(const steam_net_link_closes_t *closes, const steam_net_link_address_t *local);
 
 steam_net_link_dial_t steam_net_link_dial_decision(int64_t now_us, int64_t deadline_us, steam_net_link_access_t certificate, steam_net_link_access_t relay);
 

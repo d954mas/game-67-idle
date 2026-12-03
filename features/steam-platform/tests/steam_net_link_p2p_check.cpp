@@ -8,7 +8,7 @@
    id at start (README, "The runtime library"); that is not this tool's to filter. */
 
 #include "features/steam_platform/steam_net_link.h"
-#include "steam_live.hpp"
+#include "steam_live_p2p.hpp"
 #include "steam_net_link_internal.hpp"
 
 #include <steam/isteamnetworkingutils.h>
@@ -93,47 +93,8 @@ const char *route_name(steam_net_link_route_t route) {
     }
 }
 
-const char *availability_name(ESteamNetworkingAvailability a) {
-    switch (a) {
-    case k_ESteamNetworkingAvailability_CannotTry:
-        return "cannot try";
-    case k_ESteamNetworkingAvailability_Failed:
-        return "failed";
-    case k_ESteamNetworkingAvailability_Previously:
-        return "lost";
-    case k_ESteamNetworkingAvailability_Retrying:
-        return "retrying";
-    case k_ESteamNetworkingAvailability_NeverTried:
-        return "never tried";
-    case k_ESteamNetworkingAvailability_Waiting:
-        return "waiting";
-    case k_ESteamNetworkingAvailability_Attempting:
-        return "attempting";
-    case k_ESteamNetworkingAvailability_Current:
-        return "ready";
-    default:
-        return "unknown";
-    }
-}
-
 /* The host's own wait for the relay network, asking again as the link's guest does. */
-bool wait_relay() {
-    const double began = steam_live::now_s();
-    SteamNetworkingUtils()->InitRelayNetworkAccess();
-    SteamNetworkingMicroseconds asked = SteamNetworkingUtils()->GetLocalTimestamp();
-    ESteamNetworkingAvailability status = SteamNetworkingUtils()->GetRelayNetworkStatus(nullptr);
-    while (status != k_ESteamNetworkingAvailability_Current && status != k_ESteamNetworkingAvailability_CannotTry && steam_live::now_s() - began < RELAY_WAIT_S) {
-        steam_live::pass(0.05);
-        status = SteamNetworkingUtils()->GetRelayNetworkStatus(nullptr);
-        const SteamNetworkingMicroseconds now = SteamNetworkingUtils()->GetLocalTimestamp();
-        if (steam_net_link_relay_retry_due(status, now, asked)) {
-            SteamNetworkingUtils()->InitRelayNetworkAccess();
-            asked = now;
-        }
-    }
-    printf("relay network: %s after %.1f s\n", availability_name(status), steam_live::now_s() - began);
-    return status == k_ESteamNetworkingAvailability_Current;
-}
+bool wait_relay() { return steam_live::wait_relay(RELAY_WAIT_S) == k_ESteamNetworkingAvailability_Current; }
 
 // #region host
 

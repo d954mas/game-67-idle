@@ -13,6 +13,7 @@
    itself sends causes it. */
 
 #include "features/net_link/net_link_transport.h"
+#include "steam_live_p2p.hpp"
 #include "steam_net_link_harness.hpp"
 #include "steam_platform_internal.h"
 
@@ -517,12 +518,7 @@ void test_fake_lag_shows_in_the_ping_and_clears(void) {
 
 // #region P2P
 
-/* A probe's own virtual ports, apart from any other run's with STEAM_LIVE_PORT_SHIFT: virtual
-   ports belong to the account, so two runs on one account would otherwise meet. */
-int virtual_port(int which) {
-    const int shift = atoi(steam_live::env("STEAM_LIVE_PORT_SHIFT").c_str());
-    return 100 + ((shift % 800) + 800) % 800 + which;
-}
+int virtual_port(int which) { return steam_live::virtual_port(steam_live::BLOCK_PROBE, which); }
 
 /* The account's own SteamID with its instance cleared: an id Steam would call invalid. */
 uint64_t instance_zero(uint64_t id) { return id & ~(0xFFFFFULL << 32); }
@@ -619,6 +615,32 @@ void test_a_p2p_connect_to_this_account_ends_in_one_outcome(void) {
     host.destroy();
 }
 
+/* A port nobody holds is refused even while another port of the account is hosted: the opens
+   carry the port to Steam. */
+void test_a_p2p_dial_reaches_only_the_virtual_port_it_names(void) {
+    steam_net_link_config_t config = config_of(1, 1);
+    config.connect_timeout_s = 15.0F;
+    const int held = virtual_port(3), empty = virtual_port(4);
+    side host;
+    host.link = steam_net_link_host_p2p(&config, held);
+    TEST_ASSERT_NOT_NULL(host.link);
+    side wrong;
+    wrong.link = steam_net_link_join_p2p(&config, steam_platform_user(), empty);
+    TEST_ASSERT_NOT_NULL(wrong.link);
+    TEST_ASSERT_TRUE(tick_until({&host, &wrong}, 16.0, [&] { return wrong.count(NET_LINK_EVENT_DISCONNECTED) + wrong.count(NET_LINK_EVENT_CONNECTED) > 0; }));
+    TEST_ASSERT_EQUAL_size_t(0, wrong.count(NET_LINK_EVENT_CONNECTED));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, wrong.first(NET_LINK_EVENT_DISCONNECTED)->reason);
+    TEST_ASSERT_EQUAL_size_t(0, host.count(NET_LINK_EVENT_CONNECTED));
+    wrong.destroy();
+    side right;
+    right.link = steam_net_link_join_p2p(&config, steam_platform_user(), held);
+    TEST_ASSERT_NOT_NULL(right.link);
+    connect(&host, &right);
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_LOCAL, steam_net_link_route(right.link, right.peer()));
+    right.destroy();
+    host.destroy();
+}
+
 // #endregion
 
 } // namespace
@@ -650,6 +672,7 @@ int main(int argc, char **argv) {
     RUN_CASE(test_a_connected_ip_peer_has_a_route_and_nothing_else_does);
     RUN_CASE(test_a_p2p_host_holds_its_virtual_port_until_destroyed);
     RUN_CASE(test_a_p2p_connect_to_this_account_ends_in_one_outcome);
+    RUN_CASE(test_a_p2p_dial_reaches_only_the_virtual_port_it_names);
     RUN_CASE(test_fake_loss_set_before_a_stop_is_gone_after_the_next_start);
     RUN_CASE(test_a_link_that_outlives_the_stop_reports_transport_once_and_stays_inert);
     const int failures = UNITY_END();

@@ -202,7 +202,8 @@ void dial(link *l) {
         p->conn = sockets()->ConnectByIPAddress(l->remote, static_cast<int>(n), opts);
     }
     if (p->conn == k_HSteamNetConnection_Invalid) {
-        end_peer(l, p, STEAM_NET_LINK_END_GENERIC, steam_net_link_dial_refused(l->p2p, l->remote_id == steam_platform_user()));
+        const bool held = l->p2p && (module_hosts_virtual_port(l->virtual_port) || closing_holds(steam_net_link_address_virtual(l->virtual_port)));
+        end_peer(l, p, STEAM_NET_LINK_END_GENERIC, steam_net_link_dial_refused(l->p2p, l->remote_id == steam_platform_user(), held));
         return;
     }
     if (!sockets()->SetConnectionPollGroup(p->conn, l->group)) {

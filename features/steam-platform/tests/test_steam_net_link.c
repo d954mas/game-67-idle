@@ -732,11 +732,28 @@ static void test_a_connected_read_past_the_deadline_is_a_dial_past_it(void) {
     TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_promotion_refused(true, deadline + 60 * SECOND, 0));
 }
 
-static void test_a_dial_refused_at_once_is_unreachable_only_for_this_accounts_own_p2p_id(void) {
-    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, steam_net_link_dial_refused(true, true));
-    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TRANSPORT, steam_net_link_dial_refused(true, false));
-    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TRANSPORT, steam_net_link_dial_refused(false, true));
-    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TRANSPORT, steam_net_link_dial_refused(false, false));
+static void test_a_dial_refused_at_once_is_unreachable_only_for_an_unheld_port_of_this_account(void) {
+    for (int bits = 0; bits < 8; bits++) {
+        const bool p2p = (bits & 1) != 0, to_self = (bits & 2) != 0, held = (bits & 4) != 0;
+        const uint32_t expected = p2p && to_self && !held ? NET_LINK_REASON_UNREACHABLE : NET_LINK_REASON_TRANSPORT;
+        TEST_ASSERT_EQUAL_UINT32(expected, steam_net_link_dial_refused(p2p, to_self, held));
+    }
+}
+
+static void test_a_destroyed_hosts_kept_socket_holds_its_port_until_its_closes_end(void) {
+    steam_net_link_closes_t c;
+    memset(&c, 0, sizeof c);
+    steam_net_link_close_actions_t a;
+    memset(&a, 0, sizeof a);
+    const steam_net_link_address_t port = steam_net_link_address_virtual(7), other = steam_net_link_address_virtual(8);
+    steam_net_link_closes_take(&c, 41, 1001, 2000, WAIT_US, 9, &port, 0, &a);
+    /* The host link still lives: its own registry says so, not the table. */
+    TEST_ASSERT_FALSE(steam_net_link_closes_hold(&c, &port));
+    TEST_ASSERT_TRUE(steam_net_link_closes_keep_socket(&c, 9));
+    TEST_ASSERT_TRUE(steam_net_link_closes_hold(&c, &port));
+    TEST_ASSERT_FALSE(steam_net_link_closes_hold(&c, &other));
+    steam_net_link_closes_take_port(&c, &port, &a);
+    TEST_ASSERT_FALSE(steam_net_link_closes_hold(&c, &port));
 }
 
 static void test_the_route_reads_steams_buffers_before_its_relay(void) {
@@ -815,7 +832,8 @@ int main(void) {
     RUN_TEST(test_a_failed_relay_is_asked_again_once_a_second);
     RUN_TEST(test_one_deadline_holds_from_the_open_to_connected);
     RUN_TEST(test_a_connected_read_past_the_deadline_is_a_dial_past_it);
-    RUN_TEST(test_a_dial_refused_at_once_is_unreachable_only_for_this_accounts_own_p2p_id);
+    RUN_TEST(test_a_dial_refused_at_once_is_unreachable_only_for_an_unheld_port_of_this_account);
+    RUN_TEST(test_a_destroyed_hosts_kept_socket_holds_its_port_until_its_closes_end);
     RUN_TEST(test_the_route_reads_steams_buffers_before_its_relay);
     RUN_TEST(test_a_virtual_port_key_never_equals_an_address_key);
     RUN_TEST(test_fake_values_are_clamped);

@@ -6,7 +6,7 @@
 #include "features/steam_platform/steam_net_link.h"
 #include "features/net_link/net_link_transport.h"
 #include "net_link_contract.h"
-#include "steam_live.hpp"
+#include "steam_live_p2p.hpp"
 #include "unity.h"
 
 #include <steam/isteamnetworkingutils.h>
@@ -30,9 +30,33 @@ struct wrapped {
 net_link_t *inner(net_link_t *link) { return reinterpret_cast<wrapped *>(link)->inner; }
 const net_link_t *inner(const net_link_t *link) { return reinterpret_cast<const wrapped *>(link)->inner; }
 
+/* P2P to this account is joined inside the process; IP over 127.0.0.1 is a real UDP path. */
+steam_net_link_route_t s_expected_route = STEAM_NET_LINK_ROUTE_DIRECT;
+
+/* Every peer a poll announces has the mode's route, unless the same batch already ends it (a
+   peer that is leaving has none). */
+void check_routes(const net_link_t *link, const net_link_event_t *events, uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        if (events[i].type != NET_LINK_EVENT_CONNECTED) {
+            continue;
+        }
+        bool ends = false;
+        for (uint32_t j = i + 1; j < count; j++) {
+            ends = ends || (events[j].type == NET_LINK_EVENT_DISCONNECTED && events[j].peer == events[i].peer);
+        }
+        if (!ends) {
+            TEST_ASSERT_EQUAL_INT_MESSAGE(s_expected_route, steam_net_link_route(link, events[i].peer), "a connected peer's route");
+        }
+    }
+}
+
 const net_link_ops_t WRAPPED_OPS = {
     [](net_link_t *l, net_link_peer_t p, uint8_t lane, uint32_t flags, const void *data, uint32_t size) { return net_link_send(inner(l), p, lane, flags, data, size); },
-    [](net_link_t *l, net_link_event_t *events, uint32_t capacity) { return net_link_poll(inner(l), events, capacity); },
+    [](net_link_t *l, net_link_event_t *events, uint32_t capacity) {
+        const uint32_t n = net_link_poll(inner(l), events, capacity);
+        check_routes(inner(l), events, n);
+        return n;
+    },
     [](net_link_t *l) { net_link_flush(inner(l)); },
     [](net_link_t *l, net_link_peer_t p, uint32_t reason) { net_link_close(inner(l), p, reason); },
     [](net_link_t *l) {
@@ -72,9 +96,8 @@ steam_net_link_config_t config_for(uint32_t max_peers) {
     return config;
 }
 
-/* Virtual ports belong to the account, so a P2P run takes its own range: the UDP block's offset
-   into 0..999, apart from the probe's 100.. */
-int virtual_port_of(uint16_t port) { return 300 + (port - steam_live::port_block(steam_live::BLOCK_CONTRACT)); }
+/* A host's UDP port in the contract's block names its virtual port in the contract's own block. */
+int virtual_port_of(uint16_t port) { return steam_live::virtual_port(steam_live::BLOCK_CONTRACT, port - steam_live::port_block(steam_live::BLOCK_CONTRACT)); }
 
 net_link_t *open_host(const steam_net_link_config_t &config, uint16_t port) {
     return s_env.p2p ? steam_net_link_host_p2p(&config, virtual_port_of(port)) : steam_net_link_host_ip(&config, "127.0.0.1", port);
@@ -162,11 +185,14 @@ int main(int argc, char **argv) {
     }
     if (s_env.p2p) {
         s_env.self = steam_platform_user();
-        /* The relay network comes once per start, in seconds; the cases' own deadlines are for
-           the link, not for that. */
-        SteamNetworkingUtils()->InitRelayNetworkAccess();
-        steam_live::pass_until(30.0, [] { return SteamNetworkingUtils()->GetRelayNetworkStatus(nullptr) == k_ESteamNetworkingAvailability_Current; }, 0.05);
-        printf("P2P mode: relay network %s\n", SteamNetworkingUtils()->GetRelayNetworkStatus(nullptr) == k_ESteamNetworkingAvailability_Current ? "ready" : "not ready");
+        s_expected_route = STEAM_NET_LINK_ROUTE_LOCAL;
+        /* The relay network comes once per start in five to seven seconds, past the cases'
+           3 s connect deadline, so it is waited for here and not inside the first case. */
+        if (steam_live::wait_relay(30.0) != k_ESteamNetworkingAvailability_Current) {
+            printf("FAIL: P2P mode needs the relay network\n");
+            steam_platform_stop();
+            return 1;
+        }
     }
     UNITY_BEGIN();
     net_link_contract_env_t env{};

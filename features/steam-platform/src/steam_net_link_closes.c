@@ -187,7 +187,19 @@ uint32_t steam_net_link_promotion_refused(bool host, int64_t now_us, int64_t dea
     return host ? NET_LINK_REASON_NONE : steam_net_link_guest_deadline(now_us, deadline_us, STEAM_NET_LINK_GUEST_DIALLED);
 }
 
-uint32_t steam_net_link_dial_refused(bool p2p, bool to_self) { return p2p && to_self ? NET_LINK_REASON_UNREACHABLE : NET_LINK_REASON_TRANSPORT; }
+uint32_t steam_net_link_dial_refused(bool p2p, bool to_self, bool port_held_here) {
+    return p2p && to_self && !port_held_here ? NET_LINK_REASON_UNREACHABLE : NET_LINK_REASON_TRANSPORT;
+}
+
+bool steam_net_link_closes_hold(const steam_net_link_closes_t *closes, const steam_net_link_address_t *local) {
+    for (uint32_t i = 0; i < STEAM_NET_LINK_CLOSES_MAX; i++) {
+        const steam_net_link_close_entry_t *e = &closes->entries[i];
+        if (e->used && e->socket_orphaned && e->socket != 0 && memcmp(&e->local, local, sizeof *local) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
 
 steam_net_link_dial_t steam_net_link_dial_decision(int64_t now_us, int64_t deadline_us, steam_net_link_access_t certificate, steam_net_link_access_t relay) {
     if (now_us >= deadline_us || certificate == STEAM_NET_LINK_ACCESS_FAILED || relay == STEAM_NET_LINK_ACCESS_FAILED) {

@@ -149,6 +149,15 @@ bool test_force_relay(bool on) {
 
 bool force_relay() { return s_module.force_relay; }
 
+bool module_hosts_virtual_port(int virtual_port) {
+    for (const link *l : s_module.links) {
+        if (l != nullptr && l->host && l->p2p && !l->orphaned && l->virtual_port == virtual_port && l->listen != k_HSteamListenSocket_Invalid) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void module_detach(link *l) {
     if (l->index < STEAM_NET_LINK_LINKS_MAX && s_module.links[l->index] == l) {
         s_module.links[l->index] = nullptr;

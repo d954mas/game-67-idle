@@ -207,8 +207,10 @@ in hand, keepalives, ledger and certificate wait. What differs:
   P2P dial to this account's own SteamID (`steam_net_link_dial_refused`): Steam
   joins those only to a listen socket of this process and refuses one at once
   when none listens on that port, also from a second process of the account,
-  so it reads UNREACHABLE. Two processes of one account never connect over
-  P2P; two accounts are needed.
+  so it reads UNREACHABLE when no socket of this process (a host link, or one
+  kept for its closes) holds that port, and TRANSPORT when one does, since
+  Steam then refused for a reason of its own. Two processes of one account
+  never connect over P2P; two accounts are needed.
 - A guest that ends before CONNECTED keeps the identity Steam reports when the
   host answered (REFUSED, an app code) and zero otherwise, as net-link asks.
 - The route is Steam's and the player's: the link sets no
@@ -370,14 +372,21 @@ nothing of ours per message or event. Steam allocates its own messages.
   16 cases of net-link's contract suite on this transport, host and guests in
   one process over 127.0.0.1, with the cut done by Steam's fake loss.
   `steam_net_link_contract_p2p` is the same executable with `--p2p`: the
-  host opens with `steam_net_link_host_p2p` on virtual ports from 300 up, the
-  guests dial this account's own SteamID with `steam_net_link_join_p2p`, and
-  REFUSED must name the host. Steam joins such a connect inside the process
-  (route LOCAL), past the packet layer where its fake loss works, so the two
-  cut cases are skipped there; 14 of 16 run. Forcing the relay through the test
-  hook still reads LOCAL, so the relay is proven only by
-  `steam_net_link_p2p_check` between two accounts.
-- `steam_net_link_probe` (only with the SDK, `slow`, 20 cases): an unreliable
+  host opens with `steam_net_link_host_p2p` in the contract's block of virtual
+  ports, the guests dial this account's own SteamID with
+  `steam_net_link_join_p2p`, and REFUSED must name the host. It first waits for
+  the relay network (five to seven seconds, past the cases' 3 s connect
+  deadline), asking again after a failure. In both modes every CONNECTED a poll
+  hands out must have the mode's route: DIRECT over 127.0.0.1, LOCAL over P2P.
+  Steam joins a P2P connect to this account inside the process (route LOCAL),
+  past the packet layer, and that is a known limit of this check: its fake loss
+  cannot cut such a connection, so the two cut cases are skipped (14 of 16
+  run); the linger cases finish on the first tick, as nothing waits on a
+  network; and the size and unreliable cases never meet a packet. Forcing the
+  relay through the test hook still reads LOCAL. The two-account check at the
+  end of the epic (`steam_net_link_p2p_check`, two accounts on one PC with a
+  VM) covers the real path and the relay.
+- `steam_net_link_probe` (only with the SDK, `slow`, 21 cases): an unreliable
   message of `max_unreliable` sent alone leaves in one UDP packet on lane 7 of
   8 by Steam's packet trace and one byte more is TOO_LARGE; a 524288-byte
   reliable message arrives; a full send buffer answers FULL and DROPPED and
@@ -396,15 +405,18 @@ nothing of ours per message or event. Steam allocates its own messages.
   a stop and a start (Steam's own shutdown clears it; the case records that);
   a link that outlives `steam_platform_stop` reports TRANSPORT once and stays
   inert, and a new start serves new links. P2P, as far as one account shows
-  it (written against SDK 1.65, not yet run with a client): every bad
+  it, run live on SDK 1.65: every bad
   argument refused while ready; a connected IP peer's route is DIRECT or
   LOCAL from both ends, and NONE for no peer, a non-Steam link or a peer that
   left; a second host on a held virtual port is refused, and the port hosts
   again after a destroy, three times; a connect to this account's own SteamID
   ends in exactly one of CONNECTED or DISCONNECTED, with a route LOCAL or
-  RELAYED when connected, and prints which. The P2P cases use virtual ports
-  from 100 up, moved by `STEAM_LIVE_PORT_SHIFT`, since virtual ports belong
-  to the account. `STEAM_NET_LINK_PROBE_ONLY` and
+  RELAYED when connected, and prints which (LOCAL, after 5 to 7 s with the
+  relay wait); a dial to a virtual port nobody holds reads UNREACHABLE while
+  another port is hosted, and the hosted port then connects with route LOCAL.
+  Virtual ports belong to the account, so the live tests take blocks of them
+  as of UDP ports (`steam_live::virtual_port`, moved by
+  `STEAM_LIVE_PORT_SHIFT`). `STEAM_NET_LINK_PROBE_ONLY` and
   `_SKIP` take a part of the case names.
 - `steam_net_link_closes_live` (only with the SDK, `slow`, 10 cases; filters
   `STEAM_NET_LINK_CLOSES_ONLY` / `_SKIP`): a small close in either role is

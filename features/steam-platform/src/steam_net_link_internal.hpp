@@ -67,6 +67,8 @@ struct link {
 
 /* steam_net_link_module.cpp */
 bool module_attach(link *l);
+/* A host link of this process listens on that P2P virtual port. */
+bool module_hosts_virtual_port(int virtual_port);
 void module_detach(link *l);
 
 /* steam_net_link_closing.cpp: closes that outlive their peer. */
@@ -85,6 +87,8 @@ bool closing_turns_away(HSteamListenSocket socket);
 bool closing_take_port(const steam_net_link_address_t &local);
 steam_net_link_address_t address_key(const SteamNetworkingIPAddr &local);
 bool closing_any();
+/* A destroyed host's socket on `local` is kept for its closes. */
+bool closing_holds(const steam_net_link_address_t &local);
 void closing_forget();
 /* Closes a listen socket. Steam frees its port a moment later, from its own thread: a bind there
    may fail until closing_port_due(), which is zero while no socket was closed lately. */
