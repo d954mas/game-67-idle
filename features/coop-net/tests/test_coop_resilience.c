@@ -867,8 +867,10 @@ static void test_a_refused_state_on_the_overdue_turn_leaves_the_heartbeat(void) 
     coop_world_open(&world, 64, 2, NULL);
     coop_side_config_t host = host_side();
     host.keep_seats = false; /* each newcomer takes seat 2 again */
+    host.silence_timeout_s = 5.0F; /* the shortest a game would set: the window below outlasts it */
     coop_world_host(&world, &host);
     coop_side_config_t a = guest_side(GUEST_ID);
+    a.silence_timeout_s = 5.0F;
     coop_world_join(&world, 0, &a);
     coop_world_run(&world, 0.5);
     TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
@@ -890,10 +892,10 @@ static void test_a_refused_state_on_the_overdue_turn_leaves_the_heartbeat(void) 
     const uint32_t before = host_watch.unreliable_taken;
     const double window = 8.0 * (double)COOP_HEARTBEAT_S;
     coop_world_run(&world, window);
+    TEST_ASSERT_NULL_MESSAGE(host_left(1), "the host closed the guest");
+    TEST_ASSERT_NULL_MESSAGE(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE), "the guest was closed");
     /* at least one empty state packet every two heartbeats */
     TEST_ASSERT_TRUE(host_watch.unreliable_taken - before >= (uint32_t)(window / (2.0 * (double)COOP_HEARTBEAT_S)) - 1U);
-    TEST_ASSERT_NULL(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE));
-    TEST_ASSERT_NULL(host_left(1));
     coop_world_close(&world);
 }
 
