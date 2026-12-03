@@ -211,7 +211,8 @@ and `body_sync_table_v<BODY_SYNC_TABLE_VERSION>`. Its samples are legal and
 read back by the format's own reader, and the digest covers the bytes and then
 the fields read back (floats by their bits, so a grid moved by a fraction of a
 step shows). They put each field at its legal maximum and at distinct middle
-values, walk every flag and lock bit and every boolean alone, reach the largest
+values and at fine values (low mantissa bits set, every rotation selector),
+walk every flag and lock bit and every boolean alone, reach the largest
 legal count (1024 bodies, 1024 table entries), and pack state records three to
 a packet, so records start and end mid-byte; an unstamped rest and a holder
 group naming none are among them. A layout change under the same version fails

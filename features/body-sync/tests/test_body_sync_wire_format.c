@@ -98,6 +98,45 @@ static const float FULL_VELOCITY[3] = {100.0f, 0.0f, 0.0f}, MIDDLE_VELOCITY[3] =
 static const float FULL_SPIN[3] = {0.0f, 200.0f, 0.0f}, MIDDLE_SPIN[3] = {-4.0f, 9.5f, 1.75f};
 enum { FLAGS_ALL = (1U << BODY_SYNC_FLAG_BITS) - 1U, LOCKS_ALL = 0x3F };
 
+/* Fine values: every component has bits set in the low half of its mantissa, so a writer that
+   kept only a float's upper half would show. */
+static const float FINE_POSITION[3] = {12.345678f, -3.3333333f, 27.777777f};
+static const float FINE_VELOCITY[3] = {7.1234567f, -2.7182817f, 11.111111f};
+static const float FINE_SPIN[3] = {-4.4444447f, 9.876543f, 1.4142135f};
+
+/* A unit rotation whose largest component is `largest`, so the smallest-three writer drops that
+   one: the selectors 0..3 each show. */
+static void fine_rotation(int largest, float out[4]) {
+    const float others[4] = {0.1f, 0.2f, 0.3f, 0.15f};
+    float norm = 0.0f;
+    for (int i = 0; i < 4; i++) {
+        out[i] = i == largest ? 0.9f : others[i];
+        norm += out[i] * out[i];
+    }
+    for (int i = 0; i < 4; i++) {
+        out[i] /= sqrtf(norm);
+    }
+}
+
+static void assert_fine(const float *values, int count) {
+    for (int i = 0; i < count; i++) {
+        uint32_t bits;
+        memcpy(&bits, &values[i], sizeof(bits));
+        TEST_ASSERT_TRUE_MESSAGE((bits & 0xFFFFU) != 0, "a fine sample has an empty low mantissa half");
+    }
+}
+
+static void fine_vectors(int largest, float position[3], float rotation[4], float velocity[3], float spin[3]) {
+    memcpy(position, FINE_POSITION, sizeof(FINE_POSITION));
+    memcpy(velocity, FINE_VELOCITY, sizeof(FINE_VELOCITY));
+    memcpy(spin, FINE_SPIN, sizeof(FINE_SPIN));
+    fine_rotation(largest, rotation);
+    assert_fine(position, 3);
+    assert_fine(rotation, 4);
+    assert_fine(velocity, 3);
+    assert_fine(spin, 3);
+}
+
 /* ---- the real seam's state records ---- */
 
 static const sync_limits_t LIMITS = {{-40.0f, -15.0f, -40.0f}, {40.0f, 50.0f, 40.0f}, 100.0f, 200.0f};
@@ -186,6 +225,14 @@ static void build_real_records(void) {
         no_data.rare = rare_of(middle, SYNC_RARE_DATA);
         no_data.rare.data_size = 0;
         add(no_data);
+    }
+    /* Fine values, each rotation selector, sim and copy. */
+    for (int largest = 0; largest < 4; largest++) {
+        sync_record_t fine = record_of(true);
+        fine_vectors(largest, fine.position, fine.rotation, fine.velocity, fine.angular);
+        add(fine);
+        fine.sim = false;
+        add(fine);
     }
     /* The rare motion group's two booleans and six lock bits each alone, and all off; the flag
        bits each alone, and none; every hold. */
@@ -327,12 +374,14 @@ static void put_state(const stub_body_state_t *bodies, uint32_t count) {
     free(packet);
 }
 
-/* Two bodies, full then middle; one body per flag, lock and boolean bit, and one with none; and
+/* Two bodies, full then middle, and one of fine values; one body per flag, lock and boolean bit, and one with none; and
    a packet of every slot, past what a one-byte count holds. */
 static void test_the_stub_state_layout_matches_its_version(void) {
     digest = 0xCBF29CE484222325ULL;
-    const stub_body_state_t two[2] = {body_of(false), body_of(true)};
-    put_state(two, 2);
+    stub_body_state_t three[3] = {body_of(false), body_of(true), body_of(true)};
+    three[2].id = body_sync_id_make(0x2A8, 0x1235);
+    fine_vectors(1, three[2].position, three[2].rotation, three[2].velocity, three[2].angular);
+    put_state(three, 3);
 
     enum { WALKED = BODY_SYNC_FLAG_BITS + 3 + 6 };
     stub_body_state_t walk[1 + WALKED];
@@ -504,12 +553,14 @@ static void put_table(const body_sync_table_entry_t *entries, uint32_t count) {
     free(table);
 }
 
-/* Two entries, full and middle; one per flag bit and the base type, and one with none; and every
+/* Two entries, full and middle, and one of fine values; one per flag bit and the base type, and one with none; and every
    slot of a world, past what a one-byte count holds. */
 static void test_the_join_table_layout_matches_its_version(void) {
     digest = 0xCBF29CE484222325ULL;
-    const body_sync_table_entry_t two[2] = {entry_of(false), entry_of(true)};
-    put_table(two, 2);
+    body_sync_table_entry_t three[3] = {entry_of(false), entry_of(true), entry_of(true)};
+    three[2].id = scene_id(NULL, 0x124);
+    fine_vectors(2, three[2].position, three[2].rotation, three[2].velocity, three[2].angular);
+    put_table(three, 3);
 
     body_sync_table_entry_t walk[2 + BODY_SYNC_FLAG_BITS];
     uint32_t n = 0;
