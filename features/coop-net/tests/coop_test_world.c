@@ -99,7 +99,7 @@ static void log_event(coop_log_t *log, const coop_event_t *event) {
 }
 
 static void step_side(coop_world_t *world, coop_session_t *session, int side, double now) {
-    coop_session_set_time(session, now);
+    coop_session_set_time(session, now + world->origin_s);
     coop_event_t event;
     bool deaf = side != COOP_WORLD_HOST && (world->deaf & (1U << side));
     if (deaf && (world->swallow & (1U << side))) {

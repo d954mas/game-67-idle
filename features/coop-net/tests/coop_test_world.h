@@ -45,6 +45,7 @@ struct coop_world {
        acknowledged everything into its receive buffer while the game never read it */
     uint32_t swallow;
     double dt;
+    double origin_s; /* added to the link's clock for the sessions: their clock may start anywhere */
     coop_world_event_fn on_event;
     coop_world_tick_fn on_tick;
     void *context;

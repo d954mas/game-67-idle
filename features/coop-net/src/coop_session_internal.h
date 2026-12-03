@@ -66,6 +66,12 @@ typedef struct coop_seat {
     bool state_this_tick; /* a state packet of the game's went on this path this tick */
     uint32_t idle;        /* ticks since this side last sent a state packet on this path */
     double state_sent_s;  /* when it last did: a heartbeat goes at least every COOP_HEARTBEAT_S */
+    /* Unreliable bytes the link held back to this peer at the start of the tick, after the last
+       tick's flush: what a state packet sent now would wait behind. */
+    uint32_t held_unreliable;
+    /* The tick, plus one, in which the link refused an overdue state: the rest of that tick goes
+       by the usual order. */
+    uint32_t overdue_refused_tick;
     coop_slots_t slots; /* who takes this path's next message slot */
     uint32_t state_sent;
     uint32_t state_received;
@@ -196,6 +202,10 @@ void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz);
 /* One state packet on a path: its acknowledgements and round-trip sample, the sender's tick
    for the clock, then the packet for the game unless it is empty, came before or is too old
    to place. */
+/* Unreliable bytes held back to a peer past which the session sends that peer no state packet:
+   two largest state packets. */
+enum { COOP_STATE_QUEUE_PACKETS = 2 };
+uint32_t coop_session_state_queue_max(const coop_session_t *session);
 void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop_wire_msg_t *msg, uint8_t seat_index);
 
 void coop_host_handle(coop_session_t *session, const net_link_event_t *event);

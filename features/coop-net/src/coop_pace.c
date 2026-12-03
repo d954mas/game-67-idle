@@ -71,9 +71,13 @@ static void look(const coop_pace_t *pace, coop_pace_path_t *path, const coop_sea
     const double queued = (double)stats->unreliable_queued_bytes;
     const double queue_ticks = queued <= 0.0 ? 0.0 : per_tick > 0.0 ? queued / per_tick : (double)INFINITY;
     path->queue_ticks = (float)fmin(queue_ticks, 1.0e6);
+    if (stats->rtt_ms > 0.0F && (path->rtt_min_ms <= 0.0F || stats->rtt_ms < path->rtt_min_ms)) {
+        path->rtt_min_ms = stats->rtt_ms;
+    }
+    /* The queue the pace answers inflates the round trip it would wait for: the least seen. */
     double hold_s = 4.0 / (double)pace->config.tick_hz;
-    if (stats->rtt_ms > 0.0F && 2.0 * (double)stats->rtt_ms / 1000.0 > hold_s) {
-        hold_s = 2.0 * (double)stats->rtt_ms / 1000.0;
+    if (path->rtt_min_ms > 0.0F && 2.0 * (double)path->rtt_min_ms / 1000.0 > hold_s) {
+        hold_s = 2.0 * (double)path->rtt_min_ms / 1000.0;
     }
     const bool at_full = path->interval == 1 && path->budget == pace->config.budget_max;
     const bool at_floor = path->interval == pace->config.interval_max && path->budget == pace->config.budget_min;
@@ -85,6 +89,7 @@ static void look(const coop_pace_t *pace, coop_pace_path_t *path, const coop_sea
     }
     if (path->empty && now_s - path->empty_since_s >= COOP_PACE_CLEAR_MAX_S) {
         path->clear_s = COOP_PACE_CLEAR_MIN_S; /* a channel with room to spare for that long forgets */
+        path->probing = false;
     }
     if (queue_ticks > COOP_PACE_QUEUE_HIGH_TICKS) {
         path->clear = false;

@@ -1,5 +1,6 @@
 #include "features/coop_net/coop_pace.h"
 #include "features/coop_net/coop_session.h"
+#include "features/net_link/net_link_sim.h"
 #include "unity.h"
 
 #include <string.h>
@@ -130,24 +131,48 @@ static void test_configs_out_of_range_are_refused(void) {
     TEST_ASSERT_TRUE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 60, .budget_max = 10, .budget_min = 1}));
 }
 
+/* A host session on a simulated link, only for what the stall rate reads of it. */
+static net_link_sim_t *rate_sim;
+static net_link_t *rate_link;
+static coop_session_t *rate_session(void) {
+    net_link_sim_config_t config = {.max_guests = 1, .lanes = coop_session_lanes()};
+    rate_sim = net_link_sim_create(&config);
+    TEST_ASSERT_NOT_NULL(rate_sim);
+    rate_link = net_link_sim_host(rate_sim, 1, 1);
+    TEST_ASSERT_NOT_NULL(rate_link);
+    coop_session_t *session = coop_session_host(&(coop_session_config_t){.link = rate_link, .seats = 2, .tick_hz = 60});
+    TEST_ASSERT_NOT_NULL(session);
+    return session;
+}
+static void rate_session_end(coop_session_t *session) {
+    coop_session_destroy(session);
+    net_link_destroy(rate_link);
+    net_link_sim_destroy(rate_sim);
+}
+
 /* The state lane at the slowest pace carries the paced packet and the heartbeats the clock adds
    inside a long cycle; the path must cover that at the state's weighted share. */
 static void test_the_stall_rate_covers_the_heartbeats_inside_a_slow_pace(void) {
+    coop_session_t *session = rate_session();
     coop_pace_t pace;
     TEST_ASSERT_TRUE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 1, .budget_max = 64, .budget_min = 64, .interval_max = 16}));
     const uint32_t share = COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS;
     const uint32_t beats_per_s = 15U * 19U / 16U; /* fifteen empty 19-byte states each 16 s cycle */
-    TEST_ASSERT_GREATER_OR_EQUAL_UINT32((64U + 19U) / 16U * share + beats_per_s * share, coop_session_stall_rate_min(&pace));
+    TEST_ASSERT_GREATER_OR_EQUAL_UINT32((64U + 19U) / 16U * share + beats_per_s * share, coop_session_stall_rate_min(session, &pace));
     coop_pace_t fast;
     TEST_ASSERT_TRUE(coop_pace_init(&fast, &(coop_pace_config_t){.tick_hz = 60, .budget_max = 980, .budget_min = 64}));
-    TEST_ASSERT_GREATER_THAN_UINT32(coop_session_stall_rate_min(&pace), coop_session_stall_rate_min(&fast));
+    TEST_ASSERT_GREATER_THAN_UINT32(coop_session_stall_rate_min(session, &pace), coop_session_stall_rate_min(session, &fast));
+    rate_session_end(session);
 }
 
 static void test_the_stall_rate_saturates_instead_of_wrapping(void) {
     coop_pace_t pace;
     TEST_ASSERT_TRUE(coop_pace_init(&pace, &(coop_pace_config_t){.tick_hz = 60, .budget_max = UINT32_MAX, .budget_min = UINT32_MAX, .interval_max = 2}));
-    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, coop_session_stall_rate_min(&pace));
-    TEST_ASSERT_EQUAL_UINT32(0, coop_session_stall_rate_min(NULL));
+    coop_session_t *session = rate_session();
+    TEST_ASSERT_EQUAL_UINT32(UINT32_MAX, coop_session_stall_rate_min(session, &pace));
+    TEST_ASSERT_EQUAL_UINT32(0, coop_session_stall_rate_min(session, NULL));
+    TEST_ASSERT_EQUAL_UINT32(0, coop_session_stall_rate_min(NULL, &pace));
+    rate_session_end(session);
 }
 
 /* A channel just under a step's rate fills the queue slowly after each probe, later than the
@@ -231,6 +256,22 @@ static void test_a_channel_at_99_8_percent_backs_off_further_each_cycle(void) {
     TEST_ASSERT_TRUE(late >= 8.0);
 }
 
+/* Back at full pace after a probe, then a long clean stretch: the channel forgets the probe with
+   its backoff, so the next saturation, however much later, doubles nothing. */
+static void test_a_long_clean_stretch_forgets_the_last_probe(void) {
+    static channel_t c;
+    open_channel(&c, 0.3 * BUDGET_MAX * HZ);
+    run(&c, 10.0);
+    c.capacity = 4.0 * BUDGET_MAX * HZ;
+    run(&c, 60.0);
+    TEST_ASSERT_EQUAL_UINT32(BUDGET_MAX, coop_pace_budget(&c.pace, SEAT));
+    run(&c, COOP_PACE_CLEAR_MAX_S + 5.0);
+    TEST_ASSERT_TRUE(c.pace.path[SEAT].clear_s == COOP_PACE_CLEAR_MIN_S);
+    c.capacity = 0.3 * BUDGET_MAX * HZ;
+    run(&c, 0.5);
+    TEST_ASSERT_TRUE_MESSAGE(c.pace.path[SEAT].clear_s == COOP_PACE_CLEAR_MIN_S, "a probe long past doubled the clear time");
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_channel_with_room_keeps_full_pace);
@@ -247,5 +288,6 @@ int main(void) {
     RUN_TEST(test_a_channel_at_99_8_percent_backs_off_further_each_cycle);
     RUN_TEST(test_the_stall_rate_covers_the_heartbeats_inside_a_slow_pace);
     RUN_TEST(test_the_stall_rate_saturates_instead_of_wrapping);
+    RUN_TEST(test_a_long_clean_stretch_forgets_the_last_probe);
     return UNITY_END();
 }

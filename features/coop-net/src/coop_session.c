@@ -22,8 +22,8 @@ net_link_lanes_t coop_session_lanes(void) {
     return lanes;
 }
 
-uint32_t coop_session_stall_rate_min(const struct coop_pace *pace) {
-    if (!pace || pace->config.interval_max == 0) {
+uint32_t coop_session_stall_rate_min(const coop_session_t *session, const struct coop_pace *pace) {
+    if (!session || !pace || pace->config.interval_max == 0) {
         return 0;
     }
     /* One cycle of the slowest pace: one paced packet, plus the heartbeats the clock inserts when
@@ -34,7 +34,12 @@ uint32_t coop_session_stall_rate_min(const struct coop_pace *pace) {
     const double beats = beat_ticks >= 1.0 ? floor((cycle_ticks - 1.0) / beat_ticks) : 0.0;
     const double cycle_bytes = (double)pace->config.budget_min + (double)COOP_WIRE_STATE_BYTES + beats * (double)COOP_WIRE_STATE_BYTES;
     const double state_per_s = cycle_bytes * tick_hz / cycle_ticks;
-    const double path = ceil(state_per_s * (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) / (double)COOP_LANE_WEIGHT_STATE);
+    const double paced = ceil(state_per_s * (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) / (double)COOP_LANE_WEIGHT_STATE);
+    /* A link that sends a record whole holds the state behind all of it: one largest reliable
+       message a heartbeat at the records' share. */
+    const double record = ceil((double)session->reliable_max / (double)COOP_HEARTBEAT_S * (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) /
+                               (double)COOP_LANE_WEIGHT_RECORDS);
+    const double path = paced > record ? paced : record;
     return path >= (double)UINT32_MAX ? UINT32_MAX : (uint32_t)path;
 }
 
@@ -322,7 +327,7 @@ static coop_seat_t *path_of(const coop_session_t *session, uint8_t seat) {
 // #region time
 
 void coop_session_set_time(coop_session_t *session, double now_s) {
-    if (!session || !isfinite(now_s) || now_s > COOP_TIME_MAX_S || now_s < session->now_s) {
+    if (!session || !isfinite(now_s) || now_s > COOP_TIME_MAX_S || now_s < -COOP_TIME_MAX_S || (session->time_set && now_s < session->now_s)) {
         return;
     }
     double gap_max = COOP_RTT_GAP_S;
@@ -347,6 +352,11 @@ void coop_session_set_time(coop_session_t *session, double now_s) {
     }
     session->time_set = true;
     session->now_s = now_s;
+    for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
+        coop_seat_t *path = &session->seat[seat];
+        net_link_stats_t link;
+        path->held_unreliable = path->seated && net_link_stats(session->link, path->peer, &link) ? link.pending_unreliable_bytes : 0U;
+    }
     if (session->host) {
         coop_host_set_time(session);
     } else {
@@ -359,12 +369,28 @@ uint32_t coop_session_tick(const coop_session_t *session) { return session ? ses
 void coop_seat_slots_look(const coop_session_t *session, coop_seat_t *path) {
     coop_slots_due(&path->slots, COOP_SLOT_SESSION, path->outbox_count > 0);
     coop_slots_due(&path->slots, COOP_SLOT_STATE, session->now_s - path->state_sent_s >= (double)COOP_HEARTBEAT_S);
-    coop_slots_overdue(&path->slots, path->greeted && session->now_s - path->state_sent_s >= 2.0 * (double)COOP_HEARTBEAT_S);
+    coop_slots_overdue(&path->slots, path->greeted && path->overdue_refused_tick != session->tick + 1U &&
+                                         session->now_s - path->state_sent_s >= 2.0 * (double)COOP_HEARTBEAT_S);
+}
+
+uint32_t coop_session_state_queue_max(const coop_session_t *session) { return COOP_STATE_QUEUE_PACKETS * net_link_max_unreliable(session->link); }
+
+/* The link refused `path`'s state, or the session held it for the link's queue. */
+static void state_refused(const coop_session_t *session, coop_seat_t *path) {
+    if (path->slots.beat_overdue) {
+        path->overdue_refused_tick = session->tick + 1U;
+    }
+    coop_slots_full(&path->slots, COOP_SLOT_STATE);
 }
 
 /* One empty state packet on `path`, on the state's turn: it takes a number only when the link
    takes it. */
 static void heartbeat(coop_session_t *session, coop_seat_t *path) {
+    if (path->held_unreliable >= coop_session_state_queue_max(session)) {
+        state_refused(session, path);
+        coop_seat_slots_look(session, path);
+        return;
+    }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
     uint32_t size = coop_wire_write(&msg, session->scratch, session->scratch_size);
@@ -376,7 +402,7 @@ static void heartbeat(coop_session_t *session, coop_seat_t *path) {
         path->state_this_tick = true; /* whoever sent it, the tick has its packet */
         coop_slots_took(&path->slots, COOP_SLOT_STATE);
     } else if (result == NET_LINK_SEND_DROPPED || result == NET_LINK_SEND_FULL) {
-        coop_slots_full(&path->slots, COOP_SLOT_STATE);
+        state_refused(session, path);
     }
     coop_seat_slots_look(session, path);
 }
@@ -424,7 +450,7 @@ bool coop_session_heard_all(const coop_session_t *session) { return session->dra
 
 void coop_seat_watch(coop_session_t *session, coop_seat_t *path) {
     path->watched = true;
-    path->heard_s = path->acked_s = session->now_s;
+    path->heard_s = path->acked_s = path->state_sent_s = session->now_s;
     path->state_credit = (double)session->state_per_tick_max * (double)COOP_STATE_BURST_TICKS;
 }
 
@@ -651,6 +677,9 @@ void coop_session_flush_outboxes(coop_session_t *session) {
         coop_seat_t *path = &session->seat[seat];
         if (path->seated) {
             coop_seat_slots_look(session, path);
+            if (path->slots.beat_overdue) {
+                coop_seat_beat_now(session, path); /* an overdue state has the tick's first try */
+            }
         }
         while (path->seated && path->outbox_count > 0 && coop_slots_ask(&path->slots, COOP_SLOT_SESSION)) {
             const coop_outbox_entry_t *entry = &path->outbox[path->outbox_head];
@@ -698,6 +727,10 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     if (!coop_slots_ask(&path->slots, COOP_SLOT_STATE)) {
         return COOP_SEND_DROPPED; /* the slot order holds the state back: it is replaced every tick */
     }
+    if (path->held_unreliable >= coop_session_state_queue_max(session)) {
+        state_refused(session, path); /* a packet queued behind more would carry a stale acknowledgement */
+        return COOP_SEND_DROPPED;
+    }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .bytes = data, .size = size};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
     uint32_t wire_size = coop_wire_write(&msg, session->scratch, session->scratch_size);
@@ -717,7 +750,7 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
             *number = sent;
         }
     } else if (result == NET_LINK_SEND_DROPPED || result == NET_LINK_SEND_FULL) {
-        coop_slots_full(&path->slots, COOP_SLOT_STATE);
+        state_refused(session, path);
     }
     return from_link(result);
 }
@@ -888,11 +921,11 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
     /* Only a packet newer than every earlier one of the peer's, and one the receive window takes
        by its number and its tick, speaks for the peer's acknowledgements: a reordered one carries
        an older word. */
-    const bool newest_from_peer = !seat->recv.any || (int32_t)(msg->number - seat->recv.newest) > 0;
     if (coop_recv_window_accept(&seat->recv, msg->number, msg->tick, session->now_s) != COOP_RECV_NEW) {
         seat->state_stale++;
         return;
     }
+    const bool newest_from_peer = seat->recv.newest == msg->number; /* a restart by tick included */
     if (msg->has_ack && newest_from_peer) {
         /* Progress: the acknowledgement names a packet this side sent, newer than the newest
            acknowledged so far. */

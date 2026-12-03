@@ -78,11 +78,13 @@ net_link_lanes_t coop_session_lanes(void);
 
 struct coop_pace;
 /* The slowest path, in bytes a second, on which a sustained record burst leaves a state sender
-   paced by `pace` (initialised by coop_pace_init) its stall guarantee: the state lane's share of
-   the path, COOP_LANE_WEIGHT_STATE of COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS, must
-   carry the pace's slowest state, (budget_min + the state header) bytes every interval_max ticks.
-   0 for a NULL pace. */
-uint32_t coop_session_stall_rate_min(const struct coop_pace *pace);
+   paced by `pace` (initialised by coop_pace_init) its stall guarantee. The larger of two: the
+   state lane's share, COOP_LANE_WEIGHT_STATE of COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS,
+   must carry the pace's slowest state, (budget_min + the state header) bytes every interval_max
+   ticks with the heartbeats inside it; and the records' share must carry the session's largest
+   reliable message (at most COOP_RELIABLE_CAP) within COOP_HEARTBEAT_S, since a link that sends
+   a record whole holds the state behind it. 0 for a NULL session or pace. */
+uint32_t coop_session_stall_rate_min(const coop_session_t *session, const struct coop_pace *pace);
 
 /* Why a seat or the whole session ended. The values are app codes of net_link, so the other
    side reads the same number. A game closes with codes of its own from COOP_CLOSE_GAME_FIRST. */
@@ -232,8 +234,8 @@ bool coop_session_free_seat(coop_session_t *session, uint8_t seat);
 
 /* ---- time ---- */
 
-/* The game's clock, in seconds; any origin, never going back: an earlier time is ignored.
-   Call before polling. */
+/* The game's clock, in seconds; any origin, negative included, never going back: an earlier
+   time, or one beyond 1e12 s either way, is ignored. Call before polling. */
 void coop_session_set_time(coop_session_t *session, double now_s);
 
 /* This side's own tick: it starts at config.tick, steps once per coop_session_end_tick, is
@@ -347,7 +349,9 @@ uint32_t coop_session_record_max(const coop_session_t *session);
    acknowledgements of the packets received from that seat. Only a transmitted packet takes a
    number: on COOP_SEND_OK `number`, when not NULL, gets it for coop_session_packet_fate; on any
    other result it is left as it was. DROPPED also when the session's own messages, or a record
-   or baseline piece the link refused, wait for the path's next message slot. The stall guarantee
+   or baseline piece the link refused, wait for the path's next message slot, and while the link
+   holds back two largest state packets' worth of unreliable bytes to that peer at the tick's
+   start, so a fresh acknowledgement waits behind at most that. The stall guarantee
    under a sustained record burst holds for a sender paced by coop_pace on a path of at least
    coop_session_stall_rate_min: below it the state's share cannot carry even the slowest pace, its
    acknowledgements go stale, and a burst longer than the timeout can close an honest peer

@@ -246,11 +246,23 @@ emptied the link, so its own stall never reads as the peer's silence:
   `COOP_LANE_WEIGHT_STATE` parts of `COOP_LANE_WEIGHT_STATE +
   COOP_LANE_WEIGHT_RECORDS` of the path, so the guarantee holds for a sender
   paced by `coop_pace` only on a path of at least
-  `coop_session_stall_rate_min`: (budget_min + `COOP_WIRE_STATE_BYTES`) x
-  tick_hz / interval_max, the slowest pace, over that share (today 1 of 8):
-  19 920 B/s for a 64-byte floor at 60 Hz and interval 2.
-  Below it even the slowest pace queues, its acknowledgements go stale, and a
-  burst longer than the timeout can close an honest peer `STALLED`.
+  `coop_session_stall_rate_min(session, pace)`, the larger of two terms. The
+  pace term: the slowest pace's cycle, budget_min + `COOP_WIRE_STATE_BYTES`
+  every interval_max ticks with the heartbeats inside it, over the state's
+  share (today 1 of 8): 19 920 B/s for a 64-byte floor at 60 Hz and interval 2.
+  The record term: one largest reliable message (the session's record cap, at
+  most `COOP_RELIABLE_CAP`) every `COOP_HEARTBEAT_S` over the records' share
+  (7 of 8), since a link that sends a record whole holds the state behind all
+  of it: 18 725 B/s at the full cap. The pace term rules at interval 2; from
+  interval 3 at that floor the record term does (2 490 B/s against 18 725 at
+  interval 16). Below it even the slowest pace queues, its acknowledgements go
+  stale, and a burst longer than the timeout can close an honest peer
+  `STALLED`. A state packet also waits behind no more than two largest state
+  packets: while the link holds back that many unreliable bytes to the peer at
+  the tick's start (`net_link_stats` pending unreliable bytes, after the last
+  tick's flush), `coop_session_send_state` answers `DROPPED` and a heartbeat
+  waits, so an acknowledgement is never seconds stale behind its own queue. A
+  link with no rate limit holds back nothing, and nothing changes.
 - **Full.** The session's own reliable messages (welcome and roster, seat
   notices, a baseline's cut) never close anyone on `FULL`: one the link cannot
   take waits in the path's outbox and goes, in order, before anything later on
@@ -259,7 +271,9 @@ emptied the link, so its own stall never reads as the peer's silence:
   a path's message slots first, with one exception once the welcome and the roster are with the
   link, whatever notices still wait behind them: a state whose last transmission is two
   `COOP_HEARTBEAT_S` old is overdue and takes the next free slot ahead of everything, the outbox,
-  the turn holder and the rank, but never two slots in a row. So a heartbeat leaves within two
+  the turn holder and the rank, but never two slots in a row. It has the first try of each
+  tick: once the link refuses it (or the queue cap above holds it), the rest of that tick goes
+  by the usual order, and the precedence returns next tick. So a heartbeat leaves within two
   heartbeats and one slot release however many notices or holders wait, and a link that frees a
   slot only every two heartbeats still carries other work between heartbeats. The outbox keeps
   its order, and records still wait behind it. Then three classes take turns
@@ -315,12 +329,13 @@ the game feeds it `coop_session_stats` once a tick and asks, per seat,
 `coop_session_set_idle_ticks`. The signal is the link's unreliable queue on
 the path over the state rate handed to it: past three ticks to drain, the
 channel carries less than is sent. It steps down at most once per hold (four
-ticks or two round trips): the interval 1 -> `interval_max` (2: 30 packets a
+ticks or two of the least round trips seen, since the queue it answers inflates
+the current one): the interval 1 -> `interval_max` (2: 30 packets a
 second at 60 Hz), then the budget x0.7 to `budget_min`. It steps up one step
 per clear time of a clear queue; each step up is a probe until the next, and a
 full queue before then, however late, doubles the clear time (2 s to 32 s), so
 a channel at the edge is probed ever more rarely. Only a queue empty for 32 s
-returns the clear time to 2 s. `coop_pace_annotate` writes each
+returns the clear time to 2 s, and forgets the last probe with it. `coop_pace_annotate` writes each
 path's interval and budget into the stats, and the overlay prints them (the
 compact line only when the interval is not 1). Any sender may use it or
 replace it: the session never reads it.

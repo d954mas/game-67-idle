@@ -54,6 +54,7 @@ typedef struct coop_pace_path {
     double seen_s;
     double bytes_per_s; /* state handed to the path, smoothed; 0 unknown */
     float queue_ticks;  /* the last look: how long the path's queue takes to drain */
+    float rtt_min_ms;   /* the least round trip seen: the hold between steps, which queueing inflates */
 } coop_pace_path_t;
 
 typedef struct coop_pace {
