@@ -2048,6 +2048,71 @@ static void test_a_relay_carries_the_owners_base(void) {
     }
 }
 
+static uint64_t mask_of(b3BodyId body) {
+    b3ShapeId shape;
+    b3Body_GetShapes(body, &shape, 1);
+    return b3Shape_GetFilter(shape).maskBits;
+}
+
+static void drive(side_t *s, uint32_t i, b3Vec3 v) {
+    TEST_ASSERT_TRUE(drive_count < 4);
+    drives[drive_count++] = (drive_t){s, i, v};
+}
+
+/* A guest's throw, held until it settles, flies through where the host's character stands; on the
+   thrower the throw is filtered out of her way, so the owner's path crosses her. The host holds
+   the throw dynamic with the character bits on, so it strikes her there and never passes through.
+   Derived bound: the two cubes' inscribed spheres (0.2 m each) overlap no deeper than the cubes
+   do, and the flight reaches at most one step of travel (v dt) plus Box3D's linear slop into her
+   before the contact acts. */
+static void test_the_hosts_copy_of_a_guests_throw_meets_the_hosts_character(void) {
+    const uint32_t c = BODIES - 1, flyer = 1;
+    const float speed = 8.0f, inner = 0.2f, dt = 1.0f / 60.0f;
+    const uint64_t her_bits = 0x1u;
+    character_category = her_bits;
+    tearDown();
+    setUp();
+    character_category = 0;
+    side_t *sides[3] = {&host, &guest, &other};
+    for (int k = 0; k < 3; k++) {
+        for (uint32_t b = 0; b < BODIES; b++) {
+            b3ShapeId shape;
+            b3Body_GetShapes(sides[k]->bodies[b], &shape, 1);
+            b3Filter f = b3Shape_GetFilter(shape);
+            f.categoryBits = b == c ? her_bits : 0x2u;
+            if (sides[k] == &guest && b == flyer) {
+                f.maskBits = ~her_bits;
+            }
+            b3Shape_SetFilter(shape, f, true);
+        }
+    }
+    place_everywhere(flyer, 1.0f, 0.2f, -3.0f);
+    place_everywhere(c, 4.0f, 0.2f, -3.0f);
+    for (int i = 0; i < 150; i++) {
+        tick_all();
+    }
+    grant(&guest, id_of(flyer), BODY_SYNC_HOLD_UNTIL_SETTLED);
+    tick_all();
+    drive(&guest, flyer, (b3Vec3){speed, 0.0f, 0.0f});
+    float nearest = INFINITY;
+    int host_ticks = 0, host_bits = 0;
+    for (int i = 0; i < 60; i++) {
+        tick_all();
+        nearest = fminf(nearest, apart(host.bodies[flyer], host.bodies[c]));
+        body_sync_authority_t a;
+        if (body_sync_authority(host.sync, id_of(flyer), &a) && a.seat == GUEST && a.hold == BODY_SYNC_HOLD_UNTIL_SETTLED) {
+            host_ticks++;
+            host_bits += (mask_of(host.bodies[flyer]) & her_bits) != 0;
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(b3Body_GetPosition(guest.bodies[flyer]).x > 5.0f, "the owner never flew past where she stood: the case is not met");
+    TEST_ASSERT_TRUE_MESSAGE(host_ticks > 0, "the host never held the throw: the case is not met");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(host_ticks, host_bits, "the host's copy of the throw let its character through");
+    char what[96];
+    snprintf(what, sizeof(what), "the throw's centre came %.3f m from hers on the host", (double)nearest);
+    TEST_ASSERT_TRUE_MESSAGE(nearest >= 2.0f * inner - (speed * dt + B3_LINEAR_SLOP), what);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_worlds_at_rest_agree_and_go_quiet);
@@ -2108,5 +2173,6 @@ int main(void) {
     RUN_TEST(test_a_received_holder_is_checked);
     RUN_TEST(test_a_reordered_older_state_does_not_count_a_refused_holder_again);
     RUN_TEST(test_a_relay_carries_the_owners_base);
+    RUN_TEST(test_the_hosts_copy_of_a_guests_throw_meets_the_hosts_character);
     return UNITY_END();
 }

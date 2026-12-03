@@ -121,3 +121,33 @@ void stand_inv_effect(stand_inv_t *inv, const char *what, uint32_t due, uint32_t
         offend(inv, STAND_INV_EFFECTS_ONCE, text);
     }
 }
+
+void stand_inv_motion_tick(stand_inv_t *inv, uint32_t tick, uint32_t slot, const stand_inv_view_t *views, uint32_t count) {
+    uint32_t owner = count, owners = 0;
+    for (uint32_t e = 0; e < count; e++) {
+        if (views[e].present && views[e].local) {
+            owner = e;
+            owners++;
+        }
+    }
+    for (uint32_t e = 0; e < count; e++) {
+        if (!views[e].present) {
+            continue;
+        }
+        bool judged = owners == 1 && e != owner;
+        float owner_moved = judged ? views[owner].sim_moved_m : 0.0f;
+        stand_inv_frozen_tick(inv, tick, e, slot, owner_moved, views[e].drawn_moved_m, !judged || views[e].impaired || views[owner].impaired);
+    }
+}
+
+bool stand_inv_rare_same(const stand_inv_rare_t *h, const stand_inv_rare_t *c) {
+    if (!h->bound || !c->bound) {
+        return h->bound == c->bound;
+    }
+    if (h->seat != c->seat || h->hold != c->hold || h->holder != c->holder || h->base_kinematic != c->base_kinematic || h->flags != c->flags ||
+        h->data_size != c->data_size || (h->locks_known && c->locks_known && h->locks != c->locks)) {
+        return false;
+    }
+    uint32_t size = h->data_size < sizeof(h->data) ? h->data_size : (uint32_t)sizeof(h->data);
+    return memcmp(h->data, c->data, size) == 0;
+}

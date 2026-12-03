@@ -91,9 +91,6 @@ typedef struct sync_seat_body {
     bool rest_pose_known;
     float sleep_pose[7];     /* the quantized pose of the current sleep */
     float acked_pose[7];     /* the quantized rest pose this seat acknowledged */
-    /* The rest episode each names (sync_record_t.rest_stamp): a new one is a new rest to send. */
-    bool sleep_stamped, acked_stamped;
-    uint32_t sleep_stamp, acked_stamp;
     bool groups_known;
     sync_rare_t last_value;
     uint8_t version[SYNC_RARE_GROUPS];
@@ -184,7 +181,5 @@ void sync_sender_resolve(sync_sender_t *sender, uint8_t seat, uint32_t number, b
 /* The round trip to a seat in ticks, as the fates measure it (send to acknowledgement, which
    includes the other side's wait to acknowledge); 0 before the first fate. */
 float sync_sender_round_trip(const sync_sender_t *sender, uint8_t seat);
-/* `seat` acknowledged the body's current rest pose and every rare group it carries now. */
-bool sync_sender_rest_acked(const sync_sender_t *sender, uint8_t seat, uint16_t slot);
 
 #endif

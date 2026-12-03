@@ -32,7 +32,7 @@ one process or in two.
 
 | Header | What it gives |
 |---|---|
-| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact claims (`check_contact`, with the claimant's `contact_number`), the tick (`set_peer_tick`, `receive_state`, `receive_record`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`, `peek_record`/`pop_record`), `render_offset`, `traffic` by kind, `lost_take` and `round_trip`. Includes Box3D. |
+| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact claims (`check_contact`, with the claimant's `contact_number`), the tick (`set_peer_tick`, `receive_state`, `receive_record`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`, `peek_record`/`pop_record`), `render_offset`, `traffic` by kind, `meets_characters`, `lost_take` and `round_trip`. Includes Box3D. |
 | `features/body_sync/body_sync_types.h` | The seam's plain numbers and types without Box3D, and `body_sync_wire_key()`: every byte layout two endpoints must share, as one value a game folds into coop's `build_key`. |
 | `features/body_sync/body_sync_table.h` | A late joiner's table as bytes with no Box3D: its entry (id, owner, number, hold, holder, flags, base type, source, pose and velocities), `encode`, the joiner's limits, and `check`, which refuses the whole table on any field out of place before any of it is applied. |
 | `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN, REFUSED, CAPPED or FAR for a cue from the wire), `relay_tick` (the host's tick for a cue it relays), `hold`, `release`, `due` and `held` (a cue waiting for its picture), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
@@ -203,8 +203,8 @@ step shows). They put each field at its legal maximum and at distinct middle
 values and at fine values (low mantissa bits set, every rotation selector),
 walk every flag and lock bit and every boolean alone, reach the largest
 legal count (1024 bodies, 1024 table entries), and pack state records three to
-a packet, so records start and end mid-byte; an unstamped rest and a holder
-group naming none are among them. A layout change under the same version fails
+a packet, so records start and end mid-byte; a rest and a holder group naming
+none are among them. A layout change under the same version fails
 and names the constant to bump; after the bump, re-record with
 `GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop the old key.
 The generation goes as its low **4 bits**: a stale record whose generation
@@ -1316,14 +1316,20 @@ of the scenario's own `expect` lines:
 3. **at_rest**: at rest, each copy lies within 1 cm and 2 degrees of its
    owner's pose;
 4. **not_frozen**: a copy of a body its owner moves is never still for 2 s in a
-   row (a path cut, stalled, deaf or joining excuses it);
-5. **rare**: a copy's rare block (seat, hold, holder, base type) agrees with the
-   host's within 2 s plus the path's round trip;
+   row, on any endpoint that does not simulate it, the host included; the
+   owner is whichever endpoint simulates the body (a path cut, stalled, deaf or
+   joining excuses it, and so does a handover in flight);
+5. **rare**: a copy's rare block (seat, hold, holder, base type, flags, data,
+   and the owner's motion locks on a dynamic copy) agrees with the host's
+   within 2 s plus the path's round trip;
 6. **effects_once**: no effect is applied twice and none that was due is
    missing (knocks, breaks, spawns, removals; no record lost to a full queue).
 
 A run rests only once every body lies still and every guest names what the
-host names for each body: a handover still on its way is no rest. Each checker
+host names for each body: a handover still on its way is no rest. A run with a
+hard `end` that never rested fails `at_rest` (unless it is shorter than the
+settle time, as a build check of a few ticks is), and its owners are judged
+once the scheduled items are over by a rare window. Each checker
 is a pure function of the facts the runner hands it, and `test_body_sync_logic`
 drives each alone on a synthetic trace that keeps it and one that breaks it.
 
@@ -1422,7 +1428,8 @@ config, the bind's number, claim sequences with `body_sync_answer`, and
 `body_sync_assign` with a hold; 0.19.0 removed the stub seam, the second
 layer, authority following interaction and the rest hold (`light_mass_max`,
 `authority`, `body_sync_is_predicted`, `body_sync_implementation`, the
-`UNTIL_REST` hold, the rest word, the take records and counts, the planted
+`UNTIL_REST` hold, the rest word and the rest record's episode stamp (state
+protocol 7), the take records and counts, the planted
 defects, the must-fail scenarios and the scenario words `light_mass`,
 `authority`, `agree_at_rest`, `no_stuck`, `effects_once` and the `stub`,
 `layer` and `interaction` bounds), judges every run by six invariants, adds

@@ -88,6 +88,15 @@ static void own_checks_pass(const body_sync_report_t *report) {
     }
 }
 
+/* Every check but at_rest, for a run on the mannequin scene: its walker patrols for ever, so the
+   run ends hard and has no rest to judge. */
+static void all_pass_but_rest(const body_sync_report_t *report) {
+    for (uint32_t i = 0; i < report->check_count; i++) {
+        TEST_ASSERT_TRUE_MESSAGE(report->checks[i].kind == BODY_SYNC_EXPECT_AT_REST || report->checks[i].passed, report->checks[i].detail);
+    }
+    buckets_add_up(report);
+}
+
 static void all_pass(const body_sync_report_t *report) {
     for (uint32_t i = 0; i < report->check_count; i++) {
         TEST_ASSERT_TRUE_MESSAGE(report->checks[i].passed, report->checks[i].detail);
@@ -181,7 +190,7 @@ static const char *dummy_text = "scenario claims\nscene mannequin\nseed 13\ngues
 static void guest_throw_knocks_dummy(int mode) {
     body_sync_stand_t *stand = make(dummy_text, mode);
     const body_sync_report_t *report = body_sync_stand_run(stand);
-    all_pass(report);
+    all_pass_but_rest(report);
     TEST_ASSERT_TRUE_MESSAGE(knocked_on_host(stand, "dummy"), "a thrown rock did not fell the dummy");
     TEST_ASSERT_EQUAL_UINT32(1, report->guests[0].claim_effects);
     body_sync_stand_destroy(stand);
@@ -343,7 +352,7 @@ static void test_host_throw_knocks_dummy(void) {
                                     "expect result throw done\n",
                                     MODE_HOST);
     const body_sync_report_t *report = body_sync_stand_run(stand);
-    all_pass(report);
+    all_pass_but_rest(report);
     TEST_ASSERT_TRUE(knocked_on_host(stand, "dummy"));
     TEST_ASSERT_EQUAL_UINT32(0, report->guests[0].claims);
     body_sync_stand_destroy(stand);

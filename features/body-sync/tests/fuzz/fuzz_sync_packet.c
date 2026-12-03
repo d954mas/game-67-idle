@@ -45,7 +45,7 @@ static void within_limits(const sync_record_t *r, uint8_t seats) {
     float n = r->rotation[0] * r->rotation[0] + r->rotation[1] * r->rotation[1] + r->rotation[2] * r->rotation[2] + r->rotation[3] * r->rotation[3];
     FUZZ_CHECK(fabsf(n - 1.0f) < 1e-3f);
     FUZZ_CHECK(!r->origin.relayed || r->origin.seat < seats);
-    FUZZ_CHECK(!(r->rare.groups & SYNC_RARE_AUTHORITY) || (r->rare.seat < seats && r->rare.hold <= BODY_SYNC_HOLD_UNTIL_REST));
+    FUZZ_CHECK(!(r->rare.groups & SYNC_RARE_AUTHORITY) || (r->rare.seat < seats && r->rare.hold <= BODY_SYNC_HOLD_UNTIL_SETTLED));
 }
 
 static void write_seeds(void) {
@@ -75,7 +75,7 @@ static void write_seeds(void) {
             r.rare.flags = (uint8_t)(fuzz_rand(&rng) & 0x0Fu);
             r.rare.seat = (uint8_t)(fuzz_rand(&rng) % BODY_SYNC_SEATS_MAX);
             r.rare.number = (uint16_t)fuzz_rand(&rng);
-            r.rare.hold = (uint8_t)(fuzz_rand(&rng) % (BODY_SYNC_HOLD_UNTIL_REST + 1u));
+            r.rare.hold = (uint8_t)(fuzz_rand(&rng) % (BODY_SYNC_HOLD_UNTIL_SETTLED + 1u));
             r.rare.holder_slot = (fuzz_rand(&rng) & 1u) ? (uint16_t)(fuzz_rand(&rng) % BODY_SYNC_BODIES_MAX) : BODY_SYNC_BODIES_MAX;
             r.rare.holder_generation_low = r.rare.holder_slot < BODY_SYNC_BODIES_MAX ? (uint8_t)(fuzz_rand(&rng) & SYNC_GEN_MASK) : 0;
             r.rare.data_size = (uint8_t)(fuzz_rand(&rng) % (SYNC_DATA_MAX + 1u));

@@ -164,14 +164,10 @@ void sync_sender_tick(sync_sender_t *s, uint32_t tick, const sync_body_input_t *
             }
             b->last_value = now;
             b->groups_known = true;
-            bool episode = in->asleep && b->asleep && (in->state.rest_stamped != b->sleep_stamped || in->state.rest_stamp != b->sleep_stamp);
-            if (in->asleep && (!b->asleep || episode)) {
+            if (in->asleep && !b->asleep) {
                 b->sleep_epoch++;
                 rest_pose(s->codec, in, b->sleep_pose);
-                b->sleep_stamped = in->state.rest_stamped;
-                b->sleep_stamp = in->state.rest_stamp;
-                b->rest_acked = b->rest_pose_known && memcmp(b->sleep_pose, b->acked_pose, sizeof(b->acked_pose)) == 0 &&
-                                b->sleep_stamped == b->acked_stamped && b->sleep_stamp == b->acked_stamp;
+                b->rest_acked = b->rest_pose_known && memcmp(b->sleep_pose, b->acked_pose, sizeof(b->acked_pose)) == 0;
             } else if (!in->asleep) {
                 b->rest_acked = false;
             }
@@ -350,8 +346,6 @@ void sync_sender_resolve(sync_sender_t *s, uint8_t seat, uint32_t number, bool a
                 b->rest_acked = true;
                 b->rest_pose_known = true;
                 memcpy(b->acked_pose, b->sleep_pose, sizeof(b->acked_pose));
-                b->acked_stamped = b->sleep_stamped;
-                b->acked_stamp = b->sleep_stamp;
             }
             for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
                 if ((e->groups & (1u << g)) && e->version[g] == b->version[g]) {
@@ -361,12 +355,4 @@ void sync_sender_resolve(sync_sender_t *s, uint8_t seat, uint32_t number, bool a
         }
         return;
     }
-}
-
-bool sync_sender_rest_acked(const sync_sender_t *s, uint8_t seat, uint16_t slot) {
-    if (seat >= BODY_SYNC_SEATS_MAX || slot >= BODY_SYNC_BODIES_MAX) {
-        return false;
-    }
-    const sync_seat_body_t *b = &s->bodies[seat][slot];
-    return b->eligible && b->asleep && b->rest_acked && !pending_groups(b);
 }

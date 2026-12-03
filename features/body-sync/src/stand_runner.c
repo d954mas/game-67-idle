@@ -186,8 +186,11 @@ typedef struct endpoint {
     /* sampled per slot */
     uint32_t hist_id[STAND_BODIES_MAX];
     uint8_t hist_n[STAND_BODIES_MAX];
-    float prev_pos[STAND_BODIES_MAX][3];
-    float prev_delta[STAND_BODIES_MAX][3];
+    float prev_pos[STAND_BODIES_MAX][3];   /* the drawn pose last tick */
+    float prev_delta[STAND_BODIES_MAX][3]; /* the drawn pose's move last tick */
+    float prev_sim[STAND_BODIES_MAX][3];   /* the physics pose last tick */
+    float sim_moved[STAND_BODIES_MAX];     /* the physics pose's move this tick, m */
+    float drawn_moved[STAND_BODIES_MAX];   /* the drawn pose's move this tick, m */
     uint32_t pending_since[STAND_BODIES_MAX];
     stand_claim_keys_t claimed; /* impact claims this guest sent */
     uint32_t knock_id[STAND_BODIES_MAX];
@@ -2252,7 +2255,9 @@ static void after_apply(body_sync_stand_t *st, endpoint_t *ep) {
         body_sync_authority_t a;
         body_sync_id_t id = stand_world_id(w, slot);
         if (body_sync_authority(ep->sync, id, &a)) {
-            bool light_copy = !body_sync_is_local(ep->sync, id) && !(s->desc.flags & BODY_SYNC_BODY_HEAVY);
+            /* The seam keeps the character bits on a copy that meets this side's characters. */
+            bool light_copy = !body_sync_is_local(ep->sync, id) && !(s->desc.flags & BODY_SYNC_BODY_HEAVY) &&
+                              !body_sync_meets_characters(ep->sync, id);
             stand_world_set_held(w, slot, a.holder != BODY_SYNC_ID_NONE, light_copy ? (uint64_t)STAND_CAT_CHARACTER : 0u);
         }
         if ((body_sync_flags(ep->sync, stand_world_id(w, slot)) & KNOCK_FLAG) != 0) {
@@ -3369,15 +3374,42 @@ static bool endpoint_impaired(const body_sync_stand_t *st, uint32_t e) {
 
 static bool path_impaired(const body_sync_stand_t *st, uint32_t g) { return endpoint_impaired(st, 0) || endpoint_impaired(st, g); }
 
-/* The rare block a copy plays against the host's: who simulates the body, its hold and holder,
-   and its base motion. A body neither seam binds agrees. */
-static bool rare_agrees(const endpoint_t *host, const endpoint_t *ep, body_sync_id_t id) {
-    body_sync_authority_t h, g;
-    bool on_host = body_sync_authority(host->sync, id, &h), on_guest = body_sync_authority(ep->sync, id, &g);
-    if (!on_host || !on_guest) {
-        return on_host == on_guest;
+static uint8_t locks_bits(b3MotionLocks l) {
+    return (uint8_t)(l.linearX | l.linearY << 1 | l.linearZ << 2 | l.angularX << 3 | l.angularY << 4 | l.angularZ << 5);
+}
+
+/* What endpoint `ep` shows of a body's rare block. `owner_locks`: the locks are read off the
+   owner's own body on the host's side, since a copy shows them only while dynamic. */
+static stand_inv_rare_t rare_of(const body_sync_stand_t *st, const endpoint_t *ep, body_sync_id_t id, bool owner_locks) {
+    stand_inv_rare_t r = {0};
+    body_sync_authority_t a;
+    r.bound = body_sync_authority(ep->sync, id, &a);
+    if (!r.bound) {
+        return r;
     }
-    return h.seat == g.seat && h.hold == g.hold && h.holder == g.holder && h.base_kinematic == g.base_kinematic;
+    r.seat = a.seat;
+    r.hold = (uint8_t)a.hold;
+    r.holder = a.holder;
+    r.base_kinematic = a.base_kinematic;
+    r.flags = body_sync_flags(ep->sync, id);
+    r.data_size = (uint8_t)body_sync_data(ep->sync, id, r.data, sizeof(r.data));
+    const endpoint_t *at = ep;
+    if (owner_locks) {
+        at = a.seat < st->endpoints && st->ep[a.seat].built && st->ep[a.seat].active ? &st->ep[a.seat] : NULL;
+    }
+    const stand_slot_t *s = at ? stand_world_slot(at->world, id) : NULL;
+    if (s && (owner_locks || b3Body_GetType(s->body) == b3_dynamicBody)) {
+        r.locks_known = true;
+        r.locks = locks_bits(b3Body_GetMotionLocks(s->body));
+    }
+    return r;
+}
+
+/* The rare block a copy plays against the host's, every durable field: who simulates the body,
+   its hold, holder and base motion, its locks, flags and data. A body neither seam binds agrees. */
+static bool rare_agrees(const body_sync_stand_t *st, const endpoint_t *ep, body_sync_id_t id) {
+    stand_inv_rare_t h = rare_of(st, &st->ep[0], id, true), g = rare_of(st, ep, id, false);
+    return stand_inv_rare_same(&h, &g);
 }
 
 static uint32_t rare_window(const body_sync_stand_t *st) {
@@ -3388,33 +3420,13 @@ static void sample(body_sync_stand_t *st) {
     stand_metrics_begin_tick(&st->metrics);
     note_drives(st);
     endpoint_t *host = &st->ep[0];
-    /* The host's own motion this tick, so a frozen copy can be told from a body at rest. */
-    for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
-        stand_slot_t *s = &host->world->slots[slot];
-        if (!s->live || s->desc.motion == BODY_SYNC_MOTION_STATIC) {
-            continue;
-        }
-        body_sync_id_t id = stand_world_id(host->world, slot);
-        float p[3], r[4];
-        pose_of(host, slot, p, r);
-        stand_inv_finite(&st->inv, st->now, 0, slot, p, r);
-        if (host->hist_id[slot] == id && host->hist_n[slot] > 0) {
-            for (int i = 0; i < 3; i++) {
-                host->prev_delta[slot][i] = p[i] - host->prev_pos[slot][i];
-            }
-        } else {
-            memset(host->prev_delta[slot], 0, sizeof(host->prev_delta[slot]));
-            host->hist_id[slot] = id;
-            host->hist_n[slot] = 1;
-        }
-        memcpy(host->prev_pos[slot], p, sizeof(p));
-    }
-    for (uint32_t g = 1; g < st->endpoints; g++) {
-        endpoint_t *ep = &st->ep[g];
+    /* Every endpoint's own and drawn move of each body this tick, so a frozen copy can be told from
+       a body at rest at its owner, whichever endpoint owns it. */
+    for (uint32_t e = 0; e < st->endpoints; e++) {
+        endpoint_t *ep = &st->ep[e];
         if (!ep->built || !ep->active) {
             continue;
         }
-        uint32_t gi = g - 1;
         for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
             stand_slot_t *hs = &host->world->slots[slot];
             if (!hs->live || hs->desc.motion == BODY_SYNC_MOTION_STATIC) {
@@ -3424,33 +3436,58 @@ static void sample(body_sync_stand_t *st) {
             if (!stand_world_slot(ep->world, id)) {
                 continue;
             }
-            float hp[3], hr[4], gp[3], gr[4];
-            pose_of(host, slot, hp, hr);
+            float p[3], r[4], gp[3], gr[4];
+            pose_of(ep, slot, p, r);
             drawn_pose(ep, slot, gp, gr);
-            stand_inv_finite(&st->inv, st->now, g, slot, gp, gr);
-            stand_metrics_divergence(&st->metrics, gi, (double)stand_distance3(hp, gp), (double)stand_quat_angle_deg(hr, gr));
-            bool copy = !body_sync_is_local(ep->sync, id);
-            bool impaired = path_impaired(st, g);
+            stand_inv_finite(&st->inv, st->now, e, slot, p, r);
+            stand_inv_finite(&st->inv, st->now, e, slot, gp, gr);
             if (ep->hist_id[slot] != id) {
                 ep->hist_id[slot] = id;
                 ep->hist_n[slot] = 0;
-                st->inv.still[g][slot] = 0;
-                st->inv.disagree[g][slot] = 0;
+                st->inv.still[e][slot] = 0;
+                st->inv.disagree[e][slot] = 0;
             }
-            stand_inv_rare_tick(&st->inv, st->now, g, slot, rare_agrees(host, ep, id), impaired, rare_window(st));
+            const float zero[3] = {0.0f, 0.0f, 0.0f};
             float d[3] = {gp[0] - ep->prev_pos[slot][0], gp[1] - ep->prev_pos[slot][1], gp[2] - ep->prev_pos[slot][2]};
-            if (ep->hist_n[slot] >= 1) {
-                const float zero[3] = {0.0f, 0.0f, 0.0f};
-                float moved_now = delta_length(d, zero), moved_before = delta_length(ep->prev_delta[slot], zero);
-                if (copy && ep->hist_n[slot] >= 2 && (moved_now > 1e-6f || moved_before > 1e-6f)) {
+            float ds[3] = {p[0] - ep->prev_sim[slot][0], p[1] - ep->prev_sim[slot][1], p[2] - ep->prev_sim[slot][2]};
+            bool known = ep->hist_n[slot] >= 1;
+            ep->sim_moved[slot] = known ? delta_length(ds, zero) : 0.0f;
+            ep->drawn_moved[slot] = known ? delta_length(d, zero) : 0.0f;
+            if (e > 0) {
+                uint32_t gi = e - 1;
+                float hp[3], hr[4];
+                pose_of(host, slot, hp, hr);
+                stand_metrics_divergence(&st->metrics, gi, (double)stand_distance3(hp, gp), (double)stand_quat_angle_deg(hr, gr));
+                bool copy = !body_sync_is_local(ep->sync, id);
+                stand_inv_rare_tick(&st->inv, st->now, e, slot, rare_agrees(st, ep, id), path_impaired(st, e), rare_window(st));
+                float moved_before = delta_length(ep->prev_delta[slot], zero);
+                if (copy && ep->hist_n[slot] >= 2 && (ep->drawn_moved[slot] > 1e-6f || moved_before > 1e-6f)) {
                     stand_metrics_jerk(&st->metrics, gi, (double)delta_length(d, ep->prev_delta[slot]));
                 }
-                stand_inv_frozen_tick(&st->inv, st->now, g, slot, delta_length(host->prev_delta[slot], zero), moved_now, !copy || impaired);
             }
-            memcpy(ep->prev_delta[slot], d, sizeof(d));
+            memcpy(ep->prev_delta[slot], known ? d : zero, sizeof(d));
             memcpy(ep->prev_pos[slot], gp, sizeof(gp));
+            memcpy(ep->prev_sim[slot], p, sizeof(p));
             ep->hist_n[slot] = ep->hist_n[slot] >= 2 ? 2 : (uint8_t)(ep->hist_n[slot] + 1);
         }
+    }
+    /* not_frozen: each body's owner, whichever endpoint simulates it, against every other copy. */
+    for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
+        stand_slot_t *hs = &host->world->slots[slot];
+        if (!hs->live || hs->desc.motion == BODY_SYNC_MOTION_STATIC) {
+            continue;
+        }
+        body_sync_id_t id = stand_world_id(host->world, slot);
+        stand_inv_view_t views[STAND_INV_ENDPOINTS] = {{0}};
+        for (uint32_t e = 0; e < st->endpoints && e < STAND_INV_ENDPOINTS; e++) {
+            endpoint_t *ep = &st->ep[e];
+            if (!ep->built || !ep->active || st->left[e] || !stand_world_slot(ep->world, id) || ep->hist_id[slot] != id) {
+                continue;
+            }
+            views[e] = (stand_inv_view_t){.present = true, .local = body_sync_is_local(ep->sync, id), .impaired = path_impaired(st, e),
+                                          .sim_moved_m = ep->sim_moved[slot], .drawn_moved_m = ep->drawn_moved[slot]};
+        }
+        stand_inv_motion_tick(&st->inv, st->now, slot, views, st->endpoints < STAND_INV_ENDPOINTS ? st->endpoints : STAND_INV_ENDPOINTS);
     }
     sample_playback(st);
     sample_catchup(st);
@@ -3550,8 +3587,6 @@ static bool drawn_at_rest(const endpoint_t *ep) {
     return true;
 }
 
-/* Every player idle and every endpoint's world still, drawn poses included: a guest still
-   simulating its own throw is not rest, though the host's copy of it may stand frozen. */
 /* Ownership has settled once every guest names what the host names for each body it shares: a
    handover still on its way is no rest, though every body lies still. */
 static bool owners_settled(const body_sync_stand_t *st) {
@@ -3564,7 +3599,7 @@ static bool owners_settled(const body_sync_stand_t *st) {
         for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
             const stand_slot_t *hs = &host->world->slots[slot];
             body_sync_id_t id = stand_world_id(host->world, slot);
-            if (hs->live && hs->desc.motion != BODY_SYNC_MOTION_STATIC && stand_world_slot(ep->world, id) && !rare_agrees(host, ep, id)) {
+            if (hs->live && hs->desc.motion != BODY_SYNC_MOTION_STATIC && stand_world_slot(ep->world, id) && !rare_agrees(st, ep, id)) {
                 return false;
             }
         }
@@ -3572,6 +3607,8 @@ static bool owners_settled(const body_sync_stand_t *st) {
     return true;
 }
 
+/* Every player idle and every endpoint's world still, drawn poses included: a guest still
+   simulating its own throw is not rest, though the host's copy of it may stand frozen. */
 static bool all_at_rest(const body_sync_stand_t *st) {
     if (!st->local && !owners_settled(st)) {
         return false;
@@ -3861,7 +3898,8 @@ static void inv_at_rest(body_sync_stand_t *st) {
     stand_inv_t *inv = &st->inv;
     char text[BODY_SYNC_ERROR_TEXT_MAX], name[32];
     if (st->rest_run < REST_TICKS) {
-        if (!st->scenario.has_end) {
+        /* A hard end shorter than the settle time (a build check of a few ticks) asks for no rest. */
+        if (!st->scenario.has_end || st->scenario.end_tick >= st->scenario.settle_ticks) {
             stand_inv_offend(inv, STAND_INV_AT_REST, "the run ended before every world came to rest");
         }
         return;
@@ -3982,8 +4020,11 @@ static void inv_one_owner(body_sync_stand_t *st) {
             stand_inv_offend(inv, STAND_INV_ONE_OWNER, text);
         }
     }
+    /* Owners are judged at rest, or at an end that never rested once the scheduled items are over
+       by a rare window: a handover then still in flight is one the rare check would have failed. */
     endpoint_t *host = &st->ep[0];
-    if (st->rest_run < REST_TICKS || st->left[0]) {
+    bool settled = st->rest_run >= REST_TICKS || (st->items_done && st->now >= st->done_tick + rare_window(st));
+    if (!settled || st->left[0]) {
         return;
     }
     for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
@@ -5085,66 +5126,6 @@ body_sync_t *stand_testing_sync(body_sync_stand_t *st, uint32_t endpoint) {
     return st && endpoint < st->endpoints ? st->ep[endpoint].sync : NULL;
 }
 
-bool stand_testing_effect(body_sync_stand_t *st, stand_effect_t effect, body_sync_id_t target) {
-    stand_slot_t *s = st ? stand_world_slot(st->ep[0].world, target) : NULL;
-    if (!s) {
-        return false;
-    }
-    float origin[3], rotation[4];
-    pose_of(&st->ep[0], body_sync_id_slot(target), origin, rotation);
-    origin[0] -= 1.0f;
-    return apply_effect(st, effect, target, origin) != APPLIED_REFUSED;
-}
-
-void stand_testing_mark_left(body_sync_stand_t *st, uint8_t seat) { mark_left(st, seat, COOP_CLOSE_LEFT); }
-
-uint32_t stand_testing_blob(body_sync_stand_t *st, uint32_t action, uint8_t sender, uint8_t *out, uint32_t capacity) {
-    if (action >= st->scenario.action_count || st->scenario.actions[action].verb != BODY_SYNC_VERB_SEND ||
-        st->scenario.actions[action].send_bytes > capacity) {
-        return 0;
-    }
-    blob_write(out, st->scenario.actions[action].send_bytes, action, sender);
-    return st->scenario.actions[action].send_bytes;
-}
-
-bool stand_testing_blob_in(body_sync_stand_t *st, uint32_t endpoint, uint8_t seat, const uint8_t *data, uint32_t size) {
-    return endpoint < st->endpoints && blob_in(st, &st->ep[endpoint], seat, data, size);
-}
-
-uint32_t stand_testing_table(body_sync_stand_t *st, uint8_t *out, uint32_t capacity) {
-    uint32_t size = table_write(st, 0);
-    if (size > capacity) {
-        return 0;
-    }
-    memcpy(out, st->table, size);
-    return size;
-}
-
-bool stand_testing_table_in(body_sync_stand_t *st, uint32_t endpoint, const uint8_t *data, uint32_t size) {
-    return endpoint > 0 && endpoint < st->endpoints && table_apply(st, &st->ep[endpoint], data, size);
-}
-
-bool stand_testing_fresh_joiner(body_sync_stand_t *st, uint32_t endpoint) {
-    if (endpoint == 0 || endpoint >= st->endpoints) {
-        return false;
-    }
-    endpoint_t *ep = &st->ep[endpoint];
-    endpoint_kept_t kept = ep->kept;
-    uint32_t join_tick = ep->join_tick;
-    endpoint_free(ep);
-    memset(ep, 0, sizeof(*ep));
-    ep->index = (uint8_t)endpoint;
-    ep->join_tick = join_tick;
-    ep->kept = kept;
-    st->table_why[endpoint][0] = 0;
-    body_sync_error_t error;
-    return endpoint_build(st, ep, false, &error);
-}
-
-const char *stand_testing_table_why(const body_sync_stand_t *st, uint32_t endpoint) {
-    return endpoint < st->endpoints ? st->table_why[endpoint] : "";
-}
-
 uint32_t stand_testing_tick(body_sync_stand_t *st, uint32_t endpoint) {
     return st && endpoint < st->endpoints ? coop_session_tick(st->ep[endpoint].session) : 0u;
 }
@@ -5156,15 +5137,6 @@ uint32_t stand_testing_flood(body_sync_stand_t *st, uint8_t seat, stand_record_t
         stand_record_t r = {.type = type, .target = body_sync_id_make(STAND_BODIES_MAX - 1u, 1u), .cue_origin = BODY_SYNC_SEAT_HOST,
                             .cue = (uint16_t)(1u + (host->cues.made.sequence + k) % 65535u), .cue_kind = STAND_CUE_HIT};
         taken += queue_record(st, host, seat, &r) ? 1u : 0u;
-    }
-    return taken;
-}
-
-uint32_t stand_testing_flood_to_host(body_sync_stand_t *st, uint32_t endpoint, uint32_t count) {
-    uint32_t taken = 0;
-    for (uint32_t k = 0; k < count && endpoint > 0 && endpoint < st->endpoints; k++) {
-        stand_record_t r = {.type = STAND_REC_HIT, .target = body_sync_id_make(STAND_BODIES_MAX - 1u, 1u), .tick = st->ep[endpoint].ticks_run};
-        taken += queue_record(st, &st->ep[endpoint], BODY_SYNC_SEAT_HOST, &r) ? 1u : 0u;
     }
     return taken;
 }

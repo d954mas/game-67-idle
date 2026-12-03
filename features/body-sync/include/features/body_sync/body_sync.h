@@ -97,7 +97,9 @@ const char *body_sync_last_error(const body_sync_t *sync);
 /* A seat that is not joined gets no state and no records, and its bytes are INVALID. The
    order of a seat's state ticks holds within one session of it: a seat that joins again counts
    anew, and what it sent before is forgotten. The seam relies on the session's order: nothing
-   of a seat arrives after its leave, and its join comes before the new session's packets. */
+   of a seat arrives after its leave, and its join comes before the new session's packets. On the
+   host the seat's first state that names a body sends everything to it again: a late joiner drops
+   the host's states until its table binds the world, though each arrived. */
 void body_sync_seat_joined(body_sync_t *sync, uint8_t seat);
 /* On the host every body under that seat's authority returns to the host at once (its number
    grows), starting from the newest state that seat sent: pose, velocity, flags, hold and holder
@@ -446,6 +448,10 @@ bool body_sync_seat_line_tick(const body_sync_t *sync, uint8_t seat, uint32_t ow
    and the latest one's distance from the drawn pose to the winner's playback pose; true while the
    drawn pose still glides off it (its render offset outside the 1 cm dead zone). */
 bool body_sync_lost_take(const body_sync_t *sync, body_sync_id_t id, uint32_t *count, float *hand_back_m);
+
+/* A LIGHT copy whose shapes still meet this endpoint's characters (character_category): the
+   host's dynamic copy of a guest's throw. Every other LIGHT copy lets them through. */
+bool body_sync_meets_characters(const body_sync_t *sync, body_sync_id_t id);
 
 /* Measurement: the round trip to a seat in ticks, from a state packet's send to its arrival fate
    (body_sync_resolve), smoothed; 0 before the first fate. */

@@ -36,6 +36,7 @@ typedef struct entry {
     body_sync_class_t body_class;
     b3MotionLocks bound_locks; /* restored when a copy turns local with no state received */
     bool copy_mode;
+    bool meets_characters; /* a LIGHT copy that keeps this side's character bits */
     bool placed; /* placed as a copy since it became one: until then its first pose is a placement */
     bool shown;  /* it has a drawn pose: a placement goes to the render offset instead of jumping */
     /* At a take from a copy: the newest snapshot then, and whether the take is still an
@@ -94,6 +95,7 @@ struct body_sync {
     sync_playback_t playback;
     entry_t entries[BODY_SYNC_BODIES_MAX];
     bool joined[BODY_SYNC_SEATS_MAX];
+    bool heard[BODY_SYNC_SEATS_MAX]; /* host: a state naming a body came from the seat since it joined */
     body_sync_traffic_t traffic[BODY_SYNC_SEATS_MAX];
     /* Placements of a shown copy: the census's jumps. */
     uint64_t jumps;
@@ -222,6 +224,7 @@ void body_sync_seat_joined(body_sync_t *s, uint8_t seat) {
     sync_sender_seat(&s->sender, seat, true);
     forget_received(s, seat, false);
     s->joined[seat] = true;
+    s->heard[seat] = false;
 }
 
 void body_sync_seat_left(body_sync_t *s, uint8_t seat) {
@@ -669,6 +672,12 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
             ((r->rare.holder_generation_low ^ r->generation_low) & SYNC_GEN_MASK) == 0) {
             return format(s, seat, "a body named its own holder");
         }
+    }
+    /* A joiner drops the host's states until it holds the world, yet each arrived and counts as
+       delivered. Its first state naming a body says it holds the world now: everything goes again. */
+    if (is_host(s) && count > 0 && !s->heard[seat]) {
+        s->heard[seat] = true;
+        sync_sender_seat(&s->sender, seat, true);
     }
     body_sync_traffic_t *t = &s->traffic[seat];
     t->received_bytes[BODY_SYNC_TRAFFIC_HEADER] += 1;
@@ -1382,8 +1391,12 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     uint8_t hold_in = a->has_in ? a->in_hold : a->hold;
     bool settling = hold_in == BODY_SYNC_HOLD_UNTIL_SETTLED;
     bool dynamic = sync_authority_hold_kind(&s->authority, a, copy_kinematic(s, slot)) == SYNC_HOLD_CORRECTED;
-    /* A driven LIGHT copy lets this side's characters through. */
-    if (e->body_class == BODY_SYNC_CLASS_LIGHT && e->copy_mode) {
+    /* A driven LIGHT copy lets this side's characters through, but a guest's throw the host holds
+       dynamic keeps them: its flight strikes the host's character as it strikes the thrower's. */
+    e->meets_characters = is_host(s) && e->body_class == BODY_SYNC_CLASS_LIGHT && a->seat != BODY_SYNC_SEAT_HOST && settling && dynamic;
+    if (e->meets_characters) {
+        sync_masks_restore(&e->masks, e->body);
+    } else if (e->body_class == BODY_SYNC_CLASS_LIGHT && e->copy_mode) {
         sync_masks_clear(&e->masks, e->body, s->config.character_category);
     }
     /* A take that turns back into a copy while its claim still waited lost to the owner: what
@@ -1407,7 +1420,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
         if (!e->copy_mode) {
             e->placed = false;
             e->took = false;
-            if (e->body_class == BODY_SYNC_CLASS_LIGHT) {
+            if (e->body_class == BODY_SYNC_CLASS_LIGHT && !e->meets_characters) {
                 sync_masks_clear(&e->masks, e->body, s->config.character_category);
             }
         }
@@ -1713,7 +1726,6 @@ static void read_local(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
     holder_fields(&r->rare, a->holder);
     r->rare.data_size = a->data_size;
     memcpy(r->rare.data, a->data, sizeof(r->rare.data));
-    r->rare.number = a->number;
     r->origin.number = r->rare.number;
     in->present = true;
     in->asleep = body_rests(s, e, r->position, r->rotation);
@@ -1910,6 +1922,10 @@ bool body_sync_lost_take(const body_sync_t *s, body_sync_id_t id, uint32_t *coun
     *count = e->lost_count;
     *hand_back_m = e->lost_hand_back;
     return e->lost_glide;
+}
+
+bool body_sync_meets_characters(const body_sync_t *s, body_sync_id_t id) {
+    return sync_authority_body_const(&s->authority, id) && s->entries[body_sync_id_slot(id)].meets_characters;
 }
 
 float body_sync_round_trip(const body_sync_t *s, uint8_t seat) { return sync_sender_round_trip(&s->sender, seat); }

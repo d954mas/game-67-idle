@@ -1115,6 +1115,70 @@ static void test_invariant_rare_block_converges_within_its_window(void) {
     free(inv);
 }
 
+/* The owner is whichever endpoint simulates the body: a guest's throw moving at her while the
+   host's copy stands still is a frozen copy on the host, and g2's copy that follows is not. */
+static void test_invariant_not_frozen_judges_the_hosts_copy_of_a_guests_body(void) {
+    stand_inv_t *inv = calloc(1, sizeof(*inv));
+    stand_inv_view_t views[3] = {
+        {.present = true, .local = false, .sim_moved_m = 0.0f, .drawn_moved_m = 0.0f},   /* the host: frozen */
+        {.present = true, .local = true, .sim_moved_m = 0.05f, .drawn_moved_m = 0.05f},  /* g1 throws */
+        {.present = true, .local = false, .sim_moved_m = 0.05f, .drawn_moved_m = 0.05f}, /* g2 follows */
+    };
+    uint32_t t = 0;
+    for (; t < STAND_INV_FROZEN_TICKS - 1u; t++) {
+        stand_inv_motion_tick(inv, t, 4, views, 3);
+    }
+    TEST_ASSERT_TRUE(stand_inv_passed(inv, STAND_INV_NOT_FROZEN));
+    for (; t < 2u * STAND_INV_FROZEN_TICKS; t++) {
+        stand_inv_motion_tick(inv, t, 4, views, 3);
+    }
+    TEST_ASSERT_FALSE_MESSAGE(stand_inv_passed(inv, STAND_INV_NOT_FROZEN), "the host's frozen copy of a guest's throw passed");
+    TEST_ASSERT_EQUAL_UINT32(1, inv->verdict[STAND_INV_NOT_FROZEN].offences);
+    TEST_ASSERT_NOT_NULL(strstr(inv->verdict[STAND_INV_NOT_FROZEN].first, "endpoint 0 "));
+    /* Two endpoints simulating it (a handover in flight) judge nobody; a stalled owner excuses all. */
+    stand_inv_init(inv);
+    views[2].local = true;
+    for (t = 0; t < 3u * STAND_INV_FROZEN_TICKS; t++) {
+        stand_inv_motion_tick(inv, t, 4, views, 3);
+    }
+    views[2].local = false;
+    views[1].impaired = true;
+    for (; t < 6u * STAND_INV_FROZEN_TICKS; t++) {
+        stand_inv_motion_tick(inv, t, 4, views, 3);
+    }
+    TEST_ASSERT_TRUE(stand_inv_passed(inv, STAND_INV_NOT_FROZEN));
+    free(inv);
+}
+
+/* Every durable field of the rare block counts: a copy that agrees on its owner but keeps a stale
+   flag, data byte or lock never converges and fails past its window. */
+static void test_invariant_rare_block_reads_every_durable_field(void) {
+    const stand_inv_rare_t host = {.bound = true, .seat = 1, .hold = 1, .holder = 0, .base_kinematic = false, .flags = 0x4,
+                                   .data_size = 2, .data = {7, 9}, .locks_known = true, .locks = 0x38};
+    stand_inv_rare_t copy = host;
+    TEST_ASSERT_TRUE(stand_inv_rare_same(&host, &copy));
+    copy.locks_known = false;
+    copy.locks = 0;
+    TEST_ASSERT_TRUE_MESSAGE(stand_inv_rare_same(&host, &copy), "a kinematic copy, unlocked on purpose, was judged by its locks");
+    stand_inv_rare_t stale[3] = {host, host, host};
+    stale[0].flags = 0;
+    stale[1].data[1] = 8;
+    stale[2].locks = 0;
+    const uint32_t window = STAND_INV_RARE_TICKS + 9u;
+    for (int k = 0; k < 3; k++) {
+        stand_inv_t *inv = calloc(1, sizeof(*inv));
+        TEST_ASSERT_FALSE(stand_inv_rare_same(&host, &stale[k]));
+        for (uint32_t t = 0; t <= window; t++) {
+            stand_inv_rare_tick(inv, t, 1, 3, stand_inv_rare_same(&host, &stale[k]), false, window);
+        }
+        TEST_ASSERT_FALSE_MESSAGE(stand_inv_passed(inv, STAND_INV_RARE), "a stale field passed past its window");
+        free(inv);
+    }
+    const stand_inv_rare_t unbound = {0};
+    TEST_ASSERT_TRUE(stand_inv_rare_same(&unbound, &unbound));
+    TEST_ASSERT_FALSE(stand_inv_rare_same(&host, &unbound));
+}
+
 static void test_invariant_effects_once_refuses_twice_and_never(void) {
     stand_inv_t *inv = calloc(1, sizeof(*inv));
     stand_inv_effect(inv, "knock", 1, 1);
@@ -1135,6 +1199,8 @@ int main(void) {
     RUN_TEST(test_invariant_at_rest_reads_position_and_angle);
     RUN_TEST(test_invariant_not_frozen_latches_mid_run);
     RUN_TEST(test_invariant_rare_block_converges_within_its_window);
+    RUN_TEST(test_invariant_not_frozen_judges_the_hosts_copy_of_a_guests_body);
+    RUN_TEST(test_invariant_rare_block_reads_every_durable_field);
     RUN_TEST(test_invariant_effects_once_refuses_twice_and_never);
     RUN_TEST(test_shipped_scenarios_parse);
     RUN_TEST(test_parse_reads_the_grammar);

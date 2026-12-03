@@ -282,16 +282,10 @@ bool sync_offset_is_none(const sync_offset_t *o);
 #define SYNC_COPY_DEAD_M 0.01f
 #define SYNC_COPY_DEAD_RAD 0.035f
 /* How far apart two copy records of one still pose may decode: each axis may round a grid step
-   either way (a cell's diagonal, sqrt(3)/512 m); each rotation lies within net_bits_quat_error(9)
-   of the true one, so two lie within twice that. */
+   either way (a cell's diagonal, sqrt(3)/512 m). */
 #define SYNC_COPY_GRID_M 0.0034f
-#define SYNC_COPY_GRID_RAD 0.0195f
-/* A body its owner moves this fast is in flight there; under SYNC_LAND_SPEED it has landed. Above a
-   walk and a push, below a throw. */
+/* A body its owner moves this fast is in flight there. Above a walk and a push, below a throw. */
 #define SYNC_FLIGHT_SPEED 4.0f
-#define SYNC_LAND_SPEED 1.0f
-/* A body moving slower than this only leans on what it touches. */
-#define SYNC_TOUCH_SPEED 0.25f
 /* The longest a copy's placement waits on a body this side simulates: a pose inside it for longer
    is no picture of its own push a loop late but where the owner holds the body. */
 #define SYNC_PLACE_WAIT_TICKS 60u

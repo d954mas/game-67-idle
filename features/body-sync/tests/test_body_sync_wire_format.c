@@ -186,21 +186,16 @@ static void build_real_records(void) {
         sync_record_t copy = base;
         copy.sim = false;
         add(copy);
-        sync_record_t stamped = base;
-        stamped.at_rest = true;
-        stamped.rest_stamped = true;
-        stamped.rest_stamp = middle ? 0x00ABCDEFU : UINT32_MAX;
-        add(stamped);
         sync_record_t copy_rare = copy;
         copy_rare.rare = rare_of(middle, SYNC_RARE_FLAGS);
         add(copy_rare);
         sync_record_t copy_relayed = copy;
         copy_relayed.origin = (sync_origin_t){.relayed = true, .seat = (uint8_t)(middle ? 1 : BODY_SYNC_SEATS_MAX - 1), .age = (uint8_t)(middle ? 37 : SYNC_RELAY_AGE_MAX)};
         add(copy_relayed);
-        /* A rest record with no stamp, and relayed ones. */
-        sync_record_t unstamped = base;
-        unstamped.at_rest = true;
-        add(unstamped);
+        /* A rest record, and relayed ones. */
+        sync_record_t rest = base;
+        rest.at_rest = true;
+        add(rest);
         sync_record_t relayed = base;
         relayed.origin = copy_relayed.origin;
         add(relayed);
@@ -271,8 +266,7 @@ static void take_real(const sync_record_t *r) {
     take_u32((uint32_t)r->origin.relayed | (uint32_t)r->origin.seat << 8 | (uint32_t)r->origin.age << 16);
     take_u32(r->origin.number);
     take_u32((uint32_t)r->slot | (uint32_t)r->generation_low << 16);
-    take_u32((uint32_t)r->sim | (uint32_t)r->at_rest << 1 | (uint32_t)r->rest_stamped << 2);
-    take_u32(r->rest_stamp);
+    take_u32((uint32_t)r->sim | (uint32_t)r->at_rest << 1);
     take_floats(r->position, 3);
     take_floats(r->rotation, 4);
     take_floats(r->velocity, 3);
@@ -327,7 +321,7 @@ static void test_the_real_state_layout_matches_its_protocol(void) {
 static stub_record_t seam_record_of(stub_record_type_t type, bool middle) {
     stub_record_t r = {.type = type, .id = middle ? body_sync_id_make(0x2A7, 0x1234) : body_sync_id_make(BODY_SYNC_BODIES_MAX - 1, UINT16_MAX)};
     if (type == STUB_REC_CLAIM) {
-        r.hold = (uint8_t)(middle ? 1 : STUB_HOLD_MAX);
+        r.hold = (uint8_t)(middle ? 0 : STUB_HOLD_MAX);
         r.sequence = (uint16_t)(middle ? 0x0567 : UINT16_MAX);
     }
     if (type == STUB_REC_RELEASE || type == STUB_REC_ASSIGN) {
@@ -347,7 +341,7 @@ static stub_record_t seam_record_of(stub_record_type_t type, bool middle) {
     }
     if (type == STUB_REC_ASSIGN) {
         r.seat = (uint8_t)(middle ? 2 : BODY_SYNC_SEATS_MAX - 1);
-        r.hold = (uint8_t)(middle ? 1 : STUB_HOLD_MAX);
+        r.hold = (uint8_t)(middle ? 0 : STUB_HOLD_MAX);
         r.holder = middle ? body_sync_id_make(0x123, 0x0089) : body_sync_id_make(BODY_SYNC_BODIES_MAX - 2, UINT16_MAX);
         r.forced = 1;
     }

@@ -4,9 +4,6 @@
 
 #include "stub_wire.h"
 
-/* A rotation whose squared length is this far from 1 is refused; closer ones are normalised. */
-#define ROTATION_TOLERANCE 0.02f
-
 static void put_u16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)v;
     p[1] = (uint8_t)(v >> 8);
