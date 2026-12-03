@@ -52,7 +52,7 @@ enum {
     SYNC_GEN_BITS = 4,
     SYNC_GEN_MASK = (1 << SYNC_GEN_BITS) - 1,
     SYNC_RARE_GROUPS = 5,
-    SYNC_PROTOCOL = 5,
+    SYNC_PROTOCOL = 6,
     SYNC_STAMP_BITS = 16,
     SYNC_RELAY_AGE_BITS = 6, /* up to 63 ticks */
     SYNC_RELAY_AGE_MAX = (1 << SYNC_RELAY_AGE_BITS) - 1,

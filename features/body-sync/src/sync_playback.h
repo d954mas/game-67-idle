@@ -276,8 +276,24 @@ void sync_offset_decay(sync_offset_t *o, float dt);
    offset's turn times the physics rotation, normalized. */
 void sync_offset_drawn(const sync_offset_t *o, const float p[3], const float q[4], float drawn[3], float turned[4]);
 bool sync_offset_is_none(const sync_offset_t *o);
-/* A planted defect for the law's check (body_sync_plant_offset_uncapped): with `on`, every offset
-   in the process closes by the share alone, past the cap. Not for games. */
-void sync_offset_plant_uncapped(bool on);
+
+/* A copy's pose within these of its owner's is the owner's: above a copy record's 1/512 m grid and
+   a 15-bit rotation, so a snapshot's rounding never moves a body. */
+#define SYNC_COPY_DEAD_M 0.01f
+#define SYNC_COPY_DEAD_RAD 0.035f
+/* How far apart two copy records of one still pose may decode: each axis may round a grid step
+   either way (a cell's diagonal, sqrt(3)/512 m); each rotation lies within net_bits_quat_error(9)
+   of the true one, so two lie within twice that. */
+#define SYNC_COPY_GRID_M 0.0034f
+#define SYNC_COPY_GRID_RAD 0.0195f
+/* A body its owner moves this fast is in flight there; under SYNC_LAND_SPEED it has landed. Above a
+   walk and a push, below a throw. */
+#define SYNC_FLIGHT_SPEED 4.0f
+#define SYNC_LAND_SPEED 1.0f
+/* A body moving slower than this only leans on what it touches. */
+#define SYNC_TOUCH_SPEED 0.25f
+/* The longest a copy's placement waits on a body this side simulates: a pose inside it for longer
+   is no picture of its own push a loop late but where the owner holds the body. */
+#define SYNC_PLACE_WAIT_TICKS 60u
 
 #endif

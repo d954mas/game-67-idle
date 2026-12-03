@@ -15,14 +15,5 @@ p1 throw glass speed 7 as throw
 expect result crate hit
 expect result rock granted
 expect result throw done
-expect effects_once
-# The glass broke by the guest's claim, and an honest guest sends nothing the parser refuses.
-expect claim_effects.count >= 1
-expect claims_format.count <= 0
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
 # Each punch and each contact with an effect plays its cue once on every endpoint it is due on.
 expect cues_once

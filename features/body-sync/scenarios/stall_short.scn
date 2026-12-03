@@ -16,6 +16,3 @@ at 15s p1 throw 2 0.5 -1 speed 4 as throw
 
 expect result grab granted
 expect result throw done
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once

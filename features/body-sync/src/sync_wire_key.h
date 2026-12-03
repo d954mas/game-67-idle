@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-/* body_sync_wire_key's mix of the four layout versions, open so a test can move each alone. */
-uint64_t sync_wire_key_of(uint32_t state_protocol, uint32_t stub_version, uint32_t record_format, uint32_t table_version);
+/* body_sync_wire_key's mix of the three layout versions, open so a test can move each alone. */
+uint64_t sync_wire_key_of(uint32_t state_protocol, uint32_t record_format, uint32_t table_version);
 
 #endif

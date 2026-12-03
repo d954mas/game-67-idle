@@ -102,10 +102,6 @@ uint32_t body_sync_table_write(const body_sync_t *host, uint8_t (*source)(void *
             .velocity = {v.x, v.y, v.z},
             .angular = {w.x, w.y, w.z},
         };
-        if (auth->plant_table_drops_hold) {
-            e.hold = BODY_SYNC_HOLD_UNTIL_RELEASE;
-            e.holder = BODY_SYNC_ID_NONE;
-        }
         if (!stub_wire_limit_motion(&limits, e.position, e.rotation, e.velocity, e.angular) || !normalise(e.rotation)) {
             fail(why, why_size, "a pose not a number", id);
             return 0;

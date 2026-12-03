@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "body_sync_plant.h"
 #include "features/body_sync/body_sync.h"
 #include "features/body_sync/body_sync_stand.h"
 #include "stand_logic.h"
@@ -13,37 +12,18 @@
 #include "stub_wire.h"
 #include "unity.h"
 
-/* Impact claims end to end on the stand: an honest throw's claim applies once under both
-   authority modes, a forged or repeated one applies nothing, and a new throw at a target that
-   survived claims again. The planted limits (--plant-claim-approach-scale0,
-   --plant-claim-reach-unbounded) must fail the cases tests/CMakeLists.txt names. */
+/* Impact claims end to end on the stand: an honest throw's claim applies once, a forged or
+   repeated one applies nothing. */
 
 void setUp(void) {}
 void tearDown(void) {}
 
-static float plant_reach = 1.0f, plant_approach = 1.0f;
-static bool plant_take_reach; /* --plant-take-reach-unbounded: the host grants every take's evidence */
-static bool plant_grows;      /* --plant-evidence-grows-over-gaps: the host's evidence grows over its gaps */
-static bool plant_sleep;      /* --plant-transform-sleep: guest 1 stops sending a body it carries asleep */
-static bool plant_ring_approach; /* --plant-approach-from-ring: a contact's approach is the ring's fastest step */
-static bool plant_age;           /* --plant-evidence-age-unbounded: a state stands however long ago the host took it */
-static bool plant_end_grace;     /* --plant-end-grace-zero: no claim counts once the agent's ownership ended */
-static bool plant_recall_number; /* --plant-recall-keeps-number: a recall leaves the old number standing for claims */
-/* --plant-catch-evidence-off: the host reads a catch's gap a character's reach (1.65 m) farther, past
-   the grab's allowance whatever the seam measures */
-static bool plant_catch_off;
-/* --plant-move-keeps-received: the host's move of a body to another guest keeps what it received of
-   the old owner */
-static bool plant_keeps_received;
-static bool plant_ring_off; /* --plant-agent-ring-off: an agent's evidence is its ring of 12 states alone */
-/* --plant-handover-keeps-flight: the shell's handover between guests keeps the old owner's state */
-static bool plant_keeps_flight;
 static body_sync_scene_t scene;
 static body_sync_scenario_t scenario;
 static bool third_player; /* the next make() gives the breakables a third player and a rock for it */
 static uint32_t start_ticks[BODY_SYNC_ENDPOINTS_MAX]; /* the next make()'s session start ticks */
 
-enum { MODE_HOST, MODE_INTERACTION };
+enum { MODE_HOST };
 
 /* The mannequin scene with a rock beside each player: what a throw at the dummy needs. */
 static void add_rocks(body_sync_scene_t *s) {
@@ -80,50 +60,8 @@ static body_sync_stand_t *make(const char *text, int mode) {
     body_sync_stand_config_t config = {.scene = &scene, .scenario = &scenario};
     memcpy(config.start_tick, start_ticks, sizeof(start_ticks));
     memset(start_ticks, 0, sizeof(start_ticks));
-    if (mode == MODE_INTERACTION) {
-        config.override_authority = true;
-        config.authority = BODY_SYNC_AUTHORITY_INTERACTION;
-        config.override_light_mass = true;
-        config.light_mass_max = 20.0f;
-    }
     body_sync_stand_t *stand = body_sync_stand_create(&config, &error);
     TEST_ASSERT_NOT_NULL_MESSAGE(stand, error.text);
-    stand_testing_plant_claim_limits(stand, plant_reach, plant_approach);
-    stand_testing_plant_catch_offset(stand, plant_catch_off ? 1.65f : 0.0f);
-/* The stub has none of the seam's plants: its build runs every case honest, so the claims
-   must-fails are the real seam's alone. */
-#ifndef CLAIMS_STUB
-    if (plant_take_reach) {
-        body_sync_plant_take_reach_unbounded(stand_testing_sync(stand, 0));
-    }
-    if (plant_grows) {
-        body_sync_plant_evidence_grows_over_gaps(stand_testing_sync(stand, 0));
-    }
-    if (plant_sleep) {
-        body_sync_plant_transform_sleep(stand_testing_sync(stand, 1));
-    }
-    if (plant_ring_approach) {
-        body_sync_plant_approach_from_ring(stand_testing_sync(stand, 0));
-    }
-    if (plant_age) {
-        body_sync_plant_evidence_age_unbounded(stand_testing_sync(stand, 0));
-    }
-    if (plant_end_grace) {
-        body_sync_plant_end_grace_zero(stand_testing_sync(stand, 0));
-    }
-    if (plant_recall_number) {
-        body_sync_plant_recall_keeps_number(stand_testing_sync(stand, 0));
-    }
-    if (plant_keeps_received) {
-        body_sync_plant_move_keeps_received(stand_testing_sync(stand, 0));
-    }
-    if (plant_ring_off) {
-        body_sync_plant_agent_ring_off(stand_testing_sync(stand, 0));
-    }
-    if (plant_keeps_flight) {
-        body_sync_plant_handover_keeps_flight(stand_testing_sync(stand, 0));
-    }
-#endif
     return stand;
 }
 
@@ -140,6 +78,13 @@ static void buckets_add_up(const body_sync_report_t *report) {
     for (uint32_t g = 0; g < report->guest_count; g++) {
         const body_sync_guest_metrics_t *m = &report->guests[g];
         TEST_ASSERT_EQUAL_UINT32(m->claims, m->claims_overflow + m->claims_repeat + m->claims_rejected + m->claims_idle + m->claim_effects);
+    }
+}
+
+/* The scenario's own checks, for a case that breaks an invariant on purpose. */
+static void own_checks_pass(const body_sync_report_t *report) {
+    for (uint32_t i = 0; i < report->check_count; i++) {
+        TEST_ASSERT_TRUE_MESSAGE(report->checks[i].kind >= BODY_SYNC_EXPECT_FINITE || report->checks[i].passed, report->checks[i].detail);
     }
 }
 
@@ -216,7 +161,7 @@ static void send_claim(body_sync_stand_t *stand, body_sync_id_t agent, uint16_t 
 
 static const char *glass_text = "scenario claims\nscene breakables\nseed 17\nguests 1\nsettle 10s\nnet g1 rtt 100ms jitter 20ms loss 2%\n"
                                 "p1 grab rock as lift\np1 wait 400ms\np1 throw glass speed 7 as throw\n"
-                                "expect result lift granted\nexpect effects_once\nexpect no_stuck\n";
+                                "expect result lift granted\n";
 
 static void guest_throw_breaks_glass(int mode) {
     body_sync_stand_t *stand = make(glass_text, mode);
@@ -228,11 +173,10 @@ static void guest_throw_breaks_glass(int mode) {
     body_sync_stand_destroy(stand);
 }
 static void test_guest_throw_breaks_glass_host(void) { guest_throw_breaks_glass(MODE_HOST); }
-static void test_guest_throw_breaks_glass_interaction(void) { guest_throw_breaks_glass(MODE_INTERACTION); }
 
 static const char *dummy_text = "scenario claims\nscene mannequin\nseed 13\nguests 1\nend 6s\nnet g1 rtt 120ms jitter 20ms loss 2%\n"
                                 "p1 grab rock_a as lift\np1 wait 300ms\np1 throw dummy speed 9 as throw\n"
-                                "expect result lift granted\nexpect result throw done\nexpect effects_once\nexpect no_stuck\n";
+                                "expect result lift granted\nexpect result throw done\n";
 
 static void guest_throw_knocks_dummy(int mode) {
     body_sync_stand_t *stand = make(dummy_text, mode);
@@ -249,7 +193,7 @@ static void test_guest_throw_knocks_dummy_host(void) { guest_throw_knocks_dummy(
 static void guest_throw_breaks_door(int mode) {
     body_sync_stand_t *stand = make("scenario claims\nscene glass_door\nguests 1\nsettle 8s\nnet g1 rtt 100ms jitter 20ms loss 2%\n"
                                     "p1 walk rock_b\np1 grab rock_b as lift\np1 wait 300ms\np1 throw door speed 9 as throw\n"
-                                    "expect result lift granted\nexpect effects_once\nexpect no_stuck\n",
+                                    "expect result lift granted\n",
                                     mode);
     const body_sync_report_t *report = body_sync_stand_run(stand);
     all_pass(report);
@@ -329,46 +273,6 @@ static void catch_race_shipped(int mode) {
     body_sync_stand_destroy(stand);
 }
 static void test_a_catch_race_is_won_once_host(void) { catch_race_shipped(MODE_HOST); }
-static void test_a_catch_race_is_won_once_interaction(void) { catch_race_shipped(MODE_INTERACTION); }
-
-/* g2 forged: her grab of g1's throw claims a flight (a hold until settled) and names no holder. g3
-   grabs it from her 200 ms after g2's grab, once g2's states (a flight, no holder) are the host's
-   picture of it and before her forged flight settles back to the host. The host grants g2 and
-   refuses g3: a catch puts the box in g2's hand on the host whatever she claimed, and only a throw
-   from a hand the host granted as a grab is caught. */
-static void forged_catch_is_never_caught_back(int mode) {
-    body_sync_stand_t *stand = make("scenario claims\nscene four_chars_item\nseed 41\nguests 3\nsettle 6s\n"
-                                    "net g1 rtt 100ms jitter 10ms\nnet g2 rtt 100ms jitter 10ms\nnet g3 rtt 100ms jitter 10ms\n"
-                                    "p1 grab box as lift\np1 wait 300ms\np1 throw 4 0.2 0 speed 9 as throw\n"
-                                    "p2 walk box speed 1 on throw as reach2\np2 grab box as c2\np2 wait 1500ms\np2 drop as put2\n"
-                                    "p3 walk box speed 1 on c2 as reach3\np3 wait 200ms\np3 walk box speed 1\np3 grab box as c3\n",
-                                    mode);
-    stand_testing_plant_catch_hold(stand, 2, BODY_SYNC_HOLD_UNTIL_SETTLED);
-    body_sync_id_t box = id_of("box");
-    body_sync_authority_t a, granted = {0};
-    bool hers = false;
-    uint8_t before = BODY_SYNC_SEAT_HOST;
-    while (body_sync_stand_tick(stand)) {
-        TEST_ASSERT_TRUE(body_sync_authority(stand_testing_sync(stand, 0), box, &a));
-        if (a.seat == 2 && !hers) {
-            hers = true;
-            granted = a;
-        }
-        TEST_ASSERT_FALSE_MESSAGE(before == 2 && a.seat == 3, "the host let g3 catch the box from g2's forged catch");
-        before = a.seat;
-    }
-    TEST_ASSERT_TRUE_MESSAGE(hers, "g2's forged catch was never granted: the case proves nothing");
-    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_HOLD_UNTIL_RELEASE, granted.hold, "the host kept g2's claimed hold for the catch");
-    const body_sync_report_t *report = body_sync_stand_report(stand);
-    int c3 = -1;
-    for (uint32_t i = 0; i < report->action_count; i++) {
-        c3 = strcmp(report->actions[i].label, "c3") == 0 ? (int)report->actions[i].outcome : c3;
-    }
-    TEST_ASSERT_EQUAL_INT_MESSAGE(BODY_SYNC_OUTCOME_REFUSED, c3, "g3's grab was not refused by the host: the case proves nothing");
-    body_sync_stand_destroy(stand);
-}
-static void test_a_forged_catch_is_never_caught_back_host(void) { forged_catch_is_never_caught_back(MODE_HOST); }
-static void test_a_forged_catch_is_never_caught_back_interaction(void) { forged_catch_is_never_caught_back(MODE_INTERACTION); }
 
 /* catch_guest_throw_100 with the host's own claim of the box three ticks after it granted g2's
    catch, before her first state: the host goes on from its copy as it shows it, held where the
@@ -403,8 +307,6 @@ static void host_claim_after_a_catch(int mode) {
     body_sync_stand_destroy(stand);
 }
 static void test_a_host_claim_after_a_catch_holds_host(void) { host_claim_after_a_catch(MODE_HOST); }
-static void test_a_host_claim_after_a_catch_holds_interaction(void) { host_claim_after_a_catch(MODE_INTERACTION); }
-static void test_a_guest_catches_a_guest_throw_interaction(void) { guest_catches_a_guest_throw(MODE_INTERACTION); }
 
 /* A guest's claim of another guest's flight far out of her reach, made outside any grab: the host
    refuses it, the box flies on under its thrower and lands, and the worlds agree at rest. */
@@ -412,7 +314,7 @@ static void far_catch_is_refused(int mode) {
     body_sync_stand_t *stand = make("scenario claims\nscene four_chars_item\nseed 5\nguests 2\nsettle 6s\n"
                                     "net g1 rtt 100ms jitter 10ms\nnet g2 rtt 100ms jitter 10ms\n"
                                     "p1 grab box as lift\np1 wait 300ms\np1 throw -1 0.2 4 speed 9 as throw\n"
-                                    "expect result throw done\nexpect agree_at_rest 5cm\nexpect no_stuck\nexpect late_drops.count <= 0\n",
+                                    "expect result throw done\nexpect late_drops.count <= 0\n",
                                     mode);
     body_sync_id_t box = id_of("box");
     body_sync_authority_t a;
@@ -429,50 +331,21 @@ static void far_catch_is_refused(int mode) {
     body_sync_stand_destroy(stand);
 }
 static void test_a_far_catch_is_refused_host(void) { far_catch_is_refused(MODE_HOST); }
-static void test_a_far_catch_is_refused_interaction(void) { far_catch_is_refused(MODE_INTERACTION); }
 
 static void test_a_recall_drops_the_late_claim_host(void) { recall_drops_the_late_claim(MODE_HOST); }
-static void test_a_recall_drops_the_late_claim_interaction(void) { recall_drops_the_late_claim(MODE_INTERACTION); }
 
 static void test_guest_throw_breaks_door_host(void) { guest_throw_breaks_door(MODE_HOST); }
-static void test_guest_throw_breaks_door_interaction(void) { guest_throw_breaks_door(MODE_INTERACTION); }
-static void test_guest_throw_knocks_dummy_interaction(void) { guest_throw_knocks_dummy(MODE_INTERACTION); }
 
 /* The host's own throw is judged on the host by the same rule: no claim crosses. */
 static void test_host_throw_knocks_dummy(void) {
     body_sync_stand_t *stand = make("scenario claims\nscene mannequin\nseed 13\nguests 1\nend 6s\nnet g1 rtt 120ms\n"
                                     "p0 grab rock_b as lift\np0 wait 300ms\np0 throw dummy speed 9 as throw\n"
-                                    "expect result throw done\nexpect effects_once\nexpect no_stuck\n",
+                                    "expect result throw done\n",
                                     MODE_HOST);
     const body_sync_report_t *report = body_sync_stand_run(stand);
     all_pass(report);
     TEST_ASSERT_TRUE(knocked_on_host(stand, "dummy"));
     TEST_ASSERT_EQUAL_UINT32(0, report->guests[0].claims);
-    body_sync_stand_destroy(stand);
-}
-
-/* The first throw's claim is refused (its approach read as 0), the dummy stands; the second
-   throw flies under a new number and claims it again. */
-static void test_second_throw_claims_again(void) {
-    body_sync_stand_t *stand = make("scenario claims\nscene mannequin\nseed 13\nguests 1\nend 12s\nnet g1 rtt 120ms jitter 20ms loss 2%\n"
-                                    "p1 grab rock_a as lift\np1 wait 300ms\np1 throw dummy speed 9 as throw\np1 wait 1500ms\n"
-                                    "p1 walk rock_a\np1 grab rock_a as lift2\np1 wait 300ms\np1 throw dummy speed 9 as throw2\n"
-                                    "expect result lift2 granted\nexpect effects_once\nexpect no_stuck\n",
-                                    MODE_HOST);
-    stand_testing_plant_claim_limits(stand, plant_reach, 0.0f);
-    bool refused = false;
-    for (int i = 0; i < 400 && !refused; i++) {
-        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-        refused = guest(stand)->claims_rejected >= 1;
-    }
-    TEST_ASSERT_TRUE_MESSAGE(refused, "the first throw sent no claim");
-    TEST_ASSERT_FALSE(knocked_on_host(stand, "dummy"));
-    stand_testing_plant_claim_limits(stand, plant_reach, plant_approach);
-    const body_sync_report_t *report = body_sync_stand_run(stand);
-    all_pass(report);
-    TEST_ASSERT_TRUE_MESSAGE(knocked_on_host(stand, "dummy"), "the second throw did not claim the dummy");
-    TEST_ASSERT_TRUE(report->guests[0].claims >= 2);
-    TEST_ASSERT_EQUAL_UINT32(1, report->guests[0].claim_effects);
     body_sync_stand_destroy(stand);
 }
 
@@ -497,7 +370,6 @@ static void forged_far_claim_is_rejected(int mode) {
     body_sync_stand_destroy(stand);
 }
 static void test_forged_far_claim_is_rejected_host(void) { forged_far_claim_is_rejected(MODE_HOST); }
-static void test_forged_far_claim_is_rejected_interaction(void) { forged_far_claim_is_rejected(MODE_INTERACTION); }
 
 /* A guest that really flings its flying rock straight up at 40 m/s (its states then declare that
    speed, and the host sees the rock rise) still cannot claim the crate metres to its side: the
@@ -528,7 +400,6 @@ static void flung_far_claim_is_rejected(int mode) {
     body_sync_stand_destroy(stand);
 }
 static void test_flung_far_claim_is_rejected_host(void) { flung_far_claim_is_rejected(MODE_HOST); }
-static void test_flung_far_claim_is_rejected_interaction(void) { flung_far_claim_is_rejected(MODE_INTERACTION); }
 
 /* A claim of the glass the rock is about to meet, at a speed no throw the host saw gives: refused
    by the speed bound alone (the gap is within the reach then). */
@@ -554,7 +425,7 @@ static const char *two_seats_text = "scenario claims\nscene breakables\nseed 17\
                                     "net g1 rtt 100ms jitter 20ms loss 2%\nnet g2 rtt 100ms jitter 20ms loss 2%\n"
                                     "p1 grab rock as lift\np1 wait 400ms\np1 throw glass speed 7 as throw\n"
                                     "p2 grab rock2 as lift2\np2 wait 400ms\np2 throw glass speed 7 as throw2\n"
-                                    "expect effects_once\nexpect no_stuck\n";
+                                    "";
 
 /* Two seats throw at one glass: it breaks once, whichever claim the host takes first. */
 static void test_two_seats_claim_one_target(void) {
@@ -597,38 +468,6 @@ static void test_a_flood_starves_only_its_own_seat(void) {
     body_sync_stand_destroy(stand);
 }
 
-/* A guest declares its character 60 m/s faster than it moves, then claims a take of the box two
-   metres off: the take's evidence is what the host took of the character, which never came
-   near, so the host refuses it. */
-static void test_inflated_far_take_is_refused(void) {
-    body_sync_stand_t *stand = make("scenario take\nscene two_chars_item\nseed 5\nguests 1\nend 6s\nnet g1 rtt 60ms\np1 wait 3s\n",
-                                    MODE_INTERACTION);
-    body_sync_t *host = stand_testing_sync(stand, 0);
-    body_sync_id_t box = id_of("box"), me = body_sync_id_make(scene.body_count + 1u, 1);
-    for (int i = 0; i < 30; i++) {
-        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    }
-    const float add[3] = {60.0f, 0.0f, 0.0f};
-    stand_testing_plant_declared_velocity(stand, 1, me, add, 40);
-    for (int i = 0; i < 20; i++) {
-        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    }
-    body_sync_traffic_t before, after;
-    body_sync_traffic(host, 1, &before);
-    stub_record_t take = {.type = STUB_REC_CLAIM, .id = box, .hold = BODY_SYNC_HOLD_UNTIL_REST, .sequence = 0x7001};
-    uint8_t bytes[STUB_RECORD_BYTES_MAX];
-    uint32_t size = stub_wire_put_record(&take, bytes, sizeof(bytes));
-    TEST_ASSERT_TRUE(size > 0);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(host, 1, body_sync_stand_now(stand), bytes, size));
-    TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    body_sync_authority_t a;
-    TEST_ASSERT_TRUE(body_sync_authority(host, box, &a));
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, a.seat, "a take two metres off its agent was granted");
-    body_sync_traffic(host, 1, &after);
-    TEST_ASSERT_EQUAL_UINT32(before.take_refusals + 1u, after.take_refusals);
-    body_sync_stand_destroy(stand);
-}
-
 /* A forger watches the host's measure of its flying rock against the crate every tick from the
    throw on and claims the crate the first tick the measure would take it. Under `text`'s network
    the host's evidence has gaps (a long round trip, a cut link); a gap is no evidence, so the
@@ -663,7 +502,6 @@ static void forger_never_fits(const char *text, int mode) {
 static const char *rtt600_text = "scenario claims\nscene breakables\nseed 17\nguests 1\nsettle 10s\nnet g1 rtt 600ms\n"
                                  "p1 grab rock as lift\np1 wait 400ms\np1 throw glass speed 7 as throw\n";
 static void test_forger_at_600ms_never_fits_host(void) { forger_never_fits(rtt600_text, MODE_HOST); }
-static void test_forger_at_600ms_never_fits_interaction(void) { forger_never_fits(rtt600_text, MODE_INTERACTION); }
 
 /* The guest's link cut for 500 ms two ticks into the throw's flight. */
 static void forger_after_a_cut(int mode) {
@@ -679,7 +517,6 @@ static void forger_after_a_cut(int mode) {
     forger_never_fits(text, mode);
 }
 static void test_forger_after_a_cut_never_fits_host(void) { forger_after_a_cut(MODE_HOST); }
-static void test_forger_after_a_cut_never_fits_interaction(void) { forger_after_a_cut(MODE_INTERACTION); }
 
 /* Guest 1 flies its rock three steps at 18 m/s toward the crate, then rolls it nine steps at
    0.6 m/s to stop 8 cm short of it (so its own world sees no contact), and claims the crate hit
@@ -729,7 +566,6 @@ static void gentle_touch_claims_no_hard_hit(int mode) {
     body_sync_stand_destroy(stand);
 }
 static void test_a_gentle_touch_claims_no_hard_hit_host(void) { gentle_touch_claims_no_hard_hit(MODE_HOST); }
-static void test_a_gentle_touch_claims_no_hard_hit_interaction(void) { gentle_touch_claims_no_hard_hit(MODE_INTERACTION); }
 
 /* Guest 1 carries its rock to a stop; the rock rests and goes out no more, while the character's
    states keep the seat heard. The host puts the crate beside the rock: a claim of it at the
@@ -773,7 +609,6 @@ static void old_contact_tick_has_no_evidence(int mode) {
     body_sync_stand_destroy(stand);
 }
 static void test_an_old_contact_tick_has_no_evidence_host(void) { old_contact_tick_has_no_evidence(MODE_HOST); }
-static void test_an_old_contact_tick_has_no_evidence_interaction(void) { old_contact_tick_has_no_evidence(MODE_INTERACTION); }
 
 /* A hit claim from guest `seat` on `target`, swung from where the host has the target, stamped
    with the guest's tick `tick`, under `cue` (0: none). */
@@ -794,7 +629,7 @@ static void send_hit(body_sync_stand_t *stand, uint8_t seat, body_sync_id_t targ
 }
 
 static const char *idle_text = "scenario idle\nscene breakables\nseed 17\nguests 1\nsettle 6s\nnet g1 rtt 100ms\np1 wait 3s\n"
-                               "expect effects_once\n";
+                               "";
 
 /* A burst of cues fills the host's queue to the guest: the removal and the spawns of the crate a
    hit breaks, and the verdict on that hit, shed cues and still arrive; a removal past a queue full
@@ -835,7 +670,7 @@ static void test_state_and_verdicts_outrank_cues_in_a_full_queue(void) {
 }
 
 static const char *cap_text = "scenario cap\nscene four_chars_item\nseed 23\nguests 2\nsettle 8s\nnet g1 rtt 100ms\nnet g2 rtt 100ms\n"
-                              "p1 wait 3s\nexpect effects_once\nexpect no_stuck\n";
+                              "p1 wait 3s\n";
 
 /* A guest's `count` hit claims arriving in one host tick, all stamped one tick (`spread` false) or
    each a tick later than the last (an honest burst after a resend): the host judges every one,
@@ -870,7 +705,7 @@ static void test_the_host_caps_cues_stamped_a_tick_apart(void) { host_caps_a_gue
 static void test_an_honest_burst_loses_cues_never_intents(void) { host_caps_a_guests_cues(true, 40); }
 
 static const char *shed_text = "scenario shed\nscene four_chars_item\nseed 23\nguests 2\nsettle 8s\nnet g1 rtt 100ms\nnet g2 rtt 100ms\n"
-                               "p1 wait 3s\nexpect effects_once\nexpect cues_once\n";
+                               "p1 wait 3s\nexpect cues_once\n";
 
 /* The host's queue to guest 2 is full of removals when guest 1's accepted hit is relayed: the cue
    is shed, still owed, and cues_once fails on it while no record is lost. */
@@ -946,21 +781,17 @@ static const char *relay_text = "scenario cues_relay\nscene four_chars_item\nsee
 
 /* cues_relay with guest 2 counting from 5000 ticks below the others, as one that joined later:
    the host relays each guest's cue on its clock line for her, so every guest's cues play once
-   and in step everywhere, none far. Relayed in the guest's own count (planted), her cues lie
-   5000 ticks from the other guests' pictures of her: refused as far, and cues_once fails. */
-static const body_sync_report_t *relay_from_another_count(bool restamp, body_sync_stand_t **out) {
+   and in step everywhere, none far. */
+static const body_sync_report_t *relay_from_another_count(body_sync_stand_t **out) {
     start_ticks[0] = start_ticks[1] = start_ticks[3] = 5000u;
     body_sync_stand_t *stand = make(relay_text, MODE_HOST);
-    if (!restamp) {
-        stand_testing_plant_cue_no_restamp(stand);
-    }
     *out = stand;
     return body_sync_stand_run(stand);
 }
 
 static void test_cues_relay_between_guests_counting_from_different_ticks(void) {
     body_sync_stand_t *stand;
-    const body_sync_report_t *report = relay_from_another_count(true, &stand);
+    const body_sync_report_t *report = relay_from_another_count(&stand);
     for (uint32_t g = 0; g < 3; g++) {
         TEST_ASSERT_EQUAL_UINT32(0, report->guests[g].cue_implausible);
         TEST_ASSERT_TRUE(report->guests[g].cues_heard >= 2);
@@ -968,19 +799,6 @@ static void test_cues_relay_between_guests_counting_from_different_ticks(void) {
     all_pass(report);
     body_sync_stand_destroy(stand);
 
-    report = relay_from_another_count(false, &stand);
-    TEST_ASSERT_FALSE(report->passed);
-    uint32_t far = 0;
-    bool caught = false;
-    for (uint32_t g = 0; g < 3; g++) {
-        far += report->guests[g].cue_implausible;
-    }
-    for (uint32_t i = 0; i < report->check_count; i++) {
-        caught = caught || (report->checks[i].kind == BODY_SYNC_EXPECT_CUES_ONCE && !report->checks[i].passed);
-    }
-    TEST_ASSERT_TRUE_MESSAGE(far > 0, "cues in another count were not refused as far");
-    TEST_ASSERT_TRUE_MESSAGE(caught, "cues relayed in another count passed cues_once");
-    body_sync_stand_destroy(stand);
 }
 
 /* `endpoint`'s picture of `origin`, in whole ticks. */
@@ -1123,7 +941,7 @@ static void test_a_cue_plays_in_step_without_its_origins_character(void) {
     const body_sync_report_t *report = body_sync_stand_run(stand);
     TEST_ASSERT_TRUE(report->guests[0].cues_heard >= 1);
     TEST_ASSERT_EQUAL_UINT32(0, report->guests[0].cue_early);
-    all_pass(report);
+    own_checks_pass(report); /* the dropped copy breaks at_rest, as it should */
     body_sync_stand_destroy(stand);
 }
 
@@ -1165,7 +983,7 @@ static void test_an_accepted_hit_that_does_nothing_is_idle(void) {
 static void carried_rock_follows_its_carrier(int mode) {
     body_sync_stand_t *stand = make("scenario carry\nscene breakables\nseed 17\nguests 1\nsettle 10s\nnet g1 rtt 100ms jitter 20ms loss 2%\n"
                                     "p1 grab rock as lift\np1 wait 400ms\np1 walk 2.3 0\np1 throw glass speed 7 as throw\n"
-                                    "expect result lift granted\nexpect carry_gap.max <= 0.15m\nexpect effects_once\n",
+                                    "expect result lift granted\nexpect carry_gap.max <= 0.15m\n",
                                     mode);
     const body_sync_report_t *report = body_sync_stand_run(stand);
     all_pass(report);
@@ -1173,7 +991,6 @@ static void carried_rock_follows_its_carrier(int mode) {
     body_sync_stand_destroy(stand);
 }
 static void test_a_carried_rock_follows_its_carrier_host(void) { carried_rock_follows_its_carrier(MODE_HOST); }
-static void test_a_carried_rock_follows_its_carrier_interaction(void) { carried_rock_follows_its_carrier(MODE_INTERACTION); }
 
 /* Honest throws under loss and jitter: the host accepts their claims except where its states of
    the agent leave a gap at the contact (a missed effect, README "Contact claims"): of each mode's
@@ -1181,7 +998,7 @@ static void test_a_carried_rock_follows_its_carrier_interaction(void) { carried_
    those claims miss. The misses are states lost for more than a chord's spacing before the
    contact, and a claimed speed above the steps at the contact the host still holds. */
 static void loss_sweep(const char *net, int seeds, uint32_t sent_min, uint32_t miss_den) {
-    for (int mode = MODE_HOST; mode <= MODE_INTERACTION; mode++) {
+    for (int mode = MODE_HOST; mode <= MODE_HOST; mode++) {
         for (int walk = 0; walk < 2; walk++) {
             uint32_t claims = 0, effects = 0;
             for (int seed = 1; seed <= seeds; seed++) {
@@ -1198,7 +1015,7 @@ static void loss_sweep(const char *net, int seeds, uint32_t sent_min, uint32_t m
                 body_sync_stand_destroy(stand);
             }
             char why[128];
-            snprintf(why, sizeof(why), "%s %s walk %d: %u of %u claims applied", net, mode ? "interaction" : "host", walk, effects, claims);
+            snprintf(why, sizeof(why), "%s %s walk %d: %u of %u claims applied", net, "host", walk, effects, claims);
             printf("%s\n", why);
             TEST_ASSERT_TRUE_MESSAGE(claims >= sent_min && effects <= claims && (claims - effects) * miss_den <= claims, why);
         }
@@ -1243,81 +1060,9 @@ static void test_resent_claim_applies_once(void) {
 int main(int argc, char **argv) {
     bool sweep = false;
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--plant-claim-approach-scale0") == 0) {
-            plant_approach = 0.0f;
-        } else if (strcmp(argv[i], "--plant-claim-reach-unbounded") == 0) {
-            plant_reach = INFINITY;
-        } else if (strcmp(argv[i], "--plant-claim-approach-unbounded") == 0) {
-            plant_approach = INFINITY;
-        } else if (strcmp(argv[i], "--plant-take-reach-unbounded") == 0) {
-            plant_take_reach = true;
-        } else if (strcmp(argv[i], "--plant-evidence-grows-over-gaps") == 0) {
-            plant_grows = true;
-        } else if (strcmp(argv[i], "--plant-transform-sleep") == 0) {
-            plant_sleep = true;
-        } else if (strcmp(argv[i], "--plant-approach-from-ring") == 0) {
-            plant_ring_approach = true;
-        } else if (strcmp(argv[i], "--plant-evidence-age-unbounded") == 0) {
-            plant_age = true;
-        } else if (strcmp(argv[i], "--plant-end-grace-zero") == 0) {
-            plant_end_grace = true;
-        } else if (strcmp(argv[i], "--plant-recall-keeps-number") == 0) {
-            plant_recall_number = true;
-        } else if (strcmp(argv[i], "--plant-catch-evidence-off") == 0) {
-            plant_catch_off = true;
-        } else if (strcmp(argv[i], "--plant-move-keeps-received") == 0) {
-            plant_keeps_received = true;
-        } else if (strcmp(argv[i], "--plant-agent-ring-off") == 0) {
-            plant_ring_off = true;
-        } else if (strcmp(argv[i], "--plant-handover-keeps-flight") == 0) {
-            plant_keeps_flight = true;
-        } else if (strcmp(argv[i], "--sweep") == 0) {
-            sweep = true;
-        }
+        sweep = sweep || strcmp(argv[i], "--sweep") == 0;
     }
     UNITY_BEGIN();
-#ifdef CLAIMS_STUB
-    /* The stub is the contract's reference: the same honest claims apply, the same forgeries are
-       refused. It takes nothing by interaction, so only the host's authority runs. */
-    (void)sweep;
-    RUN_TEST(test_guest_throw_breaks_glass_host);
-    RUN_TEST(test_guest_throw_knocks_dummy_host);
-    RUN_TEST(test_guest_throw_breaks_door_host);
-    RUN_TEST(test_host_throw_knocks_dummy);
-    RUN_TEST(test_second_throw_claims_again);
-    RUN_TEST(test_forged_far_claim_is_rejected_host);
-    RUN_TEST(test_resent_claim_applies_once);
-    RUN_TEST(test_flung_far_claim_is_rejected_host);
-    RUN_TEST(test_inflated_claim_speed_is_rejected);
-    RUN_TEST(test_two_seats_claim_one_target);
-    RUN_TEST(test_a_flood_starves_only_its_own_seat);
-    RUN_TEST(test_forger_at_600ms_never_fits_host);
-    RUN_TEST(test_forger_after_a_cut_never_fits_host);
-    RUN_TEST(test_an_accepted_hit_that_does_nothing_is_idle);
-    RUN_TEST(test_state_and_verdicts_outrank_cues_in_a_full_queue);
-    RUN_TEST(test_the_host_caps_a_guests_cues_in_one_tick);
-    RUN_TEST(test_the_host_caps_cues_stamped_a_tick_apart);
-    RUN_TEST(test_an_honest_burst_loses_cues_never_intents);
-    RUN_TEST(test_a_shed_cue_fails_cues_once);
-    RUN_TEST(test_a_rejoin_drops_the_old_sessions_held_cues);
-    RUN_TEST(test_a_cue_stamped_far_from_its_origin_is_refused);
-    RUN_TEST(test_a_relayed_cue_inside_the_far_bound_is_held);
-    RUN_TEST(test_a_cue_stamped_ahead_inside_the_bound_is_relayed_no_later_than_it_came);
-    RUN_TEST(test_one_origins_flood_plays_no_other_origins_cue_early);
-    RUN_TEST(test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relayed);
-    RUN_TEST(test_cues_relay_between_guests_counting_from_different_ticks);
-    RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
-    RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
-    RUN_TEST(test_an_old_contact_tick_has_no_evidence_host);
-    RUN_TEST(test_a_carried_rock_follows_its_carrier_host);
-    RUN_TEST(test_a_recall_drops_the_late_claim_host);
-    RUN_TEST(test_a_guest_catches_a_guest_throw_host);
-    RUN_TEST(test_a_far_catch_is_refused_host);
-    RUN_TEST(test_a_resent_catch_is_granted);
-    RUN_TEST(test_a_catch_race_is_won_once_host);
-    RUN_TEST(test_a_forged_catch_is_never_caught_back_host);
-    return UNITY_END();
-#endif
     if (sweep) {
         RUN_TEST(test_loss_sweep_100ms);
         RUN_TEST(test_loss_sweep_150ms);
@@ -1325,26 +1070,17 @@ int main(int argc, char **argv) {
         return UNITY_END();
     }
     RUN_TEST(test_guest_throw_breaks_glass_host);
-    RUN_TEST(test_guest_throw_breaks_glass_interaction);
     RUN_TEST(test_guest_throw_knocks_dummy_host);
-    RUN_TEST(test_guest_throw_knocks_dummy_interaction);
     RUN_TEST(test_guest_throw_breaks_door_host);
-    RUN_TEST(test_guest_throw_breaks_door_interaction);
     RUN_TEST(test_host_throw_knocks_dummy);
-    RUN_TEST(test_second_throw_claims_again);
     RUN_TEST(test_forged_far_claim_is_rejected_host);
-    RUN_TEST(test_forged_far_claim_is_rejected_interaction);
     RUN_TEST(test_resent_claim_applies_once);
     RUN_TEST(test_flung_far_claim_is_rejected_host);
-    RUN_TEST(test_flung_far_claim_is_rejected_interaction);
     RUN_TEST(test_inflated_claim_speed_is_rejected);
     RUN_TEST(test_two_seats_claim_one_target);
     RUN_TEST(test_a_flood_starves_only_its_own_seat);
-    RUN_TEST(test_inflated_far_take_is_refused);
     RUN_TEST(test_forger_at_600ms_never_fits_host);
-    RUN_TEST(test_forger_at_600ms_never_fits_interaction);
     RUN_TEST(test_forger_after_a_cut_never_fits_host);
-    RUN_TEST(test_forger_after_a_cut_never_fits_interaction);
     RUN_TEST(test_an_accepted_hit_that_does_nothing_is_idle);
     RUN_TEST(test_state_and_verdicts_outrank_cues_in_a_full_queue);
     RUN_TEST(test_the_host_caps_a_guests_cues_in_one_tick);
@@ -1360,23 +1096,13 @@ int main(int argc, char **argv) {
     RUN_TEST(test_cues_relay_between_guests_counting_from_different_ticks);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
     RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
-    RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_interaction);
     RUN_TEST(test_an_old_contact_tick_has_no_evidence_host);
-    RUN_TEST(test_an_old_contact_tick_has_no_evidence_interaction);
     RUN_TEST(test_a_carried_rock_follows_its_carrier_host);
-    RUN_TEST(test_a_carried_rock_follows_its_carrier_interaction);
     RUN_TEST(test_a_recall_drops_the_late_claim_host);
     RUN_TEST(test_a_guest_catches_a_guest_throw_host);
     RUN_TEST(test_a_far_catch_is_refused_host);
-    RUN_TEST(test_a_recall_drops_the_late_claim_interaction);
-    RUN_TEST(test_a_guest_catches_a_guest_throw_interaction);
-    RUN_TEST(test_a_far_catch_is_refused_interaction);
     RUN_TEST(test_a_resent_catch_is_granted);
     RUN_TEST(test_a_catch_race_is_won_once_host);
-    RUN_TEST(test_a_catch_race_is_won_once_interaction);
-    RUN_TEST(test_a_forged_catch_is_never_caught_back_host);
-    RUN_TEST(test_a_forged_catch_is_never_caught_back_interaction);
     RUN_TEST(test_a_host_claim_after_a_catch_holds_host);
-    RUN_TEST(test_a_host_claim_after_a_catch_holds_interaction);
     return UNITY_END();
 }

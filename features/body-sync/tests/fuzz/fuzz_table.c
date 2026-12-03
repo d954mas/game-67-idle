@@ -2,7 +2,7 @@
    them touches its world. Input: the table itself, checked against a fixed joiner (64 slots,
    scene bodies of generation 1 below slot 8 but for slot 6, two templates). The verdict matches
    the rules body_sync_table.h states, read again here on their own; a table it takes encodes
-   back to the same bytes, and the stub seam takes it into a Box3D world whole, with no assert. */
+   back to the same bytes, and the seam takes it into a Box3D world whole, with no assert. */
 
 #include "features/body_sync/body_sync.h"
 #include "features/body_sync/body_sync_table.h"
@@ -96,7 +96,7 @@ static bool predicted(const uint8_t *data, size_t size, uint32_t *count) {
         body_sync_table_entry_t *e = &entries[i];
         body_sync_table_entry(data, i, e);
         uint32_t slot = body_sync_id_slot(e->id);
-        if (slot >= SLOTS || body_sync_id_generation(e->id) == 0 || e->seat >= SEATS || at[7] > BODY_SYNC_HOLD_UNTIL_REST ||
+        if (slot >= SLOTS || body_sync_id_generation(e->id) == 0 || e->seat >= SEATS || at[7] > BODY_SYNC_HOLD_UNTIL_SETTLED ||
             (e->flags >> BODY_SYNC_FLAG_BITS) != 0 || (at[13] & ~1u) != 0 || e->holder == e->id) {
             return false;
         }
@@ -145,7 +145,7 @@ static bool predicted(const uint8_t *data, size_t size, uint32_t *count) {
     return true;
 }
 
-/* ---- the stub seam's apply, into a world made for each table taken ---- */
+/* ---- the seam's apply, into a world made for each table taken ---- */
 
 static b3WorldId world;
 static b3BodyId bodies[SLOTS];
@@ -180,7 +180,7 @@ static bool bind(void *context, body_sync_id_t id, b3BodyId *body, body_sync_cla
     return b3Body_IsValid(*body);
 }
 
-static void apply_on_the_stub(const uint8_t *data, size_t size, uint32_t count) {
+static void apply_on_a_world(const uint8_t *data, size_t size, uint32_t count) {
     b3WorldDef def = b3DefaultWorldDef();
     world = b3CreateWorld(&def);
     memset(bodies, 0, sizeof(bodies));
@@ -242,6 +242,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     FUZZ_CHECK(count == expected && size == BODY_SYNC_TABLE_HEADER_BYTES + count * BODY_SYNC_TABLE_ENTRY_BYTES);
     FUZZ_CHECK(body_sync_table_encode(entries, count, again, sizeof(again)) == size);
     FUZZ_CHECK(memcmp(again, data, size) == 0);
-    apply_on_the_stub(data, size, count);
+    apply_on_a_world(data, size, count);
     return 0;
 }

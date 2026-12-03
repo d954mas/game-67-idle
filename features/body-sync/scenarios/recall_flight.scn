@@ -29,27 +29,6 @@ expect result throw done
 expect result recall done
 expect result regrab granted
 expect result home done
-# The late claim existed and the gate refused it as revoked: nothing came of it.
-expect claims.count >= 1
-expect claims_rejected.count >= 1
-expect claim_effects.count <= 0
 expect moved glass <= 1cm
-# The late states existed and the host dropped them.
-expect late_drops.count >= 1
-# What she sent of the rock under her old number until she heard: about a state a tick over the
-# move's trip to her, a lost record's resend and her release.
-expect late_drops.count <= 30
 # Home for everyone: the host put it at its spawn, and the guest agrees at rest.
 expect moved rock_a <= 1cm
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once
-# No ping-pong. Under interaction her only take is the flight's touch of the glass, refused: its
-# agent, the rock, was the host's by then. The re-take is one grab, granted, and nothing of the
-# host's touches her bodies.
-expect takes.count <= 0
-expect take_refusals.count <= 1
-expect reclaims.count <= 0

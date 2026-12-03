@@ -121,8 +121,7 @@ static void test_path_bytes_agree_between_the_two_ends(void) {
 }
 
 /* The capture's report counts what the sessions counted: the host's upload holds every path's
-   sending and each guest's download its path's receiving; the worst window is never below the
-   mean. */
+   sending and each guest's download its path's receiving; the mean is the bytes over the span. */
 static void test_capture_report_matches_the_sessions(void) {
     net_link_capture_t *capture = net_link_capture_open(CAPTURE_FILE, 0);
     TEST_ASSERT_NOT_NULL(capture);
@@ -156,10 +155,10 @@ static void test_capture_report_matches_the_sessions(void) {
         TEST_ASSERT_TRUE(report.seen[tag]);
         for (int dir = 0; dir < 2; dir++) {
             const coop_capture_flow_t *f = dir == 0 ? &report.up[tag] : &report.down[tag];
-            double span = report.last_s - report.first_s + report.window_s;
+            double span = report.last_s - report.first_s;
             double all = (double)lane_sum(f->bytes);
+            TEST_ASSERT_TRUE(span > 0.0);
             TEST_ASSERT_TRUE(fabs(all / span - f->mean_bytes_per_s) <= 1e-6 * all + 1e-9);
-            TEST_ASSERT_TRUE(f->worst_bytes_per_s + 1e-9 >= f->mean_bytes_per_s);
             for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
                 TEST_ASSERT_TRUE(f->worst_lane_bytes_per_s[lane] <= f->worst_bytes_per_s + 1e-9);
             }
@@ -311,6 +310,30 @@ static void test_capture_report_prints_each_lanes_bytes_and_mean(void) {
     remove(CAPTURE_FILE);
 }
 
+/* The mean is the recording's, whatever window the peak is read over; one instant has no rate. */
+static void test_capture_report_mean_does_not_depend_on_the_window(void) {
+    const raw_record_t r[] = {{1000000, 300, 0, 0, 0}, {1400000, 100, 0, 0, 1}, {3000000, 200, 0, 0, 0}};
+    write_capture(r, 3);
+    static coop_capture_report_t report;
+    const double windows[] = {0.001, 0.25, 1.0, 5.0, 60.0};
+    double mean = -1.0, lane_mean = -1.0;
+    for (size_t i = 0; i < sizeof(windows) / sizeof(windows[0]); i++) {
+        TEST_ASSERT_TRUE(coop_capture_report_read(CAPTURE_FILE, windows[i], &report));
+        if (i == 0) {
+            mean = report.up[0].mean_bytes_per_s;
+            lane_mean = report.up[0].mean_lane_bytes_per_s[COOP_LANE_STATE];
+            TEST_ASSERT_TRUE(mean > 0.0 && lane_mean > 0.0 && lane_mean < mean);
+        }
+        TEST_ASSERT_TRUE(fabs(report.up[0].mean_bytes_per_s - mean) <= 1e-9 * mean);
+        TEST_ASSERT_TRUE(fabs(report.up[0].mean_lane_bytes_per_s[COOP_LANE_STATE] - lane_mean) <= 1e-9 * lane_mean);
+    }
+    const raw_record_t one[] = {{1000000, 300, 0, 0, 0}};
+    write_capture(one, 1);
+    TEST_ASSERT_TRUE(coop_capture_report_read(CAPTURE_FILE, 1.0, &report));
+    TEST_ASSERT_TRUE(report.up[0].mean_bytes_per_s == 0.0);
+    remove(CAPTURE_FILE);
+}
+
 static coop_session_stats_t one_path(float loss, float rtt_ms) {
     coop_session_stats_t s = {0};
     s.host = true;
@@ -406,6 +429,7 @@ int main(void) {
     RUN_TEST(test_capture_report_refuses_a_lane_and_cuts_at_a_backward_time);
     RUN_TEST(test_capture_report_places_windows_on_whole_microseconds);
     RUN_TEST(test_capture_report_prints_each_lanes_bytes_and_mean);
+    RUN_TEST(test_capture_report_mean_does_not_depend_on_the_window);
     RUN_TEST(test_unknown_values_print_as_a_dash);
     RUN_TEST(test_rates_need_a_real_interval_and_totals_never_wrap);
     RUN_TEST(test_the_overlay_shows_the_pace_and_the_flood);

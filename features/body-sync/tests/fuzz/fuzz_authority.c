@@ -8,7 +8,7 @@
    on every move and never falls; after seat_left(s) s owns nothing; after expire_claims no
    guest claim waits past SYNC_POLICY_CLAIM_ANSWER_MAX_S (but behind a full queue).
 
-   Input: one byte of setup (bit 0: authority follows interaction), then steps of an operation
+   Input: one byte of setup (reserved, ignored), then steps of an operation
    byte, a size byte and that many bytes:
      0 host receives a record from a guest seat   1 guest receives a record from the host
      2 guest claims                               3 guest releases or takes
@@ -42,7 +42,7 @@ static void check_bodies(const sync_authority_t *a) {
         }
         body_sync_authority_t d;
         sync_authority_describe(a, b, &d);
-        FUZZ_CHECK(d.seat < SEATS && (uint32_t)d.hold <= BODY_SYNC_HOLD_UNTIL_REST);
+        FUZZ_CHECK(d.seat < SEATS && (uint32_t)d.hold <= BODY_SYNC_HOLD_UNTIL_SETTLED);
     }
 }
 
@@ -171,7 +171,7 @@ static void act(uint8_t op, uint8_t a, uint8_t b) {
         expect_result(sync_authority_claim(&guest, id, (body_sync_hold_t)(b % 3)));
         break;
     case 3:
-        expect_result((b & 1u) ? sync_authority_take(&guest, id) : sync_authority_release(&guest, id));
+        expect_result(sync_authority_release(&guest, id));
         break;
     case 4: {
         body_sync_claim_event_t c;
@@ -182,12 +182,9 @@ static void act(uint8_t op, uint8_t a, uint8_t b) {
         break;
     }
     case 5:
-        switch (b % 3) {
+        switch (b % 2) {
         case 0:
-            expect_result(sync_authority_assign(&host, id, (uint8_t)(b / 3 % (SEATS + 1)), (body_sync_hold_t)(b / 12 % 4)));
-            break;
-        case 1:
-            expect_result(sync_authority_reclaim(&host, id));
+            expect_result(sync_authority_assign(&host, id, (uint8_t)(b / 2 % (SEATS + 1)), (body_sync_hold_t)(b / 8 % 3)));
             break;
         default:
             expect_result(sync_authority_set_holder(&host, id, (b & 8u) ? id_of((uint8_t)(a + 1)) : BODY_SYNC_ID_NONE));
@@ -204,7 +201,7 @@ static void act(uint8_t op, uint8_t a, uint8_t b) {
     }
 }
 
-static void open_pair(bool interaction) {
+static void open_pair(void) {
     now = 100;
     sync_authority_t *sides[] = {&host, &guest};
     for (int s = 0; s < 2; s++) {
@@ -212,7 +209,6 @@ static void open_pair(bool interaction) {
         sync_authority_init(a, s ? GUEST : BODY_SYNC_SEAT_HOST, SEATS, s ? guest_error : host_error, 128);
         a->rebind_ticks = sync_policy_rebind_ticks(TICK_HZ);
         a->agent_stride = sync_policy_agent_stride(TICK_HZ, SYNC_AUTHORITY_AGENT_POSES);
-        a->mode = interaction ? SYNC_POLICY_INTERACTION : SYNC_POLICY_HOST;
         a->now = now;
         for (uint32_t i = 0; i < BODIES; i++) {
             uint8_t owner = i == BODIES - 1 ? GUEST : i == BODIES - 2 ? 2 : BODY_SYNC_SEAT_HOST;
@@ -244,9 +240,9 @@ static void keep_step(uint8_t op, uint8_t seat, const uint8_t *bytes, uint32_t s
 static void write_seeds(void) {
     static const uint8_t scripts[][3] = {{2, 1, 0}, {2, 2, 1}, {3, 1, 1}, {5, 3, 3}, {5, 2, 1}, {5, 1, 2}, {2, 3, 2}, {3, 2, 0}};
     uint32_t index = 0;
-    for (int interaction = 0; interaction < 2; interaction++) {
+    {
         for (uint32_t s = 0; s < 8; s++) {
-            open_pair(interaction != 0);
+            open_pair();
             for (uint32_t k = 0; k < s; k++) {
                 act(scripts[k][0], scripts[k][1], scripts[k][2]);
                 act(4, 0, 1);
@@ -254,7 +250,7 @@ static void write_seeds(void) {
             }
             seed_size = 0;
             seed_ops = 0;
-            seed_bytes[seed_size++] = (uint8_t)interaction;
+            seed_bytes[seed_size++] = 0;
             act(scripts[s][0], scripts[s][1], scripts[s][2]);
             honest_tick(keep_step, 0);
             act(4, 0, s & 1u ? 1 : 0);
@@ -284,7 +280,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (size < 1) {
         return 0;
     }
-    open_pair((data[0] & 1u) != 0);
+    open_pair();
     size_t at = 1;
     owners_t host_before, host_after;
     for (uint32_t steps = 0; steps < STEPS_MAX && at + 2 <= size; steps++) {

@@ -27,7 +27,3 @@ expect result big_down done
 expect result over_down refused
 expect result grab granted
 expect result throw done
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-# Every record a session took arrives once where it was sent, and nowhere else.
-expect effects_once

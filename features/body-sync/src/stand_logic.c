@@ -6,36 +6,6 @@
 
 /* ---- a rest's end ---- */
 
-bool stand_copy_rests(bool slow, bool shown, float host_gap_m, float near_m) { return slow && shown && host_gap_m <= near_m; }
-
-bool stand_path_moved(const float (*path)[3], uint32_t count, float step_m, uint32_t ticks) {
-    for (uint32_t k = ticks; k < count; k++) {
-        float d[3] = {path[k][0] - path[k - ticks][0], path[k][1] - path[k - ticks][1], path[k][2] - path[k - ticks][2]};
-        if (sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) > step_m) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool stand_turns_moved(const float (*turns)[4], uint32_t count, float step_rad, uint32_t ticks) {
-    for (uint32_t k = ticks; k < count; k++) {
-        const float *a = turns[k - ticks], *b = turns[k];
-        /* conj(a) * b: its vector part's length against its scalar gives the angle without acos's
-           loss near 1, where a step of 0.0195 rad lies. */
-        float x = a[3] * b[0] - a[0] * b[3] - a[1] * b[2] + a[2] * b[1];
-        float y = a[3] * b[1] + a[0] * b[2] - a[1] * b[3] - a[2] * b[0];
-        float z = a[3] * b[2] - a[0] * b[1] + a[1] * b[0] - a[2] * b[3];
-        float w = a[3] * b[3] + a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        if (2.0f * atan2f(sqrtf(x * x + y * y + z * z), fabsf(w)) > step_rad) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool stand_copy_breaks(bool host_rests, bool copy_rests, bool host_moved_at_play) { return host_rests && !copy_rests && !host_moved_at_play; }
-
 /* ---- a driven body's rest ---- */
 
 void stand_drive_note(stand_drive_t *drive, float speed, float spin) {
@@ -664,7 +634,8 @@ const char *stand_verb_name(body_sync_verb_t verb) {
 }
 
 const char *stand_expect_name(body_sync_expect_kind_t kind) {
-    static const char *names[] = {"none", "agree_at_rest", "no_stuck", "effects_once", "result", "one_of", "metric", "left", "moved", "pace", "effect", "held", "cues_once", "seat_kept", "orphans_taken"};
+    static const char *names[] = {"none", "result", "one_of", "metric", "left", "moved", "pace", "effect", "held", "cues_once", "seat_kept", "orphans_taken",
+                                  "finite", "one_owner", "at_rest", "not_frozen", "rare", "effects_once"};
     return (unsigned)kind < sizeof(names) / sizeof(names[0]) ? names[kind] : "none";
 }
 

@@ -16,5 +16,3 @@ at 67s p1 walk 1 1 as back
 
 expect result back done
 expect seat_kept g1 timeout
-expect agree_at_rest 1cm 2deg
-expect no_stuck

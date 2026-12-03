@@ -153,7 +153,7 @@ void stand_world_step(stand_world_t *w) {
         }
     }
     /* A touch that begins too slow for a hit event (a walk into a pile) is a hit of speed 0: it
-       breaks nothing, and the second layer's response counts it. */
+       breaks nothing. */
     for (int i = 0; i < events.beginCount && w->hit_count < STAND_HITS_MAX; i++) {
         if (!b3Shape_IsValid(events.beginEvents[i].shapeIdA) || !b3Shape_IsValid(events.beginEvents[i].shapeIdB)) {
             continue;
@@ -422,13 +422,7 @@ void stand_character_hold_point(const stand_character_t *c, const stand_world_t 
     uint32_t slot = body_sync_id_slot(c->held);
     const stand_slot_t *held = c->held && stand_world_id(w, slot) == c->held ? &w->slots[slot] : NULL;
     stand_hold_point(tuning(w), held ? &held->desc : NULL, at, c->yaw, out);
-    if (w->plant_hold_forward > 0.0f) {
-        out[0] = at[0] + sinf(c->yaw) * w->plant_hold_forward;
-        out[2] = at[2] + cosf(c->yaw) * w->plant_hold_forward;
-    }
 }
-
-void stand_testing_plant_hold_forward(stand_world_t *w, float metres) { w->plant_hold_forward = metres; }
 
 void stand_character_carry(stand_character_t *c, stand_world_t *w) {
     if (!c->held) {

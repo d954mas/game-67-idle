@@ -63,7 +63,7 @@ static void build_floor_wall(body_sync_scene_t *s) {
     add_player(s, 0.0f, 0.0f, HALF_PI);
 }
 
-/* The second layer's bounce: a crate the guest throws at the wall falls back into light boxes
+/* A bounce: a crate the guest throws at the wall falls back into light boxes
    standing at its foot, on the guest's side of the throw. */
 static void build_wall_boxes(body_sync_scene_t *s) {
     body_sync_scene_reset(s, "wall_boxes");

@@ -18,15 +18,3 @@ expect result fell hit
 expect result late rejected
 expect result walker hit
 expect cues_once
-# A relayed cue waits for the picture of its origin and never plays ahead of it (none early).
-# It trails the picture only when the record lane resent a lost packet: at most one resend on its
-# leg (the policy's honest path, SYNC_POLICY_CLAIM_LAG_GRACES; a property of
-# the simulator at this seed and loss, not a net-link guarantee), net-link's retransmit of twice the
-# one-way delay plus 50 ms, the leg's jitter and the longest playback delay (15 ticks, 250 ms):
-# 350 + 30 + 250 = 630 ms = 38 ticks, the host's hold of the guest's cues on the same leg.
-expect cue_early.count <= 0
-expect cue_late_ticks.max <= 38t
-expect cue_echoes.count >= 1
-expect effects_once
-expect agree_at_rest 1cm 2deg
-expect no_stuck

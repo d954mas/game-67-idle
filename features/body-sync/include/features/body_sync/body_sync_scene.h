@@ -138,7 +138,7 @@ body_sync_character_tuning_t body_sync_character_tuning_default(void);
 typedef struct body_sync_scene {
     char name[BODY_SYNC_NAME_MAX];
     body_sync_character_tuning_t character;
-    /* A body outside these bounds counts as lost to the no_stuck check. */
+    /* A body outside these bounds counts as lost to the one_owner invariant. */
     float bounds_min[3];
     float bounds_max[3];
     uint32_t player_count;

@@ -46,7 +46,7 @@ typedef struct w_rflags {
 typedef struct w_rauthority {
     uint32_t seat;
     uint32_t number;
-    uint32_t hold; /* body_sync_hold_t: 2 bits, UNTIL_REST the largest */
+    uint32_t hold; /* body_sync_hold_t: 2 bits, UNTIL_SETTLED the largest */
 } w_rauthority_t;
 
 typedef struct w_rholder {
@@ -208,7 +208,7 @@ bool sync_codec_limit(const sync_codec_t *c, sync_record_t *r) {
     r->rare.flags &= (uint8_t)((1u << BODY_SYNC_FLAG_BITS) - 1u);
     r->rare.locks &= 0x3Fu;
     r->rare.seat &= 3u;
-    r->rare.hold = r->rare.hold > BODY_SYNC_HOLD_UNTIL_REST ? (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE : r->rare.hold;
+    r->rare.hold = r->rare.hold > BODY_SYNC_HOLD_UNTIL_SETTLED ? (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE : r->rare.hold;
     r->slot &= (uint16_t)(BODY_SYNC_BODIES_MAX - 1);
     r->generation_low &= SYNC_GEN_MASK;
     return true;
@@ -450,7 +450,7 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
                 if (!net_bits_read_record(&rd, &c->rare_authority, &a)) {
                     return fail(error, error_size, "authority group cut short");
                 }
-                if (a.seat >= seats || a.hold > BODY_SYNC_HOLD_UNTIL_REST) {
+                if (a.seat >= seats || a.hold > BODY_SYNC_HOLD_UNTIL_SETTLED) {
                     return fail(error, error_size, "authority names a seat or a hold out of range");
                 }
                 r->rare.seat = (uint8_t)a.seat;

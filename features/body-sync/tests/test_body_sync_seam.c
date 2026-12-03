@@ -7,13 +7,11 @@
 #include "stub_wire.h"
 #include "sync_authority.h"
 #include "sync_policy.h"
-#ifdef SEAM_REAL
 #include "sync_codec.h"
-#endif
 #include "unity.h"
 
-/* The stub on three seams that pass bytes by hand: the contract, case by case, on real Box3D
-   bodies. Each case names the behaviour it pins, so a stub that loses it fails here. */
+/* The seam on three endpoints that pass bytes by hand: the contract, case by case, on real Box3D
+   bodies. Each case names the behaviour it pins. */
 
 enum { BODIES = 300, SEATS = 3, GUEST = 1, OTHER = 2 };
 #define CAT_CHARACTER (1ull << 5) /* this endpoint's own characters, as the config names them */
@@ -26,14 +24,8 @@ typedef struct side {
 } side_t;
 
 static side_t host, guest, other;
-/* The seam suite runs on both implementations: built once with each (SEAM_REAL for the real
-   seam). The real one gets a budget that holds every body, so one packet a tick carries what
-   the stub's several do; its fates are answered at once. */
-#ifdef SEAM_REAL
+/* A budget that holds every body, so one packet a tick carries them all. */
 enum { CAPACITY = 16000 };
-#else
-enum { CAPACITY = 1200 };
-#endif
 static uint8_t packet[CAPACITY + 64];
 static uint32_t numbers[SEATS][SEATS];
 static uint32_t tick_back[SEATS]; /* a seat whose session restarted stamps fewer ticks */
@@ -183,7 +175,6 @@ static const body_sync_id_t ID0 = 1u << 16;
 
 /* One host state of one body naming `seat` and `number`, in the linked implementation's bytes. */
 static uint32_t one_state(body_sync_id_t id, uint8_t seat, uint16_t number, float x, float y, float z) {
-#ifdef SEAM_REAL
     body_sync_config_t c = config_for(host.world, 0);
     sync_limits_t limits = {{c.bounds_min[0], c.bounds_min[1], c.bounds_min[2]}, {c.bounds_max[0], c.bounds_max[1], c.bounds_max[2]}, c.max_speed, c.max_spin};
     sync_codec_t codec;
@@ -204,25 +195,12 @@ static uint32_t one_state(body_sync_id_t id, uint8_t seat, uint16_t number, floa
     sync_packet_begin(&w, packet, sizeof(packet));
     TEST_ASSERT_TRUE(sync_packet_add(&w, &codec, &r));
     return sync_packet_finish(&w);
-#else
-    stub_body_state_t b = {.id = id, .seat = seat, .number = number, .position = {x, y, z}, .rotation = {0, 0, 0, 1}};
-    stub_wire_put_body(packet + STUB_HEADER_BYTES, &b);
-    stub_wire_put_header(packet, 1);
-    return STUB_HEADER_BYTES + STUB_BODY_BYTES;
-#endif
 }
 
 static void test_every_body_reaches_the_guest_within_the_packet_limit(void) {
     step(&host);
     uint32_t packets = state(&host, &guest);
-#ifdef SEAM_REAL
     TEST_ASSERT_EQUAL_UINT32(1, packets); /* a budgeted sender: one packet a tick */
-#else
-    TEST_ASSERT_EQUAL_UINT32((BODIES + stub_wire_bodies_fit(1200) - 1) / stub_wire_bodies_fit(1200), packets);
-    body_sync_traffic_t t;
-    TEST_ASSERT_TRUE(body_sync_traffic(host.sync, GUEST, &t));
-    TEST_ASSERT_EQUAL_UINT64((uint64_t)BODIES * STUB_COPY_BYTES, t.sent_bytes[BODY_SYNC_TRAFFIC_COPY]);
-#endif
     step(&guest);
     TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, body_sync_id_make(7, 1)));
     TEST_ASSERT_EQUAL(b3_kinematicBody, b3Body_GetType(guest.bodies[7]));
@@ -237,22 +215,16 @@ static void test_copy_is_driven_over_one_step(void) {
     step(&host);
     state(&host, &guest);
     b3Vec3 target = b3Body_GetPosition(host.bodies[0]);
-#ifdef SEAM_REAL
     /* A playback delay of one tick: the copy shows this pose a tick later. */
     step(&guest);
     tick_no++;
     step(&host);
     state(&host, &guest);
-#endif
     body_sync_apply(guest.sync, tick_no);
     TEST_ASSERT_TRUE_MESSAGE(speed_of(guest.bodies[0]) > 1.0f, "the copy was snapped, not driven");
     b3World_Step(guest.world, 1.0f / 60.0f, 4);
     b3Vec3 at = b3Body_GetPosition(guest.bodies[0]);
-#ifdef SEAM_REAL
     const float miss = 0.06f; /* the copy's grid, and playback between two ticks: one tick of motion */
-#else
-    const float miss = 1e-4f;
-#endif
     TEST_ASSERT_TRUE_MESSAGE(fabsf(at.x - target.x) < miss && fabsf(at.y - target.y) < miss, "the copy missed its pose in one step");
 }
 
@@ -414,7 +386,6 @@ static void test_the_host_does_not_echo_a_guests_bodies(void) {
     step(&host);
     state(&host, &guest);
     body_sync_traffic(host.sync, GUEST, &after);
-#ifdef SEAM_REAL
     (void)before;
     (void)after;
     tick_no++;
@@ -431,37 +402,16 @@ static void test_the_host_does_not_echo_a_guests_bodies(void) {
     for (uint32_t i = 0; i < count; i++) {
         TEST_ASSERT_TRUE_MESSAGE(got[i].slot != 0, "the host sent a guest its own body");
     }
-#else
-    TEST_ASSERT_EQUAL_UINT64((uint64_t)(BODIES - 1) * STUB_COPY_BYTES, after.sent_bytes[BODY_SYNC_TRAFFIC_COPY] - before.sent_bytes[BODY_SYNC_TRAFFIC_COPY]);
-#endif
 }
 
 /* An honest body past the box or the speeds is written at the limits, so the peer accepts it
    and no session closes over it. */
-/* The host's clock line for a guest is its own seat's tick for the host, none on a guest, and,
-   on the stub, the least lag of the guest's last state packets: when the guest's clock falls
-   300 ticks behind (a throttled tab), the line follows within that window instead of keeping the
-   old lag, which would put her ticks 300 ticks in the past for good. */
-static void test_the_line_follows_a_clock_that_falls_behind(void) {
+/* The host's clock line is its own seat's tick for the host, and none on a guest. */
+static void test_the_line_is_the_hosts_own_tick(void) {
     uint32_t at = 0;
     TEST_ASSERT_TRUE(body_sync_seat_line_tick(host.sync, BODY_SYNC_SEAT_HOST, 77, &at));
     TEST_ASSERT_EQUAL_UINT32(77, at);
     TEST_ASSERT_FALSE(body_sync_seat_line_tick(guest.sync, BODY_SYNC_SEAT_HOST, 77, &at));
-#ifndef SEAM_REAL
-    tick_all();
-    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
-    for (int i = 0; i < 30; i++) {
-        tick_all();
-    }
-    TEST_ASSERT_TRUE(body_sync_seat_line_tick(host.sync, GUEST, tick_no, &at));
-    TEST_ASSERT_TRUE((int32_t)(at - tick_no) >= -2 && (int32_t)(at - tick_no) <= 2);
-    tick_back[GUEST] = 300;
-    for (int i = 0; i < 200; i++) {
-        tick_all();
-    }
-    TEST_ASSERT_TRUE(body_sync_seat_line_tick(host.sync, GUEST, tick_no - tick_back[GUEST], &at));
-    TEST_ASSERT_TRUE_MESSAGE((int32_t)(at - tick_no) >= -2 && (int32_t)(at - tick_no) <= 2, "the line kept a lag the guest's clock left behind");
-#endif
 }
 
 static void test_writes_stay_within_the_limits(void) {
@@ -757,12 +707,7 @@ static void test_a_pose_of_an_old_grant_is_rejected(void) {
     uint32_t first = old_size;
     while (body_sync_write_state(guest.sync, BODY_SYNC_SEAT_HOST, packet, 1200, &old_size)) {
     }
-#ifdef SEAM_REAL
     old_size = first;
-#else
-    (void)first;
-    old_size = STUB_HEADER_BYTES + STUB_BODY_BYTES;
-#endif
     body_sync_assign(host.sync, ID0, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE);
     body_sync_assign(host.sync, ID0, GUEST, BODY_SYNC_HOLD_UNTIL_RELEASE);
     body_sync_traffic_t t0, t1;
@@ -953,17 +898,6 @@ static void test_receive_fuzz(void) {
             step(&guest);
         }
     }
-#ifndef SEAM_REAL /* the stub's own byte layout: the codec's suite covers the real one */
-    /* rotations at the edge of the tolerance reach Box3D unit */
-    for (int i = 0; i < 64; i++) {
-        memcpy(buffer, valid, size);
-        float w = 1.0f + 0.0099f * ((float)(i % 3) - 1.0f);
-        memcpy(buffer + STUB_HEADER_BYTES + 6 + 12 + 12, &w, 4); /* id, flags, locks, position, rotation xyz */
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 5000u + (uint32_t)i, buffer, size));
-        b3Body_SetTransform(guest.bodies[0], (b3Vec3){30.0f, 5.0f, 30.0f}, b3Quat_identity);
-        step(&guest);
-    }
-#endif
     for (int i = 0; i < 3000; i++) {
         seed = seed * 6364136223846793005ull + 1442695040888963407ull;
         uint32_t n = (uint32_t)((seed >> 33) % sizeof(buffer));
@@ -1220,7 +1154,7 @@ static void test_a_grant_as_an_unclaimable_hold_is_refused(void) {
     records(&guest, &host);
     body_sync_claim_event_t c;
     TEST_ASSERT_TRUE(body_sync_poll_claim(host.sync, &c));
-    TEST_ASSERT_EQUAL(BODY_SYNC_INVALID, body_sync_answer_as(host.sync, &c, BODY_SYNC_HOLD_UNTIL_REST));
+    TEST_ASSERT_EQUAL(BODY_SYNC_INVALID, body_sync_answer_as(host.sync, &c, (body_sync_hold_t)(BODY_SYNC_HOLD_UNTIL_SETTLED + 1)));
     TEST_ASSERT_EQUAL(BODY_SYNC_INVALID, body_sync_answer_as(host.sync, &c, (body_sync_hold_t)7));
     body_sync_authority_t a;
     TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
@@ -1316,11 +1250,9 @@ static void test_a_copy_stops_without_news_and_after_a_jump(void) {
     b3Body_SetLinearVelocity(host.bodies[0], (b3Vec3){0.0f, 0.0f, 0.0f});
     tick_all();
     tick_all(); /* the copy jumps, and steps once from there */
-#ifdef SEAM_REAL
     for (int i = 0; i < 6; i++) {
         tick_all(); /* playback delay, and the pace catching up the dark ticks */
     }
-#endif
     TEST_ASSERT_TRUE_MESSAGE(fabsf(b3Body_GetPosition(guest.bodies[0]).x - 12.0f) < 0.02f, "a placed copy drifted on its old velocity");
 }
 
@@ -1515,24 +1447,6 @@ static void test_a_forced_move_to_the_owner_starts_with_no_holder(void) {
     TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, a.holder);
 }
 
-/* A guest's interaction body bound on the host counts toward that guest's bound from the bind, so
-   its unbind and moves never take the count below zero. */
-static void test_a_bound_interaction_body_counts_for_its_owner(void) {
-    const sync_authority_t *auth = body_sync_core_authority(host.sync);
-    TEST_ASSERT_EQUAL_UINT32(0, sync_authority_owned(auth, GUEST));
-    const body_sync_id_t id = body_sync_id_make(5, 2);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(host.sync, body_sync_id_make(5, 1)));
-    body_sync_bind_t bind = {.body = host.bodies[5], .body_class = BODY_SYNC_CLASS_LIGHT, .authority = GUEST, .hold = BODY_SYNC_HOLD_UNTIL_REST};
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(host.sync, id, &bind));
-    TEST_ASSERT_EQUAL_UINT32(1, sync_authority_owned(auth, GUEST));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(host.sync, id));
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, sync_authority_owned(auth, GUEST), "the count fell below zero");
-    const body_sync_id_t again = body_sync_id_make(5, 3);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(host.sync, again, &bind));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, again, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
-    TEST_ASSERT_EQUAL_UINT32(0, sync_authority_owned(auth, GUEST));
-}
-
 /* A late joiner's world for body_sync_table_apply: scene bodies in slots 0 and 1, spawns made on
    demand in the air with no floor below; template 1 cannot be made. */
 typedef struct joiner {
@@ -1595,7 +1509,6 @@ static body_sync_t *joiner_start(void) {
     joiner_make(0, (const float[3]){0.0f, 1.0f, 0.0f}, UNIT);
     joiner_make(1, (const float[3]){1.0f, 1.0f, 0.0f}, UNIT);
     body_sync_config_t config = config_for(joiner.world, OTHER);
-    config.light_mass_max = 20.0f;
     body_sync_t *seam = body_sync_create(&config);
     TEST_ASSERT_NOT_NULL(seam);
     body_sync_seat_joined(seam, BODY_SYNC_SEAT_HOST);
@@ -1623,7 +1536,6 @@ static void test_a_late_joiner_takes_its_table_whole_or_not_at_all(void) {
     joiner_make(0, (const float[3]){0.0f, 1.0f, 0.0f}, UNIT);
     joiner_make(1, (const float[3]){1.0f, 1.0f, 0.0f}, UNIT);
     body_sync_config_t config = config_for(joiner.world, OTHER);
-    config.light_mass_max = 20.0f; /* a light copy with no holder would be simulated here, and fall */
     body_sync_t *seam = body_sync_create(&config);
     TEST_ASSERT_NOT_NULL(seam);
     body_sync_seat_joined(seam, BODY_SYNC_SEAT_HOST);
@@ -2275,12 +2187,7 @@ static void test_a_guests_old_generation_is_stale_after_the_host_rebinds(void) {
     uint32_t first = old_size;
     while (body_sync_write_state(guest.sync, BODY_SYNC_SEAT_HOST, packet, CAPACITY, &old_size)) {
     }
-#ifdef SEAM_REAL
     old_size = first;
-#else
-    (void)first;
-    old_size = STUB_HEADER_BYTES + STUB_BODY_BYTES;
-#endif
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(host.sync, old));
     body_sync_bind_t bind = {.body = host.bodies[0], .body_class = BODY_SYNC_CLASS_LIGHT, .authority = GUEST, .number = was.number};
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(host.sync, fresh, &bind));
@@ -2486,7 +2393,7 @@ int main(void) {
     RUN_TEST(test_a_released_claim_is_withdrawn);
     RUN_TEST(test_the_owner_keeps_its_hold_through_the_grant);
     RUN_TEST(test_the_host_does_not_echo_a_guests_bodies);
-    RUN_TEST(test_the_line_follows_a_clock_that_falls_behind);
+    RUN_TEST(test_the_line_is_the_hosts_own_tick);
     RUN_TEST(test_writes_stay_within_the_limits);
     RUN_TEST(test_new_owners_start_without_the_old_carrier);
     RUN_TEST(test_a_stale_release_does_not_undo_a_forced_move);
@@ -2528,7 +2435,6 @@ int main(void) {
     RUN_TEST(test_a_refused_claim_keeps_the_owners_base);
     RUN_TEST(test_a_base_heard_while_a_claim_waits_survives_its_refusal);
     RUN_TEST(test_a_forced_move_to_the_owner_starts_with_no_holder);
-    RUN_TEST(test_a_bound_interaction_body_counts_for_its_owner);
     RUN_TEST(test_a_late_joiner_takes_its_table_whole_or_not_at_all);
     RUN_TEST(test_a_table_the_seam_cannot_bind_changes_nothing);
     RUN_TEST(test_a_rotation_off_a_unit_within_the_tolerance_is_normalised);

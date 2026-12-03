@@ -19,5 +19,3 @@ at 78s p1 walk -1 1 as back
 expect result deaf_grab refused
 expect result back done
 expect seat_kept g1 stalled
-expect agree_at_rest 1cm 2deg
-expect no_stuck

@@ -173,7 +173,7 @@ uint32_t body_sync_cues_relay_tick(body_sync_cues_t *cues, uint8_t origin, bool 
 
 /* A cue at `tick` is due against `picture`, this endpoint's picture of its origin, once the
    picture has reached it on the 32-bit circle. An unknown picture (no state of that origin
-   played yet; on the stub, a seat with no body played) has nothing to wait for: due. */
+   played yet) has nothing to wait for: due. */
 bool body_sync_cues_due(body_sync_cue_picture_t picture, uint32_t tick);
 
 /* Holds a cue taken as PLAY at `tick` (the count its picture runs on), from the caller's tick

@@ -26,7 +26,7 @@ static const body_sync_scene_entry_t *scene_named(const char *name) {
 
 static body_sync_stand_t *stand_for(const char *scene_name, uint32_t guests) {
     char text[256];
-    snprintf(text, sizeof(text), "scenario build\nscene %s\nguests %u\nend 10t\nexpect no_stuck\n", scene_name, guests);
+    snprintf(text, sizeof(text), "scenario build\nscene %s\nguests %u\nend 10t\n", scene_name, guests);
     body_sync_error_t error;
     TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_parse(text, strlen(text), &scenario, &error), error.text);
     const body_sync_scene_entry_t *entry = scene_named(scene_name);
@@ -122,7 +122,7 @@ static char *run_two_walk(size_t *size, const body_sync_report_t **report_out, b
     return json;
 }
 
-static void test_two_walk_runs_on_the_stub_and_writes_metrics(void) {
+static void test_two_walk_runs_and_writes_metrics(void) {
     size_t size = 0;
     const body_sync_report_t *report;
     body_sync_stand_t *stand;
@@ -167,7 +167,7 @@ static void test_facing_and_activity_travel_to_the_other_endpoint(void) {
     const char *text = "scenario facing\nscene two_chars_item\nguests 1\nsettle 1s\n"
                        "p0 walk -5 0\n"
                        "p1 walk box\np1 grab box\np1 wait 300ms\np1 throw 4 0.5 -3\np1 punch\n"
-                       "expect no_stuck\n";
+                       "";
     body_sync_error_t error;
     TEST_ASSERT_TRUE_MESSAGE(body_sync_scenario_parse(text, strlen(text), &scenario, &error), error.text);
     scene_named("two_chars_item")->build(&scene);
@@ -211,11 +211,11 @@ static void test_facing_and_activity_travel_to_the_other_endpoint(void) {
 
 static void test_create_refuses_what_the_scene_lacks(void) {
     const char *texts[] = {
-        "scenario x\nscene two_chars_item\np1 grab nothing_here\nexpect no_stuck\n",
-        "scenario x\nscene stack10\nguests 1\np1 drop\nexpect no_stuck\n",
-        "scenario x\nscene glass_door\np0 recall floor\nexpect no_stuck\n", /* a static body is never bound */
-        "scenario x\nscene glass_door\np0 remove floor\nexpect no_stuck\n",
-        "scenario x\nscene glass_door\np0 recall rock_a to 0 0.2 500\nexpect no_stuck\n", /* past the scene's bounds */
+        "scenario x\nscene two_chars_item\np1 grab nothing_here\n",
+        "scenario x\nscene stack10\nguests 1\np1 drop\n",
+        "scenario x\nscene glass_door\np0 recall floor\n", /* a static body is never bound */
+        "scenario x\nscene glass_door\np0 remove floor\n",
+        "scenario x\nscene glass_door\np0 recall rock_a to 0 0.2 500\n", /* past the scene's bounds */
     };
     const char *scenes[] = {"two_chars_item", "two_chars_item", "glass_door", "glass_door", "glass_door"};
     for (int i = 0; i < 5; i++) {
@@ -227,9 +227,6 @@ static void test_create_refuses_what_the_scene_lacks(void) {
         TEST_ASSERT_TRUE(error.text[0] != '\0');
     }
 }
-
-static bool plant_hold_fixed;        /* --plant-hold-fixed: the hold case must fail */
-static bool plant_heavy_throw_light; /* --plant-heavy-throw-light: the heavy throw case must fail */
 
 /* Whether any shape of `body` overlaps the character's capsule grown by `margin`. Measured in the
    body's frame by Box3D, not by the hold point's arithmetic. */
@@ -286,9 +283,6 @@ static void test_a_held_body_never_overlaps_its_holder(void) {
         catalog[i].build(&scene);
         body_sync_error_t error;
         TEST_ASSERT_TRUE_MESSAGE(stand_world_build(&w, &scene, scene.player_count, &error), error.text);
-        if (plant_hold_fixed) {
-            stand_testing_plant_hold_forward(&w, 0.6f);
-        }
         for (uint8_t p = 0; p < scene.player_count; p++) {
             for (uint32_t slot = 0; slot < scene.body_count; slot++) {
                 const body_sync_body_desc_t *b = &scene.bodies[slot];
@@ -341,9 +335,6 @@ static body_sync_stand_t *heavy_throw_stand(const char *throw_line) {
 static void test_a_heavy_throw_flies_at_the_games_heavy_speed(void) {
     body_sync_stand_t *stand = heavy_throw_stand("p0 throw -2 1 3");
     const body_sync_character_tuning_t *t = &scene.character;
-    if (plant_heavy_throw_light) {
-        stand_testing_plant_heavy_throw_light(stand);
-    }
     stand_world_t *w = stand_testing_world(stand, 0);
     uint32_t cabinet = UINT32_MAX, her = scene.body_count;
     for (uint32_t slot = 0; slot < scene.body_count; slot++) {
@@ -450,7 +441,7 @@ static void test_net_stats_add_up_and_format_every_field(void) {
         }
         body_sync_stats_format(text, sizeof(text), &seam_before[e], NULL, 0.0);
         static const char *const seam_fields[] = {"bodies", "local", "owned", " h ", "g1", "offset corrections (hidden)", "mean", "max", "seam out", "seam in", "hdr", "copy", "sim",
-                                                  "held", "auth", "takes", "refused", "reclaims", "returns", "stale", "rejected", "bad", "deferred"};
+                                                  "held", "auth", "stale", "rejected", "bad", "deferred"};
         for (size_t i = 0; i < sizeof(seam_fields) / sizeof(seam_fields[0]); i++) {
             TEST_ASSERT_NOT_NULL_MESSAGE(strstr(text, seam_fields[i]), seam_fields[i]);
         }
@@ -559,16 +550,12 @@ static void test_net_stats_rates_never_go_negative(void) {
     TEST_ASSERT_TRUE(n < sizeof(small));
 }
 
-int main(int argc, char **argv) {
-    for (int i = 1; i < argc; i++) {
-        plant_hold_fixed = plant_hold_fixed || strcmp(argv[i], "--plant-hold-fixed") == 0;
-        plant_heavy_throw_light = plant_heavy_throw_light || strcmp(argv[i], "--plant-heavy-throw-light") == 0;
-    }
+int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_every_scene_builds_identically_on_every_endpoint);
     RUN_TEST(test_damping_is_built_and_hashed);
     RUN_TEST(test_view_walks_one_endpoint);
-    RUN_TEST(test_two_walk_runs_on_the_stub_and_writes_metrics);
+    RUN_TEST(test_two_walk_runs_and_writes_metrics);
     RUN_TEST(test_one_seed_twice_in_one_process_gives_equal_metrics);
     RUN_TEST(test_facing_and_activity_travel_to_the_other_endpoint);
     RUN_TEST(test_create_refuses_what_the_scene_lacks);

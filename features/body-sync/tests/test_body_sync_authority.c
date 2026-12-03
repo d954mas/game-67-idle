@@ -6,8 +6,8 @@
 #include "unity.h"
 
 /* The decisions the real shell leaves to authority, without Box3D: where a body's state goes,
-   which record kind, when a settled hold ends, what a holder names, which motion a take
-   continues with, and what a handover record carries. */
+   which record kind, when a settled hold ends, what a holder names, and what a handover record
+   carries. */
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -49,15 +49,15 @@ static void test_routes_and_record_kinds(void) {
 static void test_a_settled_hold_ends_where_it_should(void) {
     start();
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&host, A, BODY_SYNC_HOLD_UNTIL_SETTLED));
-    TEST_ASSERT_FALSE(sync_authority_settle(&host, A, false, false, false, 0));
+    TEST_ASSERT_FALSE(sync_authority_settle(&host, A, false, false, 0));
     TEST_ASSERT_EQUAL_UINT8(BODY_SYNC_HOLD_UNTIL_SETTLED, sync_authority_body(&host, A)->hold);
-    TEST_ASSERT_TRUE(sync_authority_settle(&host, A, true, false, false, 0));
+    TEST_ASSERT_TRUE(sync_authority_settle(&host, A, true, false, 0));
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_HOLD_UNTIL_RELEASE, sync_authority_body(&host, A)->hold, "the host did not end its settled hold");
-    TEST_ASSERT_FALSE(sync_authority_settle(&host, A, true, true, true, 0)); /* no settled hold any more */
-    TEST_ASSERT_FALSE(sync_authority_settle(&host, B, true, true, true, 0)); /* not local */
+    TEST_ASSERT_FALSE(sync_authority_settle(&host, A, true, true, 0)); /* no settled hold any more */
+    TEST_ASSERT_FALSE(sync_authority_settle(&host, B, true, true, 0)); /* not local */
     /* a guest's settled hold ends with a release to the host */
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, B, BODY_SYNC_HOLD_UNTIL_SETTLED));
-    TEST_ASSERT_TRUE(sync_authority_settle(&guest, B, false, true, true, 0));
+    TEST_ASSERT_TRUE(sync_authority_settle(&guest, B, false, true, 0));
     uint8_t record[STUB_RECORD_BYTES_MAX];
     uint32_t size = 0;
     TEST_ASSERT_TRUE(sync_authority_peek(&guest, BODY_SYNC_SEAT_HOST, record, sizeof(record), &size));
@@ -74,26 +74,6 @@ static void test_a_holder_is_named_by_its_low_generation_bits(void) {
     TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, sync_authority_holder_id(&host, 3, 6, 4));
     TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, sync_authority_holder_id(&host, 7, 1, 4));
     TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, sync_authority_holder_id(&host, BODY_SYNC_BODIES_MAX, 1, 4));
-}
-
-/* The locks continue the record, else the state, else the bind; the type is the hold's: kinematic
-   while held, else the base's, whatever current type the last owner sent. */
-static void test_a_take_continues_the_locks_and_the_hold_decides_the_type(void) {
-    start();
-    sync_authority_body_t *b = sync_authority_body(&guest, A);
-    TEST_ASSERT_EQUAL_UINT8(2, sync_authority_resume_locks(b, false, 1, 2)); /* the bind */
-    TEST_ASSERT_EQUAL_UINT8(1, sync_authority_resume_locks(b, true, 1, 2)); /* the state received */
-    b->take_motion = true;
-    b->take_locks = 7;
-    TEST_ASSERT_EQUAL_UINT8(7, sync_authority_resume_locks(b, true, 1, 2)); /* the record */
-    sync_authority_received_motion(b, true, true, 0);
-    TEST_ASSERT_FALSE_MESSAGE(sync_authority_resume_kinematic(b), "a received type was adopted");
-    sync_authority_received_base(b, true);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
-    TEST_ASSERT_TRUE_MESSAGE(sync_authority_resume_kinematic(b), "a kinematic base did not stay so");
-    b->base_kinematic = false;
-    b->holder = C;
-    TEST_ASSERT_TRUE_MESSAGE(sync_authority_resume_kinematic(b), "a held body was not kinematic");
 }
 
 /* What a forced move announces: the flags and motion the host holds for the body, and the
@@ -223,14 +203,12 @@ static void test_a_claim_after_half_the_circle_of_other_claims_is_answered(void)
     TEST_ASSERT_EQUAL_UINT8(1, sync_authority_body(&host, A)->seat);
 }
 
-static bool plant_claim_limit_off; /* --plant-claim-limit-off: the unanswered claim case must hang and fail */
 
 /* The host's answer is lost: the claimant releases the body as refused within
    SYNC_POLICY_CLAIM_ANSWER_MAX_S, never before, and the release reaching a host that granted the
    claim meanwhile leaves the body with the host, so somebody simulates it. */
 static void test_an_unanswered_claim_ends_within_the_limit(void) {
     start();
-    guest.plant_claim_limit_off = plant_claim_limit_off;
     const uint32_t hz = 60, from = 100, limit = (uint32_t)ceilf(SYNC_POLICY_CLAIM_ANSWER_MAX_S * (float)hz);
     guest.now = from;
     uint8_t record[STUB_RECORD_BYTES_MAX];
@@ -284,15 +262,12 @@ static void test_a_seat_that_left_keeps_the_carrier(void) {
 
 enum { GRACE = 6 }; /* the shell's grace in ticks, a round trip and a delay */
 static sync_authority_t other;
-static bool plant_revoked_as_arbitrated; /* --plant-revoked-as-arbitrated: the revocation cases must fail */
-static bool plant_target_any;            /* --plant-target-any-ownership: the target's ownership case must fail */
 
-/* Guests 1 and 2 of a host in the interaction mode, all with the host's light body A. */
+/* Guests 1 and 2 of a host, all with the host's body A. */
 static void contact_start(void) {
     sync_authority_t *sides[] = {&host, &guest, &other};
     for (uint8_t i = 0; i < 3; i++) {
         sync_authority_init(sides[i], i, SEATS, error, sizeof(error));
-        sides[i]->mode = SYNC_POLICY_INTERACTION;
         sides[i]->now = 100;
         TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_bind(sides[i], A, BODY_SYNC_SEAT_HOST, 0));
     }
@@ -300,9 +275,6 @@ static void contact_start(void) {
         sync_authority_seat_joined(&host, i);
         sync_authority_seat_joined(sides[i], BODY_SYNC_SEAT_HOST);
     }
-    host.plant_revoked_as_arbitrated = plant_revoked_as_arbitrated;
-    host.plant_target_any_ownership = plant_target_any;
-    sync_authority_body(&host, A)->takable = true;
 }
 
 /* Every record `from` (seat `from_seat`) owes `to_seat`, received by `to` in order. */
@@ -330,15 +302,17 @@ static body_sync_contact_verdict_t check_id(uint8_t seat, body_sync_id_t id, uin
 }
 static body_sync_contact_verdict_t check(uint8_t seat, uint16_t number) { return check_id(seat, A, number); }
 
-/* `g` (seat `seat`) takes A and the host grants it; with `hear`, the grant comes back. Returns
-   the number the guest's contact claims named while the take waited. */
-static uint16_t take_of(sync_authority_t *g, uint8_t seat, bool hear) {
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_take(g, A));
-    uint16_t number = 0;
-    TEST_ASSERT_TRUE_MESSAGE(sync_authority_contact_number(g, sync_authority_body(g, A), &number), "a waiting take names no number");
+/* `g` (seat `seat`) claims A for a flight and the host grants it; with `hear`, the grant comes
+   back. Returns the grant's number. */
+static uint16_t grant_of(sync_authority_t *g, uint8_t seat, bool hear) {
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(g, A, BODY_SYNC_HOLD_UNTIL_SETTLED));
     deliver(g, seat, &host, BODY_SYNC_SEAT_HOST);
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(seat, sync_authority_body(&host, A)->seat, "the take was refused");
-    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_CONTACT_OK, check(seat, number), "the waiting take's number is not the grant's");
+    body_sync_claim_event_t claim;
+    TEST_ASSERT_TRUE(sync_authority_poll(&host, &claim));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_answer(&host, &claim, true, SYNC_AUTHORITY_AS_CLAIMED));
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(seat, sync_authority_body(&host, A)->seat, "the claim was refused");
+    uint16_t number = sync_authority_body(&host, A)->number;
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_CONTACT_OK, check(seat, number), "the grant's number does not count");
     if (hear) {
         deliver(&host, BODY_SYNC_SEAT_HOST, g, seat);
         uint16_t after = 0;
@@ -348,9 +322,9 @@ static uint16_t take_of(sync_authority_t *g, uint8_t seat, bool hear) {
     return number;
 }
 
-static uint16_t own_by_take(sync_authority_t *g, uint8_t seat) {
+static uint16_t own_by_grant(sync_authority_t *g, uint8_t seat) {
     see_host(g);
-    return take_of(g, seat, true);
+    return grant_of(g, seat, true);
 }
 
 /* A claim of an ownership that ended without a recall: OK through the grace, STALE after. */
@@ -377,7 +351,7 @@ static void expect_revoked(uint16_t n, const char *what) {
 
 static void test_contact_of_a_body_owned_now(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, check(1, n));
     host.now += 10000; /* owning has no grace */
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, check(1, n));
@@ -395,7 +369,7 @@ static void test_contact_of_a_body_owned_now(void) {
    the claim counts through the grace, then no more. */
 static void test_contact_after_a_voluntary_release(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     const float before[3] = {1.0f, 2.0f, 0.0f}, at[3] = {1.0f, 2.0f, 3.0f};
     sync_authority_received_pose(&host, sync_authority_body(&host, A), 1, 10, 0, 10.0f, before);
     host.now += 2u;
@@ -426,11 +400,6 @@ static float ring_travel(const sync_authority_body_t *b) {
     return fastest;
 }
 
-static bool plant_grows; /* --plant-evidence-grows-over-gaps: the gap cases must fail */
-/* --plant-approach-from-ring, --plant-evidence-age-unbounded, --plant-teleport-keeps-ring: the
-   approach, lag and teleport cases must fail. */
-static bool plant_ring_approach, plant_age, plant_teleport;
-static bool plant_rewind_off; /* --plant-target-rewind-off: the flying target case must fail */
 static sync_authority_t *path_host;
 
 /* The host's `now`, then a state of `b` from seat 1 (2 ticks of jitter granted, the box's speed
@@ -477,11 +446,6 @@ static void path_start(void) {
     path_host = calloc(1, sizeof(*path_host));
     path_body = calloc(1, sizeof(*path_body));
     path_other = calloc(1, sizeof(*path_other));
-    path_host->plant_evidence_grows_over_gaps = plant_grows;
-    path_host->plant_approach_from_ring = plant_ring_approach;
-    path_host->plant_evidence_age_unbounded = plant_age;
-    path_host->plant_teleport_keeps_ring = plant_teleport;
-    path_host->plant_target_rewind_off = plant_rewind_off;
     path_body->seat = path_other->seat = 1;
     path_body->number = path_other->number = 3;
     path_push = 0.0f;
@@ -785,10 +749,10 @@ static void test_a_flying_target_is_judged_where_its_path_had_it(void) {
    and the new owner's own ownership is OK. */
 static void test_contact_after_a_take_by_another_seat(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(&guest, A));
     deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST);
-    uint16_t m = own_by_take(&other, 2);
+    uint16_t m = own_by_grant(&other, 2);
     TEST_ASSERT_TRUE(m != n);
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, check(2, m));
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, check(2, n));
@@ -810,166 +774,17 @@ static void test_contact_after_a_flight_returns(void) {
     deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
     TEST_ASSERT_TRUE(sync_authority_contact_number(&guest, sync_authority_body(&guest, A), &n));
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, check(1, n));
-    TEST_ASSERT_TRUE(sync_authority_settle(&guest, A, false, true, true, 0)); /* it met a body it may not take */
+    TEST_ASSERT_TRUE(sync_authority_settle(&guest, A, false, true, 0)); /* it met a body it may not take */
     deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST);
     TEST_ASSERT_EQUAL_UINT8(BODY_SYNC_SEAT_HOST, sync_authority_body(&host, A)->seat);
     expect_grace(1, n, "the claim of the contact that ended the flight");
 }
 
-/* The guest releases at the flight's return and takes the body again before the host's answer
-   to the release arrives: the waiting take names the number its grant gives. */
-static void test_contact_of_a_retake_before_the_release_is_heard(void) {
-    contact_start();
-    uint16_t n = own_by_take(&guest, 1);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(&guest, A));
-    uint16_t again = take_of(&guest, 1, false); /* no see_host: the release is unheard */
-    TEST_ASSERT_TRUE(again != n);
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, check(1, again));
-    deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
-    uint16_t heard = 0;
-    TEST_ASSERT_TRUE(sync_authority_contact_number(&guest, sync_authority_body(&guest, A), &heard));
-    TEST_ASSERT_EQUAL_UINT16_MESSAGE(again, heard, "the guest named another number once it heard");
-    TEST_ASSERT_TRUE(sync_authority_local(&guest, sync_authority_body(&guest, A)));
-}
-
-/* The guest takes A again with no see_host first. `known`: it can know the host's number, and
-   names the grant's while the take waits; else it names none (no claim on a guessed number).
-   Either way it names the grant's once it hears. */
-static void retake_names_the_grant(bool known, const char *what) {
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_take(&guest, A));
-    uint16_t named = 0;
-    bool names = sync_authority_contact_number(&guest, sync_authority_body(&guest, A), &named);
-    deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST);
-    const sync_authority_body_t *h = sync_authority_body(&host, A);
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(1, h->seat, what);
-    if (known) {
-        TEST_ASSERT_TRUE_MESSAGE(names, what);
-        TEST_ASSERT_EQUAL_UINT16_MESSAGE(h->number, named, what);
-    } else {
-        TEST_ASSERT_FALSE_MESSAGE(names, what);
-    }
-    deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
-    TEST_ASSERT_TRUE_MESSAGE(sync_authority_contact_number(&guest, sync_authority_body(&guest, A), &named), what);
-    TEST_ASSERT_EQUAL_UINT16_MESSAGE(h->number, named, what);
-    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_CONTACT_OK, check(1, named), what);
-}
-
-/* A claim released before its answer: the host withdraws it and moves nothing. Its relayed states
-   name no newer number, so the guest still cannot know, however late it takes again. */
-static void test_contact_of_a_retake_after_a_withdrawn_claim(void) {
-    contact_start();
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_SETTLED));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(&guest, A));
-    deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST);
-    TEST_ASSERT_EQUAL_UINT16(0, sync_authority_body(&host, A)->number);
-    see_host(&guest); /* the host's states, seconds later: the same number */
-    host.now += 600;
-    retake_names_the_grant(false, "a re-take after a withdrawn claim");
-}
-
-/* A release that crosses its take's grant: the host moves twice. Heard in any order, the guest
-   ends on the host's number. */
-static void test_contact_of_a_retake_after_a_release_crossed_the_grant(void) {
-    static const char *orders[] = {"re-take before hearing anything", "the host's move of the release heard first",
-                                   "the grant heard before the release reached the host"};
-    for (int order = 0; order < 3; order++) {
-        contact_start();
-        see_host(&guest);
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_take(&guest, A));
-        deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST); /* granted */
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(&guest, A));
-        if (order == 2) {
-            deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1); /* a stale grant */
-        }
-        deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST); /* the release crosses the grant */
-        TEST_ASSERT_EQUAL_UINT8(BODY_SYNC_SEAT_HOST, sync_authority_body(&host, A)->seat);
-        TEST_ASSERT_EQUAL_UINT16(2, sync_authority_body(&host, A)->number);
-        if (order >= 1) {
-            deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
-        }
-        retake_names_the_grant(order >= 1, orders[order]);
-    }
-}
-
-/* A take refused while the guest released it: no move, a refusal mark. The refusal record
-   settles the number, and the re-take names the grant's, two on. */
-static void test_contact_of_a_retake_after_a_refused_released_take(void) {
-    contact_start();
-    sync_authority_host_active(&host, A, true);
-    see_host(&guest);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_take(&guest, A));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(&guest, A));
-    deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST);
-    TEST_ASSERT_EQUAL_UINT16(0, sync_authority_body(&host, A)->number);
-    deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1); /* the refusal */
-    sync_authority_host_active(&host, A, false);
-    retake_names_the_grant(true, "a re-take after a refused take it released");
-    TEST_ASSERT_EQUAL_UINT16(2, sync_authority_body(&host, A)->number);
-}
-
-/* The host grants a take and moves the body on by force before the answer leaves: the answer
-   names another seat, which the guest reads as a refusal, and the host marks the same. */
-static void test_contact_of_a_retake_after_a_grant_overtaken_by_a_forced_move(void) {
-    static const char *kinds[] = {"a take-back", "a host claim", "an assign to the host", "an assign to another seat",
-                                  "a grant to another seat"};
-    for (int kind = 0; kind < 5; kind++) {
-        contact_start();
-        see_host(&guest);
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_take(&guest, A));
-        deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST); /* granted, the answer not sent */
-        TEST_ASSERT_EQUAL_UINT8(1, sync_authority_body(&host, A)->seat);
-        if (kind == 0) {
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_reclaim(&host, A));
-            sync_authority_settled(&host, A);
-        } else if (kind == 1) {
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&host, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
-        } else if (kind == 2) {
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_assign(&host, A, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
-        } else if (kind == 3) {
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_assign(&host, A, 2, BODY_SYNC_HOLD_UNTIL_RELEASE));
-        } else {
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&other, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
-            deliver(&other, 2, &host, BODY_SYNC_SEAT_HOST);
-            body_sync_claim_event_t c;
-            TEST_ASSERT_TRUE(sync_authority_poll(&host, &c));
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_answer(&host, &c, true, SYNC_AUTHORITY_AS_CLAIMED));
-        }
-        deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1); /* the answer, naming another seat */
-        TEST_ASSERT_FALSE_MESSAGE(sync_authority_local(&guest, sync_authority_body(&guest, A)), kinds[kind]);
-        if (kind >= 3) { /* seat 2 gives it back, so a take can be granted */
-            deliver(&host, BODY_SYNC_SEAT_HOST, &other, 2);
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(&other, A));
-            deliver(&other, 2, &host, BODY_SYNC_SEAT_HOST);
-            deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
-        }
-        TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, sync_authority_body(&host, A)->seat, kinds[kind]);
-        retake_names_the_grant(true, kinds[kind]);
-    }
-}
-
-/* A release crosses the grant and a relayed host state names the new number before the record
-   does: the state settles nothing (it carries no refusal mark); the record does. */
-static void test_contact_of_a_retake_primed_by_a_relayed_state(void) {
-    for (int heard = 0; heard < 2; heard++) {
-        contact_start();
-        see_host(&guest);
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_take(&guest, A));
-        deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST);
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(&guest, A));
-        deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST); /* crosses the grant */
-        see_host(&guest);                               /* the state, ahead of the record */
-        if (heard) {
-            deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
-        }
-        retake_names_the_grant(heard != 0, heard ? "the record heard after the state" : "only the state heard");
-    }
-}
-
 /* A seat that left gets nothing of an end's grace: its session is over. */
 static void test_contact_of_an_arbitrated_end_lapses_when_the_seat_leaves(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_reclaim(&host, A));
+    uint16_t n = own_by_grant(&guest, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&host, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, check(1, n));
     sync_authority_seat_left(&host, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, check(1, n));
@@ -980,45 +795,36 @@ static void test_contact_of_an_arbitrated_end_lapses_when_the_seat_leaves(void) 
    never once the host recalled it. */
 static void test_target_states_count_only_under_a_claimable_ownership(void) {
     contact_start();
-    own_by_take(&guest, 1);
+    own_by_grant(&guest, 1);
     sync_authority_body_t *b = sync_authority_body(&host, A);
     const float at[3] = {1.0f, 0.0f, 0.0f};
     sync_authority_received_pose(&host, b, 1, 40, 0, 10.0f, at);
     TEST_ASSERT_NOT_NULL_MESSAGE(sync_authority_pose_at(&host, b, 1, 42, GRACE), "the owner's state of its target was lost");
     TEST_ASSERT_NULL(sync_authority_pose_at(&host, b, 2, 42, GRACE)); /* another seat's claim */
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_reclaim(&host, A));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&host, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
     uint32_t end = host.now;
     host.now = end + GRACE;
     TEST_ASSERT_NOT_NULL_MESSAGE(sync_authority_pose_at(&host, b, 1, 42, GRACE), "the take-back's grace lost the target's states");
     host.now = end + GRACE + 1u;
     TEST_ASSERT_NULL_MESSAGE(sync_authority_pose_at(&host, b, 1, 42, GRACE), "a target taken back was judged at the guest's old state");
     contact_start();
-    own_by_take(&guest, 1);
+    own_by_grant(&guest, 1);
     b = sync_authority_body(&host, A);
     sync_authority_received_pose(&host, b, 1, 40, 0, 10.0f, at);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_assign(&host, A, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
     TEST_ASSERT_NULL_MESSAGE(sync_authority_pose_at(&host, b, 1, 42, GRACE), "a recalled target was judged at the guest's old state");
 }
 
-/* Arbitration: the host settles a contest. The guest simulated on until it heard, so its claims
-   of the old number count through the grace. */
-static void test_contact_after_a_take_back_counts_within_the_grace(void) {
-    contact_start();
-    uint16_t n = own_by_take(&guest, 1);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_reclaim(&host, A));
-    expect_grace(1, n, "a take-back");
-}
-
 static void test_contact_after_a_host_claim_counts_within_the_grace(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&host, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
     expect_grace(1, n, "a host claim");
 }
 
 static void test_contact_after_a_grant_to_another_seat_counts_within_the_grace(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&other, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
     deliver(&other, 2, &host, BODY_SYNC_SEAT_HOST);
     body_sync_claim_event_t c;
@@ -1031,21 +837,21 @@ static void test_contact_after_a_grant_to_another_seat_counts_within_the_grace(v
 /* Revocation: the host recalls the body; the recall drops the guest's late claims for good. */
 static void test_contact_revoked_by_an_assign_to_the_host(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_assign(&host, A, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
     expect_revoked(n, "an assign to the host");
 }
 
 static void test_contact_revoked_by_an_assign_to_another_seat(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_assign(&host, A, 2, BODY_SYNC_HOLD_UNTIL_RELEASE));
     expect_revoked(n, "an assign to another seat");
 }
 
 static void test_contact_revoked_by_an_assign_to_the_same_seat(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_assign(&host, A, 1, BODY_SYNC_HOLD_UNTIL_RELEASE));
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, check(1, sync_authority_body(&host, A)->number)); /* the new ownership */
     expect_revoked(n, "an assign to the same seat");
@@ -1054,7 +860,7 @@ static void test_contact_revoked_by_an_assign_to_the_same_seat(void) {
 /* A seat that left: its ownerships are revoked, and joining again starts it afresh. */
 static void test_contact_revoked_when_the_seat_left(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     sync_authority_seat_left(&host, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_REVOKED, check(1, n));
     host.now += 1000;
@@ -1066,45 +872,17 @@ static void test_contact_revoked_when_the_seat_left(void) {
 /* A repeated join without a leave keeps what the seat's ownerships ended as. */
 static void test_contact_ends_survive_a_repeated_join(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_assign(&host, A, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
     sync_authority_seat_joined(&host, 1);
     TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_REVOKED, check(1, n));
-}
-
-/* A refused take's states declared a number the seat never gets: its contacts never count,
-   neither when another seat gets that number nor when this seat owns the body later. */
-static void test_contact_of_a_refused_take_never_counts(void) {
-    contact_start();
-    sync_authority_host_active(&host, A, true); /* the host's own agents set it going: no take */
-    see_host(&guest);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_take(&guest, A));
-    uint16_t predicted = 0;
-    TEST_ASSERT_TRUE(sync_authority_contact_number(&guest, sync_authority_body(&guest, A), &predicted));
-    deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST);
-    TEST_ASSERT_EQUAL_UINT8(BODY_SYNC_SEAT_HOST, sync_authority_body(&host, A)->seat);
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, check(1, predicted));
-    deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
-    sync_authority_host_active(&host, A, false);
-    uint16_t m = own_by_take(&other, 2);
-    TEST_ASSERT_EQUAL_UINT16(predicted, m); /* the number the refused take's states carried */
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, check(1, predicted));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(&other, A));
-    deliver(&other, 2, &host, BODY_SYNC_SEAT_HOST);
-    uint16_t later = own_by_take(&guest, 1);
-    TEST_ASSERT_TRUE(later != predicted);
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, check(1, later));
-    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_CONTACT_STALE, check(1, predicted), "a refused take's number became the seat's");
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(&guest, A));
-    deliver(&guest, 1, &host, BODY_SYNC_SEAT_HOST);
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, check(1, predicted));
 }
 
 /* Ids, generations, seats and numbers straight from a peer: never a crash, STALE unless they
    name the body, the seat and the number exactly. */
 static void test_contact_fuzzed_ids_are_stale(void) {
     contact_start();
-    uint16_t n = own_by_take(&guest, 1);
+    uint16_t n = own_by_grant(&guest, 1);
     uint32_t x = 0x9E3779B9u;
     const body_sync_id_t edges[] = {BODY_SYNC_ID_NONE, 0xFFFFFFFFu, body_sync_id_make(1, 0), body_sync_id_make(1, 2),
                                     body_sync_id_make(BODY_SYNC_BODIES_MAX, 1), body_sync_id_make(0xFFFF, 1), body_sync_id_make(0xFFFF, 0xFFFF)};
@@ -1139,81 +917,6 @@ static void test_evidence_is_capped_and_broken_boxes_never_touch(void) {
     TEST_ASSERT_TRUE(isinf(sync_policy_box_gap(lo, inf_hi, lo, hi)));
 }
 
-
-/* The host's word that its copy stands on a guest's rest pose speaks for one rest episode of one
-   ownership: she takes it only for a body she owns by interaction under the number it names, and
-   only with the stamp of the episode her body is in now; an earlier episode's word is late, a stamp
-   she never sent is refused, and neither is kept for a later rest. A new episode or a hold change
-   forgets the word heard. It never goes from a guest, goes out after any announcement owed, and a
-   move of the body drops it unsent, as the host's own word unsaid does. */
-static void deliver_word(uint16_t number, uint32_t tick, uint32_t *stale) {
-    uint8_t record[STUB_RECORD_BYTES_MAX];
-    char why[64];
-    stub_record_t word = {.type = STUB_REC_REST, .id = A, .number = number, .tick = tick};
-    uint32_t size = stub_wire_put_record(&word, record, sizeof(record));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_receive(&guest, BODY_SYNC_SEAT_HOST, 1, record, size, stale, why, sizeof(why)));
-}
-
-static void test_the_rest_word_speaks_for_one_episode(void) {
-    contact_start();
-    uint16_t n = own_by_take(&guest, 1);
-    sync_authority_body_t *mine = sync_authority_body(&guest, A);
-    TEST_ASSERT_FALSE(sync_authority_rest_confirmed(mine, 0));
-    uint32_t stale = 0;
-    /* a stamp from her future, before any rest: refused, counted, and not kept for the rest it names */
-    deliver_word(n, 500, &stale);
-    TEST_ASSERT_EQUAL_UINT32(1, stale);
-    sync_authority_rest_episode(mine, 500);
-    TEST_ASSERT_FALSE_MESSAGE(sync_authority_rest_confirmed(mine, 500), "a word heard before its episode began was kept for it");
-    sync_authority_rest_held(&host, A, 500);
-    uint8_t record[STUB_RECORD_BYTES_MAX];
-    uint32_t size = 0;
-    char why[64];
-    TEST_ASSERT_TRUE(sync_authority_peek(&host, 1, record, sizeof(record), &size));
-    TEST_ASSERT_EQUAL_UINT8(STUB_REC_REST, record[1]);
-    TEST_ASSERT_EQUAL_UINT32(STUB_REST_RECORD_BYTES, size);
-    TEST_ASSERT_FALSE_MESSAGE(sync_authority_peek(&host, 2, record, sizeof(record), &size), "the word went to a seat that does not own the body");
-    deliver(&host, BODY_SYNC_SEAT_HOST, &guest, 1);
-    TEST_ASSERT_TRUE_MESSAGE(sync_authority_rest_confirmed(mine, 500), "the word for the episode from 500 does not hold for it");
-    TEST_ASSERT_FALSE(sync_authority_rest_confirmed(mine, 480));
-    TEST_ASSERT_FALSE(sync_authority_rest_confirmed(mine, 501));
-    /* a new episode forgets it; the old episode's word, late, is refused; only the new stamp holds */
-    sync_authority_rest_episode(mine, 520);
-    TEST_ASSERT_FALSE_MESSAGE(sync_authority_rest_confirmed(mine, 520), "an older episode's word held for a new one");
-    deliver_word(n, 500, &stale);
-    deliver_word(n, 521, &stale);
-    TEST_ASSERT_EQUAL_UINT32(3, stale);
-    TEST_ASSERT_FALSE(sync_authority_rest_confirmed(mine, 520));
-    deliver_word(n, 520, &stale);
-    TEST_ASSERT_TRUE(sync_authority_rest_confirmed(mine, 520));
-    /* a hold that leaves UNTIL_REST and comes back forgets word and episode alike */
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_RELEASE));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(&guest, A, BODY_SYNC_HOLD_UNTIL_SETTLED));
-    TEST_ASSERT_FALSE_MESSAGE(sync_authority_rest_confirmed(mine, 520), "a word outlived the hold it was heard under");
-    TEST_ASSERT_FALSE(mine->rest_episode_known);
-    /* the same bytes from a guest are refused whole */
-    stub_record_t word = {.type = STUB_REC_REST, .id = A, .number = n, .tick = 600};
-    size = stub_wire_put_record(&word, record, sizeof(record));
-    TEST_ASSERT_EQUAL(BODY_SYNC_FORMAT, sync_authority_receive(&host, 1, 1, record, size, &stale, why, sizeof(why)));
-    /* another number is late: nothing changes, it is counted */
-    uint32_t before = stale;
-    deliver_word((uint16_t)(n + 1), 520, &stale);
-    TEST_ASSERT_EQUAL_UINT32(before + 1u, stale);
-    /* a word owed that the host's copy left unsaid is not sent */
-    sync_authority_rest_held(&host, A, 700);
-    sync_authority_rest_unsaid(&host, A);
-    TEST_ASSERT_FALSE_MESSAGE(sync_authority_peek(&host, 1, record, sizeof(record), &size), "a word went out after its copy left the pose");
-    /* a word owed when the host moves the body is dropped; the move's announcement goes alone */
-    sync_authority_rest_held(&host, A, 700);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_reclaim(&host, A));
-    TEST_ASSERT_TRUE(sync_authority_peek(&host, 1, record, sizeof(record), &size));
-    TEST_ASSERT_EQUAL_UINT8(STUB_REC_ASSIGN, record[1]);
-    sync_authority_pop(&host, 1);
-    TEST_ASSERT_FALSE_MESSAGE(sync_authority_peek(&host, 1, record, sizeof(record), &size), "a word outlived the ownership it spoke for");
-    /* the host's own body gets none */
-    sync_authority_rest_held(&host, A, 800);
-    TEST_ASSERT_FALSE(sync_authority_peek(&host, 1, record, sizeof(record), &size));
-}
 
 /* A holder is the carrier its owner names: a refused claim gives the body back to the copy it
    was, and no pair of bodies may then name each other. */
@@ -1285,17 +988,7 @@ static void test_an_expired_claim_leaves_no_holder_loop(void) {
     assert_no_loop_and_counted(ga, gd);
 }
 
-int main(int argc, char **argv) {
-    for (int i = 1; i < argc; i++) {
-        plant_revoked_as_arbitrated = plant_revoked_as_arbitrated || strcmp(argv[i], "--plant-revoked-as-arbitrated") == 0;
-        plant_grows = plant_grows || strcmp(argv[i], "--plant-evidence-grows-over-gaps") == 0;
-        plant_ring_approach = plant_ring_approach || strcmp(argv[i], "--plant-approach-from-ring") == 0;
-        plant_age = plant_age || strcmp(argv[i], "--plant-evidence-age-unbounded") == 0;
-        plant_teleport = plant_teleport || strcmp(argv[i], "--plant-teleport-keeps-ring") == 0;
-        plant_target_any = plant_target_any || strcmp(argv[i], "--plant-target-any-ownership") == 0;
-        plant_rewind_off = plant_rewind_off || strcmp(argv[i], "--plant-target-rewind-off") == 0;
-        plant_claim_limit_off = plant_claim_limit_off || strcmp(argv[i], "--plant-claim-limit-off") == 0;
-    }
+int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_routes_and_record_kinds);
     RUN_TEST(test_a_settled_hold_ends_where_it_should);
@@ -1303,13 +996,11 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_refused_claim_leaves_no_holder_loop);
     RUN_TEST(test_a_released_claim_leaves_no_holder_loop);
     RUN_TEST(test_an_expired_claim_leaves_no_holder_loop);
-    RUN_TEST(test_a_take_continues_the_locks_and_the_hold_decides_the_type);
     RUN_TEST(test_records_carry_the_body_and_owners_keep_their_own);
     RUN_TEST(test_a_copied_claim_record_is_polled_once);
     RUN_TEST(test_a_claim_after_half_the_circle_of_other_claims_is_answered);
     RUN_TEST(test_an_unanswered_claim_ends_within_the_limit);
     RUN_TEST(test_a_seat_that_left_keeps_the_carrier);
-    RUN_TEST(test_the_rest_word_speaks_for_one_episode);
     RUN_TEST(test_contact_of_a_body_owned_now);
     RUN_TEST(test_contact_after_a_voluntary_release);
     RUN_TEST(test_pose_travel_is_what_the_host_took);
@@ -1325,15 +1016,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_compressed_stamps_buy_no_speed_and_no_chord);
     RUN_TEST(test_contact_after_a_take_by_another_seat);
     RUN_TEST(test_contact_after_a_flight_returns);
-    RUN_TEST(test_contact_of_a_retake_before_the_release_is_heard);
-    RUN_TEST(test_contact_of_a_retake_after_a_withdrawn_claim);
-    RUN_TEST(test_contact_of_a_retake_after_a_release_crossed_the_grant);
-    RUN_TEST(test_contact_of_a_retake_after_a_refused_released_take);
-    RUN_TEST(test_contact_of_a_retake_after_a_grant_overtaken_by_a_forced_move);
-    RUN_TEST(test_contact_of_a_retake_primed_by_a_relayed_state);
     RUN_TEST(test_contact_of_an_arbitrated_end_lapses_when_the_seat_leaves);
     RUN_TEST(test_target_states_count_only_under_a_claimable_ownership);
-    RUN_TEST(test_contact_after_a_take_back_counts_within_the_grace);
     RUN_TEST(test_contact_after_a_host_claim_counts_within_the_grace);
     RUN_TEST(test_contact_after_a_grant_to_another_seat_counts_within_the_grace);
     RUN_TEST(test_contact_revoked_by_an_assign_to_the_host);
@@ -1341,7 +1025,6 @@ int main(int argc, char **argv) {
     RUN_TEST(test_contact_revoked_by_an_assign_to_the_same_seat);
     RUN_TEST(test_contact_revoked_when_the_seat_left);
     RUN_TEST(test_contact_ends_survive_a_repeated_join);
-    RUN_TEST(test_contact_of_a_refused_take_never_counts);
     RUN_TEST(test_contact_fuzzed_ids_are_stale);
     RUN_TEST(test_evidence_is_capped_and_broken_boxes_never_touch);
     RUN_TEST(test_a_target_off_the_numbers_is_never_touched);

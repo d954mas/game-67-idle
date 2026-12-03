@@ -40,7 +40,7 @@ typedef struct coop_capture_flow {
 typedef struct coop_capture_report {
     double window_s;
     bool has_first;         /* a record was taken: first_s and last_s hold */
-    double first_s, last_s; /* the recording's span: rates divide by last - first + window_s */
+    double first_s, last_s; /* the recording's span: means divide by last - first (0 when that is 0) */
     uint64_t records;       /* taken */
     uint64_t refused;       /* outside the session's ranges: not counted */
     bool cut;               /* the read stopped on a record the link's reader refused */

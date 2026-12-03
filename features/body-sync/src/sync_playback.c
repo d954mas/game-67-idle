@@ -733,10 +733,6 @@ static float closed(float length, float share, float least, float most) {
     return length > step ? length - step : 0.0f;
 }
 
-static bool offset_uncapped;
-
-void sync_offset_plant_uncapped(bool on) { offset_uncapped = on; }
-
 bool sync_offset_is_none(const sync_offset_t *o) {
     return o->position[0] == 0.0f && o->position[1] == 0.0f && o->position[2] == 0.0f && o->rotation[0] == 0.0f && o->rotation[1] == 0.0f &&
            o->rotation[2] == 0.0f;
@@ -751,7 +747,7 @@ void sync_offset_drawn(const sync_offset_t *o, const float p[3], const float q[4
 }
 
 void sync_offset_decay(sync_offset_t *o, float dt) {
-    const float speed_max = offset_uncapped ? INFINITY : SYNC_OFFSET_SPEED_MAX;
+    const float speed_max = SYNC_OFFSET_SPEED_MAX;
     float d = length3(o->position);
     if (!(d <= SYNC_OFFSET_SNAP_M)) {
         sync_offset_clear(o);

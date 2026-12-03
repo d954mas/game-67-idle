@@ -139,8 +139,8 @@ bool body_sync_table_check(const uint8_t *data, uint32_t size, const body_sync_t
         if (e.seat >= limits->seats) {
             return refuse(why, why_size, i, "a seat past the session's");
         }
-        if (at[7] > BODY_SYNC_HOLD_UNTIL_REST) {
-            return refuse(why, why_size, i, "a hold past until rest");
+        if (at[7] > BODY_SYNC_HOLD_UNTIL_SETTLED) {
+            return refuse(why, why_size, i, "a hold past until settled");
         }
         if ((e.flags >> BODY_SYNC_FLAG_BITS) != 0) {
             return refuse(why, why_size, i, "flags past the flag bits");

@@ -1,5 +1,5 @@
-/* The seam's byte layouts, watched: the real seam's state records, the stub's state packet, the
-   reliable records both seams send, and a late joiner's table. Every sample is legal and its own
+/* The seam's byte layouts, watched: the state records, the reliable records, and a late joiner's
+   table. Every sample is legal and its own
    reader takes it; the digest covers the bytes and then the fields read back, so a change on
    either side shows. Samples put each field at its legal maximum and at distinct middle values,
    walk every flag and lock bit and every boolean alone, and reach the largest legal count.
@@ -167,7 +167,7 @@ static sync_rare_t rare_of(bool middle, uint8_t groups) {
                         .flags = (uint8_t)(middle ? 0x6 : FLAGS_ALL),
                         .seat = (uint8_t)(middle ? 2 : BODY_SYNC_SEATS_MAX - 1),
                         .number = (uint16_t)(middle ? 0x1234 : UINT16_MAX),
-                        .hold = middle ? BODY_SYNC_HOLD_UNTIL_SETTLED : BODY_SYNC_HOLD_UNTIL_REST,
+                        .hold = middle ? BODY_SYNC_HOLD_UNTIL_RELEASE : BODY_SYNC_HOLD_UNTIL_SETTLED,
                         .holder_slot = (uint16_t)(middle ? 0x123 : BODY_SYNC_BODIES_MAX - 1),
                         .holder_generation_low = (uint8_t)(middle ? 0x9 : SYNC_GEN_MASK),
                         .data_size = (uint8_t)(middle ? 5 : SYNC_DATA_MAX)};
@@ -259,7 +259,7 @@ static void build_real_records(void) {
         one.rare.flags = (uint8_t)(bit >= 0 ? 1U << bit : 0U);
         add(one);
     }
-    for (int hold = BODY_SYNC_HOLD_UNTIL_RELEASE; hold <= BODY_SYNC_HOLD_UNTIL_REST; hold++) {
+    for (int hold = BODY_SYNC_HOLD_UNTIL_RELEASE; hold <= BODY_SYNC_HOLD_UNTIL_SETTLED; hold++) {
         sync_record_t one = base;
         one.rare = rare_of(true, SYNC_RARE_AUTHORITY);
         one.rare.hold = (uint8_t)hold;
@@ -322,103 +322,6 @@ static void test_the_real_state_layout_matches_its_protocol(void) {
     check_digest("body_sync_state", "SYNC_PROTOCOL", SYNC_PROTOCOL);
 }
 
-/* ---- the stub's state packet ---- */
-
-static const stub_limits_t STUB_LIMITS = {{-40.0f, -15.0f, -40.0f}, {40.0f, 50.0f, 40.0f}, 100.0f, 200.0f};
-
-static stub_body_state_t body_of(bool middle) {
-    stub_body_state_t b = {.id = middle ? body_sync_id_make(0x2A7, 0x1234) : body_sync_id_make(BODY_SYNC_BODIES_MAX - 1, UINT16_MAX),
-                           .seat = (uint8_t)(middle ? 2 : BODY_SYNC_SEATS_MAX - 1),
-                           .number = (uint16_t)(middle ? 0x0567 : UINT16_MAX),
-                           .hold = (uint8_t)(middle ? 1 : STUB_HOLD_MAX),
-                           .holder = middle ? body_sync_id_make(0x123, 0x0089) : body_sync_id_make(BODY_SYNC_BODIES_MAX - 2, UINT16_MAX),
-                           .flags = (uint8_t)(middle ? 0x6 : FLAGS_ALL),
-                           .kinematic = true,
-                           .base_kinematic = !middle,
-                           .asleep = !middle,
-                           .locks = (uint8_t)(middle ? 0x15 : LOCKS_ALL),
-                           .data_size = (uint8_t)(middle ? 5 : STUB_DATA_MAX)};
-    for (uint32_t i = 0; i < b.data_size; i++) {
-        b.data[i] = (uint8_t)(middle ? 0x31U + 0x11U * i : 0xFFU);
-    }
-    memcpy(b.position, middle ? MIDDLE_POSITION : FULL_POSITION, sizeof(b.position));
-    memcpy(b.rotation, middle ? MIDDLE_ROTATION : FULL_ROTATION, sizeof(b.rotation));
-    memcpy(b.velocity, middle ? MIDDLE_VELOCITY : FULL_VELOCITY, sizeof(b.velocity));
-    memcpy(b.angular, middle ? MIDDLE_SPIN : FULL_SPIN, sizeof(b.angular));
-    return b;
-}
-
-static void take_stub_body(const stub_body_state_t *b) {
-    take_u32(b->id);
-    take_u32((uint32_t)b->seat | (uint32_t)b->number << 8 | (uint32_t)b->hold << 24);
-    take_u32(b->holder);
-    take_u32((uint32_t)b->flags | (uint32_t)b->kinematic << 4 | (uint32_t)b->base_kinematic << 5 | (uint32_t)b->asleep << 6 | (uint32_t)b->locks << 8 |
-             (uint32_t)b->data_size << 16);
-    take(b->data, STUB_DATA_MAX);
-    take_floats(b->position, 3);
-    take_floats(b->rotation, 4);
-    take_floats(b->velocity, 3);
-    take_floats(b->angular, 3);
-}
-
-static void put_state(const stub_body_state_t *bodies, uint32_t count) {
-    const uint32_t size = STUB_HEADER_BYTES + count * STUB_BODY_BYTES;
-    uint8_t *packet = malloc(size);
-    stub_body_state_t *back = malloc(sizeof(*back) * count);
-    TEST_ASSERT_NOT_NULL(packet);
-    TEST_ASSERT_NOT_NULL(back);
-    stub_wire_put_header(packet, (uint16_t)count);
-    for (uint32_t i = 0; i < count; i++) {
-        stub_wire_put_body(packet + STUB_HEADER_BYTES + i * STUB_BODY_BYTES, &bodies[i]);
-    }
-    take(packet, size);
-    uint32_t read = 0;
-    char why[128] = "";
-    TEST_ASSERT_TRUE_MESSAGE(stub_wire_read_state(packet, size, BODY_SYNC_SEATS_MAX, &STUB_LIMITS, back, STUB_SLOTS, &read, why, sizeof(why)), why);
-    TEST_ASSERT_EQUAL_UINT32(count, read);
-    for (uint32_t i = 0; i < read; i++) {
-        take_stub_body(&back[i]);
-    }
-    free(back);
-    free(packet);
-}
-
-/* Two bodies, full then middle, and one of fine values; one body per flag, lock and boolean bit, and one with none; and
-   a packet of every slot, past what a one-byte count holds. */
-static void test_the_stub_state_layout_matches_its_version(void) {
-    digest = 0xCBF29CE484222325ULL;
-    stub_body_state_t three[3] = {body_of(false), body_of(true), body_of(true)};
-    three[2].id = body_sync_id_make(0x2A8, 0x1235);
-    fine_vectors(1, three[2].position, three[2].rotation, three[2].velocity, three[2].angular);
-    put_state(three, 3);
-
-    enum { WALKED = BODY_SYNC_FLAG_BITS + 3 + 6 };
-    stub_body_state_t walk[1 + WALKED];
-    uint32_t n = 0;
-    for (int bit = -1; bit < WALKED; bit++) {
-        stub_body_state_t b = body_of(true);
-        b.flags = (uint8_t)(bit >= 0 && bit < BODY_SYNC_FLAG_BITS ? 1U << bit : 0U);
-        b.kinematic = bit == BODY_SYNC_FLAG_BITS;
-        b.base_kinematic = bit == BODY_SYNC_FLAG_BITS + 1;
-        b.asleep = bit == BODY_SYNC_FLAG_BITS + 2;
-        b.locks = (uint8_t)(bit >= BODY_SYNC_FLAG_BITS + 3 ? 1U << (bit - BODY_SYNC_FLAG_BITS - 3) : 0U);
-        b.id = body_sync_id_make((uint32_t)(bit + 1), 0x0042);
-        walk[n++] = b;
-    }
-    put_state(walk, n);
-
-    stub_body_state_t *every = malloc(sizeof(*every) * STUB_SLOTS);
-    TEST_ASSERT_NOT_NULL(every);
-    for (uint32_t slot = 0; slot < STUB_SLOTS; slot++) {
-        every[slot] = body_of(slot % 2 == 1);
-        every[slot].id = body_sync_id_make(slot, 1U + slot % 7U);
-        every[slot].holder = 0;
-    }
-    put_state(every, STUB_SLOTS);
-    free(every);
-    check_digest("body_sync_stub", "STUB_WIRE_VERSION", STUB_WIRE_VERSION);
-}
-
 /* ---- the reliable records ---- */
 
 static stub_record_t seam_record_of(stub_record_type_t type, bool middle) {
@@ -427,7 +330,7 @@ static stub_record_t seam_record_of(stub_record_type_t type, bool middle) {
         r.hold = (uint8_t)(middle ? 1 : STUB_HOLD_MAX);
         r.sequence = (uint16_t)(middle ? 0x0567 : UINT16_MAX);
     }
-    if (type == STUB_REC_RELEASE || type == STUB_REC_ASSIGN || type == STUB_REC_REST) {
+    if (type == STUB_REC_RELEASE || type == STUB_REC_ASSIGN) {
         r.number = (uint16_t)(middle ? 0x0789 : UINT16_MAX);
     }
     if (type == STUB_REC_RELEASE || type == STUB_REC_ASSIGN) {
@@ -448,9 +351,6 @@ static stub_record_t seam_record_of(stub_record_type_t type, bool middle) {
         r.holder = middle ? body_sync_id_make(0x123, 0x0089) : body_sync_id_make(BODY_SYNC_BODIES_MAX - 2, UINT16_MAX);
         r.forced = 1;
     }
-    if (type == STUB_REC_REST) {
-        r.tick = middle ? 0x00ABCDEFU : UINT32_MAX;
-    }
     return r;
 }
 
@@ -459,7 +359,7 @@ static void put_seam_record(const stub_record_t *record) {
     const uint32_t size = stub_wire_put_record(record, bytes, sizeof(bytes));
     TEST_ASSERT_TRUE_MESSAGE(size > 0, "a canonical record is no longer legal");
     take(bytes, size);
-    const bool from_host = record->type == STUB_REC_ASSIGN || record->type == STUB_REC_REST;
+    const bool from_host = record->type == STUB_REC_ASSIGN;
     stub_record_t r;
     char why[128] = "";
     TEST_ASSERT_TRUE_MESSAGE(stub_wire_read_record(bytes, size, BODY_SYNC_SEATS_MAX, from_host, &r, why, sizeof(why)), why);
@@ -467,7 +367,6 @@ static void put_seam_record(const stub_record_t *record) {
     take_u32(r.id);
     take_u32((uint32_t)r.number | (uint32_t)r.sequence << 16);
     take_u32(r.holder);
-    take_u32(r.tick);
     take_u32((uint32_t)r.flags | (uint32_t)r.motion_known << 4 | (uint32_t)r.kinematic << 5 | (uint32_t)r.base_kinematic << 6 | (uint32_t)r.locks << 8 |
              (uint32_t)r.data_size << 16);
     take(r.data, STUB_DATA_MAX);
@@ -477,7 +376,7 @@ static void put_seam_record(const stub_record_t *record) {
    and with none. */
 static void test_the_reliable_record_layout_matches_its_format(void) {
     digest = 0xCBF29CE484222325ULL;
-    for (int type = STUB_REC_CLAIM; type <= STUB_REC_REST; type++) {
+    for (int type = STUB_REC_CLAIM; type <= STUB_REC_ASSIGN; type++) {
         for (int middle = 0; middle < 2; middle++) {
             const stub_record_t r = seam_record_of((stub_record_type_t)type, middle);
             put_seam_record(&r);
@@ -524,7 +423,7 @@ static body_sync_table_entry_t entry_of(bool middle) {
     body_sync_table_entry_t e = {.id = middle ? scene_id(NULL, 0x123) : body_sync_id_make(BODY_SYNC_BODIES_MAX - 1, UINT16_MAX),
                                  .seat = (uint8_t)(middle ? 2 : BODY_SYNC_SEATS_MAX - 1),
                                  .number = (uint16_t)(middle ? 0x0567 : UINT16_MAX),
-                                 .hold = middle ? BODY_SYNC_HOLD_UNTIL_SETTLED : BODY_SYNC_HOLD_UNTIL_REST,
+                                 .hold = middle ? BODY_SYNC_HOLD_UNTIL_RELEASE : BODY_SYNC_HOLD_UNTIL_SETTLED,
                                  .holder = middle ? BODY_SYNC_ID_NONE : scene_id(NULL, 0x123),
                                  .flags = (uint8_t)(middle ? 0x6 : FLAGS_ALL),
                                  .base_kinematic = !middle,
@@ -603,21 +502,20 @@ static void test_the_join_table_layout_matches_its_version(void) {
 /* ---- the key a game folds into coop's build_key ---- */
 
 static void test_the_wire_key_moves_with_every_layout_version(void) {
-    const uint32_t versions[4] = {SYNC_PROTOCOL, STUB_WIRE_VERSION, STUB_RECORD_FORMAT, BODY_SYNC_TABLE_VERSION};
-    const uint64_t key = sync_wire_key_of(versions[0], versions[1], versions[2], versions[3]);
+    const uint32_t versions[3] = {SYNC_PROTOCOL, STUB_RECORD_FORMAT, BODY_SYNC_TABLE_VERSION};
+    const uint64_t key = sync_wire_key_of(versions[0], versions[1], versions[2]);
     TEST_ASSERT_TRUE(key == body_sync_wire_key());
-    for (int i = 0; i < 4; i++) {
-        uint32_t moved[4];
+    for (int i = 0; i < 3; i++) {
+        uint32_t moved[3];
         memcpy(moved, versions, sizeof(moved));
         moved[i]++;
-        TEST_ASSERT_TRUE_MESSAGE(sync_wire_key_of(moved[0], moved[1], moved[2], moved[3]) != key, "a layout version that leaves the wire key alone");
+        TEST_ASSERT_TRUE_MESSAGE(sync_wire_key_of(moved[0], moved[1], moved[2]) != key, "a layout version that leaves the wire key alone");
     }
 }
 
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_real_state_layout_matches_its_protocol);
-    RUN_TEST(test_the_stub_state_layout_matches_its_version);
     RUN_TEST(test_the_reliable_record_layout_matches_its_format);
     RUN_TEST(test_the_join_table_layout_matches_its_version);
     RUN_TEST(test_the_wire_key_moves_with_every_layout_version);

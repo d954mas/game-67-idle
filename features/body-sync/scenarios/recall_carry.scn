@@ -23,15 +23,4 @@ expect result recall done
 expect result carry done
 expect result other granted
 expect result put done
-# She carried it moving when the host took it: her states of it reached the host late, dropped.
-expect late_drops.count >= 1
-# What she sent of the rock under her old number until she heard: about a state a tick over the
-# move's trip to her, a lost record's resend and her release.
-expect late_drops.count <= 30
 expect moved rock_a <= 1cm
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once

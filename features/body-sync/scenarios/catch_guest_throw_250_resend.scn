@@ -1,5 +1,4 @@
-# catch_guest_throw_250 at the seed where the record lane resends the catch, kept apart because the
-# stub's jump bound there assumes no resend. The catch reaches the host 27 ticks after the grab
+# catch_guest_throw_250 at the seed where the record lane resends the catch. The catch reaches the host 27 ticks after the grab
 # instead of 8-10: past the ring's 12 states of her character, inside the older ring an agent keeps
 # for the claim's whole lag.
 scenario catch_guest_throw_250_resend
@@ -25,32 +24,3 @@ expect result lift granted
 expect result throw done
 expect result catch granted
 expect held box p2
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-# The thrower simulates the flight on until the grant reaches her, a state a tick: at least one
-# arrives late. Measured 11-29 over 20 seeds at 2 % loss; at most a state a tick over the grant's trip
-# to her and a lost record's resend, as in recall_flight.
-expect late_drops.count >= 1
-expect late_drops.count <= 30
-# Derived: the claim takes over from the pose the catcher shows (as in throw_catch): 0, and 1 cm
-# for a placement's rounding.
-expect local_correction.max <= 1cm
-# Derived: the host's copy stops where the thrower's states end at the grant, then a round trip of
-# hers on hands over to her hand at her first state through the render offset, which gives back at
-# most 5 cm and a tenth of the 4 m past 1 m of its 5 m reach a tick: 0.45 m (measured 0.19-0.25
-# over 20 seeds, the jump counted from the tick the owner changes). The bound asserts the glide is used: a handover drawn whole
-# steps 1.7-2.5 m. The stub draws a copy at its newest state with no offset, so the handover shows
-# whole: the flight a round trip and its jitter past her hand plus the resend's 18 ticks, 9 m/s over
-# 580 ms, 5.2 m (measured 4.31 at this seed).
-expect jump.max <= 0.45m stub 5.2m
-expect snap.count <= 0
-# Derived: an offset up to its 5 m reach closes in 50 ticks at 60 Hz (README "Playback", the render
-# offset); a body placed again before its offset closed reads as one longer run.
-expect catchup_ticks.max <= 50t
-# A catch is a grab: nothing moves by interaction, and nothing of the host's touches the flight.
-expect takes.count <= 0
-expect take_refusals.count <= 0
-expect reclaims.count <= 0

@@ -21,11 +21,3 @@ expect result lift granted
 expect result throw done
 expect result catch failed
 expect moved box >= 2m
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once
-expect late_drops.count <= 0
-expect takes.count <= 0

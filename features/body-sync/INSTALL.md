@@ -18,14 +18,10 @@ target_link_libraries(game PRIVATE body_sync)
 ```
 
 `body_sync` brings Box3D through `features/box3d/cmake/Box3D.cmake` and links
-`nt::box3d` publicly, since its header names `b3BodyId`. `body_sync` is the
-real seam; `body_sync_stub` is the naive baseline with the same header, and a
-program links one of them, never both. A game that plays cues links
+`nt::box3d` publicly, since its header names `b3BodyId`. A game that plays cues links
 `body_sync_cues` (`body_sync_cues.h`, the cue ids) beside it. A game that ships
-the seam links only `body_sync` and, with cues, `body_sync_cues`; the stand (`body_sync_stand` on the real seam,
-`body_sync_stand_stub` on the stub, `body_sync_stand_logic`, and the command
-lines `body_sync_stand_cli` and `body_sync_stand_cli_stub`) is for tests and
-tools. Pass `body_sync_write_state` the session's `coop_session_state_max` as
+the seam links only `body_sync` and, with cues, `body_sync_cues`; the stand (`body_sync_stand`, `body_sync_stand_logic` and the command line
+`body_sync_stand_cli`) is for tests and tools. Pass `body_sync_write_state` the session's `coop_session_state_max` as
 the capacity: the link's limit less the session's own header. Record
 the source and version of each feature from its `feature.json` in the game's
 `dependencies.json`.
@@ -42,12 +38,7 @@ the source and version of each feature from its `feature.json` in the game's
    does not block them (the host's simulation moves it); the seam then owns
    those mask bits of a LIGHT copy's shapes and gives the masks back exactly
    when the body is local. `delay_min` and `delay_max` (ticks, 0 for 4 and 15)
-   bound the playback delay. `light_mass_max` (kilograms, 0 off) turns on the second
-   layer on a guest: free LIGHT copies up to that mass keep the character bits,
-   are simulated here while something of this side's moves at them, and rest on
-   their owner's pose (README "The second layer"); draw them as any copy, leave
-   the ones `body_sync_is_predicted` names out of playback measurements, and
-   move this side's bodies after `body_sync_apply` as below.
+   bound the playback delay.
 2. Each tick, in this order: `body_sync_set_peer_tick` for each seat (from
    `coop_session_peer_tick`), `body_sync_receive_state` and
    `body_sync_receive_record` for what the session delivered, `body_sync_apply`,

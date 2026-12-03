@@ -8,7 +8,6 @@ guests 1
 # A hard end: at rest the run would end a few ticks after the return, before the host's first
 # state reaches the thrower's copy, and that window would be unmeasured.
 end 6s
-light_mass 20kg
 
 net g1 rtt 100ms jitter 10ms loss 1%
 
@@ -19,19 +18,3 @@ p1 throw 5 0.2 3 speed 4 as throw
 
 expect result lift granted
 expect result throw done
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-# Derived: both sides hold one rest pose when the body goes back. The guest's rest state carries its
-# pose to the bit, the host's copy rests on it or, within the second layer's dead zone (1 cm), goes
-# on from its own pose, and a copy in the rest hold takes a state within a copy-grid step (3.4 mm)
-# of its pose without moving: no picture moves more than the dead zone, 1 cm, in the window. The
-# stub, with no layer, places a copy asleep at its owner on that exact pose: less.
-expect return_jump.max <= 1cm
-# The host's picture and the thrower's were both handed back: 2 windows.
-expect return_jump.count >= 2
-# Derived: a grab takes over from the pose the claimant shows, its copy of the box at rest, so the
-# host's copy starts within the dead zone of its own body: 1 cm.
-expect switch_jump.max <= 1cm

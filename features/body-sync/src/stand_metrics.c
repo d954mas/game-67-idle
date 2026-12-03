@@ -146,28 +146,9 @@ void stand_metrics_switch_jump(stand_metrics_t *metrics, uint32_t guest, double 
     }
 }
 
-void stand_metrics_aligned(stand_metrics_t *metrics, uint32_t guest, double gap_m, bool predicted) {
+void stand_metrics_aligned(stand_metrics_t *metrics, uint32_t guest, double gap_m) {
     if (guest < metrics->guests && isfinite(gap_m)) {
         stand_hist_add(&metrics->aligned[guest], gap_m);
-        metrics->aligned_predicted[guest] += predicted ? 1u : 0u;
-    }
-}
-
-void stand_metrics_pause_window(stand_metrics_t *metrics, uint32_t guest, uint32_t ticks) {
-    if (guest < metrics->guests && ticks > metrics->pause_window[guest]) {
-        metrics->pause_window[guest] = ticks;
-    }
-}
-
-void stand_metrics_prediction(stand_metrics_t *metrics, uint32_t guest, double gap_m) {
-    if (guest < metrics->guests && isfinite(gap_m)) {
-        stand_hist_add(&metrics->prediction[guest], gap_m);
-    }
-}
-
-void stand_metrics_flight_pause(stand_metrics_t *metrics, uint32_t guest, double gap_m) {
-    if (guest < metrics->guests && isfinite(gap_m)) {
-        stand_hist_add(&metrics->flight_pause[guest], gap_m);
     }
 }
 
@@ -190,27 +171,6 @@ void stand_metrics_local_correction(stand_metrics_t *metrics, uint32_t guest, do
     }
 }
 
-void stand_metrics_response(stand_metrics_t *metrics, uint32_t guest, double ticks) {
-    if (guest < metrics->guests && isfinite(ticks)) {
-        stand_hist_add(&metrics->response[guest], ticks);
-    }
-}
-
-void stand_metrics_response_miss(stand_metrics_t *metrics, uint32_t guest) {
-    if (guest < metrics->guests) {
-        metrics->response_misses[guest]++;
-    }
-}
-
-void stand_metrics_rest(stand_metrics_t *metrics, uint32_t guest, double jitter_m, bool wake) {
-    if (guest >= metrics->guests) {
-        return;
-    }
-    metrics->rest_jitter[guest] = jitter_m > metrics->rest_jitter[guest] ? jitter_m : metrics->rest_jitter[guest];
-    metrics->rest_wakes[guest] += wake ? 1u : 0u;
-    metrics->rest_ticks[guest]++;
-}
-
 void stand_metrics_carry(stand_metrics_t *metrics, uint32_t guest, double gap_m) {
     if (guest >= metrics->guests) {
         return;
@@ -227,51 +187,9 @@ void stand_metrics_join_drift(stand_metrics_t *metrics, uint32_t guest, double d
     metrics->join_ticks[guest]++;
 }
 
-void stand_metrics_rest_break(stand_metrics_t *metrics, uint32_t guest, bool host) {
-    if (guest < metrics->guests) {
-        (host ? metrics->host_wakes : metrics->rest_breaks)[guest]++;
-    }
-}
-
-void stand_metrics_creep(stand_metrics_t *metrics, uint32_t guest, double speed) {
-    if (guest < metrics->guests && isfinite(speed) && speed > metrics->creep[guest]) {
-        metrics->creep[guest] = speed;
-    }
-}
-
-void stand_metrics_rest_lag(stand_metrics_t *metrics, uint32_t guest, uint32_t ticks) {
-    if (guest < metrics->guests && ticks > metrics->rest_lag[guest]) {
-        metrics->rest_lag[guest] = ticks;
-    }
-}
-
 void stand_metrics_catchup(stand_metrics_t *metrics, uint32_t guest, uint32_t ticks) {
     if (guest < metrics->guests && ticks > metrics->catchup[guest]) {
         metrics->catchup[guest] = ticks;
-    }
-}
-
-void stand_metrics_soft_place(stand_metrics_t *metrics, uint32_t guest, uint32_t places) {
-    if (guest < metrics->guests && places > metrics->soft_places[guest]) {
-        metrics->soft_places[guest] = places;
-    }
-}
-
-void stand_metrics_layer_hit(stand_metrics_t *metrics, uint32_t guest, uint32_t tick, double pause_divergence) {
-    if (guest >= metrics->guests) {
-        return;
-    }
-    if (metrics->first_hit[guest] == 0u) {
-        metrics->first_hit[guest] = tick + 1u;
-    }
-    if (isfinite(pause_divergence) && pause_divergence > metrics->pause_divergence[guest]) {
-        metrics->pause_divergence[guest] = pause_divergence;
-    }
-}
-
-void stand_metrics_copy_speed(stand_metrics_t *metrics, uint32_t guest, double speed) {
-    if (guest < metrics->guests && isfinite(speed) && speed > metrics->copy_speed[guest]) {
-        metrics->copy_speed[guest] = speed;
     }
 }
 
@@ -397,28 +315,11 @@ void stand_metrics_summarize(const stand_metrics_t *metrics, body_sync_report_t 
         out->behind_max_ticks = metrics->behind[g].max;
         out->behind_p95_ticks = stand_hist_quantile(&metrics->behind[g], 0.95);
         out->playback_samples = metrics->lag[g].count;
-        out->response_events = (uint32_t)metrics->response[g].count;
-        out->response_misses = metrics->response_misses[g];
-        out->response_max_ticks = metrics->response[g].max;
-        out->response_p95_ticks = stand_hist_quantile(&metrics->response[g], 0.95);
-        out->rest_jitter_max_m = metrics->rest_jitter[g];
-        out->rest_wakes = metrics->rest_wakes[g];
-        out->rest_breaks = metrics->rest_breaks[g];
-        out->host_wakes = metrics->host_wakes[g];
-        out->creep_max = metrics->creep[g];
         out->carry_gap_max_m = metrics->carry_gap[g];
         out->carry_ticks = metrics->carry_ticks[g];
         out->join_drift_max_m = metrics->join_drift[g];
         out->join_ticks = metrics->join_ticks[g];
-        out->rest_ticks = metrics->rest_ticks[g];
-        out->rest_lag_max_ticks = metrics->rest_lag[g];
-        out->soft_places_max = metrics->soft_places[g];
         out->catchup_max_ticks = metrics->catchup[g];
-        out->pause_window_max_ticks = metrics->pause_window[g];
-        out->aligned_predicted_samples = metrics->aligned_predicted[g];
-        out->copy_speed_max = metrics->copy_speed[g];
-        out->first_hit_tick = metrics->first_hit[g] ? (double)(metrics->first_hit[g] - 1u) : -1.0;
-        out->pause_divergence_max_m = metrics->pause_divergence[g];
         out->snap_count = metrics->snaps[g];
         out->jump_max_m = metrics->jump_max[g];
         out->return_jump_host_m = metrics->return_jump[g][STAND_PICTURE_HOST];
@@ -433,10 +334,6 @@ void stand_metrics_summarize(const stand_metrics_t *metrics, body_sync_report_t 
         out->aligned_samples = (uint32_t)metrics->aligned[g].count;
         out->aligned_gap_max_m = metrics->aligned[g].max;
         out->aligned_gap_p95_m = stand_hist_quantile(&metrics->aligned[g], 0.95);
-        out->prediction_gap_max_m = metrics->prediction[g].max;
-        out->prediction_gap_p95_m = stand_hist_quantile(&metrics->prediction[g], 0.95);
-        out->flight_pause_gap_max_m = metrics->flight_pause[g].max;
-        out->flight_pause_gap_p95_m = stand_hist_quantile(&metrics->flight_pause[g], 0.95);
         out->local_correction_max_m = metrics->local_correction[g];
         out->local_turn_max_deg = metrics->local_turn_deg[g];
         out->local_samples = metrics->local_samples[g];
@@ -464,13 +361,9 @@ static const struct {
     {"path_error.p95", STAND_UNIT_LENGTH},       {"jump.max", STAND_UNIT_LENGTH},              {"step.count", STAND_UNIT_COUNT},
     {"return_jump.max", STAND_UNIT_LENGTH},      {"return_jump.count", STAND_UNIT_COUNT},      {"switch_jump.max", STAND_UNIT_LENGTH},
     {"snap.count", STAND_UNIT_COUNT},         {"offset_step.count", STAND_UNIT_COUNT},     {"behind_ticks.max", STAND_UNIT_TICKS},
-    {"behind_ticks.p95", STAND_UNIT_TICKS},      {"response_ticks.max", STAND_UNIT_TICKS},    {"response_ticks.p95", STAND_UNIT_TICKS},
-    {"rest_jitter.max", STAND_UNIT_LENGTH},      {"rest_wakes.count", STAND_UNIT_COUNT},      {"rest_breaks.count", STAND_UNIT_COUNT},      {"host_wakes.count", STAND_UNIT_COUNT},      {"rest_lag_ticks.max", STAND_UNIT_TICKS},
-    {"catchup_ticks.max", STAND_UNIT_TICKS},     {"soft_places.max", STAND_UNIT_COUNT},       {"response_misses.count", STAND_UNIT_COUNT},  {"pause_window.max", STAND_UNIT_TICKS},
-    {"aligned_gap.max", STAND_UNIT_LENGTH},      {"aligned_gap.p95", STAND_UNIT_LENGTH},      {"local_correction.max", STAND_UNIT_LENGTH},
+    {"behind_ticks.p95", STAND_UNIT_TICKS},      {"catchup_ticks.max", STAND_UNIT_TICKS},     {"aligned_gap.max", STAND_UNIT_LENGTH},      {"aligned_gap.p95", STAND_UNIT_LENGTH},      {"local_correction.max", STAND_UNIT_LENGTH},
     {"local_turn.max", STAND_UNIT_ANGLE},
-    {"takes.count", STAND_UNIT_COUNT},           {"take_refusals.count", STAND_UNIT_COUNT},   {"reclaims.count", STAND_UNIT_COUNT},
-    {"returns.count", STAND_UNIT_COUNT},         {"takes_unended.count", STAND_UNIT_COUNT},         {"lost_takes.count", STAND_UNIT_COUNT},      {"lost_takes.max", STAND_UNIT_LENGTH},
+    {"lost_takes.count", STAND_UNIT_COUNT},      {"lost_takes.max", STAND_UNIT_LENGTH},
     {"claims.count", STAND_UNIT_COUNT},          {"claims_rejected.count", STAND_UNIT_COUNT}, {"claims_format.count", STAND_UNIT_COUNT},
     {"claims_repeat.count", STAND_UNIT_COUNT},   {"claim_effects.count", STAND_UNIT_COUNT},   {"claims_overflow.count", STAND_UNIT_COUNT},
     {"claims_idle.count", STAND_UNIT_COUNT},     {"carry_gap.max", STAND_UNIT_LENGTH},       {"join_drift.max", STAND_UNIT_LENGTH},       {"claims_ended.count", STAND_UNIT_COUNT},
@@ -634,12 +527,6 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             }
             *value = (double)INFINITY;
             return true;
-        } else if (m->rest_ticks == 0 && (strcmp(name, "rest_jitter.max") == 0 || strcmp(name, "rest_wakes.count") == 0)) {
-            if (detail && detail_size) {
-                snprintf(detail, detail_size, "g%u: no rest was measured", (unsigned)m->seat);
-            }
-            *value = (double)INFINITY;
-            return true;
         } else if (m->carry_ticks == 0 && strcmp(name, "carry_gap.max") == 0) {
             if (detail && detail_size) {
                 snprintf(detail, detail_size, "g%u: no carry was measured", (unsigned)m->seat);
@@ -649,34 +536,8 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
         } else if (strcmp(name, "carry_gap.max") == 0) {
             v = m->carry_gap_max_m;
 
-        } else if (m->response_events == 0 && strncmp(name, "response_ticks", 14) == 0) {
-            if (detail && detail_size) {
-                snprintf(detail, detail_size, "g%u: no hit was measured", (unsigned)m->seat);
-            }
-            *value = (double)INFINITY;
-            return true;
-        } else if (strcmp(name, "response_ticks.max") == 0) {
-            v = m->response_max_ticks;
-        } else if (strcmp(name, "response_ticks.p95") == 0) {
-            v = m->response_p95_ticks;
-        } else if (strcmp(name, "rest_jitter.max") == 0) {
-            v = m->rest_jitter_max_m;
-        } else if (strcmp(name, "rest_wakes.count") == 0) {
-            v = (double)m->rest_wakes;
-        } else if (strcmp(name, "rest_breaks.count") == 0) {
-            v = (double)m->rest_breaks;
-        } else if (strcmp(name, "host_wakes.count") == 0) {
-            v = (double)m->host_wakes;
-        } else if (strcmp(name, "rest_lag_ticks.max") == 0) {
-            v = (double)m->rest_lag_max_ticks;
-        } else if (strcmp(name, "soft_places.max") == 0) {
-            v = (double)m->soft_places_max;
         } else if (strcmp(name, "catchup_ticks.max") == 0) {
             v = (double)m->catchup_max_ticks;
-        } else if (strcmp(name, "pause_window.max") == 0) {
-            v = (double)m->pause_window_max_ticks;
-        } else if (strcmp(name, "response_misses.count") == 0) {
-            v = (double)m->response_misses;
         } else if (strcmp(name, "behind_ticks.max") == 0) {
             v = m->behind_max_ticks;
         } else if (strcmp(name, "behind_ticks.p95") == 0) {
@@ -735,16 +596,6 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = m->local_correction_max_m;
         } else if (strcmp(name, "local_turn.max") == 0) {
             v = m->local_turn_max_deg;
-        } else if (strcmp(name, "takes.count") == 0) {
-            v = (double)m->takes;
-        } else if (strcmp(name, "take_refusals.count") == 0) {
-            v = (double)m->take_refusals;
-        } else if (strcmp(name, "reclaims.count") == 0) {
-            v = (double)m->reclaims;
-        } else if (strcmp(name, "returns.count") == 0) {
-            v = (double)m->returns;
-        } else if (strcmp(name, "takes_unended.count") == 0) {
-            v = (double)m->takes_unended;
         } else if (strcmp(name, "lost_takes.count") == 0) {
             v = (double)m->lost_takes;
         } else if (strcmp(name, "lost_takes.max") == 0) {
@@ -971,20 +822,14 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
     key(&j, "scene");
     string(&j, r->scene);
     put(&j, ",");
-    key(&j, "implementation");
-    string(&j, r->implementation);
-    put(&j, ",");
     key(&j, "seed");
     putf(&j, "%llu", (unsigned long long)r->seed);
     put(&j, ",");
     key(&j, "tick_hz");
     putf(&j, "%u", r->tick_hz);
     put(&j, ",");
-    key(&j, "light_mass_max");
-    number(&j, (double)r->light_mass_max);
-    put(&j, ",");
-    key(&j, "authority");
-    put(&j, r->authority == BODY_SYNC_AUTHORITY_INTERACTION ? "\"interaction\"" : "\"host\"");
+    key(&j, "net");
+    string(&j, r->rough ? "rough" : "scenario");
     put(&j, ",");
     key(&j, "ticks");
     putf(&j, "%u", r->ticks);
@@ -1085,18 +930,6 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         key(&j, "aligned_samples");
         putf(&j, "%u", gm->aligned_samples);
         put(&j, ",");
-        key(&j, "prediction_gap_max");
-        number(&j, gm->prediction_gap_max_m);
-        put(&j, ",");
-        key(&j, "prediction_gap_p95");
-        number(&j, gm->prediction_gap_p95_m);
-        put(&j, ",");
-        key(&j, "flight_pause_gap_max");
-        number(&j, gm->flight_pause_gap_max_m);
-        put(&j, ",");
-        key(&j, "flight_pause_gap_p95");
-        number(&j, gm->flight_pause_gap_p95_m);
-        put(&j, ",");
         key(&j, "local_correction_max");
         number(&j, gm->local_correction_max_m);
         put(&j, ",");
@@ -1105,21 +938,6 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "local_samples");
         putf(&j, "%u", gm->local_samples);
-        put(&j, ",");
-        key(&j, "takes");
-        putf(&j, "%u", gm->takes);
-        put(&j, ",");
-        key(&j, "take_refusals");
-        putf(&j, "%u", gm->take_refusals);
-        put(&j, ",");
-        key(&j, "reclaims");
-        putf(&j, "%u", gm->reclaims);
-        put(&j, ",");
-        key(&j, "returns");
-        putf(&j, "%u", gm->returns);
-        put(&j, ",");
-        key(&j, "takes_unended");
-        putf(&j, "%u", gm->takes_unended);
         put(&j, ",");
         key(&j, "lost_takes");
         putf(&j, "%u", gm->lost_takes);
@@ -1211,35 +1029,8 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         key(&j, "samples");
         putf(&j, "%llu", (unsigned long long)gm->playback_samples);
         put(&j, "},");
-        key(&j, "layer");
+        key(&j, "carry");
         put(&j, "{");
-        key(&j, "response_events");
-        putf(&j, "%u", gm->response_events);
-        put(&j, ",");
-        key(&j, "response_misses");
-        putf(&j, "%u", gm->response_misses);
-        put(&j, ",");
-        key(&j, "response_ticks_max");
-        number(&j, gm->response_max_ticks);
-        put(&j, ",");
-        key(&j, "response_ticks_p95");
-        number(&j, gm->response_p95_ticks);
-        put(&j, ",");
-        key(&j, "rest_jitter_max");
-        number(&j, gm->rest_jitter_max_m);
-        put(&j, ",");
-        key(&j, "rest_wakes");
-        putf(&j, "%u", gm->rest_wakes);
-        put(&j, ",");
-        key(&j, "rest_breaks");
-        putf(&j, "%u", gm->rest_breaks);
-        put(&j, ",");
-        key(&j, "host_wakes");
-        putf(&j, "%u", gm->host_wakes);
-        put(&j, ",");
-        key(&j, "creep_max");
-        number(&j, gm->creep_max);
-        put(&j, ",");
         key(&j, "carry_gap_max");
         number(&j, gm->carry_gap_max_m);
         put(&j, ",");
@@ -1248,30 +1039,6 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "join_ticks");
         putf(&j, "%u", gm->join_ticks);
-        put(&j, ",");
-        key(&j, "rest_ticks");
-        putf(&j, "%u", gm->rest_ticks);
-        put(&j, ",");
-        key(&j, "rest_lag_ticks_max");
-        putf(&j, "%u", gm->rest_lag_max_ticks);
-        put(&j, ",");
-        key(&j, "soft_places_max");
-        putf(&j, "%u", gm->soft_places_max);
-        put(&j, ",");
-        key(&j, "pause_window_max_ticks");
-        putf(&j, "%u", gm->pause_window_max_ticks);
-        put(&j, ",");
-        key(&j, "aligned_predicted_samples");
-        putf(&j, "%u", gm->aligned_predicted_samples);
-        put(&j, ",");
-        key(&j, "copy_speed_max");
-        number(&j, gm->copy_speed_max);
-        put(&j, ",");
-        key(&j, "first_hit_tick");
-        number(&j, gm->first_hit_tick);
-        put(&j, ",");
-        key(&j, "pause_divergence_max");
-        number(&j, gm->pause_divergence_max_m);
         put(&j, "},");
         key(&j, "to_guest");
         bytes_object(&j, &gm->to_guest);
@@ -1319,8 +1086,8 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "outcome");
         string(&j, body_sync_outcome_name(a->outcome));
-        putf(&j, ",\"host_ticks\":%d,\"echo_ticks\":%d,\"seen_ticks\":%d,\"own\":%s,\"own_wall\":%s,\"own_ticks\":%d,\"shows\":%s,\"answered\":%s}",
-             a->host_ticks, a->echo_ticks, a->seen_ticks, a->own ? "true" : "false", a->own_wall ? "true" : "false", a->own_ticks, a->shows ? "true" : "false", a->answered ? "true" : "false");
+        putf(&j, ",\"host_ticks\":%d,\"echo_ticks\":%d,\"seen_ticks\":%d,\"own\":%s,\"own_ticks\":%d,\"shows\":%s,\"answered\":%s}",
+             a->host_ticks, a->echo_ticks, a->seen_ticks, a->own ? "true" : "false", a->own_ticks, a->shows ? "true" : "false", a->answered ? "true" : "false");
     }
     put(&j, "],");
     key(&j, "checks");

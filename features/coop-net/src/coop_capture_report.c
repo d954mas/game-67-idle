@@ -91,7 +91,9 @@ bool coop_capture_report_read(const char *path, double window_s, coop_capture_re
     }
     out->cut = net_link_capture_reader_failed(reader);
     net_link_capture_reader_close(reader);
-    double span = out->has_first ? out->last_s - out->first_s + out->window_s : out->window_s;
+    /* The mean is over the recording alone, so the peak's window never changes it; a recording of
+       one instant has no rate. */
+    double span = out->has_first ? out->last_s - out->first_s : 0.0;
     for (int tag = 0; tag < COOP_SEATS_MAX; tag++) {
         for (int dir = 0; dir < 2; dir++) {
             coop_capture_flow_t *flow = dir == 0 ? &out->up[tag] : &out->down[tag];
@@ -99,9 +101,9 @@ bool coop_capture_report_read(const char *path, double window_s, coop_capture_re
             uint64_t all = 0;
             for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
                 all = add_saturated(all, flow->bytes[lane]);
-                flow->mean_lane_bytes_per_s[lane] = (double)flow->bytes[lane] / span;
+                flow->mean_lane_bytes_per_s[lane] = span > 0.0 ? (double)flow->bytes[lane] / span : 0.0;
             }
-            flow->mean_bytes_per_s = (double)all / span;
+            flow->mean_bytes_per_s = span > 0.0 ? (double)all / span : 0.0;
         }
     }
     return true;

@@ -1,8 +1,7 @@
 #ifndef BODY_SYNC_SYNC_RECEIVER_H
 #define BODY_SYNC_SYNC_RECEIVER_H
 
-/* The naive receiver: the newest state per body, applied as the stub applies it (a kinematic
-   copy driven to the newest pose, placed outright when far, new or at rest, held still without
+/* The naive receiver: the newest state per body (a kinematic copy driven to the newest pose, placed outright when far, new or at rest, held still without
    news). A playback buffer replaces it behind the same calls. Pure C: it keeps states and
    decides; the shell moves the Box3D body as the decision says. */
 

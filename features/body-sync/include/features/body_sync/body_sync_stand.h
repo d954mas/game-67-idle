@@ -64,27 +64,13 @@ typedef struct body_sync_stand_config {
     bool override_seed; /* run with `seed` instead of the scenario's, for sweeps */
     uint64_t seed;
     bool series; /* per-tick and per-second series in the JSON; the summary is always there */
-    /* Every seam's light_mass_max (the second layer), kilograms, instead of the scenario's own
-       `light_mass` (0 when it names none: off): the command line's --light-mass, so one scenario
-       runs in both modes. The report names the mode run. */
-    bool override_light_mass;
-    float light_mass_max;
-    /* Every seam's authority mode (body_sync_authority_mode_t) instead of the scenario's own
-       `authority`: the command line's --authority, so one scenario runs under both policies. */
-    bool override_authority;
-    uint8_t authority;
     /* The tick each endpoint's session counts from (coop_session_config_t.tick), 0 by default:
        seats counting from different ticks, as in a game where a guest joins later. */
     uint32_t start_tick[BODY_SYNC_ENDPOINTS_MAX];
-    /* A planted defect for tests that require a check to catch it: the host does not keep a
-       departed guest's seat, so a newcomer or a returning player takes the first free one. */
-    bool plant_seats_dropped;
-    /* A planted defect: the host reports a seat's end as kept and frees the seat in the same
-       moment, so another guest takes it and the returning one is seated elsewhere. */
-    bool plant_seat_freed_at_end;
-    /* A planted defect: no endpoint paces its state packets (coop_pace): every tick, the whole
-       budget, whatever the channel carries. */
-    bool plant_pace_off;
+    /* The rough column: every guest path at least 150 ms round trip, a tenth of the packets
+       lost and a tenth reordered, over whatever the scenario sets, once everyone is seated. Only
+       the invariants decide `passed`; the scenario's own checks are reported. */
+    bool rough_net;
     /* Every message each endpoint's link sends and polls goes here, tagged with the endpoint
        (host 0, gN N) and timed by the simulated network's clock: the run's packet recording
        (coop_capture_report reads it). The caller's: it outlives the stand. NULL: none. */
@@ -183,26 +169,24 @@ bool body_sync_stand_body(const body_sync_stand_t *stand, uint32_t endpoint, uin
 bool body_sync_stand_write_json(body_sync_stand_t *stand, char *buffer, size_t capacity, size_t *size);
 bool body_sync_stand_save_json(body_sync_stand_t *stand, const char *path, body_sync_error_t *error);
 
-/* The checks that end a run. A guest whose session ended fails agree_at_rest, no_stuck,
-   effects_once and cues_once with "gN left at tick T", unless the scenario says `expect left gN`;
+/* The checks that end a run: the scenario's own, then the six invariants every run asserts
+   (src/stand_invariants.h, README "Invariants"). A guest whose session ended fails the
+   invariants and cues_once with "gN left at tick T", unless the scenario says `expect left gN`;
    then it is left out of them.
-   - agree_at_rest: once the last item has ended and every endpoint's world has been at rest for
-     0.5 s (every player idle, every awake body under 0.05 m/s and 0.5 rad/s), every moving body
-     is on both worlds under one id and within the tolerance on every guest; a body only one
-     world has is an offender. The run ends at that rest. A run that ends otherwise reads its
-     last tick: at a hard end the check passes when every world has been at rest for the last
-     0.5 s and agrees, and fails otherwise; when settle was spent without rest it fails. A
-     missing rest is named first.
-   - no_stuck: on every endpoint no body is outside the scene's bounds, kinematic with no
-     holder and no stand reason, held by a character that does not hold it, under the
-     authority of a seat that has left, or (at the end) a copy whose pose has not moved for 2 s
-     while the host's body moves; at every move of authority (an apply, a claim, an answer, a
-     forced move) no body local there is kinematic with no holder unless authored kinematic; no
-     claim is unanswered for 2 s, and none ended unanswered at the seam's limit but a grab whose
-     refusal the scenario expects (`expect result <label> refused`, or `one_of refused`).
+   - Rest: once the last item has ended and every endpoint's world has been at rest for 0.5 s
+     (every player idle, every awake body under 0.05 m/s and 0.5 rad/s); the run ends there. A
+     run that spends its settle time without rest fails at_rest; a hard `end` short of rest
+     judges neither at_rest nor the settled half of one_owner.
+   - finite, not_frozen and rare are judged at every tick of the run; a copy frozen mid-run fails
+     even when the run ends at rest.
+   - one_owner also fails a body outside the scene's bounds, kinematic with no holder and no
+     stand reason, held by a character that does not hold it, under a seat that has left, or a
+     claim unanswered for 2 s or ended at the seam's limit unless the scenario expects its
+     refusal (`expect result <label> refused`, or `one_of refused`); at every move of authority
+     no body local there is kinematic with no holder unless authored kinematic.
    - effects_once: on the host every knocked body was knocked exactly once by exactly one
-     accepted claim, and no break lost a spawn; every guest shows each knockdown once, has
-     each broken body gone and each spawned id exactly once.
+     accepted claim, and no break lost a spawn; every guest shows each knockdown once, has each
+     broken body gone and each spawned id exactly once; every `send` arrived once where owed.
    - cues_once: every cue (body_sync_cues.h: a punch that landed, a contact with an effect) played
      exactly once on the endpoint that made it, at its tick; once on the host and on every guest
      seated when the host took it, if the host accepted the intent it rode on, and nowhere else
@@ -212,7 +196,7 @@ bool body_sync_stand_save_json(body_sync_stand_t *stand, const char *path, body_
    A failed check names its first offender in the report's detail. */
 
 /* The command line, as a library call so a game's own target runs it with its scenes:
-     body_sync_stand <scenario> [--seed N] [--out metrics.json] [--no-series] [--quiet]
+     body_sync_stand <scenario> [--seed N] [--net rough] [--out metrics.json] [--no-series] [--quiet]
      body_sync_stand --list-scenes
    Scenes are the catalog's and then `extra`'s; an extra scene of a catalog name replaces it.
    Prints one summary line per check. Returns 0 when every check passed, 1 when one failed,

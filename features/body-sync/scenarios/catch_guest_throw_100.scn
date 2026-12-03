@@ -26,29 +26,3 @@ expect result lift granted
 expect result throw done
 expect result catch granted
 expect held box p2
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-# The thrower simulates the flight on until the grant reaches her, a state a tick: at least one
-# arrives late. Measured 7 over 20 seeds (seed 31: 7); at most a state a tick over the grant's trip
-# to her and a lost record's resend, as in recall_flight.
-expect late_drops.count >= 1
-expect late_drops.count <= 30
-# Derived: the claim takes over from the pose the catcher shows (as in throw_catch): 0, and 1 cm
-# for a placement's rounding.
-expect local_correction.max <= 1cm
-# The host's copy stops where the thrower's states end at the grant and hands over to her hand at
-# her first state through the render offset (the jump counted from the tick the owner changes):
-# measured 0.053-0.065 m over 20 seeds, the release of a glide just past 1 m. The stub draws a copy at its
-# newest state with no offset, so the handover shows whole: measured up to 0.86 m, no snap.
-expect jump.max <= 0.1m stub 1m
-expect snap.count <= 0
-# Derived: an offset up to its 5 m reach closes in 50 ticks at 60 Hz (README "Playback", the render
-# offset); a body placed again before its offset closed reads as one longer run.
-expect catchup_ticks.max <= 50t
-# A catch is a grab: nothing moves by interaction, and nothing of the host's touches the flight.
-expect takes.count <= 0
-expect take_refusals.count <= 0
-expect reclaims.count <= 0

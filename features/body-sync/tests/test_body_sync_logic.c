@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "stand_invariants.h"
 #include "stand_logic.h"
 #include "unity.h"
 
@@ -29,7 +30,7 @@ static const char *two_walk_text =
     "net g1 rtt 100ms jitter 10ms loss 2%\n"
     "p0 walk 2 1\np0 wait 500ms\np0 walk -2 0 as p0_home\np1 walk -2 -1 speed 2.5\np1 walk 2 0 as p1_home\n"
     "at 6s p1 walk box as p1_box\n"
-    "expect result p0_home done\nexpect agree_at_rest 5cm 3deg\nexpect no_stuck\nexpect host_ticks.max <= 30t\n";
+    "expect result p0_home done\nexpect cues_once\nexpect moved box <= 2m\nexpect host_ticks.max <= 30t\n";
 
 static bool parse(const char *text, body_sync_error_t *error) { return body_sync_scenario_parse(text, strlen(text), &scenario, error); }
 
@@ -67,7 +68,7 @@ static void test_parse_reads_the_grammar(void) {
     TEST_ASSERT_EQUAL_UINT32(4, scenario.expect_count);
     TEST_ASSERT_EQUAL(BODY_SYNC_EXPECT_METRIC_AT_MOST, scenario.expects[3].kind);
     TEST_ASSERT_TRUE(scenario.expects[3].limit > 29.0 && scenario.expects[3].limit < 31.0);
-    TEST_ASSERT_TRUE(fabsf(scenario.expects[1].tolerance_m - 0.05f) < 1e-6f);
+    TEST_ASSERT_EQUAL(BODY_SYNC_EXPECT_CUES_ONCE, scenario.expects[1].kind);
 }
 
 static void test_host_rules_parse(void) {
@@ -163,7 +164,7 @@ static void test_schedule_starts_on_events(void) {
 static void test_net_items_sorted_by_tick(void) {
     body_sync_error_t error;
     TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nguests 2\nat 3s cut g1 for 1s\nnet g2 to_host loss 5%\nat 1s stall host for 200ms\n"
-                                   "at 2s deaf g2 for 90t\np0 wait 1s\nexpect no_stuck\n",
+                                   "at 2s deaf g2 for 90t\np0 wait 1s\nexpect cues_once\n",
                                    &error),
                              error.text);
     TEST_ASSERT_EQUAL_UINT32(4, scenario.net_count);
@@ -212,7 +213,12 @@ static void test_refusals_name_their_line(void) {
         {"scenario a\nscene b\nat 590s p0 wait 20s\n", 3},
         {"scenario a\nscene b\nat 595s cut g1 for 10s\n", 3},
         {"scenario a\nscene b\nnet g1 delay 20s\n", 3},
-        {"scenario a\nscene b\nguests 0\nexpect agree_at_rest 5cm\n", 4},
+        {"scenario a\nscene b\nexpect agree_at_rest 5cm\n", 3},
+        {"scenario a\nscene b\nexpect no_stuck\n", 3},
+        {"scenario a\nscene b\nexpect effects_once\n", 3},
+        {"scenario a\nscene b\nexpect finite\n", 3},
+        {"scenario a\nscene b\nlight_mass 5kg\n", 3},
+        {"scenario a\nscene b\nauthority host\n", 3},
         {"scenario a\nscene b\nexpect divergence.max <= 1m\nguests 0\n", 3},
         {"scenario a\nscene b\nguests 0\nexpect left g1\n", 4},
         {"scenario a\nscene b\nexpect left player\n", 3},
@@ -225,14 +231,12 @@ static void test_refusals_name_their_line(void) {
         {"scenario a\nscene b\nguests 0\nexpect held box p0\n", 4},
         {"scenario a\nscene b\nexpect jump.max <= 0.3m stub\n", 3},
         {"scenario a\nscene b\nexpect jump.max <= 0.3m stub 2deg\n", 3},
-        {"scenario a\nscene b\nexpect jump.max <= 0.3m layer 2m\n", 3},
         {"scenario a\nscene b\nexpect moved table <= solo\n", 3},
         {"scenario a\nscene b\nexpect moved table <= solo 5deg\n", 3},
         {"scenario a\nscene b\nexpect moved table <= solo 1cm layer 2cm\n", 3},
         {"scenario a\nscene b\nexpect moved table <= alone 1cm\n", 3},
         {"scenario a\nscene b\nexpect moved table solo <= 1cm\n", 3},
         {"scenario a\nscene b\nexpect moved table <= solo 1cm interaction\n", 3},
-        {"scenario a\nscene b\nexpect moved table <= solo 1cm interaction 2deg\n", 3},
         {"scenario a\nscene b\nexpect moved table <= 1cm interaction 2cm\n", 3},
         {"scenario a\nscene b\nguests 1\nexpect late_drops.count <= 3 stub 9\n", 4},
         {"scenario a\nscene b\nguests 1\nexpect local_correction.max <= 1cm stub 2m\n", 4},
@@ -338,7 +342,7 @@ static void test_parser_fuzz(void) {
 
 static void test_schedule_orders_actions(void) {
     body_sync_error_t error;
-    TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\np0 walk 1 1\np0 drop\nat 2s p0 punch\np0 wait 10t\nexpect no_stuck\n", &error), error.text);
+    TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\np0 walk 1 1\np0 drop\nat 2s p0 punch\np0 wait 10t\nexpect cues_once\n", &error), error.text);
     stand_schedule_t *s = malloc(sizeof(*s));
     stand_schedule_init(s, &scenario);
     TEST_ASSERT_EQUAL_INT32(0, stand_schedule_next(s, 0, 0));
@@ -360,15 +364,12 @@ static void test_schedule_orders_actions(void) {
     free(s);
 }
 
-/* A catch takes only a throw in flight from a hand the host granted: not a body pushed under the
-   interaction hold, not one a catcher claimed as a flight, not one carried, not another ownership's. */
+/* A catch takes only a throw in flight from a hand the host granted: not one a catcher claimed as
+   a flight, not one carried, not another ownership's. */
 static void test_catch_takes_only_a_throw(void) {
     const stand_hand_t hand = {.known = true, .seat = 1, .number = 4};
     body_sync_authority_t thrown = {.seat = 1, .number = 4, .hold = BODY_SYNC_HOLD_UNTIL_SETTLED, .holder = BODY_SYNC_ID_NONE};
     TEST_ASSERT_TRUE(stand_rules_in_throw_flight(&hand, &thrown));
-    body_sync_authority_t pushed = thrown;
-    pushed.hold = BODY_SYNC_HOLD_UNTIL_REST;
-    TEST_ASSERT_FALSE_MESSAGE(stand_rules_in_throw_flight(&hand, &pushed), "a pushed body is no throw");
     body_sync_authority_t carried = thrown;
     carried.hold = BODY_SYNC_HOLD_UNTIL_RELEASE;
     TEST_ASSERT_FALSE(stand_rules_in_throw_flight(&hand, &carried));
@@ -685,36 +686,32 @@ static void test_impact_record_refusals(void) {
 
 static void test_new_forms_are_read(void) {
     body_sync_error_t error;
-    TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nnet g1 rtt 6t rate off\nexpect agree_at_rest 5cm\nexpect agree_at_rest 5cm 0deg\n"
+    TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nnet g1 rtt 6t rate off\nexpect cues_once\nexpect cues_once\n"
                                    "expect left g1\n",
                                    &error),
                              error.text);
     TEST_ASSERT_TRUE(fabsf(scenario.net[0].conditions.delay_ms - 50.0f) < 1e-3f);
     TEST_ASSERT_EQUAL_UINT32(0, scenario.net[0].conditions.rate_bytes_per_s);
     TEST_ASSERT_TRUE(scenario.net[0].fields & BODY_SYNC_FIELD_RATE);
-    TEST_ASSERT_TRUE(scenario.expects[0].tolerance_deg < 0.0f);  /* no angle written: not checked */
-    TEST_ASSERT_TRUE(scenario.expects[1].tolerance_deg == 0.0f); /* 0deg written: a bound */
     TEST_ASSERT_EQUAL(BODY_SYNC_EXPECT_LEFT, scenario.expects[2].kind);
     TEST_ASSERT_EQUAL_UINT8(1, scenario.expects[2].endpoint);
     TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nexpect effect dummy\n", &error), error.text);
     TEST_ASSERT_EQUAL(BODY_SYNC_EXPECT_EFFECT, scenario.expects[0].kind);
     TEST_ASSERT_EQUAL_STRING("dummy", scenario.expects[0].body);
-    TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nguests 2\nexpect held box p1 p2\nexpect jump.max <= 0.3m stub 2m\nexpect snap.count <= 0\n", &error),
+    TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nguests 2\nexpect held box p1 p2\nexpect jump.max <= 0.3m\nexpect snap.count <= 0\n", &error),
                              error.text);
     TEST_ASSERT_EQUAL(BODY_SYNC_EXPECT_HELD, scenario.expects[0].kind);
     TEST_ASSERT_EQUAL_UINT8(0x6, scenario.expects[0].players);
     TEST_ASSERT_EQUAL_STRING("box", scenario.expects[0].body);
-    TEST_ASSERT_TRUE(scenario.expects[1].limit > 0.29 && scenario.expects[1].stub_limit > 1.99);
-    TEST_ASSERT_TRUE(scenario.expects[2].stub_limit < 0.0); /* no stub bound written: the bound itself */
-    TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nexpect moved table >= solo 0.36cm\nexpect moved table <= 2cm\nexpect moved table <= solo 0.02cm interaction 0.34cm\n", &error),
+    TEST_ASSERT_TRUE(scenario.expects[1].limit > 0.29 && scenario.expects[1].limit < 0.31);
+    TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nexpect moved table >= solo 0.36cm\nexpect moved table <= 2cm\nexpect moved table <= solo 0.02cm\n", &error),
                              error.text);
     TEST_ASSERT_EQUAL(BODY_SYNC_EXPECT_MOVED, scenario.expects[0].kind);
     TEST_ASSERT_TRUE(scenario.expects[0].solo && scenario.expects[0].at_least);
     TEST_ASSERT_TRUE(fabs(scenario.expects[0].limit - 0.0036) < 1e-6);
-    TEST_ASSERT_TRUE(scenario.expects[0].interaction_limit < 0.0); /* none written: the margin itself */
     TEST_ASSERT_FALSE(scenario.expects[1].solo);
-    TEST_ASSERT_TRUE(fabs(scenario.expects[2].limit - 0.0002) < 1e-6 && fabs(scenario.expects[2].interaction_limit - 0.0034) < 1e-6);
-    TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nguests 0\np0 walk 1 1\nexpect host_ticks.max <= 3t\nexpect no_stuck\n", &error), error.text);
+    TEST_ASSERT_TRUE(scenario.expects[2].solo && fabs(scenario.expects[2].limit - 0.0002) < 1e-6);
+    TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nguests 0\np0 walk 1 1\nexpect host_ticks.max <= 3t\nexpect cues_once\n", &error), error.text);
     /* a timed action cuts off the long wait before it, so this schedule fits */
     TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\np0 wait 600s\nat 1s p0 wait 1s\n", &error), error.text);
     TEST_ASSERT_TRUE_MESSAGE(parse("scenario a\nscene b\nat 599s p0 drop\nend 600s\n", &error), error.text);
@@ -1012,46 +1009,133 @@ static void test_catalog_validates_and_broken_scenes_are_refused(void) {
     TEST_ASSERT_FALSE(body_sync_scene_validate(&scene, &error));
 }
 
-/* A rest's end: a copy rests only drawn on its host body, and a copy that moves after its host body
-   crept faster than the seam's creep bound (a copy-grid step, 3.4 mm, in under 8 ticks) is the
-   host's wake, though that creep (40 mm/s) is under the run's rest speed (50 mm/s). */
-static void test_a_copy_following_its_creeping_owner_is_no_break(void) {
-    TEST_ASSERT_TRUE(stand_copy_rests(true, true, 0.009f, 0.01f));
-    TEST_ASSERT_FALSE_MESSAGE(stand_copy_rests(true, true, 0.02f, 0.01f), "a copy drawn 2 cm off its host body rests");
-    TEST_ASSERT_FALSE(stand_copy_rests(false, true, 0.0f, 0.01f));
-    TEST_ASSERT_FALSE(stand_copy_rests(true, false, 0.0f, 0.01f));
-    enum { N = 38 };
-    float path[N][3];
-    for (int speed_mm_s = 10; speed_mm_s <= 50; speed_mm_s += 10) {
-        for (int k = 0; k < N; k++) {
-            path[k][0] = (float)speed_mm_s * 0.001f * (float)k / 60.0f;
-            path[k][1] = path[k][2] = 0.0f;
-        }
-        bool moved = stand_path_moved((const float (*)[3])path, N, 0.0034f, 8u);
-        TEST_ASSERT_EQUAL_MESSAGE(speed_mm_s > 27, moved, "the seam's creep bound read wrong");
+/* ---- the six invariants: each checker passes a clean synthetic trace and fails a planted
+   violation of it ---- */
+
+static void test_invariant_finite_catches_a_nan(void) {
+    stand_inv_t *inv = calloc(1, sizeof(*inv));
+    const float p[3] = {1.0f, 2.0f, 3.0f}, q[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    for (uint32_t t = 0; t < 600; t++) {
+        stand_inv_finite(inv, t, t % 4u, t % 7u, p, q);
     }
-    TEST_ASSERT_FALSE(stand_path_moved((const float (*)[3])path, 8u, 0.0034f, 8u)); /* too short to tell */
-    /* In turn the bound is a rotation step, 0.0195 rad, in 8 ticks: 0.146 rad/s. */
-    float turns[N][4];
-    for (int mrad_s = 50; mrad_s <= 250; mrad_s += 50) {
-        for (int k = 0; k < N; k++) {
-            float half = 0.5f * (float)mrad_s * 0.001f * (float)k / 60.0f;
-            turns[k][0] = turns[k][2] = 0.0f;
-            turns[k][1] = sinf(half);
-            turns[k][3] = cosf(half);
-        }
-        bool moved = stand_turns_moved((const float (*)[4])turns, N, 0.0195f, 8u);
-        TEST_ASSERT_EQUAL_MESSAGE(mrad_s > 146, moved, "the seam's creep bound in turn read wrong");
+    TEST_ASSERT_TRUE(stand_inv_passed(inv, STAND_INV_FINITE));
+    const float nan_p[3] = {1.0f, NAN, 3.0f}, inf_q[4] = {0.0f, INFINITY, 0.0f, 1.0f};
+    stand_inv_finite(inv, 600, 1, 3, nan_p, q);
+    TEST_ASSERT_FALSE(stand_inv_passed(inv, STAND_INV_FINITE));
+    TEST_ASSERT_TRUE(inv->verdict[STAND_INV_FINITE].first[0] != '\0');
+    stand_inv_init(inv);
+    stand_inv_finite(inv, 0, 2, 5, p, inf_q);
+    TEST_ASSERT_FALSE(stand_inv_passed(inv, STAND_INV_FINITE));
+    free(inv);
+}
+
+static void test_invariant_one_owner_counts_simulating_endpoints(void) {
+    stand_inv_t *inv = calloc(1, sizeof(*inv));
+    for (uint32_t slot = 0; slot < 64; slot++) {
+        stand_inv_one_owner(inv, slot, 1u << (slot % 4u), true);
     }
-    TEST_ASSERT_TRUE_MESSAGE(stand_copy_breaks(true, false, false), "a copy moving off a still host body is no break");
-    TEST_ASSERT_FALSE_MESSAGE(stand_copy_breaks(true, false, true), "a copy following its creeping host body is a break");
-    TEST_ASSERT_FALSE(stand_copy_breaks(true, true, false));
-    TEST_ASSERT_FALSE(stand_copy_breaks(false, false, false));
+    TEST_ASSERT_TRUE(stand_inv_passed(inv, STAND_INV_ONE_OWNER));
+    const uint32_t bad[] = {0u, 3u, 0xFu};
+    for (uint32_t k = 0; k < sizeof(bad) / sizeof(bad[0]); k++) {
+        stand_inv_init(inv);
+        stand_inv_one_owner(inv, 9, bad[k], true);
+        TEST_ASSERT_FALSE_MESSAGE(stand_inv_passed(inv, STAND_INV_ONE_OWNER), "none or two simulating passed");
+    }
+    stand_inv_init(inv);
+    stand_inv_one_owner(inv, 9, 2u, false);
+    TEST_ASSERT_FALSE_MESSAGE(stand_inv_passed(inv, STAND_INV_ONE_OWNER), "endpoints naming different owners passed");
+    free(inv);
+}
+
+static void test_invariant_at_rest_reads_position_and_angle(void) {
+    stand_inv_t *inv = calloc(1, sizeof(*inv));
+    const float owner_p[3] = {0.0f, 0.5f, 0.0f}, owner_q[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float half = 0.5f * STAND_INV_REST_DEG * 0.5f * 3.14159265f / 180.0f; /* half the bound's turn */
+    const float near_p[3] = {STAND_INV_REST_M * 0.5f, 0.5f, 0.0f}, near_q[4] = {0.0f, sinf(half), 0.0f, cosf(half)};
+    stand_inv_at_rest(inv, 1, 4, owner_p, owner_q, near_p, near_q);
+    TEST_ASSERT_TRUE(stand_inv_passed(inv, STAND_INV_AT_REST));
+    const float far_p[3] = {STAND_INV_REST_M * 2.0f, 0.5f, 0.0f};
+    stand_inv_at_rest(inv, 1, 4, owner_p, owner_q, far_p, owner_q);
+    TEST_ASSERT_FALSE_MESSAGE(stand_inv_passed(inv, STAND_INV_AT_REST), "a copy off by twice the bound passed");
+    stand_inv_init(inv);
+    half = 0.5f * STAND_INV_REST_DEG * 3.0f * 3.14159265f / 180.0f;
+    const float turned_q[4] = {0.0f, sinf(half), 0.0f, cosf(half)};
+    stand_inv_at_rest(inv, 1, 4, owner_p, owner_q, owner_p, turned_q);
+    TEST_ASSERT_FALSE_MESSAGE(stand_inv_passed(inv, STAND_INV_AT_REST), "a copy in place but turned past the bound passed");
+    free(inv);
+}
+
+/* A copy that freezes mid-run fails even when everything ends at rest afterwards: the streak is
+   latched, not read at the end. */
+static void test_invariant_not_frozen_latches_mid_run(void) {
+    stand_inv_t *inv = calloc(1, sizeof(*inv));
+    uint32_t t = 0;
+    for (; t < 600; t++) {
+        stand_inv_frozen_tick(inv, t, 1, 7, 0.01f, 0.01f, false); /* following */
+    }
+    for (; t < 900; t++) {
+        stand_inv_frozen_tick(inv, t, 1, 7, 0.0f, 0.0f, false); /* both at rest */
+    }
+    for (; t < 900 + 3u * STAND_INV_FROZEN_TICKS; t++) {
+        stand_inv_frozen_tick(inv, t, 2, 7, 0.01f, 0.0f, true); /* still while its path is cut */
+    }
+    TEST_ASSERT_TRUE(stand_inv_passed(inv, STAND_INV_NOT_FROZEN));
+    for (uint32_t k = 0; k < STAND_INV_FROZEN_TICKS + 10u; k++, t++) {
+        stand_inv_frozen_tick(inv, t, 1, 7, 0.01f, 0.0f, false);
+    }
+    for (uint32_t k = 0; k < 600; k++, t++) {
+        stand_inv_frozen_tick(inv, t, 1, 7, 0.0f, 0.0f, false); /* the run then settles */
+    }
+    TEST_ASSERT_FALSE_MESSAGE(stand_inv_passed(inv, STAND_INV_NOT_FROZEN), "a copy frozen mid-run passed a run ending at rest");
+    stand_inv_init(inv);
+    for (t = 0; t < STAND_INV_FROZEN_TICKS - 1u; t++) {
+        stand_inv_frozen_tick(inv, t, 3, 0, 0.01f, 0.0f, false); /* a hitch shorter than the bound */
+    }
+    stand_inv_frozen_tick(inv, t, 3, 0, 0.01f, 0.01f, false);
+    TEST_ASSERT_TRUE(stand_inv_passed(inv, STAND_INV_NOT_FROZEN));
+    free(inv);
+}
+
+static void test_invariant_rare_block_converges_within_its_window(void) {
+    stand_inv_t *inv = calloc(1, sizeof(*inv));
+    const uint32_t window = STAND_INV_RARE_TICKS + 9u;
+    uint32_t t = 0;
+    for (uint32_t k = 0; k < window; k++, t++) {
+        stand_inv_rare_tick(inv, t, 1, 2, false, false, window);
+    }
+    stand_inv_rare_tick(inv, t++, 1, 2, true, false, window);
+    for (uint32_t k = 0; k < 10u * window; k++, t++) {
+        stand_inv_rare_tick(inv, t, 2, 2, false, true, window); /* apart while the path is stalled */
+    }
+    TEST_ASSERT_TRUE(stand_inv_passed(inv, STAND_INV_RARE));
+    for (uint32_t k = 0; k <= window; k++, t++) {
+        stand_inv_rare_tick(inv, t, 1, 2, false, false, window);
+    }
+    TEST_ASSERT_FALSE_MESSAGE(stand_inv_passed(inv, STAND_INV_RARE), "a rare block apart past its window passed");
+    free(inv);
+}
+
+static void test_invariant_effects_once_refuses_twice_and_never(void) {
+    stand_inv_t *inv = calloc(1, sizeof(*inv));
+    stand_inv_effect(inv, "knock", 1, 1);
+    stand_inv_effect(inv, "send after the session ended", 0, 0);
+    TEST_ASSERT_TRUE(stand_inv_passed(inv, STAND_INV_EFFECTS_ONCE));
+    stand_inv_effect(inv, "knock", 1, 2);
+    TEST_ASSERT_FALSE_MESSAGE(stand_inv_passed(inv, STAND_INV_EFFECTS_ONCE), "an effect applied twice passed");
+    stand_inv_init(inv);
+    stand_inv_effect(inv, "spawn", 1, 0);
+    TEST_ASSERT_FALSE_MESSAGE(stand_inv_passed(inv, STAND_INV_EFFECTS_ONCE), "a due effect never applied passed");
+    free(inv);
 }
 
 int main(void) {
     UNITY_BEGIN();
-    RUN_TEST(test_a_copy_following_its_creeping_owner_is_no_break);
+    RUN_TEST(test_invariant_finite_catches_a_nan);
+    RUN_TEST(test_invariant_one_owner_counts_simulating_endpoints);
+    RUN_TEST(test_invariant_at_rest_reads_position_and_angle);
+    RUN_TEST(test_invariant_not_frozen_latches_mid_run);
+    RUN_TEST(test_invariant_rare_block_converges_within_its_window);
+    RUN_TEST(test_invariant_effects_once_refuses_twice_and_never);
     RUN_TEST(test_shipped_scenarios_parse);
     RUN_TEST(test_parse_reads_the_grammar);
     RUN_TEST(test_host_rules_parse);

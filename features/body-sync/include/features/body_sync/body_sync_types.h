@@ -31,8 +31,8 @@ enum {
     BODY_SYNC_SHAPES_MAX = 4,
 };
 
-/* Every byte layout two endpoints' seams must share: the real seam's state records, the stub's
-   state packet, the reliable records both seams send and the late joiner's table. No packet
+/* Every byte layout two endpoints' seams must share: the state records, the reliable records
+   and the late joiner's table. No packet
    carries it; a game folds it into coop's build_key, so builds that disagree are refused at the
    handshake (BUILD) instead of misreading each other. */
 uint64_t body_sync_wire_key(void);
@@ -60,8 +60,7 @@ typedef enum body_sync_result {
     BODY_SYNC_FORMAT,  /* peer bytes refused whole; close that peer */
 } body_sync_result_t;
 
-/* A hint to the receiver about the body; how it is honoured is the implementation's. The stub
-   ignores it. */
+/* A hint to the receiver about the body. */
 typedef enum body_sync_class {
     BODY_SYNC_CLASS_LIGHT = 0, /* a copy need not block this endpoint's own character */
     BODY_SYNC_CLASS_HEAVY,     /* a copy blocks */
@@ -75,17 +74,11 @@ typedef enum body_sync_hold {
        600 ticks of flight (10 s at 60 Hz: one rolling for ever), so one side judges its contacts.
        Contacts are seen only on shapes with contact events on. */
     BODY_SYNC_HOLD_UNTIL_SETTLED,
-    /* Owned by interaction (config authority INTERACTION): the seat whose action set it moving
-       simulates it until it and what it touches rest, then the seam hands it back to the host;
-       on the host's own body it marks one the host's agents set going. Only the seam sets it: a
-       caller's claim with it is INVALID. */
-    BODY_SYNC_HOLD_UNTIL_REST,
 } body_sync_hold_t;
 
 /* Who owns a free body (body_sync_config_t.authority). */
 typedef enum body_sync_authority_mode {
-    BODY_SYNC_AUTHORITY_HOST = 0,    /* the host, but for what a guest carries or threw in flight */
-    BODY_SYNC_AUTHORITY_INTERACTION, /* the seat whose action set it moving, until it rests */
+    BODY_SYNC_AUTHORITY_HOST = 0, /* the host, but for what a guest carries or threw in flight */
 } body_sync_authority_mode_t;
 
 typedef struct body_sync_authority {
@@ -162,24 +155,10 @@ typedef struct body_sync_traffic {
     uint32_t stale;    /* records naming an unbound id, an old generation, an old tick or number */
     uint32_t rejected; /* poses of bodies the sender had no authority over */
     uint32_t refused;  /* packets and records refused with FORMAT */
-    /* A budgeted sender's starvation, sent side only (zero for the stub): records that were due
+    /* A budgeted sender's starvation, sent side only: records that were due
        but did not fit a packet, and the most ticks an awake body went between two packets. */
     uint64_t deferred;
     uint32_t stale_max_ticks;
-    /* Authority following interaction (zero under the host policy and for the stub). On a guest,
-       for the host: takes sent and bodies returned at rest. On the host, for a guest: its takes
-       granted and refused, and its bodies the host's agents took back. */
-    uint32_t takes;
-    uint32_t take_refusals;
-    uint32_t reclaims;
-    uint32_t returns;
-    /* On the host, for a guest: how the ownerships its granted takes gave ended (all; by her own
-       release, at rest or by her player; by a reclaim of the host's agents), and how many it still
-       holds. Every take ends: takes == take_ends + takes_held. */
-    uint32_t take_ends;
-    uint32_t take_releases;
-    uint32_t take_reclaims;
-    uint32_t takes_held;
     /* On a guest, for the host: its claims the host left unanswered past
        SYNC_POLICY_CLAIM_ANSWER_MAX_S (3 s), released as refused (body_sync_claim). */
     uint32_t claim_timeouts;
@@ -194,7 +173,7 @@ typedef struct body_sync_census {
     uint32_t owned[BODY_SYNC_SEATS_MAX];
     /* Jumps since create: a copy's physics pose moved onto a received pose (a correction), the
        render offset keeping the drawn pose and gliding it out. Count, summed and largest
-       distance moved, metres. Zero for the stub, which draws every jump. */
+       distance moved, metres. */
     uint64_t jumps;
     double jump_sum_m;
     float jump_max_m;

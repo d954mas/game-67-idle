@@ -25,11 +25,9 @@ extern "C" {
    until none is left, then the session's flush. Nothing calls back and nothing is allocated
    after body_sync_create.
 
-   Which implementation is linked is a build choice: the stub (every bound body's raw pose,
-   every tick, to every seat) or the real sender, receiver and authority. Both keep this
-   contract, so the caller does not change when one replaces the other. How a copy is held (a
-   kinematic body driven to its poses, or a dynamic one corrected toward them) and how a body's
-   class is honoured (collision filters of copies, priorities) are the implementation's.
+   How a copy is held (a kinematic body driven to its poses, or a dynamic one corrected toward
+   them) and how a body's class is honoured (collision filters of copies, priorities) are the
+   seam's.
 
    Bytes from a peer are untrusted. A packet or record the seam cannot parse, or one whose
    values are out of range (outside the config's box and speeds included), is refused whole
@@ -60,7 +58,7 @@ typedef struct body_sync_config {
     float max_speed;
     float max_spin;
     /* Bytes a state packet may hold, before the capacity of each body_sync_write_state: zero
-       takes the implementation's default (the real sender's is 1000). The stub ignores it. */
+       takes the default, 1000. */
     uint32_t state_budget;
     /* The Box3D category bits of this endpoint's own characters, 0 for none. When a body of
        class LIGHT becomes a copy, the seam takes these bits off the collision mask of each of
@@ -72,29 +70,10 @@ typedef struct body_sync_config {
        classes keep their masks. A body with more than BODY_SYNC_SHAPES_MAX shapes is refused
        at bind while this is set. */
     uint64_t character_category;
-    /* The real seam's playback delay bounds, in ticks: 0 takes 4 and 15; 1..60, min <= max.
-       The stub ignores them. */
+    /* The playback delay bounds, in ticks: 0 takes 4 and 15; 1..60, min <= max. */
     uint32_t delay_min;
     uint32_t delay_max;
-    /* The second layer, kilograms, 0..1e6 (else create refuses); 0 (the default) is off. On a
-       guest, a copy of class LIGHT and at most this mass, owned by another seat, neither held nor
-       in flight under its owner, and not kinematic there, keeps character_category's bits and,
-       while something of this side's moves at it or its owner moves, is simulated here as a
-       dynamic body pulled softly toward its owner's playback pose: it answers this endpoint's own
-       character and thrown bodies at once instead of standing until the owner's state comes.
-       Resting, it is held exactly on its owner's pose like any copy. Its owner still judges it:
-       nothing of a soft copy is sent, and nothing on the wire changes. A push by a body the seam
-       does not bind moves a copy here only: the host never learns of it, so the pull takes it
-       back once the pause chain ends. Each guest may use its
-       own knob; the host ignores it, and so does the stub. */
-    float light_mass_max;
-    /* Who owns a free body; every endpoint must use the same mode and light_mass_max (the
-       caller's handshake). INTERACTION (src/sync_policy.h, README "Authority follows
-       interaction"): a seat's character, what it carries or threw and what it owns this way take
-       the light bodies (light_mass_max, which must then be above 0) they set moving; the taker
-       simulates them and the host shows them through playback until they rest, when the seam
-       hands them back. The host grants or refuses those takes itself; its own agents come first.
-       The stub ignores it. */
+    /* Who owns a free body: HOST, the only mode, and create refuses any other. */
     body_sync_authority_mode_t authority;
 } body_sync_config_t;
 
@@ -103,17 +82,12 @@ typedef struct body_sync_config {
    262144 m/s, max_spin below 524288 rad/s), its state_budget has no room for one widest record
    per seat and one more (the real one's staleness bound needs a record after the characters,
    counted as one a seat: more characters a seat need a budget with room for them),
-   or memory is short. All memory is taken here: the real seam about 2.7 MB, the stub about
-   400 KB. */
+   or memory is short. All memory is taken here, about 2.7 MB. */
 body_sync_t *body_sync_create(const body_sync_config_t *config);
 /* Puts back the mask bits it took off LIGHT copies (character_category); everything else a
    copy has stays as the seam set it: its pose, velocities, motion type and locks as a copy.
    Destroy the seam before its world. */
 void body_sync_destroy(body_sync_t *sync);
-
-/* The linked implementation and its version, for logs and metrics: "real 0.8.0" or
-   "stub 0.8.0". */
-const char *body_sync_implementation(void);
 
 /* Text of the last INVALID or FORMAT this seam returned, "" before any. */
 const char *body_sync_last_error(const body_sync_t *sync);
@@ -228,7 +202,7 @@ bool body_sync_table_apply(body_sync_t *joiner, const uint8_t *data, uint32_t si
 /* A local body's opaque bytes (an animation state): up to BODY_SYNC_DATA_MAX, travelling with
    its state until acknowledged, as flags do. INVALID when not local or too long. On a copy,
    body_sync_data reads them as of the copy's playback time; when the played states carry none,
-   and on the stub, it reads the newest the body's owner sent, which can lead the drawn pose.
+   it reads the newest the body's owner sent, which can lead the drawn pose.
    Returns the size written to `out`, at most `capacity`; 0 when none or nothing bound. */
 body_sync_result_t body_sync_set_data(body_sync_t *sync, body_sync_id_t id, const void *data, uint32_t size);
 uint32_t body_sync_data(const body_sync_t *sync, body_sync_id_t id, void *out, uint32_t capacity);
@@ -269,7 +243,7 @@ bool body_sync_is_local(const body_sync_t *sync, body_sync_id_t id);
 
 /* Optimistic take: the body becomes local here at once and a claim, with this endpoint's next
    claim sequence (never 0, also across the wrap), goes to the host. A copy takes over within
-   the call on both implementations (its pose, velocities and motion as body_sync_is_local says),
+   the call (its pose, velocities and motion as body_sync_is_local says),
    so what the caller
    does to the body from then on (a grab carries it to the hand) is never undone. The claimant simulates the
    body until the host answers that claim; the host ignores its poses until it is granted. An
@@ -336,10 +310,9 @@ body_sync_result_t body_sync_set_base_motion(body_sync_t *sync, body_sync_id_t i
 
 /* ---- contact claims ---- */
 
-/* The authority number a contact claim of a local body names: the number its states declare,
-   so a take still waiting names the number its grant will give. False when nothing is bound,
-   the body is not local, or a claim that is not a take waits for its answer: the host takes no
-   state of such a claim before its grant, and judges none of its contacts either. */
+/* The authority number a contact claim of a local body names: the number its states declare.
+   False when nothing is bound, the body is not local, or its claim waits for its answer: the
+   host takes no state of such a claim before its grant, and judges none of its contacts either. */
 bool body_sync_contact_number(const body_sync_t *sync, body_sync_id_t id, uint16_t *number);
 
 /* Host only: whether `seat` may claim a contact of its body `agent` with `target` under the
@@ -356,8 +329,7 @@ bool body_sync_contact_number(const body_sync_t *sync, body_sync_id_t id, uint16
    - OK within the grace after that ownership ended by the seat's own release, or by the host
      settling a contest (its take-back or claim, a grant or take to another seat); STALE after.
      The grace is the evidence's span: a round trip, a playback delay and a tick, capped at
-     SYNC_POLICY_EVIDENCE_AGE_MAX_S (the stub, which plays no delay: its round trip plus four
-     mean deviations of it, and a tick).
+     SYNC_POLICY_EVIDENCE_AGE_MAX_S.
    - REVOKED, for good, when the host recalled it (body_sync_assign to any seat, the seat
      leaving): the recall drops the seat's late claims.
    - STALE otherwise: a number the seat never held, a claim older than the seat's newest ended
@@ -378,7 +350,7 @@ body_sync_contact_verdict_t body_sync_check_contact(const body_sync_t *sync, uin
 
 /* `seat`'s tick as this endpoint sees it now (coop_session_peer_tick); negative while unknown.
    On a guest only the host's tick is known: bodies of another guest arrive relayed by the
-   host, so their timeline must come from the seam's own bytes. The stub ignores it. */
+   host, so their timeline must come from the seam's own bytes. */
 void body_sync_set_peer_tick(body_sync_t *sync, uint8_t seat, double tick);
 
 /* One state packet's payload from `seat`, stamped with the sender's tick. A guest takes state
@@ -401,8 +373,7 @@ void body_sync_collect(body_sync_t *sync, uint32_t tick);
 
 /* One state packet for `seat`: writes at most `capacity` bytes, sets *size and returns true;
    false when this tick has nothing more for that seat. A budgeted sender writes at most one
-   packet per seat between two body_sync_collect calls; the stub writes as many as every body
-   takes. A capacity below 64 writes nothing. The capacity is what the transport carries after
+   packet per seat between two body_sync_collect calls. A capacity below 64 writes nothing. The capacity is what the transport carries after
    its own prefix (coop_session_state_max).
 
    The real seam relays a guest's bodies to the other guests from what the host decoded, one
@@ -413,7 +384,7 @@ void body_sync_collect(body_sync_t *sync, uint32_t tick);
 bool body_sync_write_state(body_sync_t *sync, uint8_t seat, uint8_t *buffer, uint32_t capacity, uint32_t *size);
 /* The smallest capacity a paced sender (coop_pace) may offer body_sync_write_state and still
    carry state, headers included, never below 64: the real seam's room for one widest record a
-   seat and one more (its staleness bound); the stub's one body. */
+   seat and one more (its staleness bound). */
 uint32_t body_sync_state_budget_min(const body_sync_t *sync);
 
 /* The packet last written for `seat` left with this session number (coop_session_send_state);
@@ -421,8 +392,7 @@ uint32_t body_sync_state_budget_min(const body_sync_t *sync);
 void body_sync_state_sent(body_sync_t *sync, uint8_t seat, uint32_t number);
 
 /* Packet numbers sent to `seat` whose fate the seam still wants; the caller answers each with
-   body_sync_resolve from coop_session_packet_fate once it is final. The stub wants them only for
-   the round trip its contact claims' grace is built from. */
+   body_sync_resolve from coop_session_packet_fate once it is final. */
 uint32_t body_sync_unresolved(const body_sync_t *sync, uint8_t seat, uint32_t *numbers, uint32_t max);
 void body_sync_resolve(body_sync_t *sync, uint8_t seat, uint32_t number, bool arrived);
 
@@ -435,7 +405,7 @@ void body_sync_pop_record(body_sync_t *sync, uint8_t seat);
 /* ---- what is drawn ---- */
 
 /* The offset of a body's drawn pose from its physics pose: smoothing of a move that only the
-   eye sees. False when nothing is bound; identity for the stub. rotation is x, y, z, w and
+   eye sees. False when nothing is bound. rotation is x, y, z, w and
    applies before the offset. The real seam hands it a copy's placement and a body's change
    between copy and local, so the drawn pose does not jump, and decays it every apply toward
    identity; a body that turned local keeps it until it has decayed. A local body never gains
@@ -451,15 +421,14 @@ body_sync_result_t body_sync_teleported(body_sync_t *sync, body_sync_id_t id);
 /* Measurement: the owner's tick a copy shows now, in that owner's tick count; for a local body
    the endpoint's own last collect tick. False when unknown, and while a copy has no state to
    play: one turned back into a copy, until the next apply drives it and its owner's first state
-   since has come. The stub reports the tick of the newest state received, once a state received
-   since the body turned into a copy has driven it. */
+   since has come. */
 bool body_sync_playback(const body_sync_t *sync, body_sync_id_t id, double *owner_tick);
 
 /* The tick of `seat`'s own clock this endpoint's copies of that seat's bodies show now (its
    playback timeline), whatever bodies it has; this endpoint's own seat reads its last apply tick.
    On a guest another guest's timeline is relayed and counts on the host's clock line for that
    guest (body_sync_seat_line_tick), whatever tick each seat counts from. False while unknown.
-   The stub reads the newest state a copy of that seat played. A game holds a relayed cue
+   A game holds a relayed cue
    (body_sync_cues.h) until this reaches the cue's tick. */
 bool body_sync_seat_playback(const body_sync_t *sync, uint8_t seat, double *owner_tick);
 
@@ -469,37 +438,17 @@ bool body_sync_seat_playback(const body_sync_t *sync, uint8_t seat, double *owne
    step there (body_sync_cues_relay_tick). The host's own seat is its own line: `owner_tick`.
    False on a guest, while the seam holds no clock sample of that seat (before its first state
    since it joined, and while a jump of its clock restarts the line) and for a tick so far from
-   the line that it leaves the signed 32-bit step. The stub's line is the least lag of the seat's
-   last 64 state packets. */
+   the line that it leaves the signed 32-bit step. */
 bool body_sync_seat_line_tick(const body_sync_t *sync, uint8_t seat, uint32_t owner_tick, uint32_t *host_tick);
-
-/* Measurement: true for a copy this side simulates itself now and pulls toward its owner (the
-   second layer, light_mass_max), whose drawn pose is a prediction rather than its playback pose;
-   false for one held on its owner's pose. Always false for the stub and with the layer off. */
-bool body_sync_is_predicted(const body_sync_t *sync, body_sync_id_t id);
-
-/* Measurement: true for a predicted copy whose pull waited at the last apply (the layer's pause
-   after this side's touch or hit): its drawn pose is this side's own answer, which the owner
-   shows at this side's moment. Past the pause it follows its playback pose. Always false for
-   the stub and with the layer off. */
-bool body_sync_is_pull_paused(const body_sync_t *sync, body_sync_id_t id);
 
 /* Measurement: a take of this side's that lost while its claim waited turns back into a copy, its
    drawn pose handed back to the winner's (README "Conflicts"). Sets how many this body had here
    and the latest one's distance from the drawn pose to the winner's playback pose; true while the
-   drawn pose still glides off it (its render offset outside the layer's 1 cm dead zone). Always
-   false and 0 for the stub. */
+   drawn pose still glides off it (its render offset outside the 1 cm dead zone). */
 bool body_sync_lost_take(const body_sync_t *sync, body_sync_id_t id, uint32_t *count, float *hand_back_m);
 
-/* True for a copy the second layer holds (soft, in the rest hold or in flight): the seam keeps
-   character_category's bits on it, so a game that sets its own collision filters must not take
-   them off it as it does for other LIGHT copies. Always false for the stub and with the layer
-   off. */
-bool body_sync_is_layer_copy(const body_sync_t *sync, body_sync_id_t id);
-
 /* Measurement: the round trip to a seat in ticks, from a state packet's send to its arrival fate
-   (body_sync_resolve), smoothed; 0 before the first fate. The second layer's pause is built from
-   it, and the stub's contact claim grace. */
+   (body_sync_resolve), smoothed; 0 before the first fate. */
 float body_sync_round_trip(const body_sync_t *sync, uint8_t seat);
 
 /* ---- measurements ---- */

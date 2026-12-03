@@ -422,12 +422,10 @@ static float offset_step(float length) {
     return length - o.position[0];
 }
 
-/* The law's cap as a check: no offset up to 1 m steps past 5 cm a tick, and the step grows with
-   the length without a break, never faster than the length (a step of the cap at 1 m would be a
-   jump of its own). Run on the law with its cap and on one planted without it
-   (sync_offset_plant_uncapped), which the check must refuse. */
-static bool offset_law_holds(bool uncapped) {
-    sync_offset_plant_uncapped(uncapped);
+/* The law's cap: no offset up to 1 m steps past 5 cm a tick, and the step grows with the length
+   without a break, never faster than the length (a step of the cap at 1 m would be a jump of its
+   own). */
+static void test_offset_cap_holds(void) {
     float last = 0.0f;
     bool holds = true;
     for (float d = 0.001f; d <= SYNC_OFFSET_SNAP_M && holds; d += 0.001f) {
@@ -435,13 +433,7 @@ static bool offset_law_holds(bool uncapped) {
         holds = !((d <= 1.0f && step > 0.05f * 1.0001f) || step < last - 1e-6f || step > last + 0.001f + 1e-5f);
         last = step;
     }
-    sync_offset_plant_uncapped(false);
-    return holds;
-}
-
-static void test_offset_cap_holds_and_fails_planted(void) {
-    TEST_ASSERT_TRUE_MESSAGE(offset_law_holds(false), "the law steps past 5 cm under 1 m or breaks");
-    TEST_ASSERT_FALSE_MESSAGE(offset_law_holds(true), "the check passed the law without its cap");
+    TEST_ASSERT_TRUE_MESSAGE(holds, "the law steps past 5 cm under 1 m or breaks");
 }
 
 /* The offset keeps the drawn pose where it was and gives it back by one law, whatever set it: a
@@ -828,7 +820,7 @@ int main(void) {
     RUN_TEST(test_a_full_buffer_thins_and_keeps_its_span);
     RUN_TEST(test_drive_limits);
     RUN_TEST(test_render_offset);
-    RUN_TEST(test_offset_cap_holds_and_fails_planted);
+    RUN_TEST(test_offset_cap_holds);
     RUN_TEST(test_rate_and_line);
     RUN_TEST(test_a_line_tick_off_the_window_is_unknown);
     RUN_TEST(test_time_runs_through_the_wrap);

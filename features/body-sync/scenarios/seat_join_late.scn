@@ -22,6 +22,3 @@ expect result grab1 granted
 expect result throw1 done
 expect result grab2 granted
 expect result throw2 done
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once

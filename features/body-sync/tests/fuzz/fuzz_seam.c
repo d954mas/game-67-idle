@@ -1,11 +1,11 @@
 /* The seam's two receive calls (body_sync_receive_state, body_sync_receive_record) on real Box3D
-   worlds, built once against the real seam and once against the stub. A host and one guest
+   worlds. A host and one guest
    bind the same few bodies (a character of the guest's among them) and play honest ticks
    between the hostile bytes, so the bytes meet bodies in every authority state: claimed, held,
    in flight, handed back. Each receive answers OK or FORMAT and never hands Box3D anything it
    asserts on, and every body keeps an owner inside the session and a hold it names.
 
-   Input: one byte of setup (bit 0: authority follows interaction), then steps, each an
+   Input: one byte of setup (reserved, ignored), then steps, each an
    operation byte, a two-byte size (little-endian, at most the link's 1200 bytes) and that many
    bytes:
      0 guest receives a state from the host    1 guest receives a record from the host
@@ -20,7 +20,6 @@
 
 #include "features/body_sync/body_sync.h"
 #include "fuzz_common.h"
-#include "stub_wire.h"
 
 /* LINK_MAX: net-link's unreliable message limit, the most a state packet holds; records are far shorter. */
 enum { SEATS = 3, GUEST = 1, BODIES = 8, CHARACTER = BODIES - 1, PACKET = 16000, STEPS_MAX = 256, LINK_MAX = 1200 };
@@ -43,7 +42,7 @@ static int abort_on_assert(const char *condition, const char *file, int line) {
     abort();
 }
 
-static body_sync_config_t config_for(b3WorldId world, uint8_t seat, bool interaction) {
+static body_sync_config_t config_for(b3WorldId world, uint8_t seat) {
     return (body_sync_config_t){.world = world,
                                 .seat = seat,
                                 .seats = SEATS,
@@ -56,11 +55,10 @@ static body_sync_config_t config_for(b3WorldId world, uint8_t seat, bool interac
                                 .delay_min = 1,
                                 .delay_max = 1,
                                 .character_category = CAT_CHARACTER,
-                                .light_mass_max = interaction ? 50.0f : 0.0f,
-                                .authority = interaction ? BODY_SYNC_AUTHORITY_INTERACTION : BODY_SYNC_AUTHORITY_HOST};
+                                .authority = BODY_SYNC_AUTHORITY_HOST};
 }
 
-static bool build(side_t *s, uint8_t seat, bool interaction) {
+static bool build(side_t *s, uint8_t seat) {
     b3WorldDef def = b3DefaultWorldDef();
     def.gravity = (b3Vec3){0.0f, -12.0f, 0.0f};
     s->world = b3CreateWorld(&def);
@@ -73,7 +71,7 @@ static bool build(side_t *s, uint8_t seat, bool interaction) {
     b3CreateHullShape(ground, &shape, &slab.base);
     b3BoxHull cube = b3MakeBoxHull(0.2f, 0.2f, 0.2f);
     shape.enableContactEvents = true;
-    body_sync_config_t config = config_for(s->world, seat, interaction);
+    body_sync_config_t config = config_for(s->world, seat);
     s->sync = body_sync_create(&config);
     if (!s->sync) {
         return false;
@@ -176,13 +174,13 @@ static void honest_action(uint8_t what, uint8_t which) {
     }
 }
 
-static bool open_pair(bool interaction) {
+static bool open_pair(void) {
     tick_no = 100;
     numbers[0] = numbers[1] = 0;
-    if (!build(&host, BODY_SYNC_SEAT_HOST, interaction)) {
+    if (!build(&host, BODY_SYNC_SEAT_HOST)) {
         return false;
     }
-    if (!build(&guest, GUEST, interaction)) {
+    if (!build(&guest, GUEST)) {
         destroy(&host);
         return false;
     }
@@ -221,48 +219,12 @@ static void keep_step(uint8_t op, const uint8_t *bytes, uint32_t size) {
     }
 }
 
-/* Stub state packets of up to every body, a duplicate among them: what the stub's honest
-   traffic carries once all eight move, which an honest run of a few ticks rarely shows. */
-static void write_stub_state_seeds(uint32_t *index) {
-    static const stub_limits_t limits = {{-100.0f, -20.0f, -100.0f}, {100.0f, 60.0f, 100.0f}, 100.0f, 200.0f};
-    uint8_t packet[STUB_HEADER_BYTES + (BODIES + 1) * STUB_BODY_BYTES];
-    uint64_t rng = 0x5EED0007;
-    for (uint32_t count = 1; count <= BODIES + 1; count++) {
-        seed_size = 0;
-        seed_bytes[seed_size++] = (uint8_t)(count & 1u);
-        stub_wire_put_header(packet, (uint16_t)count);
-        for (uint32_t i = 0; i < count; i++) {
-            /* An even count and the ninth end on body 0 again: a duplicate. */
-            uint32_t slot = i < BODIES && !(count % 2 == 0 && i == count - 1) ? i : 0;
-            stub_body_state_t b;
-            memset(&b, 0, sizeof(b));
-            b.id = body_sync_id_make(slot, 1);
-            b.seat = slot == CHARACTER ? GUEST : BODY_SYNC_SEAT_HOST;
-            b.number = (uint16_t)(fuzz_rand(&rng) % 3);
-            b.hold = (uint8_t)(fuzz_rand(&rng) % (STUB_HOLD_MAX + 1));
-            for (int k = 0; k < 3; k++) {
-                b.position[k] = k == 0 ? (float)slot * 0.6f : k == 1 ? 0.2f : 0.0f; /* where it was bound */
-                b.velocity[k] = (fuzz_unit(&rng) - 0.5f) * 4.0f;
-            }
-            fuzz_quat(&rng, b.rotation);
-            FUZZ_CHECK(stub_wire_limit(&limits, &b));
-            stub_wire_put_body(packet + STUB_HEADER_BYTES + i * STUB_BODY_BYTES, &b);
-        }
-        seed_step(4, NULL, 0);
-        seed_step(0, packet, STUB_HEADER_BYTES + count * STUB_BODY_BYTES);
-        seed_step(4, NULL, 0);
-        seed_step(2, packet, STUB_HEADER_BYTES + count * STUB_BODY_BYTES);
-        seed_step(4, NULL, 0);
-        fuzz_seed_write(SEAM_NAME, (*index)++, seed_bytes, seed_size);
-    }
-}
-
 static void write_seeds(void) {
     uint32_t index = 0;
-    for (int interaction = 0; interaction < 2; interaction++) {
+    {
         static const uint8_t actions[][2] = {{0, 2}, {2, 1}, {4, 2}, {0, 3 + BODIES}, {2, 0}, {1, 2}, {3, 4 + BODIES}, {5, 5}};
         for (uint32_t scenario = 0; scenario < 8; scenario++) {
-            FUZZ_CHECK(open_pair(interaction != 0));
+            FUZZ_CHECK(open_pair());
             for (int t = 0; t < 3; t++) {
                 honest_tick(NULL);
             }
@@ -272,7 +234,7 @@ static void write_seeds(void) {
             }
             seed_size = 0;
             seed_ops = 0;
-            seed_bytes[seed_size++] = (uint8_t)interaction;
+            seed_bytes[seed_size++] = 0;
             honest_action(actions[scenario][0], actions[scenario][1]);
             honest_tick(keep_step);
             honest_tick(keep_step);
@@ -281,9 +243,6 @@ static void write_seeds(void) {
                 fuzz_seed_write(SEAM_NAME, index++, seed_bytes, seed_size);
             }
         }
-    }
-    if (strcmp(SEAM_NAME, "seam_stub") == 0) {
-        write_stub_state_seeds(&index);
     }
 }
 
@@ -303,7 +262,7 @@ static void check_authority(const side_t *s) {
     for (uint32_t i = 0; i < BODIES; i++) {
         body_sync_authority_t a;
         if (body_sync_authority(s->sync, body_sync_id_make(i, 1), &a)) {
-            FUZZ_CHECK(a.seat < SEATS && (uint32_t)a.hold <= BODY_SYNC_HOLD_UNTIL_REST);
+            FUZZ_CHECK(a.seat < SEATS && (uint32_t)a.hold <= BODY_SYNC_HOLD_UNTIL_SETTLED);
         }
     }
 }
@@ -312,7 +271,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (size < 1) {
         return 0;
     }
-    FUZZ_CHECK(open_pair((data[0] & 1u) != 0));
+    FUZZ_CHECK(open_pair());
     honest_tick(NULL);
     size_t at = 1;
     for (uint32_t steps = 0; steps < STEPS_MAX && at + 3 <= size; steps++) {

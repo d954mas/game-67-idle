@@ -30,10 +30,6 @@ extern "C" {
                                 player idle, every cut, stall and deaf over) the run may wait
                                 for every endpoint's world to come to rest before it ends
      end <time>                 a hard end instead; the run stops there, rest or not
-     light_mass <x>kg           the second layer on every seam, light bodies up to x kg
-                                (0.1..1000); off without it
-     authority <host|interaction>  who owns free bodies on every seam (body_sync_config_t
-                                authority), host by default; interaction needs light_mass
      rate <host|gN> <x>hz       that endpoint steps x times a second of virtual time, 20..240
                                 (59.5hz); its seam keeps BODY_SYNC_TICK_HZ; once per endpoint
 
@@ -98,31 +94,23 @@ extern "C" {
                                            the host's leave. An action due while its player is
                                            away starts once her world holds the table again.
 
-   Checks at the end:
-     expect agree_at_rest <length> [<angle>]   every guest's world matches the host's; an angle
-                                                written is always a bound, 0deg included
-     expect no_stuck                            see body_sync_stand.h
-     expect effects_once                        every accepted claim took effect exactly once
-                                                on every endpoint
+   Checks at the end, beside the six invariants every run asserts (src/stand_invariants.h):
      expect cues_once                           every endpoint played every cue it should
                                                 exactly once, in its origin's order
      expect left <endpoint> [<reason>]          that endpoint's session ended during the run
                                                 and it is away at the end; it is then left out
-                                                of the three checks above, which an endpoint
-                                                away at the end fails otherwise. <reason>, when
+                                                of the invariants, which an endpoint away at the
+                                                end fails otherwise. <reason>, when
                                                 written, is how it ended: left host_left timeout
                                                 stalled kicked
      expect result <label> <result>             done granted refused hit missed rejected failed
      expect one_of <result> <label> <label> ... exactly one of 2..4 distinct labels ends so
-     expect moved <body> <=|>= <length> [layer <length>]
-                                                the scene body's travel on the host from the
+     expect moved <body> <=|>= <length>        the scene body's travel on the host from the
                                                 first tick to the last
-     expect moved <body> <=|>= solo <length> [interaction <length>]
-                                                that travel against the same body's in a solo
+     expect moved <body> <=|>= solo <length>   that travel against the same body's in a solo
                                                 run (`pace`'s reference with everyone on time):
                                                 at most the solo's plus the margin, or at
-                                                least the solo's less it; `interaction` the
-                                                margin under that authority mode
+                                                least the solo's less it
      expect effect <body>                      an effect (a knockdown, a break) took the scene
                                                 body on the host, and every guest that stayed
                                                 shows it once: knocked down, or gone
@@ -133,13 +121,9 @@ extern "C" {
                                                 a reference run of the scenario on one world,
                                                 every player local, no network (README
                                                 "Scenario format" derives its margin)
-     expect <metric> <=|>= <value> [stub <value>]
-                                                metric names of body_sync_metrics.h, the
-                                                worst guest counts; `stub` bounds the stub,
-                                                which has no render offset to blend a handover:
-                                                jump.max, snap.count, step.count and
-                                                offset_step.count only
-   With `guests 0` the checks that compare a guest (agree_at_rest, left, and every metric but
+     expect <metric> <=|>= <value>             metric names of body_sync_metrics.h, the
+                                                worst guest counts
+   With `guests 0` the checks that compare a guest (left, held, and every metric but
    host_ticks.max and echo_ticks.max) are refused.
 
    Words: <player> p0..p3, <guest> g1..g3, <endpoint> host or g1..g3, <body> a scene body's
@@ -260,10 +244,7 @@ typedef struct body_sync_net_event {
 } body_sync_net_event_t;
 
 typedef enum body_sync_expect_kind {
-    BODY_SYNC_EXPECT_AGREE_AT_REST = 1,
-    BODY_SYNC_EXPECT_NO_STUCK,
-    BODY_SYNC_EXPECT_EFFECTS_ONCE,
-    BODY_SYNC_EXPECT_RESULT,
+    BODY_SYNC_EXPECT_RESULT = 1,
     BODY_SYNC_EXPECT_ONE_OF,
     BODY_SYNC_EXPECT_METRIC_AT_MOST,
     BODY_SYNC_EXPECT_LEFT,
@@ -274,6 +255,14 @@ typedef enum body_sync_expect_kind {
     BODY_SYNC_EXPECT_CUES_ONCE, /* every cue played once where it should be, never where it should not */
     BODY_SYNC_EXPECT_SEAT_KEPT,      /* a guest's seat ended and held for her, and every return took the same seat */
     BODY_SYNC_EXPECT_ORPHANS_TAKEN,  /* the bodies a guest owned at her seat's end were the host's at once and came to rest */
+    /* The invariants every run asserts after the scenario's own checks, never written in one
+       (stand_invariants.h, in its order). */
+    BODY_SYNC_EXPECT_FINITE,
+    BODY_SYNC_EXPECT_ONE_OWNER,
+    BODY_SYNC_EXPECT_AT_REST,
+    BODY_SYNC_EXPECT_NOT_FROZEN,
+    BODY_SYNC_EXPECT_RARE,
+    BODY_SYNC_EXPECT_EFFECTS_ONCE,
 } body_sync_expect_kind_t;
 
 /* How a session ended, for `expect left`: the stand maps the session's close reason onto these. */
@@ -292,8 +281,6 @@ const char *body_sync_left_reason_name(body_sync_left_reason_t reason);
 typedef struct body_sync_expect {
     uint32_t line;
     body_sync_expect_kind_t kind;
-    float tolerance_m;   /* AGREE_AT_REST */
-    float tolerance_deg; /* AGREE_AT_REST; negative when no angle was written: rotation not checked */
     uint8_t endpoint;    /* LEFT, SEAT_KEPT, ORPHANS_TAKEN: the endpoint 0..3 */
     uint8_t reason;      /* LEFT, SEAT_KEPT: body_sync_left_reason_t, ANY when none was written */
     body_sync_outcome_t outcome; /* RESULT, ONE_OF */
@@ -301,12 +288,9 @@ typedef struct body_sync_expect {
     char labels[BODY_SYNC_EXPECT_LABELS_MAX][BODY_SYNC_LABEL_MAX];
     char metric[BODY_SYNC_METRIC_NAME_MAX]; /* METRIC_AT_MOST */
     double limit; /* METRIC_AT_MOST, in the metric's unit: m, deg, ticks or bytes/s; MOVED in m */
-    double layer_limit; /* MOVED: the bound while the second layer is on; negative: `limit` */
-    double stub_limit;  /* METRIC_AT_MOST: the bound on the stub implementation; negative: `limit` */
     char body[BODY_SYNC_NAME_MAX]; /* MOVED, EFFECT, HELD: the scene body */
     bool at_least;                 /* MOVED: >= rather than <= */
     bool solo;                     /* MOVED: against the solo run's travel, `limit` the margin */
-    double interaction_limit;      /* MOVED solo: the margin under authority INTERACTION; negative: `limit` */
     uint8_t players;               /* HELD: a bit per player whose hand passes */
 } body_sync_expect_t;
 
@@ -319,11 +303,6 @@ typedef struct body_sync_scenario {
     /* Steps per second of virtual time each endpoint runs, in millihertz; 0 is BODY_SYNC_TICK_HZ.
        Its seam keeps tick_hz: the case of a fixed-step game that cannot keep up, or runs ahead. */
     uint32_t rate_mhz[1 + BODY_SYNC_GUESTS_MAX];
-    /* The second layer's light_mass_max for every seam, kilograms; 0 off. */
-    float light_mass_max;
-    /* body_sync_authority_mode_t for every seam; `authority_set` once the word was read. */
-    uint8_t authority;
-    bool authority_set;
     bool has_end;
     uint32_t end_tick;
     uint32_t action_count;

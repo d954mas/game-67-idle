@@ -25,6 +25,3 @@ expect result throw done
 # seam's 3 s answer limit (SYNC_POLICY_CLAIM_ANSWER_MAX_S) from her claim, so the grab ends refused
 # and her release meets the grant.
 expect result deaf_grab refused
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once

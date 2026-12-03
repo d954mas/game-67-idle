@@ -1,7 +1,7 @@
 #ifndef BODY_SYNC_CORE_H
 #define BODY_SYNC_CORE_H
 
-/* What both implementations share with code built on either: their authority, read only. */
+/* The seam's authority, read only, for code built on it. */
 
 #include "features/body_sync/body_sync.h"
 #include "sync_authority.h"

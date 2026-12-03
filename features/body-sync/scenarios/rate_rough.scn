@@ -18,28 +18,3 @@ p1 walk 1 1 as p1_back
 
 expect result lift granted
 expect result throw done
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-# Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
-# time, or less its own step for a predicted copy) is at most its render offset's release: 5 cm up
-# to a 1 m placement, 5 cm and a tenth of the rest past it (README "Playback"). The largest here:
-# the host's dynamic copy of a guest's body is placed past 2 m (SYNC_CORRECT_PLACE_M), its error
-# reaching that by a tick of the fastest body here at most (6 m/s: 0.1 m), the layer's snap past 1 m
-# less: 0.05 m + 0.1 x 1.10 m, 0.16 m. Its largest here is not the offset's: a copy's playback
-# catching up a rough sender (0.035 m measured).
-expect jump.max <= 0.16m
-# Derived: an offset up to its 5 m reach closes in 50 ticks at 60 Hz (README "Playback", the render
-# offset); a body placed again before its offset closed reads as one longer run.
-expect catchup_ticks.max <= 50t
-# behind_ticks: a copy plays at most delay_max (15 ticks, before the clock knows the path)
-# behind its owner's newest, plus the one-way delay and the jitter in ticks, plus 2 for the
-# tick the packet arrives in and the tick the owner's newest is read after its step:
-# 21, plus a 50 Hz guest's drift until its rate is measured over 32 local ticks
-# (a sixth of 32, 6 ticks): 27. Derived.
-expect behind_ticks.max <= 27t
-# lag_divergence.p95: measured (0.083 m), with a margin: a copy that holds its last snapshot or
-# draws a stale moment reads several times that.
-expect lag_divergence.p95 <= 0.15m

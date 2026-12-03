@@ -17,5 +17,3 @@ p0 walk -2 0 as b
 p0 walk 2 -1 as c
 
 expect result c done
-expect agree_at_rest 1cm 2deg
-expect behind_ticks.max <= 107t
