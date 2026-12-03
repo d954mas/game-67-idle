@@ -352,11 +352,6 @@ void coop_session_set_time(coop_session_t *session, double now_s) {
     }
     session->time_set = true;
     session->now_s = now_s;
-    for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
-        coop_seat_t *path = &session->seat[seat];
-        net_link_stats_t link;
-        path->held_unreliable = path->seated && net_link_stats(session->link, path->peer, &link) ? link.pending_unreliable_bytes : 0U;
-    }
     if (session->host) {
         coop_host_set_time(session);
     } else {
@@ -375,6 +370,19 @@ void coop_seat_slots_look(const coop_session_t *session, coop_seat_t *path) {
 
 uint32_t coop_session_state_queue_max(const coop_session_t *session) { return COOP_STATE_QUEUE_PACKETS * net_link_max_unreliable(session->link); }
 
+/* Whether the link holds back the queue cap or more of unreliable bytes to `path`'s peer, read
+   at each send so one tick's own packets count. A link may also count what only waits for the
+   tick's flush, which a path with room sends at once: past the cap, flush and read again. */
+static bool state_queue_full(coop_session_t *session, const coop_seat_t *path) {
+    const uint32_t cap = coop_session_state_queue_max(session);
+    net_link_stats_t link;
+    if (!net_link_stats(session->link, path->peer, &link) || link.pending_unreliable_bytes < cap) {
+        return false;
+    }
+    net_link_flush(session->link);
+    return net_link_stats(session->link, path->peer, &link) && link.pending_unreliable_bytes >= cap;
+}
+
 /* The link refused `path`'s state, or the session held it for the link's queue. */
 static void state_refused(const coop_session_t *session, coop_seat_t *path) {
     if (path->slots.beat_overdue) {
@@ -386,7 +394,7 @@ static void state_refused(const coop_session_t *session, coop_seat_t *path) {
 /* One empty state packet on `path`, on the state's turn: it takes a number only when the link
    takes it. */
 static void heartbeat(coop_session_t *session, coop_seat_t *path) {
-    if (path->held_unreliable >= coop_session_state_queue_max(session)) {
+    if (state_queue_full(session, path)) {
         state_refused(session, path);
         coop_seat_slots_look(session, path);
         return;
@@ -727,7 +735,7 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     if (!coop_slots_ask(&path->slots, COOP_SLOT_STATE)) {
         return COOP_SEND_DROPPED; /* the slot order holds the state back: it is replaced every tick */
     }
-    if (path->held_unreliable >= coop_session_state_queue_max(session)) {
+    if (state_queue_full(session, path)) {
         state_refused(session, path); /* a packet queued behind more would carry a stale acknowledgement */
         return COOP_SEND_DROPPED;
     }

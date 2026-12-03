@@ -350,8 +350,8 @@ uint32_t coop_session_record_max(const coop_session_t *session);
    number: on COOP_SEND_OK `number`, when not NULL, gets it for coop_session_packet_fate; on any
    other result it is left as it was. DROPPED also when the session's own messages, or a record
    or baseline piece the link refused, wait for the path's next message slot, and while the link
-   holds back two largest state packets' worth of unreliable bytes to that peer at the tick's
-   start, so a fresh acknowledgement waits behind at most that. The stall guarantee
+   holds back two largest state packets' worth of unreliable bytes to that peer, read at each
+   send, so a fresh acknowledgement waits behind at most that. The stall guarantee
    under a sustained record burst holds for a sender paced by coop_pace on a path of at least
    coop_session_stall_rate_min: below it the state's share cannot carry even the slowest pace, its
    acknowledgements go stale, and a burst longer than the timeout can close an honest peer

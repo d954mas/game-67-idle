@@ -1851,6 +1851,69 @@ static void test_paced_sides_with_100ms_delay_survive_sustained_records(void) { 
 /* The slowest pace the stand allows: its state alone is a few hundred bytes a second. */
 static void test_slowest_paced_sides_with_60ms_delay_survive_sustained_records(void) { paced_sustained_burst(110, 60.0F, COOP_IDLE_TICKS_MAX); }
 
+static bool guest_burst_due;
+static uint32_t guest_burst_sent, guest_burst_held;
+
+/* The paced flow, and once the guest's tick sends every state packet the flood limit allows. */
+static void paced_with_one_full_tick(void *context, coop_world_t *w, int side) {
+    paced_state_and_records(context, w, side);
+    if (side != 0 || !guest_burst_due) {
+        return;
+    }
+    guest_burst_due = false;
+    static uint8_t full[1200];
+    for (uint32_t i = 0; i < COOP_STATE_PER_TICK_DEFAULT; i++) {
+        if (coop_session_send_state(w->guest[0], COOP_SEAT_HOST, full, coop_session_state_max(w->guest[0]), NULL) == COOP_SEND_OK) {
+            guest_burst_sent++;
+        }
+        const uint32_t held = held_back(w->guest[0], COOP_SEAT_HOST);
+        guest_burst_held = held > guest_burst_held ? held : guest_burst_held;
+    }
+}
+
+/* One tick of as many full state packets as the flood limit allows, on a path at the stall rate
+   under sustained records both ways: packets sent in the same tick count against the queue cap
+   as they go, so the link never holds back more than the cap and one packet, and nobody is
+   closed while the rest drains. */
+static void test_a_tick_of_full_states_stays_within_the_queue_cap(void) {
+    coop_world_open(&world, 117, 1, NULL);
+    coop_side_config_t host = host_side();
+    host.silence_timeout_s = 5.0F;
+    coop_world_host(&world, &host);
+    coop_side_config_t guest = guest_side(GUEST_ID);
+    guest.silence_timeout_s = 5.0F;
+    coop_world_join(&world, 0, &guest);
+    world.on_tick = send_state;
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT8(1, welcomed_seat(0));
+    const coop_pace_config_t pace = {.tick_hz = 60, .budget_max = 980, .budget_min = 64};
+    TEST_ASSERT_TRUE(coop_pace_init(&paced[0], &pace));
+    TEST_ASSERT_TRUE(coop_pace_init(&paced[1], &pace));
+    const uint32_t rate = STALL_RATE(world.host, &paced[0]);
+    const net_link_conditions_t path = {.rate_bytes_per_s = rate};
+    coop_world_conditions(&world, 0, &path, &path);
+    paced_records_left[0] = paced_records_left[1] = UINT32_MAX;
+    paced_records_in[0] = paced_records_in[1] = 0;
+    guest_burst_due = false;
+    guest_burst_sent = guest_burst_held = 0;
+    world.on_tick = paced_with_one_full_tick;
+    world.on_event = count_paced_records;
+    coop_world_run(&world, 5.0);
+    const uint32_t held_max = STATE_QUEUE_MAX(world.guest[0]) + net_link_max_unreliable(world.guest[0]->link);
+    guest_burst_due = true;
+    for (int step = 0; step < 20 * 60; step++) {
+        coop_world_step(&world);
+        TEST_ASSERT_NULL_MESSAGE(host_left(1), "the host closed a guest behind its own full tick");
+        TEST_ASSERT_NULL_MESSAGE(coop_log_find(&world.guest_log[0], COOP_EVENT_CLOSED, COOP_SEAT_NONE), "the guest closed behind its own full tick");
+        TEST_ASSERT_TRUE_MESSAGE(guest_burst_held <= held_max && held_back(world.guest[0], COOP_SEAT_HOST) <= held_max,
+                                 "one tick's state packets queued past the cap");
+    }
+    TEST_ASSERT_FALSE(guest_burst_due);
+    TEST_ASSERT_TRUE(guest_burst_sent > 0);
+    TEST_ASSERT_TRUE(paced_records_in[0] > 0 && paced_records_in[1] > 0);
+    coop_world_close(&world);
+}
+
 /* The guest polls no unreliable packet for ten seconds, so the link refuses every state packet
    after the first while reliable room is plenty. A notice every tenth of a second outgrows the
    outbox within the hold unless a refused overdue heartbeat yields the rest of its tick to it. */
@@ -2037,6 +2100,7 @@ int main(void) {
     RUN_TEST(test_paced_sides_with_50ms_delay_survive_sustained_records);
     RUN_TEST(test_paced_sides_with_100ms_delay_survive_sustained_records);
     RUN_TEST(test_slowest_paced_sides_with_60ms_delay_survive_sustained_records);
+    RUN_TEST(test_a_tick_of_full_states_stays_within_the_queue_cap);
     RUN_TEST(test_a_refused_overdue_heartbeat_holds_back_no_one);
     RUN_TEST(test_the_stall_rate_covers_one_largest_record);
     RUN_TEST(test_a_clock_below_zero_runs_timers_and_heartbeats);

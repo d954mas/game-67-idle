@@ -258,11 +258,13 @@ emptied the link, so its own stall never reads as the peer's silence:
   interval 16). Below it even the slowest pace queues, its acknowledgements go
   stale, and a burst longer than the timeout can close an honest peer
   `STALLED`. A state packet also waits behind no more than two largest state
-  packets: while the link holds back that many unreliable bytes to the peer at
-  the tick's start (`net_link_stats` pending unreliable bytes, after the last
-  tick's flush), `coop_session_send_state` answers `DROPPED` and a heartbeat
-  waits, so an acknowledgement is never seconds stale behind its own queue. A
-  link with no rate limit holds back nothing, and nothing changes.
+  packets: while the link holds back that many unreliable bytes to the peer
+  (`net_link_stats` pending unreliable bytes, read at each send, so one tick's
+  own packets count), `coop_session_send_state` answers `DROPPED` and a
+  heartbeat waits, so an acknowledgement is never seconds stale behind its own
+  queue. A link that counts what only waits for the tick's flush is flushed and
+  read again past the cap, so a link with no rate limit holds back nothing and
+  nothing changes.
 - **Full.** The session's own reliable messages (welcome and roster, seat
   notices, a baseline's cut) never close anyone on `FULL`: one the link cannot
   take waits in the path's outbox and goes, in order, before anything later on

@@ -66,9 +66,6 @@ typedef struct coop_seat {
     bool state_this_tick; /* a state packet of the game's went on this path this tick */
     uint32_t idle;        /* ticks since this side last sent a state packet on this path */
     double state_sent_s;  /* when it last did: a heartbeat goes at least every COOP_HEARTBEAT_S */
-    /* Unreliable bytes the link held back to this peer at the start of the tick, after the last
-       tick's flush: what a state packet sent now would wait behind. */
-    uint32_t held_unreliable;
     /* The tick, plus one, in which the link refused an overdue state: the rest of that tick goes
        by the usual order. */
     uint32_t overdue_refused_tick;
