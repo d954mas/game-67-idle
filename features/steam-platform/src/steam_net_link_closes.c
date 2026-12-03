@@ -171,6 +171,18 @@ steam_net_link_access_t steam_net_link_relay_access(int availability) {
     return availability == STEAM_NET_LINK_AVAILABILITY_CANNOT_TRY ? STEAM_NET_LINK_ACCESS_FAILED : STEAM_NET_LINK_ACCESS_PENDING;
 }
 
+bool steam_net_link_relay_retry_due(int availability, int64_t now_us, int64_t last_ask_us) {
+    const bool lost = availability == STEAM_NET_LINK_AVAILABILITY_FAILED || availability == STEAM_NET_LINK_AVAILABILITY_PREVIOUSLY;
+    return lost && now_us - last_ask_us >= STEAM_NET_LINK_RELAY_RETRY_US;
+}
+
+uint32_t steam_net_link_guest_deadline(int64_t now_us, int64_t deadline_us, steam_net_link_guest_phase_t phase) {
+    if (phase == STEAM_NET_LINK_GUEST_CONNECTED || now_us < deadline_us) {
+        return NET_LINK_REASON_NONE;
+    }
+    return phase == STEAM_NET_LINK_GUEST_WAITING ? NET_LINK_REASON_TRANSPORT : NET_LINK_REASON_UNREACHABLE;
+}
+
 steam_net_link_dial_t steam_net_link_dial_decision(int64_t now_us, int64_t deadline_us, steam_net_link_access_t certificate, steam_net_link_access_t relay) {
     if (now_us >= deadline_us || certificate == STEAM_NET_LINK_ACCESS_FAILED || relay == STEAM_NET_LINK_ACCESS_FAILED) {
         return STEAM_NET_LINK_DIAL_GIVE_UP;

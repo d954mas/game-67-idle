@@ -164,6 +164,11 @@ static void test_steam_end_reasons_map_to_net_link_reasons(void) {
         TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TRANSPORT, steam_net_link_reason_from_steam(false, steam_own[i], true));
         TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TRANSPORT, steam_net_link_reason_from_steam(true, steam_own[i], true));
     }
+    /* Before CONNECTED, P2P's "offline" and "not listening" are nobody hosting there. */
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, steam_net_link_reason_from_steam(false, STEAM_NET_LINK_END_P2P_RENDEZVOUS, false));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, steam_net_link_reason_from_steam(false, STEAM_NET_LINK_END_NO_CONNECTION, false));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, steam_net_link_reason_from_steam(true, STEAM_NET_LINK_END_P2P_RENDEZVOUS, false));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, steam_net_link_reason_from_steam(true, STEAM_NET_LINK_END_NO_CONNECTION, false));
     /* A code from another application's range is not this transport's. */
     TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TRANSPORT, steam_net_link_reason_from_steam(true, 2500, true));
 }
@@ -639,9 +644,12 @@ static void test_the_relay_fails_only_when_steam_cannot_try_and_the_certificate_
 
 static void test_only_an_individual_account_is_a_p2p_target(void) {
     TEST_ASSERT_TRUE(steam_net_link_steam_id_valid(SOME_STEAM_ID));
-    /* Every field at its edge still valid: universe 4, instance 4, the largest account. */
-    TEST_ASSERT_TRUE(steam_net_link_steam_id_valid((4ULL << 56) | (1ULL << 52) | (4ULL << 32) | 0xFFFFFFFFULL));
-    TEST_ASSERT_TRUE(steam_net_link_steam_id_valid((1ULL << 56) | (1ULL << 52) | 1ULL));
+    /* Every field at its edge still valid: universe 4, the largest account, the smallest. */
+    TEST_ASSERT_TRUE(steam_net_link_steam_id_valid((4ULL << 56) | (1ULL << 52) | (1ULL << 32) | 0xFFFFFFFFULL));
+    TEST_ASSERT_TRUE(steam_net_link_steam_id_valid((1ULL << 56) | (1ULL << 52) | (1ULL << 32) | 1ULL));
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid(SOME_STEAM_ID & ~(0xFFFFFULL << 32))); /* instance 0 */
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid((SOME_STEAM_ID & ~(0xFFFFFULL << 32)) | (2ULL << 32)));
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid((SOME_STEAM_ID & ~(0xFFFFFULL << 32)) | (4ULL << 32)));
     TEST_ASSERT_FALSE(steam_net_link_steam_id_valid(0));
     TEST_ASSERT_FALSE(steam_net_link_steam_id_valid(SOME_STEAM_ID & ~0xFFFFFFFFULL)); /* no account */
     TEST_ASSERT_FALSE(steam_net_link_steam_id_valid((SOME_STEAM_ID & ~(0xFULL << 52)) | (3ULL << 52))); /* a game server */
@@ -650,6 +658,64 @@ static void test_only_an_individual_account_is_a_p2p_target(void) {
     TEST_ASSERT_FALSE(steam_net_link_steam_id_valid((SOME_STEAM_ID & ~(0xFFULL << 56)) | (5ULL << 56)));
     TEST_ASSERT_FALSE(steam_net_link_steam_id_valid((SOME_STEAM_ID & ~(0xFFFFFULL << 32)) | (5ULL << 32))); /* instance 5 */
     TEST_ASSERT_FALSE(steam_net_link_steam_id_valid(UINT64_MAX));
+}
+
+static void test_both_p2p_opens_check_the_port_range_and_a_guest_its_steam_id(void) {
+    TEST_ASSERT_TRUE(steam_net_link_p2p_arguments_valid(false, 0, 0));
+    TEST_ASSERT_TRUE(steam_net_link_p2p_arguments_valid(false, 0, STEAM_NET_LINK_VIRTUAL_PORT_MAX));
+    TEST_ASSERT_FALSE(steam_net_link_p2p_arguments_valid(false, 0, -1));
+    TEST_ASSERT_FALSE(steam_net_link_p2p_arguments_valid(false, 0, STEAM_NET_LINK_VIRTUAL_PORT_MAX + 1));
+    TEST_ASSERT_FALSE(steam_net_link_p2p_arguments_valid(false, 0, INT32_MIN));
+    TEST_ASSERT_FALSE(steam_net_link_p2p_arguments_valid(false, 0, INT32_MAX));
+    TEST_ASSERT_TRUE(steam_net_link_p2p_arguments_valid(true, SOME_STEAM_ID, 0));
+    TEST_ASSERT_TRUE(steam_net_link_p2p_arguments_valid(true, SOME_STEAM_ID, STEAM_NET_LINK_VIRTUAL_PORT_MAX));
+    TEST_ASSERT_FALSE(steam_net_link_p2p_arguments_valid(true, 0, 0));
+    TEST_ASSERT_FALSE(steam_net_link_p2p_arguments_valid(true, SOME_STEAM_ID & ~(0xFFFFFULL << 32), 0));
+    TEST_ASSERT_FALSE(steam_net_link_p2p_arguments_valid(true, SOME_STEAM_ID, -1));
+    TEST_ASSERT_FALSE(steam_net_link_p2p_arguments_valid(true, SOME_STEAM_ID, STEAM_NET_LINK_VIRTUAL_PORT_MAX + 1));
+}
+
+static void test_only_a_host_that_answered_is_named_before_connected(void) {
+    TEST_ASSERT_TRUE(steam_net_link_refusal_names_host(NET_LINK_REASON_REFUSED));
+    TEST_ASSERT_TRUE(steam_net_link_refusal_names_host(NET_LINK_REASON_APP_FIRST));
+    TEST_ASSERT_TRUE(steam_net_link_refusal_names_host(NET_LINK_REASON_APP_LAST));
+    const uint32_t silent[] = {NET_LINK_REASON_NONE, NET_LINK_REASON_REMOTE_CLOSE, NET_LINK_REASON_TIMEOUT, NET_LINK_REASON_UNREACHABLE, NET_LINK_REASON_TRANSPORT,
+                               NET_LINK_REASON_APP_FIRST - 1, NET_LINK_REASON_APP_LAST + 1};
+    for (size_t i = 0; i < sizeof silent / sizeof silent[0]; i++) {
+        TEST_ASSERT_FALSE(steam_net_link_refusal_names_host(silent[i]));
+    }
+}
+
+static void test_a_failed_relay_is_asked_again_once_a_second(void) {
+    const int64_t asked = 5 * SECOND;
+    const int lost[] = {STEAM_NET_LINK_AVAILABILITY_FAILED, STEAM_NET_LINK_AVAILABILITY_PREVIOUSLY};
+    for (size_t i = 0; i < sizeof lost / sizeof lost[0]; i++) {
+        TEST_ASSERT_FALSE(steam_net_link_relay_retry_due(lost[i], asked, asked));
+        TEST_ASSERT_FALSE(steam_net_link_relay_retry_due(lost[i], asked + STEAM_NET_LINK_RELAY_RETRY_US - 1, asked));
+        TEST_ASSERT_TRUE(steam_net_link_relay_retry_due(lost[i], asked + STEAM_NET_LINK_RELAY_RETRY_US, asked));
+        TEST_ASSERT_TRUE(steam_net_link_relay_retry_due(lost[i], asked + 60 * SECOND, asked));
+    }
+    /* Cannot try gives up instead; the rest Steam is working on or has. */
+    const int other[] = {STEAM_NET_LINK_AVAILABILITY_CANNOT_TRY, -10, 0, 1, 2, 3, STEAM_NET_LINK_AVAILABILITY_CURRENT};
+    for (size_t i = 0; i < sizeof other / sizeof other[0]; i++) {
+        TEST_ASSERT_FALSE(steam_net_link_relay_retry_due(other[i], asked + 60 * SECOND, asked));
+    }
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_WAIT, steam_net_link_dial_decision(asked, 10 * SECOND, STEAM_NET_LINK_ACCESS_CURRENT,
+                                                                                 steam_net_link_relay_access(STEAM_NET_LINK_AVAILABILITY_FAILED)));
+}
+
+static void test_one_deadline_holds_from_the_open_to_connected(void) {
+    const int64_t deadline = 10 * SECOND;
+    /* Dialled with a second left; Steam then moves from Connecting to FindingRoute, which starts
+       its own timer again. Nothing of that is an input: the guest gives up at the deadline. */
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_guest_deadline(9 * SECOND, deadline, STEAM_NET_LINK_GUEST_DIALLED));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_guest_deadline(deadline - 1, deadline, STEAM_NET_LINK_GUEST_DIALLED));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, steam_net_link_guest_deadline(deadline, deadline, STEAM_NET_LINK_GUEST_DIALLED));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, steam_net_link_guest_deadline(deadline + 9 * SECOND, deadline, STEAM_NET_LINK_GUEST_DIALLED));
+    /* Still waiting to dial is this side's failure; connected is past any deadline. */
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_guest_deadline(deadline - 1, deadline, STEAM_NET_LINK_GUEST_WAITING));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_TRANSPORT, steam_net_link_guest_deadline(deadline, deadline, STEAM_NET_LINK_GUEST_WAITING));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_guest_deadline(deadline + 60 * SECOND, deadline, STEAM_NET_LINK_GUEST_CONNECTED));
 }
 
 static void test_the_route_reads_steams_buffers_before_its_relay(void) {
@@ -723,6 +789,10 @@ int main(void) {
     RUN_TEST(test_a_p2p_dial_waits_for_the_certificate_and_the_relay_both);
     RUN_TEST(test_the_relay_fails_only_when_steam_cannot_try_and_the_certificate_also_on_failure);
     RUN_TEST(test_only_an_individual_account_is_a_p2p_target);
+    RUN_TEST(test_both_p2p_opens_check_the_port_range_and_a_guest_its_steam_id);
+    RUN_TEST(test_only_a_host_that_answered_is_named_before_connected);
+    RUN_TEST(test_a_failed_relay_is_asked_again_once_a_second);
+    RUN_TEST(test_one_deadline_holds_from_the_open_to_connected);
     RUN_TEST(test_the_route_reads_steams_buffers_before_its_relay);
     RUN_TEST(test_a_virtual_port_key_never_equals_an_address_key);
     RUN_TEST(test_fake_values_are_clamped);

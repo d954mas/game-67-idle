@@ -134,9 +134,28 @@ enum {
 /* The certificate fails for good when Steam says it failed or cannot try. */
 steam_net_link_access_t steam_net_link_certificate_access(int availability);
 
-/* Steam keeps retrying the relay network after a failure by itself, so only "cannot try" ends
-   the wait before the deadline. */
+/* A failed relay network is asked again while the guest waits (steam_net_link_relay_retry_due),
+   so only "cannot try" ends the wait before the deadline. */
 steam_net_link_access_t steam_net_link_relay_access(int availability);
+
+/* Steam does not retry a failed relay network by itself; asking for it again does. True when a
+   waiting guest should ask now: the relay has failed or was lost, and the last ask was at least
+   STEAM_NET_LINK_RELAY_RETRY_US ago. */
+enum { STEAM_NET_LINK_RELAY_RETRY_US = 1000000, STEAM_NET_LINK_AVAILABILITY_PREVIOUSLY = -100 };
+bool steam_net_link_relay_retry_due(int availability, int64_t now_us, int64_t last_ask_us);
+
+/* One deadline for the whole establishment: Steam's own connect timer starts again with each
+   state (Connecting, then FindingRoute), so only this side keeps the guest to connect_timeout_s.
+   The reason it gives up with at `now_us`, NET_LINK_REASON_NONE to go on: TRANSPORT while it
+   still waits to dial (it could not even try), UNREACHABLE once dialled, as for an IP host that
+   never answered; never once connected. */
+typedef enum steam_net_link_guest_phase {
+    STEAM_NET_LINK_GUEST_WAITING = 1,
+    STEAM_NET_LINK_GUEST_DIALLED,
+    STEAM_NET_LINK_GUEST_CONNECTED,
+} steam_net_link_guest_phase_t;
+
+uint32_t steam_net_link_guest_deadline(int64_t now_us, int64_t deadline_us, steam_net_link_guest_phase_t phase);
 
 steam_net_link_dial_t steam_net_link_dial_decision(int64_t now_us, int64_t deadline_us, steam_net_link_access_t certificate, steam_net_link_access_t relay);
 

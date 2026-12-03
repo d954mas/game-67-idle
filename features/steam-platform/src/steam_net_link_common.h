@@ -21,6 +21,8 @@ enum {
     STEAM_NET_LINK_END_SHUTDOWN = 2999,  /* Steam closing every connection at its shutdown */
     STEAM_NET_LINK_END_REMOTE_TIMEOUT = 4001,
     STEAM_NET_LINK_END_TIMEOUT = 5003,
+    STEAM_NET_LINK_END_P2P_RENDEZVOUS = 5008, /* Steam could not reach the peer to introduce them */
+    STEAM_NET_LINK_END_NO_CONNECTION = 5010,  /* the peer runs the app but has nothing there */
 };
 
 /* The code net_link_close sends for `reason`. */
@@ -138,8 +140,15 @@ steam_net_link_fake_values_t steam_net_link_fake_values(const steam_net_link_fak
 int32_t steam_net_link_reorder_ms(float reorder_ms);
 
 /* A SteamID a P2P guest may dial: an individual account (type 1) of a real universe (1..4) with
-   an account number and a user instance (0..4), as CSteamID::IsValid has it. */
+   an account number and the default user instance (1), as CSteamID::IsValid has it. */
 bool steam_net_link_steam_id_valid(uint64_t steam_id);
+
+/* What both P2P opens check first: the virtual port's range, and for a guest its SteamID. */
+bool steam_net_link_p2p_arguments_valid(bool guest, uint64_t steam_id, int virtual_port);
+
+/* Whether a guest that ended before it was connected keeps the identity Steam reports: only when
+   the host itself answered (REFUSED, an app code); a host that never answered is zero. */
+bool steam_net_link_refusal_names_host(uint32_t reason);
 
 /* SteamNetConnectionInfo_t::m_nFlags bits, checked against Steam's header in the C++ build. */
 enum {

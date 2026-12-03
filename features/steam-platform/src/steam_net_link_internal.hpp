@@ -54,6 +54,7 @@ struct link {
     uint64_t remote_id;           /* P2P guest */
     int virtual_port;             /* P2P */
     SteamNetworkingMicroseconds connect_deadline_us;
+    SteamNetworkingMicroseconds relay_asked_us; /* P2P: the last InitRelayNetworkAccess */
     uint32_t next_handle;
     steam_net_link_ledger_t ledger;
     SteamNetworkingMessage_t *held[HELD_MAX];
@@ -91,7 +92,7 @@ void closing_close_socket(HSteamListenSocket socket);
 SteamNetworkingMicroseconds closing_port_due();
 
 /* Test hook: P2P connects opened from now on leave ICE out, so Steam can only relay. Never set
-   by a game: the route is Steam's and the player's choice. */
+   by a game: the route is Steam's and the player's choice. A platform stop clears it. */
 void test_force_relay(bool on);
 
 /* steam_net_link.cpp, called by the module */

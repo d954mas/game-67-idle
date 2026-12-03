@@ -70,6 +70,7 @@ void on_moment(void *, steam_platform_moment_t moment) {
         /* Steam's shutdown closes the kept sockets and cuts every close, and clears the fake
            network too (the probe records it). */
         closing_forget();
+        test_force_relay(false);
         s_module.hooked = false;
         return;
     }

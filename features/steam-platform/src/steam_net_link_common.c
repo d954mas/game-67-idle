@@ -25,6 +25,10 @@ int steam_net_link_reason_to_steam(uint32_t reason) {
 }
 
 uint32_t steam_net_link_reason_from_steam(bool by_peer, int end_reason, bool was_connected) {
+    /* P2P's way of saying nobody hosts there: the peer is offline, or not listening. */
+    if (!was_connected && (end_reason == STEAM_NET_LINK_END_P2P_RENDEZVOUS || end_reason == STEAM_NET_LINK_END_NO_CONNECTION)) {
+        return NET_LINK_REASON_UNREACHABLE;
+    }
     if (by_peer) {
         if (end_reason >= NET_LINK_REASON_APP_FIRST && end_reason <= NET_LINK_REASON_APP_LAST) {
             return (uint32_t)end_reason;
@@ -112,8 +116,14 @@ bool steam_net_link_steam_id_valid(uint64_t steam_id) {
     const uint32_t instance = (uint32_t)(steam_id >> 32) & 0xFFFFFU;
     const uint32_t type = (uint32_t)(steam_id >> 52) & 0xFU;
     const uint32_t universe = (uint32_t)(steam_id >> 56);
-    return account != 0 && instance <= 4 && type == 1 && universe >= 1 && universe <= 4;
+    return account != 0 && instance == 1 && type == 1 && universe >= 1 && universe <= 4;
 }
+
+bool steam_net_link_p2p_arguments_valid(bool guest, uint64_t steam_id, int virtual_port) {
+    return virtual_port >= 0 && virtual_port <= STEAM_NET_LINK_VIRTUAL_PORT_MAX && (!guest || steam_net_link_steam_id_valid(steam_id));
+}
+
+bool steam_net_link_refusal_names_host(uint32_t reason) { return reason == NET_LINK_REASON_REFUSED || (reason >= NET_LINK_REASON_APP_FIRST && reason <= NET_LINK_REASON_APP_LAST); }
 
 steam_net_link_route_t steam_net_link_route_of(int info_flags) {
     if ((info_flags & STEAM_NET_LINK_INFO_LOOPBACK) != 0) {

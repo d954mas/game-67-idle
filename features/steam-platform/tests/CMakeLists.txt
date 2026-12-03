@@ -48,6 +48,17 @@ if(TARGET steam_net_link)
     set_tests_properties(test_steam_net_link PROPERTIES LABELS "core")
 endif()
 
+if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK)
+    add_executable(test_steam_net_link_sdk test_steam_net_link_sdk.cpp)
+    target_compile_features(test_steam_net_link_sdk PRIVATE cxx_std_17)
+    target_link_libraries(test_steam_net_link_sdk PRIVATE steam_net_link steam_platform_steam_api unity)
+    target_include_directories(test_steam_net_link_sdk PRIVATE "${_steam_platform_src}")
+    nt_set_warning_flags(test_steam_net_link_sdk)
+    steam_platform_deploy(test_steam_net_link_sdk)
+    add_test(NAME test_steam_net_link_sdk COMMAND test_steam_net_link_sdk)
+    set_tests_properties(test_steam_net_link_sdk PROPERTIES LABELS "core")
+endif()
+
 # Live runs on the developer's Steam client as Spacewar, each in a folder of its own with
 # steam_appid.txt; exit 77 is a skip.
 function(_steam_net_link_live name)

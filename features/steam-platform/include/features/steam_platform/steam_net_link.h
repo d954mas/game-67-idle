@@ -129,7 +129,10 @@ net_link_t *steam_net_link_host_ip(const steam_net_link_config_t *config, const 
 
 /* `address` is IPv4 or IPv6 text without a port ("127.0.0.1"). Starts connecting; CONNECTED
    or DISCONNECTED follows. A disconnected guest link stays dead: open a new one to return.
-   NULL also when the address does not parse or names a port. */
+   NULL also when the address does not parse or names a port. A connect Steam refuses at once
+   is not NULL: it reads DISCONNECTED with TRANSPORT, as it would after the certificate wait.
+   The guest is held to connect_timeout_s from the open to CONNECTED as a whole; past it, a host
+   that has not answered reads UNREACHABLE. */
 net_link_t *steam_net_link_join_ip(const steam_net_link_config_t *config, const char *address, uint16_t port);
 
 /* P2P mode: the guest names the host by its SteamID and Steam's backend introduces them; no
@@ -142,9 +145,11 @@ net_link_t *steam_net_link_join_ip(const steam_net_link_config_t *config, const 
    (Steam asks for a small number; most games use 0).
 
    The first P2P open of a start asks Steam for the relay network, which takes a few seconds; a
-   guest waits for it and for its certificate before it dials, both within connect_timeout_s.
-   A deadline that passes during that wait, or a relay network Steam cannot try, reads
-   TRANSPORT, as this side could not even try.
+   guest waits for it and for its certificate before it dials, asking Steam again once a second
+   while the relay network has failed, all within connect_timeout_s. A deadline that passes
+   during that wait, or a relay network Steam cannot try, reads TRANSPORT, as this side could not
+   even try. Once dialled, a host that is offline, not listening on that port or silent until
+   the deadline reads UNREACHABLE; a refusing host is named by its SteamID.
 
    NULL when the config is out of range, the port is outside its range, the SteamID is not an
    individual account (guest), STEAM_NET_LINK_LINKS_MAX links are open, or Steam is not
