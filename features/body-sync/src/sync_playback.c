@@ -218,39 +218,62 @@ void sync_playback_arrival(sync_playback_t *p, uint8_t timeline, uint32_t sample
     push_sample(t, sample, local);
 }
 
+static void play_group(sync_buffered_t *b, const sync_rare_t *rare, uint8_t bit) {
+    switch (bit) {
+    case SYNC_RARE_MOTION:
+        b->rare.kinematic = rare->kinematic;
+        b->rare.base_kinematic = rare->base_kinematic;
+        b->rare.locks = rare->locks;
+        break;
+    case SYNC_RARE_FLAGS:
+        b->rare.flags = rare->flags;
+        break;
+    case SYNC_RARE_AUTHORITY:
+        b->rare.seat = rare->seat;
+        b->rare.number = rare->number;
+        b->rare.hold = rare->hold;
+        break;
+    case SYNC_RARE_HOLDER:
+        b->rare.holder_slot = rare->holder_slot;
+        b->rare.holder_generation_low = rare->holder_generation_low;
+        break;
+    default:
+        b->rare.data_size = rare->data_size;
+        memcpy(b->rare.data, rare->data, sizeof(b->rare.data));
+        break;
+    }
+    b->known |= bit;
+    b->rare.groups = b->known;
+}
+
 static void play_groups(sync_buffered_t *b, const sync_rare_t *rare, uint32_t tick) {
     for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
         uint8_t bit = (uint8_t)(1u << g);
         if (!(rare->groups & bit) || ((b->known & bit) && (int32_t)(tick - b->rare_tick[g]) <= 0)) {
             continue;
         }
-        switch (bit) {
-        case SYNC_RARE_MOTION:
-            b->rare.kinematic = rare->kinematic;
-            b->rare.base_kinematic = rare->base_kinematic;
-            b->rare.locks = rare->locks;
-            break;
-        case SYNC_RARE_FLAGS:
-            b->rare.flags = rare->flags;
-            break;
-        case SYNC_RARE_AUTHORITY:
-            b->rare.seat = rare->seat;
-            b->rare.number = rare->number;
-            b->rare.hold = rare->hold;
-            break;
-        case SYNC_RARE_HOLDER:
-            b->rare.holder_slot = rare->holder_slot;
-            b->rare.holder_generation_low = rare->holder_generation_low;
-            break;
-        default:
-            b->rare.data_size = rare->data_size;
-            memcpy(b->rare.data, rare->data, sizeof(b->rare.data));
-            break;
-        }
-        b->known |= bit;
+        play_group(b, rare, bit);
         b->rare_tick[g] = tick;
     }
-    b->rare.groups = b->known;
+}
+
+void sync_playback_groups_now(sync_playback_t *p, uint8_t timeline, const sync_record_t *r) {
+    if (r->slot >= BODY_SYNC_BODIES_MAX) {
+        return;
+    }
+    sync_buffered_t *b = &p->bodies[r->slot];
+    if (!b->has || b->timeline != timeline) {
+        return; /* nothing of this owner plays yet: its authority answers */
+    }
+    for (uint8_t k = 0; k < b->count; k++) {
+        b->snapshots[k].rare.groups &= (uint8_t)~r->rare.groups;
+    }
+    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
+        uint8_t bit = (uint8_t)(1u << g);
+        if (r->rare.groups & bit) {
+            play_group(b, &r->rare, bit);
+        }
+    }
 }
 
 void sync_playback_advance(sync_playback_t *p, uint32_t local) {

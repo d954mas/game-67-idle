@@ -106,6 +106,7 @@ static void build(side_t *s, uint8_t seat) {
     }
 }
 
+static uint8_t forge_flags; /* nonzero: the record carries the flags group with these flags */
 static uint32_t guest_tick_offset; /* added to the tick the guest hears the host's states at: a clock jump */
 
 void setUp(void) {
@@ -113,6 +114,7 @@ void setUp(void) {
     box3d_asserts = 0;
     drive_count = 0;
     guest_tick_offset = 0;
+    forge_flags = 0;
     lose_guest_fates = false;
     memset(drop_rest_word, 0, sizeof(drop_rest_word));
     memset(hold_rest_word, 0, sizeof(hold_rest_word));
@@ -1070,6 +1072,10 @@ static uint32_t forge(uint16_t slot, float x, uint8_t origin, uint8_t age) {
         r.rare.number = forge_number;
         r.rare.hold = (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE;
     }
+    if (forge_flags != 0) {
+        r.rare.groups |= SYNC_RARE_FLAGS;
+        r.rare.flags = forge_flags;
+    }
     TEST_ASSERT_TRUE(sync_codec_limit(&codec, &r));
     sync_packet_writer_t w;
     sync_packet_begin(&w, packet, sizeof(packet));
@@ -1596,6 +1602,63 @@ static void test_groups_of_a_refused_sample_play_after_the_clock_recovers(void) 
         tick_all();
     }
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(5, body_sync_flags(guest.sync, box), "the copy plays the flags from before the refused sample");
+}
+
+/* While the guest's claim of the host's box waits, a host state with new flags arrives, then an
+   older one late. Refused, the copy plays them: the new flags show only once its playback
+   reaches their sample, not with the older sample's pose. */
+static void test_a_late_older_sample_shows_no_newer_groups_before_their_tick(void) {
+    for (int i = 0; i < 20; i++) {
+        tick_all();
+    }
+    const body_sync_id_t box = body_sync_id_make(5, 1);
+    TEST_ASSERT_EQUAL_UINT8(0, body_sync_flags(guest.sync, box));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, box, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    const b3Vec3 at = b3Body_GetPosition(host.bodies[5]);
+    forge_flags = 5;
+    uint32_t size = forge(5, at.x + 3.0f, 0, 0);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 3, packet, size));
+    forge_flags = 3;
+    size = forge(5, at.x, 0, 0);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 1, packet, size));
+    forge_flags = 0;
+    records(&guest, &host);
+    body_sync_claim_event_t c;
+    while (body_sync_poll_claim(host.sync, &c)) {
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &c, false));
+    }
+    records(&host, &guest);
+    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, box));
+    bool shown = false;
+    for (int i = 0; i < 30 && !shown; i++) {
+        tick_no++;
+        step(&guest);
+        shown = body_sync_flags(guest.sync, box) == 5;
+        if (shown) {
+            TEST_ASSERT_TRUE_MESSAGE(b3Body_GetPosition(guest.bodies[5]).x > at.x + 2.5f, "the new flags showed with the older sample's pose");
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(shown, "the new flags never showed");
+}
+
+/* A sleeping box's flags change while the guest's clock of the host jumps: the one packet that
+   carries them is refused and acknowledged, and the box sends no pose after. The copy plays the
+   new flags all the same. */
+static void test_groups_of_a_sleeping_body_play_though_their_sample_was_refused(void) {
+    const body_sync_id_t box = body_sync_id_make(5, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_flags(host.sync, box, 3));
+    for (int i = 0; i < 240; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_FALSE(b3Body_IsAwake(host.bodies[5]));
+    TEST_ASSERT_EQUAL_UINT8(3, body_sync_flags(guest.sync, box));
+    guest_tick_offset = 200;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_flags(host.sync, box, 5));
+    for (int i = 0; i < 60; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_FALSE(b3Body_IsAwake(host.bodies[5]));
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(5, body_sync_flags(guest.sync, box), "the sleeping copy kept the flags from before the refused sample");
 }
 
 /* A tick far ahead of the clock is dropped and counted, and moves no copy; records the seam does
@@ -4906,6 +4969,8 @@ int main(void) {
     RUN_TEST(test_a_state_from_before_the_guests_own_take_is_refused_after_it);
     RUN_TEST(test_a_refused_future_tick_leaves_the_hosts_order);
     RUN_TEST(test_groups_of_a_refused_sample_play_after_the_clock_recovers);
+    RUN_TEST(test_a_late_older_sample_shows_no_newer_groups_before_their_tick);
+    RUN_TEST(test_groups_of_a_sleeping_body_play_though_their_sample_was_refused);
     RUN_TEST(test_only_honest_taken_records_move_a_timeline);
     RUN_TEST(test_a_copy_again_keeps_its_drawn_pose);
     RUN_TEST(test_the_data_rides_in_the_handover);

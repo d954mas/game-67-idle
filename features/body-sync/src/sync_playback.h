@@ -188,6 +188,10 @@ typedef enum sync_file {
 /* One packet's arrival on a timeline: feeds its clock once per packet, before its records. */
 void sync_playback_arrival(sync_playback_t *p, uint8_t timeline, uint32_t sample_tick, uint32_t local_tick);
 sync_file_t sync_playback_file(sync_playback_t *p, uint8_t timeline, uint32_t sample_tick, const sync_record_t *record);
+/* The rare groups of a record whose pose the clock refused, played at once: no snapshot of it
+   will reach its tick, and its sender counts them delivered. They are newer than every filed
+   snapshot's (the receiver ordered them), whose same groups no longer play. */
+void sync_playback_groups_now(sync_playback_t *p, uint8_t timeline, const sync_record_t *record);
 
 /* Once per local tick, before apply: timelines move and played snapshots give their groups. */
 void sync_playback_advance(sync_playback_t *p, uint32_t local_tick);
