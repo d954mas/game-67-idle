@@ -1,7 +1,8 @@
-/* The capture file's layout, watched: a file with payloads and one without, each holding a record
-   with every field at its legal maximum and one with distinct middle values, so a field's width
-   and its place both show in the digest. The digest is a golden keyed by
-   NET_LINK_CAPTURE_VERSION, so a layout change under the same version fails here. */
+/* The capture file's layout, watched: a file with payloads and one without, each holding records
+   with every field at its legal maximum and with distinct middle values, so a field's width and
+   its place both show. Each file is read back by the capture's own reader, and the digest covers
+   the bytes and then the fields read, so a change on either side shows. The digest is a golden
+   keyed by NET_LINK_CAPTURE_VERSION, so a layout change under the same version fails here. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -71,28 +72,81 @@ static void check_digest(const char *format, const char *constant, uint32_t vers
     }
 }
 
-/* The middle record first: a capture's clock never steps back, and the full one ends it. */
+static void take_u64(uint64_t value) {
+    uint8_t bytes[8];
+    for (int i = 0; i < 8; i++) {
+        bytes[i] = (uint8_t)(value >> (8 * i));
+    }
+    take(bytes, 8);
+}
+
+typedef struct sample {
+    double time_s;
+    uint8_t tag;
+    net_link_capture_direction_t direction;
+    uint64_t identity;
+    uint8_t lane;
+    bool reliable;
+    uint32_t size;
+} sample_t;
+
+/* Every pair of direction and reliability, distinct tags and lanes, a size past 16 bits, and last
+   every field at its largest: the latest time a count of microseconds holds and the reader's
+   largest record. */
+static const sample_t SAMPLES[] = {
+    {1.5, 0x2A, NET_LINK_CAPTURE_OUT, 0x0123456789ABCDEFULL, 3, false, 5},
+    {2.25, 0x3B, NET_LINK_CAPTURE_OUT, 0x1122334455667788ULL, 1, true, 16},
+    {3.125, 0x4C, NET_LINK_CAPTURE_IN, 0x0A0B0C0D0E0F1213ULL, 2, false, 65536},
+    {4.0, 0x5D, NET_LINK_CAPTURE_IN, 0x00C0FFEE00BEEF01ULL, 5, true, 7},
+    {2.0e13, UINT8_MAX, NET_LINK_CAPTURE_IN, UINT64_MAX, NET_LINK_LANES_MAX - 1, true, 1U << 24},
+};
+enum { SAMPLE_COUNT = sizeof(SAMPLES) / sizeof(SAMPLES[0]) };
+
 static void write_capture(const char *path, uint32_t flags) {
+    uint8_t *payload = malloc(1U << 24);
+    TEST_ASSERT_NOT_NULL(payload);
+    for (uint32_t i = 0; i < 1U << 24; i++) {
+        payload[i] = (uint8_t)(7U + 31U * i);
+    }
     net_link_capture_t *capture = net_link_capture_open(path, flags);
     TEST_ASSERT_NOT_NULL(capture);
-    static const uint8_t middle[5] = {0x31, 0x42, 0x53, 0x64, 0x75};
-    uint8_t full[16];
-    memset(full, 0xFF, sizeof(full));
-    net_link_capture_set_time(capture, 1234.567891);
-    net_link_capture_record(capture, 0x2A, NET_LINK_CAPTURE_IN, 0x0123456789ABCDEFULL, 3, true, middle, sizeof(middle));
-    net_link_capture_set_time(capture, 2.0e13); /* past the largest count of microseconds */
-    net_link_capture_record(capture, UINT8_MAX, NET_LINK_CAPTURE_IN, UINT64_MAX, NET_LINK_LANES_MAX - 1, true, full, sizeof(full));
+    for (int i = 0; i < SAMPLE_COUNT; i++) {
+        const sample_t *s = &SAMPLES[i];
+        net_link_capture_set_time(capture, s->time_s);
+        net_link_capture_record(capture, s->tag, s->direction, s->identity, s->lane, s->reliable, payload, s->size);
+    }
     TEST_ASSERT_TRUE(net_link_capture_ok(capture));
     net_link_capture_close(capture);
+    free(payload);
 
     FILE *file = fopen(path, "rb");
     TEST_ASSERT_NOT_NULL(file);
-    static uint8_t bytes[256];
-    const size_t size = fread(bytes, 1, sizeof(bytes), file);
+    static uint8_t chunk[1 << 16];
+    size_t got;
+    while ((got = fread(chunk, 1, sizeof(chunk), file)) > 0) {
+        take(chunk, (uint32_t)got);
+    }
     fclose(file);
+
+    net_link_capture_reader_t *reader = net_link_capture_reader_open(path);
+    TEST_ASSERT_NOT_NULL_MESSAGE(reader, "the reader refused a canonical capture");
+    net_link_capture_record_t record;
+    int read = 0;
+    while (net_link_capture_reader_next(reader, &record)) {
+        uint64_t time_bits;
+        memcpy(&time_bits, &record.time_s, sizeof(time_bits));
+        take_u64(time_bits);
+        take_u64(record.identity);
+        take_u64((uint64_t)record.size | (uint64_t)record.tag << 32 | (uint64_t)record.direction << 40 | (uint64_t)record.lane << 48 | (uint64_t)record.reliable << 56);
+        if (record.payload) {
+            take(record.payload, record.size);
+        }
+        read++;
+    }
+    TEST_ASSERT_FALSE_MESSAGE(net_link_capture_reader_failed(reader), "the reader refused a canonical record");
+    net_link_capture_reader_close(reader);
     remove(path);
-    TEST_ASSERT_TRUE(size > 0 && size < sizeof(bytes));
-    take(bytes, (uint32_t)size);
+    TEST_ASSERT_EQUAL_INT(SAMPLE_COUNT, read);
 }
 
 static void test_the_capture_layout_matches_its_version(void) {

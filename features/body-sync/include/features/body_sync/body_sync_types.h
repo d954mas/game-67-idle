@@ -29,10 +29,13 @@ enum {
     BODY_SYNC_DATA_MAX = 8,
     /* Shapes per body whose collision mask a copy's class may change (character_category). */
     BODY_SYNC_SHAPES_MAX = 4,
-    /* The real seam's state records on the wire. Two endpoints must agree on it and on the record
-       tables their limits build, so the game folds both into coop's build_key. */
-    BODY_SYNC_WIRE_VERSION = 1,
 };
+
+/* Every byte layout two endpoints' seams must share: the real seam's state records, the stub's
+   state packet, the reliable records both seams send and the late joiner's table. No packet
+   carries it; a game folds it into coop's build_key, so builds that disagree are refused at the
+   handshake (BUILD) instead of misreading each other. */
+uint64_t body_sync_wire_key(void);
 
 /* A body's network number: slot in the low 16 bits (below BODY_SYNC_BODIES_MAX), generation in
    the high 16 bits (1..65535; a slot taken again takes the next one). Zero is no body. Every

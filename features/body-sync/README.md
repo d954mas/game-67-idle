@@ -40,6 +40,7 @@ one process or in two.
 | Header | What it gives |
 |---|---|
 | `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact claims (`check_contact`, with the claimant's `contact_number`), the tick (`set_peer_tick`, `receive_state`, `receive_record`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`, `peek_record`/`pop_record`), `render_offset`, `traffic` by kind, the second layer's `is_predicted`, `is_pull_paused`, `is_layer_copy`, `lost_take` and `round_trip`. Includes Box3D. |
+| `features/body_sync/body_sync_types.h` | The seam's plain numbers and types without Box3D, and `body_sync_wire_key()`: every byte layout two endpoints must share, as one value a game folds into coop's `build_key`. |
 | `features/body_sync/body_sync_table.h` | A late joiner's table as bytes with no Box3D: its entry (id, owner, number, hold, holder, flags, base type, source, pose and velocities), `encode`, the joiner's limits, and `check`, which refuses the whole table on any field out of place before any of it is applied. |
 | `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN, REFUSED, CAPPED or FAR for a cue from the wire), `relay_tick` (the host's tick for a cue it relays), `hold`, `release`, `due` and `held` (a cue waiting for its picture), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
 | `features/body_sync/body_sync_scene.h` | Scenes as C data: body descriptors (shape, size, mass or density, friction, restitution, linear and angular damping, pose, motion, role, flags, model tag, routes, breakable templates), player spawns, the character's tuning, `validate`, the 8-scene catalog and lookup in it or in a caller's table. |
@@ -195,18 +196,27 @@ On the stand's limits (box 80 x 65 x 80 m, 100 m/s, 200 rad/s) a copy is 96
 bits, a moving sim record 201, a rest record 123, a relayed record 8 more,
 every rare group 52 more and the data group 4 plus 8 a byte.
 
-`test_body_sync_wire_format` (core) guards three layouts by FNV-1a 64 digests
-of canonical samples (each field at its legal maximum, then distinct middle
-values), kept in `tests/goldens/wire_format.golden`: these state records on
-the stand's limits (sim, copy, a stamped rest, relayed, each rare group alone
-and all together) under `body_sync_state_v<BODY_SYNC_WIRE_VERSION>`, the
-stub's state packet and reliable records, which the real seam sends too, under
-`body_sync_stub_v<STUB_WIRE_VERSION>` (the stub's own version byte, 184), and
-the late joiner's table under `body_sync_table_v<BODY_SYNC_TABLE_VERSION>`. A
-layout change under the same version fails and names the constant to bump;
-after the bump, re-record with `GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop
-the old key. `BODY_SYNC_WIRE_VERSION` travels in no packet: the game folds it
-into coop's `build_key` beside its record tables.
+Two endpoints must share four byte layouts: these state records
+(`SYNC_PROTOCOL`), the stub's state packet (`STUB_WIRE_VERSION`), the reliable
+records both seams send (`STUB_RECORD_FORMAT`) and the late joiner's table
+(`BODY_SYNC_TABLE_VERSION`). `body_sync_wire_key()` mixes the four; a game
+folds it into coop's `build_key` beside its own record tables, so builds that
+disagree are refused at the handshake with BUILD (the stand does). Changing
+any one of the four changes the key.
+
+`test_body_sync_wire_format` (core) guards each layout by an FNV-1a 64 digest
+in `tests/goldens/wire_format.golden` keyed `body_sync_state_v<SYNC_PROTOCOL>`,
+`body_sync_stub_v<STUB_WIRE_VERSION>`, `body_sync_records_v<STUB_RECORD_FORMAT>`
+and `body_sync_table_v<BODY_SYNC_TABLE_VERSION>`. Its samples are legal and
+read back by the format's own reader, and the digest covers the bytes and then
+the fields read back (floats by their bits, so a grid moved by a fraction of a
+step shows). They put each field at its legal maximum and at distinct middle
+values, walk every flag and lock bit and every boolean alone, reach the largest
+legal count (1024 bodies, 1024 table entries), and pack state records three to
+a packet, so records start and end mid-byte; an unstamped rest and a holder
+group naming none are among them. A layout change under the same version fails
+and names the constant to bump; after the bump, re-record with
+`GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop the old key.
 The generation goes as its low **4 bits**: a stale record whose generation
 matches modulo 16 reads as current; records are newest-wins per sender, so
 only a pose sent before a respawn and read after it could pass. The host

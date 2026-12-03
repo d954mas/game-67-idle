@@ -165,8 +165,10 @@ Rules of the session on top of a well-formed packet, also `FORMAT`:
   the host's.
 
 `test_coop_net_wire_format` (core) guards this layout: it writes every kind
-with each field at its legal maximum and again with distinct middle values, and
-keeps an FNV-1a 64 digest of the bytes in `tests/goldens/wire_format.golden`
+with each field at its legal maximum and again with distinct middle values,
+each acknowledgement mask bit alone, and a HELLO of another protocol; the
+parser reads every packet back, and an FNV-1a 64 digest of the bytes and the
+fields read is kept in `tests/goldens/wire_format.golden`
 under `coop_session_v<COOP_SESSION_PROTOCOL>`. A layout change under the same
 protocol fails and names the constant to bump; after the bump, re-record with
 `GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop the old key.

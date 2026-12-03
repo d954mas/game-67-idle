@@ -1,7 +1,8 @@
 /* The session's wire layout, watched: every kind encoded with every field at its legal maximum
-   and again with distinct middle values, so a field's width and its place both show in the
-   digest. The digest is a golden keyed by COOP_SESSION_PROTOCOL, so a layout change under the
-   same protocol fails here. */
+   and again with distinct middle values, so a field's width and its place both show. Every
+   packet is read back by the session's own parser, and the digest covers the bytes and then the
+   fields read, so a change on either side shows. The digest is a golden keyed by
+   COOP_SESSION_PROTOCOL, so a layout change under the same protocol fails here. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -75,10 +76,36 @@ static uint8_t full[COOP_RELIABLE_CAP];
 static uint8_t middle[16];
 static uint8_t out[COOP_RELIABLE_CAP + 64];
 
+static void take_u64(uint64_t value) {
+    uint8_t bytes[8];
+    for (int i = 0; i < 8; i++) {
+        bytes[i] = (uint8_t)(value >> (8 * i));
+    }
+    take(bytes, 8);
+}
+
 static void put(const coop_wire_msg_t *msg) {
     const uint32_t size = coop_wire_write(msg, out, sizeof(out));
     TEST_ASSERT_TRUE_MESSAGE(size > 0, "a canonical sample is no longer legal");
     take(out, size);
+    uint8_t lane = 0;
+    bool reliable = false;
+    TEST_ASSERT_TRUE(coop_wire_route(msg->kind, &lane, &reliable));
+    const bool from_host = msg->kind != COOP_WIRE_HELLO;
+    coop_wire_msg_t back;
+    TEST_ASSERT_TRUE_MESSAGE(coop_wire_parse(out, size, lane, reliable, from_host, &back), "the parser refused a canonical sample");
+    take_u64((uint64_t)back.kind | (uint64_t)back.protocol << 8 | (uint64_t)back.seat << 32 | (uint64_t)back.seats << 40 | (uint64_t)back.has_ack << 48);
+    take_u64(back.build_key);
+    take_u64(back.player_key);
+    take_u64(back.identity);
+    take_u64((uint64_t)back.baseline_max | (uint64_t)back.tick_hz << 32);
+    take_u64((uint64_t)back.tick | (uint64_t)back.reason << 32);
+    take_u64((uint64_t)back.total | (uint64_t)back.number << 32);
+    take_u64((uint64_t)back.ack | (uint64_t)back.ack_mask << 32);
+    take_u64((uint64_t)back.ack_wait | (uint64_t)back.size << 16);
+    if (back.size > 0) {
+        take(back.bytes, back.size);
+    }
 }
 
 static void test_the_session_wire_layout_matches_its_protocol(void) {
@@ -89,9 +116,11 @@ static void test_the_session_wire_layout_matches_its_protocol(void) {
     digest = 0xCBF29CE484222325ULL;
     const uint32_t state_payload_max = 1200U - COOP_WIRE_STATE_BYTES;
 
-    put(&(coop_wire_msg_t){.kind = COOP_WIRE_HELLO, .protocol = 0xFFFF, .build_key = UINT64_MAX, .player_key = UINT64_MAX, .baseline_max = UINT32_MAX,
+    /* Another protocol is read as far as its number, which the session refuses with VERSION. */
+    put(&(coop_wire_msg_t){.kind = COOP_WIRE_HELLO, .protocol = 0xFFFF, .build_key = UINT64_MAX});
+    put(&(coop_wire_msg_t){.kind = COOP_WIRE_HELLO, .protocol = COOP_SESSION_PROTOCOL, .build_key = UINT64_MAX, .player_key = UINT64_MAX, .baseline_max = UINT32_MAX,
                            .bytes = full, .size = COOP_WORLD_KEY_MAX});
-    put(&(coop_wire_msg_t){.kind = COOP_WIRE_HELLO, .protocol = 0x0102, .build_key = 0x1122334455667788ULL, .player_key = 0x0A0B0C0D0E0F1213ULL,
+    put(&(coop_wire_msg_t){.kind = COOP_WIRE_HELLO, .protocol = COOP_SESSION_PROTOCOL, .build_key = 0x1122334455667788ULL, .player_key = 0x0A0B0C0D0E0F1213ULL,
                            .baseline_max = 0x00ABCDEF, .bytes = middle, .size = 5});
 
     put(&(coop_wire_msg_t){.kind = COOP_WIRE_WELCOME, .seat = COOP_SEATS_MAX - 1, .seats = COOP_SEATS_MAX, .tick = UINT32_MAX, .tick_hz = COOP_WIRE_TICK_HZ_MAX,
@@ -113,6 +142,11 @@ static void test_the_session_wire_layout_matches_its_protocol(void) {
                            .ack_wait = 0x0333, .bytes = middle, .size = 3});
     /* The heartbeat: no payload, no acknowledgement yet. */
     put(&(coop_wire_msg_t){.kind = COOP_WIRE_STATE, .number = 0x00000707, .tick = 0x00000909});
+    /* The acknowledgement mask's bits each alone, and none. */
+    for (int bit = -1; bit < 32; bit++) {
+        put(&(coop_wire_msg_t){.kind = COOP_WIRE_STATE, .number = 0x00000A0A, .tick = 0x00000B0B, .has_ack = true, .ack = 0x00000C0C,
+                               .ack_mask = bit >= 0 ? 1U << bit : 0U, .ack_wait = 0x0D0D});
+    }
 
     put(&(coop_wire_msg_t){.kind = COOP_WIRE_BASELINE_FIRST, .total = UINT32_MAX, .tick = UINT32_MAX, .bytes = full,
                            .size = COOP_RELIABLE_CAP - COOP_WIRE_BASELINE_FIRST_BYTES});

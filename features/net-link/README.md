@@ -128,9 +128,11 @@ back-pressure, messages that overtake the accept, a close that lingers past
 destroy, cuts and timeouts, stats and handles.
 `test_net_link_capture` checks the capture against a recorded session and
 refuses cut and garbage files. `test_net_link_wire_format` guards the capture
-file's layout: a file with payloads and one without, each holding a record
-with every field at its legal maximum and one with distinct middle values,
-digested by FNV-1a 64 into `tests/goldens/wire_format.golden` under
+file's layout: a file with payloads and one without, each holding records with
+every field at its legal maximum (the reader's largest record, 16 MiB) and with
+distinct middle values, every pair of direction and reliability and a size past
+16 bits. The reader reads both files back, and an FNV-1a 64 digest of the bytes
+and the fields read is kept in `tests/goldens/wire_format.golden` under
 `net_link_capture_v<NET_LINK_CAPTURE_VERSION>`. A layout change under the same
 version fails and names the constant to bump; after the bump, re-record with
 `GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop the old key. All three carry the CTest label `core` in the

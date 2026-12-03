@@ -5451,10 +5451,11 @@ static bool endpoint_build(body_sync_stand_t *st, endpoint_t *ep, bool bind, bod
     return true;
 }
 
-static const uint64_t STAND_BUILD_KEY = 0xB0D75A11C0DEull ^ BODY_SYNC_TICK_HZ;
+/* The stand's build with the seam's byte layouts folded in, as a game folds them into its own. */
+static uint64_t stand_build_key(void) { return (0xB0D75A11C0DEull ^ BODY_SYNC_TICK_HZ) ^ body_sync_wire_key(); }
 
 static coop_session_t *guest_session(body_sync_stand_t *st, endpoint_t *ep, uint32_t tick) {
-    coop_session_config_t gc = {.link = ep->link, .build_key = STAND_BUILD_KEY, .player_key = ep->index, .world_key = st->scene.name,
+    coop_session_config_t gc = {.link = ep->link, .build_key = stand_build_key(), .player_key = ep->index, .world_key = st->scene.name,
                                 .world_key_size = (uint32_t)strlen(st->scene.name), .tick = tick, .baseline_max = BODY_SYNC_TABLE_MAX,
                                 .record_hold_max = RECORD_HOLD_MAX};
     return ep->link ? coop_session_join(&gc) : NULL;
@@ -5552,7 +5553,7 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
         net_link_capture_attach(host->link, st->capture, 0);
         net_link_capture_set_time(st->capture, net_link_sim_time(st->sim));
     }
-    coop_session_config_t hc = {.link = host->link, .seats = st->endpoints, .build_key = STAND_BUILD_KEY, .world_key = st->scene.name,
+    coop_session_config_t hc = {.link = host->link, .seats = st->endpoints, .build_key = stand_build_key(), .world_key = st->scene.name,
                                 .world_key_size = (uint32_t)strlen(st->scene.name), .tick_hz = BODY_SYNC_TICK_HZ,
                                 .tick = st->start_tick[0], .baseline_max = BODY_SYNC_TABLE_MAX,
                                 .keep_seats = !st->plant_seats_dropped};
