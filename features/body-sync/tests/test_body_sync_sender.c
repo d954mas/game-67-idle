@@ -504,13 +504,13 @@ static void test_rare_groups_go_with_their_timeline(void) {
     r.rare.kinematic = true;
     r.rare.locks = 0x3f;
     r.rare.flags = 9;
-    TEST_ASSERT_TRUE_MESSAGE(sync_receiver_merge_rare(&peer, 1, 20, &r, true), "groups with no pose held were dropped");
+    TEST_ASSERT_TRUE_MESSAGE(sync_receiver_merge_rare(&peer, 1, 20, &r), "groups with no pose held were dropped");
     TEST_ASSERT_FALSE(peer.bodies[4].has);
     sync_record_t plain = r;
     plain.rare.groups = 0;
     TEST_ASSERT_TRUE(sync_receiver_store(&peer, 1, 19, &plain)); /* the pose of an older record */
     TEST_ASSERT_TRUE(peer.bodies[4].known == (SYNC_RARE_MOTION | SYNC_RARE_FLAGS) && peer.bodies[4].rare.kinematic);
-    TEST_ASSERT_FALSE(sync_receiver_merge_rare(&peer, 1, 20, &r, true)); /* not newer on its timeline */
+    TEST_ASSERT_FALSE(sync_receiver_merge_rare(&peer, 1, 20, &r)); /* not newer on its timeline */
     sync_record_t next = r;
     next.rare.groups = SYNC_RARE_AUTHORITY;
     next.rare.seat = 2;
@@ -519,42 +519,6 @@ static void test_rare_groups_go_with_their_timeline(void) {
     TEST_ASSERT_EQUAL_UINT8(SYNC_RARE_AUTHORITY, peer.bodies[4].known);
     TEST_ASSERT_TRUE_MESSAGE(!peer.bodies[4].rare.kinematic && peer.bodies[4].rare.locks == 0 && peer.bodies[4].rare.flags == 0,
                              "the old timeline's values outlived its groups");
-}
-
-/* Groups order by their own sample tick, whether the clock admitted the pose or not: two refused
-   samples arriving out of order keep the newer one's groups. A refused tick far ahead orders the
-   groups after it until SYNC_FAR_RUN admitted samples fell below it, then lapses. */
-static void test_groups_order_by_their_own_tick_admitted_or_not(void) {
-    sync_receiver_init(&peer, 60, 100.0f);
-    sync_record_t r;
-    memset(&r, 0, sizeof(r));
-    r.slot = 4;
-    r.rotation[3] = 1.0f;
-    r.rare.groups = SYNC_RARE_FLAGS;
-    r.rare.flags = 1;
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 1, 100, &r));
-    r.rare.flags = 5;
-    TEST_ASSERT_TRUE(sync_receiver_merge_rare(&peer, 1, 301, &r, false));
-    r.rare.flags = 3;
-    TEST_ASSERT_FALSE(sync_receiver_merge_rare(&peer, 1, 300, &r, false));
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(5, peer.bodies[4].rare.flags, "an older refused sample rolled the groups back");
-    r.rare.flags = 7;
-    TEST_ASSERT_TRUE(sync_receiver_merge_rare(&peer, 1, 5100, &r, false));
-    r.rare.flags = 9;
-    for (uint32_t k = 0; k + 1 < SYNC_FAR_RUN; k++) {
-        TEST_ASSERT_TRUE(sync_receiver_store(&peer, 1, 101 + k, &r));
-        TEST_ASSERT_EQUAL_UINT8(7, peer.bodies[4].rare.flags);
-    }
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 1, 101 + SYNC_FAR_RUN, &r));
-    TEST_ASSERT_EQUAL_UINT8_MESSAGE(9, peer.bodies[4].rare.flags, "a lone far tick kept the owner's groups out past a clock restart's run");
-    r.rare.flags = 11;
-    TEST_ASSERT_TRUE(sync_receiver_merge_rare(&peer, 1, 6000, &r, false));
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 1, 6001, &r)); /* the clock reached it: confirmed */
-    r.rare.flags = 12;
-    for (uint32_t k = 0; k < SYNC_FAR_RUN; k++) {
-        TEST_ASSERT_FALSE(sync_receiver_store(&peer, 1, 200 + k, &r));
-    }
-    TEST_ASSERT_EQUAL_UINT8(11, peer.bodies[4].rare.flags);
 }
 
 /* An acknowledgement counts for the sleep it was sent for: a packet of an old sleep arriving
@@ -781,7 +745,6 @@ int main(void) {
     RUN_TEST(test_a_rest_on_the_acknowledged_pose_is_not_resent);
     RUN_TEST(test_the_receiver_keeps_the_newest_and_estimates_speed);
     RUN_TEST(test_rare_groups_go_with_their_timeline);
-    RUN_TEST(test_groups_order_by_their_own_tick_admitted_or_not);
     RUN_TEST(test_a_rest_ack_counts_for_its_own_sleep);
     RUN_TEST(test_aged_bodies_go_oldest_first);
     RUN_TEST(test_a_rebound_slot_is_not_acknowledged_by_its_old_body);

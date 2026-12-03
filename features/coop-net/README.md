@@ -32,7 +32,7 @@ directly.
 | Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy`; `coop_session_stall_rate_min` (the slowest path a paced sender's stall guarantee holds on) |
 | Measurements | `coop_session_seat_stats`, `coop_session_stats`, `coop_session_stats_format`, `coop_session_peer`; `coop_capture_report_read` and `_format` in `coop_capture_report.h` |
 | Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_holds`, `_set_world_key` (host) |
-| Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks`, `_peer_tick` |
+| Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks` |
 | Events | `coop_session_poll`: `WELCOME`, `SEAT_JOINED`, `SEAT_LEFT`, `CLOSED`, `STATE`, `RECORD`, `BASELINE` (records keep their side of its cut) |
 | Sending | `coop_session_send_state` (unreliable, numbered), `_send_record` (reliable, ordered), `_send_baseline` (host), `_baseline_progress`, `_state_max`, `_record_max`, `_packet_fate` |
 | Measures | `coop_session_seat_stats` (RTT, its deviation, loss, counters), `coop_session_peer` (for `net_link_stats`) |
@@ -514,29 +514,6 @@ the estimate reads:
 - A guest reports its hello-to-welcome round trip until its first state
   sample.
 
-## Peer tick
-
-`coop_session_peer_tick` exists on both roles, one clock per path: the host
-plays guest-owned bodies on the guest's timeline. Every state packet taken
-(empty ones too) stamped with tick `T` and polled at local time `t` gives an
-offset `T - t * hz`, with `hz` the host's `tick_hz`. The least-delayed packet
-gives the largest offset. The clock keeps the largest offset of each of the last
-eight buckets of 1/8 s and reads that maximum plus `now * hz`: the tick of the
-newest packet that has had time to arrive, carried forward. It adds no
-round-trip term, so it trails the sender by the path's shortest one-way delay.
-Stamps are unwrapped against the previous one, so the value keeps counting past
-2^32.
-
-Measured limits (`test_peer_tick_on_both_sides`, against the sender's tick one
-delay ago): within about a tick on a steady path, a little more with jitter,
-and up to one more local frame since a packet waits for this side's poll; a
-sender stepping at another rate than `tick_hz` drifts by up to one second times
-the difference; a faster path lands at once as a jump forward, a slower one
-shows only after up to one window (about a second) and then lands as one step
-back; when the sender stops stepping the value runs on, and steps back by the
-length of the pause once its packets resume. A forged stamp never makes it
-negative.
-
 ## Baselines
 
 `coop_session_send_baseline` copies the bytes into the seat's buffer (taken at
@@ -658,8 +635,7 @@ These suites run on `net_link_sim` in virtual time (`test_coop_lobby` is pure bu
   past 33000 packets that takes fresh packets at once; idle ticks that leave
   the packet rate to the game; RTT within its band on six path
   settings, with a side that steps ten times a second and at a 10 Hz tick rate;
-  the handshake seed; a stalled side and a loop that stops reading; the peer tick on both roles within bands at 59.5, 60 and 60.5
-  Hz and jitter up to 60 ms; a 150 KB baseline whole under loss and a rate limit
+  the handshake seed; a stalled side and a loop that stops reading; a 150 KB baseline whole under loss and a rate limit
   behind records; a 500 KB baseline on Steam-sized link limits with records
   flowing; records sent before and after a baseline's cut keep their side of it
   though the later ones overtake it, and progress; a baseline of a leaving seat
@@ -668,8 +644,7 @@ These suites run on `net_link_sim` in virtual time (`test_coop_lobby` is pure bu
   illegal ones at a host (before and after its handshake) and at a guest (from
   a raw host link); each offender is closed with `FORMAT`, the session goes on
   and the seats that behave keep their traffic; a peer that replays its numbers
-  and stamps is heard once, and a forged stamp never makes its peer tick
-  negative; CUT before the host's seat joined, on the wrong lane or to a guest
+  and stamps is heard once, and a forged stamp is one more state; CUT before the host's seat joined, on the wrong lane or to a guest
   that takes no baselines closes with `FORMAT`; two cuts back to back each keep
   their records; a baseline ahead of its cut waits for it and a newer one
   replaces it; a cut with no baseline, or cuts alone, fill the hold and close

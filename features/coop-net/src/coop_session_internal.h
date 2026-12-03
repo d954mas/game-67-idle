@@ -4,7 +4,6 @@
 #include "features/coop_net/coop_session.h"
 
 #include "coop_acks.h"
-#include "coop_clock.h"
 #include "coop_hold.h"
 #include "coop_pending.h"
 #include "coop_slots.h"
@@ -62,7 +61,6 @@ typedef struct coop_seat {
     coop_send_window_t send;
     coop_recv_window_t recv;
     coop_rtt_t rtt;
-    coop_clock_t clock;
     bool state_this_tick; /* a state packet of the game's went on this path this tick */
     uint32_t idle;        /* ticks since this side last sent a state packet on this path */
     double state_sent_s;  /* when it last did: a heartbeat goes at least every COOP_HEARTBEAT_S */

@@ -654,7 +654,7 @@ static void send_state(raw_end_t *raw, uint32_t number, uint32_t tick) {
 }
 
 /* A seated peer replays the same numbers and stamps after silences longer than a second:
-   heard once, never again. A peer's forged stamps never drive its peer tick negative. */
+   heard once, never again. A forged stamp far from the others is one more state, nothing else. */
 static void test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path(void) {
     static state_count_t count;
     count = (state_count_t){0};
@@ -683,16 +683,13 @@ static void test_a_peer_that_replays_or_forges_stamps_disturbs_only_its_path(voi
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, delivered[1], "a replayed number was heard again");
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, delivered[2], "a replayed number was heard again");
     /* A packet the window still places (one behind the newest, never taken) with a stamp half
-       the 32-bit range back, once the good stamps aged out of the clock. */
+       the 32-bit range back. */
     send_state(&raw, 141, 1141);
-    step_raw(&raw, 1);
-    TEST_ASSERT_TRUE(coop_session_peer_tick(world.host, 1) > 0.0);
-    step_raw(&raw, 90);
+    step_raw(&raw, 91);
     uint32_t before = count.states;
     send_state(&raw, 140, 1140U + 0x80000001U);
     step_raw(&raw, 2);
     TEST_ASSERT_EQUAL_UINT32(before + 1, count.states);
-    TEST_ASSERT_TRUE_MESSAGE(coop_session_peer_tick(world.host, 1) >= 0.0, "a forged stamp made the peer tick negative");
     TEST_ASSERT_TRUE(coop_session_seated(world.host, 1));
     net_link_destroy(raw.link);
     coop_world_close(&world);

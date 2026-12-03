@@ -32,8 +32,8 @@ one process or in two.
 
 | Header | What it gives |
 |---|---|
-| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact claims (`check_contact`, with the claimant's `contact_number`), the tick (`set_peer_tick`, `receive_state`, `receive_record`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`, `peek_record`/`pop_record`), `render_offset`, `traffic` by kind, `meets_characters`, `lost_take` and `round_trip`. Includes Box3D. |
-| `features/body_sync/body_sync_types.h` | The seam's plain numbers and types without Box3D, and `body_sync_wire_key()`: every byte layout two endpoints must share, as one value a game folds into coop's `build_key`. |
+| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact claims (`check_contact`, with the claimant's `contact_number`), the tick (`receive_state`, `receive_record`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`, `peek_record`/`pop_record`), `render_offset`, `traffic` by kind, `meets_characters`, `lost_take` and `round_trip`. Includes Box3D. |
+| `features/body_sync/body_sync_types.h` | The seam's plain numbers and types without Box3D. |
 | `features/body_sync/body_sync_table.h` | A late joiner's table as bytes with no Box3D: its entry (id, owner, number, hold, holder, flags, base type, source, pose and velocities), `encode`, the joiner's limits, and `check`, which refuses the whole table on any field out of place before any of it is applied. |
 | `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN, REFUSED, CAPPED or FAR for a cue from the wire), `relay_tick` (the host's tick for a cue it relays), `hold`, `release`, `due` and `held` (a cue waiting for its picture), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
 | `features/body_sync/body_sync_scene.h` | Scenes as C data: body descriptors (shape, size, mass or density, friction, restitution, linear and angular damping, pose, motion, role, flags, model tag, routes, breakable templates), player spawns, the character's tuning, `validate`, the 8-scene catalog and lookup in it or in a caller's table. |
@@ -188,10 +188,12 @@ every rare group 52 more and the data group 4 plus 8 a byte.
 
 Two endpoints must share three byte layouts: these state records
 (`SYNC_PROTOCOL`), the reliable records (`STUB_RECORD_FORMAT`) and the late
-joiner's table (`BODY_SYNC_TABLE_VERSION`). `body_sync_wire_key()` mixes the
-three; a game folds it into coop's `build_key` beside its own record tables, so
-builds that disagree are refused at the handshake with BUILD (the stand does).
-Changing any one of the three changes the key.
+joiner's table (`BODY_SYNC_TABLE_VERSION`), and the config both ends must agree
+on: `tick_hz`, the authority mode, the box, `max_speed` and `max_spin`.
+`body_sync_config_key(config)` mixes all of them; a game folds it into coop's
+`build_key` beside its own record tables, so builds that disagree are refused
+at the handshake with BUILD before any state (the stand does). Changing any one
+field changes the key (`test_body_sync_config_key`, a real handshake per field).
 
 `test_body_sync_wire_format` (core) guards each layout by an FNV-1a 64 digest
 in `tests/goldens/wire_format.golden` keyed `body_sync_state_v<SYNC_PROTOCOL>`,
@@ -342,33 +344,28 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
   packet carried as known once the packet arrived and never sends it again
   unchanged, so a refused claimant dropping them would hold the groups from
   before its take, and take a body the host's agents set going again and again.
-- **The far rule.** From a timeline's first sample on, a sample further ahead of
-  the clock line than 75 ticks (`delay_max` 15 plus the jump's 60) disagrees with
-  it. Alone it is dropped and counted (`rejected`): a forged or corrupt tick would
-  otherwise move every copy of that owner. Eight consecutive far samples that
-  agree with each other (within `delay_max`) restart the clock on them: an
-  owner's time that really moved (a latency drop, a skipped tick, the end of a
-  silence) is followed within 133 ms, and the copies catch up by a jump the
-  render offset absorbs (`latency_drop`: 1.5 s of delay dropping to 50 ms).
-  Time is counted from each timeline's base with
-  wrap-aware differences, so the owner's 32-bit tick may wrap.
-- **The clock.** Over the last 64 new samples of a timeline: the rate (the
-  least-squares slope of sample ticks over local ticks, in [0.5, 2], 1 until
-  32 local ticks of samples), the sender's "now" on the line of the fastest
-  arrivals, and the jitter as the 95th percentile of the lag behind it. The
-  delay is ceil(jitter) + 1 ticks within [`delay_min`, `delay_max`] (4 and 15
-  by default, 1..60 in the config). Each tick playback moves by rate x pace,
-  pace = 1 + (target - playback - rate) / 20 in [0.9, 1.25], and never passes
-  the newest sample: it waits there, it never extrapolates. A duplicate sample
-  changes nothing, not even the jitter; a reordered one counts for the jitter.
-- **Before the delay is known.** From a timeline's first sample until 16 have
-  arrived the delay is `delay_max`: playback starts at newest - 15 and the
+- **The clock.** One offset per timeline: each arriving sample gives
+  o = sample tick - local tick. A sample above the offset raises it at once (the
+  fastest path); otherwise the offset sinks 1 tick a second, never below the
+  latest sample's o. A jump of playback, or more than a second without a sample,
+  forgets the offset and the next sample sets it, so a fast path from before a
+  cut or a hitch never holds the target ahead of what arrives. The target is
+  local + offset - 6 ticks (100 ms at 60 Hz). Each tick playback moves by pace,
+  pace = 1 + (target - playback - 1) / 20 in [0.9, 1.25], and never passes the
+  newest sample: it waits there, it never extrapolates. Every well-formed sample
+  is filed; a forged far tick is a forged value the clock does not defend
+  against. Time is counted from each timeline's base with wrap-aware
+  differences, so the owner's 32-bit tick may wrap. A path that gets slower is
+  followed at 1 tick a second; until then playback waits at the newest sample
+  and the copies coast and freeze as below.
+- **A new timeline.** Playback starts 6 ticks behind its first sample and the
   copy holds its first snapshot's pose until playback reaches it. A seat that
   rejoins starts a new timeline the same way, its old snapshots forgotten (a
   seat that leaves keeps them; its clock starts over).
 - **Bounds.** Playback never decreases, never passes the newest sample, and
-  grows at most rate x 1.25 a tick, except at a jump: more than 60 ticks behind
-  its target it jumps to the target (a cut, a long hitch) and says so. A body
+  grows at most 1.25 a tick, except at a jump: more than 60 ticks behind its
+  target it jumps forward to the target (a cut, a long hitch, a latency drop),
+  says so, and drops every snapshot it jumped over but each body's newest. A body
   whose newest snapshot is 8 ticks behind playback freezes there until its next
   snapshot comes, then plays on.
 - **The buffer.** 16 snapshots a body. Position by cubic Hermite between two sim
@@ -782,9 +779,8 @@ at packet tick - age (`sync_codec.h`). So the host relays her cue with
 is `body_sync_seat_line_tick` of the cue's tick: the host tick at which that
 tick's state arrived at the earliest (`now` while the seam has no line for
 her). The earliest arrival is never after the actual one, so a tick past `now`
-is cut to `now`: a line that has not yet followed a jump of her clock (the
-seam's far run collects its samples first), or a stamp she forged inside the
-far bound, would otherwise hold that cue and every later one of hers on every
+is cut to `now`: a line that has not yet followed a jump of her clock, or a
+stamp she forged inside the far bound, would otherwise hold that cue and every later one of hers on every
 guest. Then the relayed tick never goes before the last one relayed for that
 origin, so a guest's order rule holds while the line moves. The host's own seat
 is its own line (`body_sync_seat_line_tick` returns the tick itself), so its
@@ -1258,8 +1254,7 @@ four throws into one heap from three guests at 50, 100 and 200 ms
 wall played from snapshots (`bounce_wall`), a guest's character pushing a brick
 and pressing a cabinet (`char_push`), cuts of 0.5 s and 3 s
 (`cut_short`, `cut_long`), a 1.5 s delay dropping to 50 ms (`latency_drop`), 200 ms hitches on a guest and on the host
-(`hitch_guest`, `hitch_host`), a guest stepping at 59.5 Hz and at 50 Hz
-(`rate_mismatch`, `rate_rough`), two guests at 30 and 250 ms (`two_ping`), a
+(`hitch_guest`, `hitch_host`), two guests at 30 and 250 ms (`two_ping`), a
 recall of a guest's body in flight and from her hands with her late states and
 claim dropped (`recall_flight`, `recall_carry`), a removal of a guest's body in
 flight (`remove_owned`), a guest catching another guest's throw in flight at 100
@@ -1289,8 +1284,9 @@ bodies).
 ### Overlay numbers and the packet recording
 
 `body_sync_stats` reads one seam's census (bodies bound, local, by owner) and
-its jumps (a shown copy's physics pose moved onto a received pose: count,
-summed and largest distance; the render offset hides each one) with every
+its jumps (a shown copy's physics pose moved onto a received pose by more than
+1 cm or 2 degrees: count, summed and largest distance; the render offset hides
+each one) with every
 path's `body_sync_traffic`. `body_sync_stats_format` prints it as labelled
 lines, bytes per second by kind when given an earlier sample. With
 `coop_session_stats_format` it is the whole overlay text, and a game's DevAPI
@@ -1434,7 +1430,10 @@ defects, the must-fail scenarios and the scenario words `light_mass`,
 `authority`, `agree_at_rest`, `no_stuck`, `effects_once` and the `stub`,
 `layer` and `interaction` bounds), judges every run by six invariants, adds
 the rough network column (`--net rough`, `net` in the JSON) and renames the
-JSON object `layer` to `carry`; 0.3.0 changed what the seam promises (writes
+JSON object `layer` to `carry`; 0.20.0 plays on a fixed 6-tick delay behind one
+offset per timeline and replaces `body_sync_wire_key` with
+`body_sync_config_key(config)`, removing `delay_min`, `delay_max`,
+the set-peer-tick call, the far rule and the tick-rate fit; 0.3.0 changed what the seam promises (writes
 clamped to the limits, no inherited holder, stale releases); 0.4.0 added a
 body's damping, a character's facing and activity, motion locks that travel
 with the state, the report printer and the viewer's drawer hook; 0.6.0 the

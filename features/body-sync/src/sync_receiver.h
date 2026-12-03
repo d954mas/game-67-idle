@@ -37,17 +37,11 @@ typedef struct sync_received {
        a merge without the pose (sync_receiver_merge_rare). */
     uint32_t rare_tick;
     bool rare_merged; /* the last store or merge took its record's groups (an older record's are not) */
-    /* `rare_tick` is a sample the clock refused: it orders the groups after it until the clock
-       admits a sample past it, or lapses once SYNC_FAR_RUN admitted samples fell below it (the
-       run a clock restart takes), so a lone far tick shuts the owner's groups out that long at
-       most. */
-    bool rare_unconfirmed;
-    uint8_t rare_below;
 } sync_received_t;
 
 /* Host: the newest tick of a body's pose a seat had taken, the order its later records meet. It
    is that seat's own clock, which no ownership move restarts: it is not reset when the body
-   moves, and only a pose the clock admitted and the store took moves it. */
+   moves, and only a pose the store took moves it. */
 typedef struct sync_declared {
     bool seen;
     uint32_t tick;
@@ -84,14 +78,12 @@ void sync_receiver_host_ordered(sync_receiver_t *r, uint8_t seat, uint16_t slot,
 /* One decoded record from `from` stamped `tick`. False (stale) when that sender's same or a
    newer tick already arrived for the body; nothing of a stale record is kept. */
 bool sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record);
-/* Only the record's rare groups, for a body this side simulates while its claim waits or a
-   record whose pose the clock refused: the sender counts every group a packet carried as known
+/* Only the record's rare groups, for a body this side simulates while its claim waits: the sender counts every group a packet carried as known
    once the packet arrived and does not send it again unchanged, so a group dropped here would
    stay unknown. The stored pose stays, or none while none came. False (nothing kept) for a
    record not newer than the groups kept from its timeline; a record of another timeline
-   replaces them. Groups order by their own sample tick, `admitted` by the clock or not (see
-   rare_unconfirmed for how long a refused one holds). */
-bool sync_receiver_merge_rare(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record, bool admitted);
+   replaces them. Groups order by their own sample tick. */
+bool sync_receiver_merge_rare(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record);
 
 typedef enum sync_copy_move {
     SYNC_COPY_HOLD = 0, /* stop where it is */

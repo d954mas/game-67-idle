@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "body-sync",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "title": "Body sync",
   "status": "opt-in",
   "kind": "network-foundation",
@@ -13,7 +13,7 @@
   "provides": [
     "body_sync_census / body_sync_stats / body_sync_stats_format / body_sync_stats_format_compact, body_sync_stand_net_stats and the stand's --capture: overlay numbers and the packet recording",
     "body_sync_create / bind / unbind / body / seat_joined / seat_left: the seam on one endpoint's world",
-    "body_sync_wire_key: the seam's byte layouts as one value a game folds into coop's build_key",
+    "body_sync_config_key: the seam's byte layouts, tick rate, authority mode, box and speed limits as one value a game folds into coop's build_key",
     "body_sync_claim / release / poll_claim / answer / assign / authority / is_local / set_holder / set_flags / set_base_motion: authority with claim sequences, the motion type kinematic while held or with a kinematic base",
     "body_sync_table_write / table_apply and body_sync_table_encode / check / entry: a late joiner's table, written as the check takes it, checked whole and applied all or nothing (body_sync_table.h)",
     "body_sync_check_contact / contact_number: the host's gate on a guest's contact claim, by the claimant's ownership and how it ended",

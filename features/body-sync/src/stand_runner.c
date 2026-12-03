@@ -2435,11 +2435,6 @@ static void endpoint_tick(body_sync_stand_t *st, endpoint_t *ep) {
     if (!ep->active) {
         return;
     }
-    for (uint8_t seat = 0; seat < st->endpoints; seat++) {
-        if (seat != ep->index) {
-            body_sync_set_peer_tick(ep->sync, seat, coop_session_peer_tick(ep->session, seat));
-        }
-    }
     /* The seam counts in the tick its state packets carry, so a claim's tick, a local body's
        playback tick and a copy's owner tick share one unit with the owner rings. */
     uint32_t seam_tick = coop_session_tick(ep->session);
@@ -2518,6 +2513,19 @@ static void guest_seam_traffic(const endpoint_t *ep, body_sync_traffic_t *out) {
     if (ep->sync && body_sync_traffic(ep->sync, BODY_SYNC_SEAT_HOST, &now)) {
         traffic_add(out, &now);
     }
+}
+
+static body_sync_config_t seam_config(const body_sync_stand_t *st, b3WorldId world, uint8_t seat) {
+    body_sync_config_t sc = {.world = world,
+                             .seat = seat,
+                             .seats = st->endpoints,
+                             .tick_hz = BODY_SYNC_TICK_HZ,
+                             .max_speed = st->limits.max_speed,
+                             .max_spin = st->limits.max_spin,
+                             .character_category = STAND_CAT_CHARACTER};
+    memcpy(sc.bounds_min, st->limits.bounds_min, sizeof(sc.bounds_min));
+    memcpy(sc.bounds_max, st->limits.bounds_max, sizeof(sc.bounds_max));
+    return sc;
 }
 
 static bool endpoint_build(body_sync_stand_t *st, endpoint_t *ep, bool bind, body_sync_error_t *error);
@@ -3118,9 +3126,9 @@ static void sample_local(body_sync_stand_t *st) {
 
 /* After a picture first plays a host-owned state with no render offset left, the hand-over can
    still show while its playback clock closes onto the new owner's timeline: at most 1.25 times the
-   owner's rate (README "Playback") over the delay range, SYNC_DELAY_MAX ticks, and the tick that
+   owner's pace (README "Playback") over the delay, SYNC_PLAYBACK_DELAY ticks, and the tick that
    draws it. */
-#define RETURN_SETTLE_TICKS ((uint32_t)SYNC_DELAY_MAX + 1u)
+#define RETURN_SETTLE_TICKS ((uint32_t)SYNC_PLAYBACK_DELAY + 1u)
 
 /* A window closed before its picture settled (the run's end, the body gone or taken again) saw
    the hand-over only in part: it counts as unmeasured, and a check of return_jump fails on it. */
@@ -4312,12 +4320,12 @@ static int32_t label_index(const body_sync_stand_t *st, const char *label) {
 
 /* The ticks the network may hold back what the walker meets, against the reference where every
    player shares one world: another guest's body crosses two one-way paths (to the host, which
-   relays it at once, and on to her) and her playback delay (at most SYNC_DELAY_MAX); a cut, a
+   relays it at once, and on to her) and her playback delay (SYNC_PLAYBACK_DELAY); a cut, a
    stall or a deaf spell holds a path for its length on top. Her own steps and her answers to
    what she touches are local on both runs, so nothing else of the sync may slow her. */
 static uint32_t pace_lag_ticks(const body_sync_stand_t *st) {
     uint32_t way = (uint32_t)ceilf(st->one_way_max_ms * (float)BODY_SYNC_TICK_HZ / 1000.0f);
-    return 2u * way + SYNC_DELAY_MAX + st->frozen_max;
+    return 2u * way + SYNC_PLAYBACK_DELAY + st->frozen_max;
 }
 
 static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, bool local, body_sync_error_t *error);
@@ -4826,15 +4834,7 @@ static bool endpoint_build(body_sync_stand_t *st, endpoint_t *ep, bool bind, bod
         }
         return false;
     }
-    body_sync_config_t sc = {.world = ep->world->world,
-                             .seat = (uint8_t)i,
-                             .seats = st->endpoints,
-                             .tick_hz = BODY_SYNC_TICK_HZ,
-                             .max_speed = st->limits.max_speed,
-                             .max_spin = st->limits.max_spin,
-                             .character_category = STAND_CAT_CHARACTER};
-    memcpy(sc.bounds_min, st->limits.bounds_min, sizeof(sc.bounds_min));
-    memcpy(sc.bounds_max, st->limits.bounds_max, sizeof(sc.bounds_max));
+    body_sync_config_t sc = seam_config(st, ep->world->world, (uint8_t)i);
     ep->sync = body_sync_create(&sc);
     ep->timeouts_matched = 0; /* a new seam counts its timeouts anew */
     if (!ep->sync || !body_sync_cues_init(&ep->cues, (uint8_t)i, st->endpoints, BODY_SYNC_TICK_HZ)) {
@@ -4861,11 +4861,14 @@ static bool endpoint_build(body_sync_stand_t *st, endpoint_t *ep, bool bind, bod
     return true;
 }
 
-/* The stand's build with the seam's byte layouts folded in, as a game folds them into its own. */
-static uint64_t stand_build_key(void) { return (0xB0D75A11C0DEull ^ BODY_SYNC_TICK_HZ) ^ body_sync_wire_key(); }
+/* The stand's build with the seam's config key folded in, as a game folds it into its own. */
+static uint64_t stand_build_key(const body_sync_stand_t *st) {
+    body_sync_config_t sc = seam_config(st, b3_nullWorldId, 0);
+    return 0xB0D75A11C0DEull ^ body_sync_config_key(&sc);
+}
 
 static coop_session_t *guest_session(body_sync_stand_t *st, endpoint_t *ep, uint32_t tick) {
-    coop_session_config_t gc = {.link = ep->link, .build_key = stand_build_key(), .player_key = ep->index, .world_key = st->scene.name,
+    coop_session_config_t gc = {.link = ep->link, .build_key = stand_build_key(st), .player_key = ep->index, .world_key = st->scene.name,
                                 .world_key_size = (uint32_t)strlen(st->scene.name), .tick = tick, .baseline_max = BODY_SYNC_TABLE_MAX,
                                 .record_hold_max = RECORD_HOLD_MAX};
     return ep->link ? coop_session_join(&gc) : NULL;
@@ -4952,7 +4955,7 @@ static body_sync_stand_t *create_stand(const body_sync_stand_config_t *config, b
         net_link_capture_attach(host->link, st->capture, 0);
         net_link_capture_set_time(st->capture, net_link_sim_time(st->sim));
     }
-    coop_session_config_t hc = {.link = host->link, .seats = st->endpoints, .build_key = stand_build_key(), .world_key = st->scene.name,
+    coop_session_config_t hc = {.link = host->link, .seats = st->endpoints, .build_key = stand_build_key(st), .world_key = st->scene.name,
                                 .world_key_size = (uint32_t)strlen(st->scene.name), .tick_hz = BODY_SYNC_TICK_HZ,
                                 .tick = st->start_tick[0], .baseline_max = BODY_SYNC_TABLE_MAX,
                                 .keep_seats = true};

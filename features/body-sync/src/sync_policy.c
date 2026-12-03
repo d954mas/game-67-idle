@@ -13,7 +13,7 @@ float sync_policy_evidence_ticks(float round_trip_ticks, float delay_ticks, uint
 }
 
 uint32_t sync_policy_rebind_ticks(uint32_t tick_hz) {
-    return (uint32_t)ceilf(SYNC_POLICY_EVIDENCE_AGE_MAX_S * (float)tick_hz) + SYNC_DELAY_MAX;
+    return (uint32_t)ceilf(SYNC_POLICY_EVIDENCE_AGE_MAX_S * (float)tick_hz) + SYNC_PLAYBACK_DELAY;
 }
 
 uint32_t sync_policy_agent_stride(uint32_t tick_hz, uint32_t poses) {

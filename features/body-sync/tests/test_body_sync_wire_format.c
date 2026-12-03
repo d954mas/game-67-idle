@@ -17,7 +17,6 @@
 #include "features/test_goldens/test_goldens.h"
 #include "stub_wire.h"
 #include "sync_codec.h"
-#include "sync_wire_key.h"
 #include "unity.h"
 
 void setUp(void) {}
@@ -493,25 +492,10 @@ static void test_the_join_table_layout_matches_its_version(void) {
     check_digest("body_sync_table", "BODY_SYNC_TABLE_VERSION", BODY_SYNC_TABLE_VERSION);
 }
 
-/* ---- the key a game folds into coop's build_key ---- */
-
-static void test_the_wire_key_moves_with_every_layout_version(void) {
-    const uint32_t versions[3] = {SYNC_PROTOCOL, STUB_RECORD_FORMAT, BODY_SYNC_TABLE_VERSION};
-    const uint64_t key = sync_wire_key_of(versions[0], versions[1], versions[2]);
-    TEST_ASSERT_TRUE(key == body_sync_wire_key());
-    for (int i = 0; i < 3; i++) {
-        uint32_t moved[3];
-        memcpy(moved, versions, sizeof(moved));
-        moved[i]++;
-        TEST_ASSERT_TRUE_MESSAGE(sync_wire_key_of(moved[0], moved[1], moved[2]) != key, "a layout version that leaves the wire key alone");
-    }
-}
-
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_real_state_layout_matches_its_protocol);
     RUN_TEST(test_the_reliable_record_layout_matches_its_format);
     RUN_TEST(test_the_join_table_layout_matches_its_version);
-    RUN_TEST(test_the_wire_key_moves_with_every_layout_version);
     return UNITY_END();
 }

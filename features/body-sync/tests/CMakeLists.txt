@@ -33,6 +33,10 @@ if(UNIX)
     target_link_libraries(test_body_sync_table PRIVATE m)
 endif()
 body_sync_test(test_body_sync_playback LIBS body_sync_parts)
+# The config key in coop's build_key, refused at a real handshake on coop-net's test world.
+body_sync_test(test_body_sync_config_key LIBS body_sync body_sync_parts coop_net net_link)
+target_sources(test_body_sync_config_key PRIVATE "${BODY_SYNC_DIR}/../coop-net/tests/coop_test_world.c")
+target_include_directories(test_body_sync_config_key PRIVATE "${BODY_SYNC_DIR}/../coop-net/tests")
 body_sync_test(test_body_sync_policy LIBS body_sync_parts)
 body_sync_test(test_body_sync_real LIBS body_sync net_bits)
 body_sync_test(test_body_sync_stand LIBS body_sync_stand body_sync)
@@ -49,7 +53,7 @@ box3d_enable(test_body_sync_free_step)
 set(BODY_SYNC_CORE_SCENARIOS two_walk)
 set(BODY_SYNC_SLOW_SCENARIOS stack_punch pile_throw cabinet_carry mannequin_hits grab_dispute breakables_break load_four
     edge_throw_cut edge_stall edge_deaf load_overflow pile_settle_loss10 throw_catch
-    bounce_wall cut_short cut_long hitch_guest hitch_host rate_mismatch rate_rough two_ping latency_drop
+    bounce_wall cut_short cut_long hitch_guest hitch_host two_ping latency_drop
     throw_dummy throw_glass_door throw_walker recall_flight recall_carry remove_owned
     catch_guest_throw_100 catch_guest_throw_250 catch_guest_throw_250_resend catch_race catch_miss return_rest cues_relay cues_refused
     sleep_hit_take record_large seat_join_late seat_rejoin seat_host_leave edge_minimize_guest edge_minimize_host
@@ -58,9 +62,10 @@ set(BODY_SYNC_SLOW_SCENARIOS stack_punch pile_throw cabinet_carry mannequin_hits
     rate_host_limited stall_short stall_long deaf_stalled flood_guest
     authority_two_guests authority_three_cross authority_leave)
 # One seed, two processes, byte-equal metrics: the core case and the playback's edges.
-set(BODY_SYNC_TWICE_SCENARIOS two_walk bounce_wall cut_short cut_long hitch_guest hitch_host rate_mismatch rate_rough two_ping)
+set(BODY_SYNC_TWICE_SCENARIOS two_walk bounce_wall cut_short cut_long hitch_guest hitch_host two_ping)
 
 set(core_tests test_body_sync_logic test_body_sync_table test_body_sync_wire_format test_body_sync_cues test_body_sync_playback test_body_sync_policy
+    test_body_sync_config_key
     test_body_sync_seam test_body_sync_codec test_body_sync_sender test_body_sync_authority test_body_sync_real test_body_sync_stand
     test_body_sync_claims)
 set(slow_tests test_body_sync_free_step test_body_sync_claims_loss_sweep)

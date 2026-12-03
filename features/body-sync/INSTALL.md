@@ -37,10 +37,10 @@ the source and version of each feature from its `feature.json` in the game's
    the Box3D category bits of this endpoint's own characters, so a LIGHT copy
    does not block them (the host's simulation moves it); the seam then owns
    those mask bits of a LIGHT copy's shapes and gives the masks back exactly
-   when the body is local. `delay_min` and `delay_max` (ticks, 0 for 4 and 15)
-   bound the playback delay.
-2. Each tick, in this order: `body_sync_set_peer_tick` for each seat (from
-   `coop_session_peer_tick`), `body_sync_receive_state` and
+   when the body is local. Fold `body_sync_config_key(&config)` into coop's
+   `build_key`, so a build with another tick rate, box or speed limit is
+   refused at the handshake.
+2. Each tick, in this order: `body_sync_receive_state` and
    `body_sync_receive_record` for what the session delivered, `body_sync_apply`,
    the game's actions, `b3World_Step`, the game's judging of the step's
    contacts, `body_sync_collect`, then for each seat

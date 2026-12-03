@@ -9,7 +9,6 @@ add_library(coop_net STATIC
     src/coop_hold.c
     src/coop_wire.c
     src/coop_acks.c
-    src/coop_clock.c
     src/coop_stats_format.c
     src/coop_pace.c
     src/coop_slots.c

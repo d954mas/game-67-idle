@@ -89,7 +89,6 @@ void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz) {
     coop_send_window_reset(&seat->send);
     coop_recv_window_reset(&seat->recv);
     coop_rtt_reset(&seat->rtt);
-    coop_clock_reset(&seat->clock, tick_hz);
     /* Give-up after two heartbeats: a game that sends a record now and then keeps its claim
        between tries. Hold limit of one: a class the link keeps refusing holds the state, and with
        it the heartbeat, back no longer than a heartbeat after the state's turn would come. */
@@ -559,11 +558,6 @@ void coop_session_set_idle_ticks(coop_session_t *session, uint32_t ticks) {
     }
 }
 
-double coop_session_peer_tick(const coop_session_t *session, uint8_t seat) {
-    const coop_seat_t *path = session ? path_of(session, seat) : NULL;
-    return path ? coop_clock_estimate(&path->clock, session->now_s) : -1.0;
-}
-
 // #endregion
 
 // #region events
@@ -984,7 +978,6 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
             coop_rtt_sample(&seat->rtt, sample);
         }
     }
-    coop_clock_sample(&seat->clock, msg->tick, session->now_s);
     if (msg->size == 0) {
         return;
     }

@@ -17,8 +17,7 @@ extern "C" {
    decides what may be grabbed and who wins a dispute.
 
    One body_sync_t per endpoint world. The caller owns the loop and calls, each tick, in this
-   order: body_sync_set_peer_tick for each seat, body_sync_receive_state and
-   body_sync_receive_record for what arrived, body_sync_apply, its own actions, b3World_Step,
+   order: body_sync_receive_state and body_sync_receive_record for what arrived, body_sync_apply, its own actions, b3World_Step,
    its own judging of the step's contacts (impacts of the bodies it simulates), body_sync_collect
    (which may end settled holds, so contacts are judged before it), then for each seat
    body_sync_write_state until it returns false and body_sync_peek_record / body_sync_pop_record
@@ -51,8 +50,8 @@ typedef struct body_sync_config {
        at all; so an honest body never closes a session. A clamped pose reads like a true one:
        only the endpoint that simulates a body can tell it left the box, and it is the game
        there that notices and reports it (a guest to the host, which removes or returns the
-       body). Every endpoint must create its seam with the same limits; the seam cannot tell,
-       so the caller's handshake (its build key) is where a mismatch is caught. */
+       body). Every endpoint must create its seam with the same limits: body_sync_config_key
+       carries them into the caller's handshake (its build key), where a mismatch is refused. */
     float bounds_min[3];
     float bounds_max[3];
     float max_speed;
@@ -70,9 +69,6 @@ typedef struct body_sync_config {
        classes keep their masks. A body with more than BODY_SYNC_SHAPES_MAX shapes is refused
        at bind while this is set. */
     uint64_t character_category;
-    /* The playback delay bounds, in ticks: 0 takes 4 and 15; 1..60, min <= max. */
-    uint32_t delay_min;
-    uint32_t delay_max;
     /* Who owns a free body: HOST, the only mode, and create refuses any other. */
     body_sync_authority_mode_t authority;
 } body_sync_config_t;
@@ -84,6 +80,12 @@ typedef struct body_sync_config {
    counted as one a seat: more characters a seat need a budget with room for them),
    or memory is short. All memory is taken here, about 2.7 MB. */
 body_sync_t *body_sync_create(const body_sync_config_t *config);
+/* Everything two endpoints' seams must share, as one value a game folds into coop's build_key so
+   builds that disagree are refused at the handshake (BUILD) before any state: the byte layouts of
+   the state records, the reliable records and the late joiner's table, tick_hz, the authority
+   mode, the box and the speed limits. Seat, seats and the rest of the config are this endpoint's
+   own. */
+uint64_t body_sync_config_key(const body_sync_config_t *config);
 /* Puts back the mask bits it took off LIGHT copies (character_category); everything else a
    copy has stays as the seam set it: its pose, velocities, motion type and locks as a copy.
    Destroy the seam before its world. */
@@ -137,7 +139,7 @@ typedef struct body_sync_bind {
    zero, a static body, a hold or flags out of range, or a holder that is not another bound body
    (body_sync_set_holder's rule); TAKEN when the slot holds a body. On the host TAKEN too for a generation
    equal modulo 16 to one it unbound from that slot less than the evidence cap and the longest
-   playback delay ago (75 ticks at 60 Hz): the real seam's wire names a generation modulo 16, and
+   playback delay ago (66 ticks at 60 Hz): the real seam's wire names a generation modulo 16, and
    the old one's late packets would read as the new body's. Another generation binds at once, so
    on TAKEN a game binds the slot's next generation (a pool with rising generations always can) or
    takes another free slot. */
@@ -350,11 +352,6 @@ body_sync_contact_verdict_t body_sync_check_contact(const body_sync_t *sync, uin
 
 /* ---- the tick ---- */
 
-/* `seat`'s tick as this endpoint sees it now (coop_session_peer_tick); negative while unknown.
-   On a guest only the host's tick is known: bodies of another guest arrive relayed by the
-   host, so their timeline must come from the seam's own bytes. */
-void body_sync_set_peer_tick(body_sync_t *sync, uint8_t seat, double tick);
-
 /* One state packet's payload from `seat`, stamped with the sender's tick. A guest takes state
    from the host only; the host takes from a guest only the bodies that guest simulates under
    the host's current authority number, and drops the rest as rejected. A state older than the
@@ -439,7 +436,7 @@ bool body_sync_seat_playback(const body_sync_t *sync, uint8_t seat, double *owne
    states play at packet tick - age), so a cue of `seat` the host relays carries it to play in
    step there (body_sync_cues_relay_tick). The host's own seat is its own line: `owner_tick`.
    False on a guest, while the seam holds no clock sample of that seat (before its first state
-   since it joined, and while a jump of its clock restarts the line) and for a tick so far from
+   since it joined) and for a tick so far from
    the line that it leaves the signed 32-bit step. */
 bool body_sync_seat_line_tick(const body_sync_t *sync, uint8_t seat, uint32_t owner_tick, uint32_t *host_tick);
 
@@ -470,8 +467,8 @@ void body_sync_stats(const body_sync_t *sync, body_sync_stats_t *out);
 /* Measurement: what this side dropped of `seat`'s bytes naming `id` (its states and its records)
    because they speak for an ownership this side does not hold for that seat: a number the seat
    no longer holds (the body was recalled or moved on), a seat that never owned it, the id
-   unbound since. An old owner's late packets, told apart from the older samples and far ticks
-   every path drops (body_sync_traffic counts all of them as stale or rejected). The count stays
+   unbound since. An old owner's late packets, told apart from the older samples every path
+   drops (body_sync_traffic counts all of them as stale or rejected). The count stays
    through the id's unbind and starts over when its slot is bound again; 0 for an id never bound.
    The real seam's wire names a generation modulo 16, so a slot's bytes count for the generation
    bound there last. */

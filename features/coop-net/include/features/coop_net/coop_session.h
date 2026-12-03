@@ -272,19 +272,6 @@ void coop_session_end_tick(coop_session_t *session);
    packet: at 16 and 5% loss about one delivered packet in 200 reads LOST. */
 void coop_session_set_idle_ticks(coop_session_t *session, uint32_t ticks);
 
-/* The tick of `seat` now, as this side sees it: the tick of its newest state packet that has
-   had time to arrive, carried forward at tick_hz, fractions included. It follows the least-
-   delayed state packets of about the last second and adds no round-trip term, so it trails
-   the sender by the path's shortest one-way delay. Unwrapped: past 2^32 it keeps counting.
-   Negative while no state packet of that seat has arrived; a hostile stamp never makes it
-   negative once known. Measured limits: a steady path keeps it within about a tick of the
-   sender's tick minus that delay, more with jitter, and it trails by up to one more local
-   frame (a packet waits for this side's poll); a sender stepping at another rate than tick_hz
-   drifts by up to one second times the difference; a faster path lands at once as a jump
-   forward, a slower one shows only after up to one window (about a second) and then lands as
-   one step back; when the sender stops stepping it runs on, and steps back by the length of
-   the pause once the sender's packets resume. */
-double coop_session_peer_tick(const coop_session_t *session, uint8_t seat);
 
 /* ---- events ---- */
 

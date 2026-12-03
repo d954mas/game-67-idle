@@ -31,12 +31,6 @@ enum {
     BODY_SYNC_SHAPES_MAX = 4,
 };
 
-/* Every byte layout two endpoints' seams must share: the state records, the reliable records
-   and the late joiner's table. No packet
-   carries it; a game folds it into coop's build_key, so builds that disagree are refused at the
-   handshake (BUILD) instead of misreading each other. */
-uint64_t body_sync_wire_key(void);
-
 /* A body's network number: slot in the low 16 bits (below BODY_SYNC_BODIES_MAX), generation in
    the high 16 bits (1..65535; a slot taken again takes the next one). Zero is no body. Every
    endpoint binds the same number to its own copy of the same body. An implementation may send
@@ -171,9 +165,9 @@ typedef struct body_sync_census {
     uint32_t local; /* of them, those this side simulates: under its authority, or claimed and waiting */
     /* Bound bodies by the seat whose authority this side knows for them. */
     uint32_t owned[BODY_SYNC_SEATS_MAX];
-    /* Jumps since create: a copy's physics pose moved onto a received pose (a correction), the
-       render offset keeping the drawn pose and gliding it out. Count, summed and largest
-       distance moved, metres. */
+    /* Jumps since create: a shown copy's physics pose moved onto a received pose by more than
+       1 cm or 2 degrees (a correction a player could see), the render offset keeping the drawn
+       pose and gliding it out. Count, summed and largest distance moved, metres. */
     uint64_t jumps;
     double jump_sum_m;
     float jump_max_m;

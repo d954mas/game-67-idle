@@ -12,6 +12,7 @@
 #include "sync_policy.h"
 #include "sync_receiver.h"
 #include "sync_sender.h"
+#include "sync_wire_key.h"
 
 #include "box3d/constants.h"
 
@@ -70,6 +71,7 @@ typedef struct entry {
     /* The body that last carried it, as this side knows it, and the filter that keeps a throw off
        its thrower until it has cleared her (release_filters). */
     body_sync_id_t carrier;
+    uint32_t carrier_left; /* local tick + 1 at which the carrier let go, 0 while she holds it */
     b3JointId release_filter;
     uint32_t release_end;
     float owner_speed; /* m/s, its owner's at the playback pose, as of the last apply as a copy */
@@ -134,7 +136,7 @@ static float speed_of(b3BodyId body) {
 /* Ticks the host's copy of `seat`'s agents may trail that guest's contact: a round trip, a
    playback delay and a tick, capped (SYNC_POLICY_TAKE_SLOP_M derives it). */
 static float evidence_ticks(const body_sync_t *s, uint8_t seat) {
-    return sync_policy_evidence_ticks(sync_sender_round_trip(&s->sender, seat), (float)s->playback.timelines[seat].delay, s->config.tick_hz);
+    return sync_policy_evidence_ticks(sync_sender_round_trip(&s->sender, seat), (float)SYNC_PLAYBACK_DELAY, s->config.tick_hz);
 }
 
 /* The boxes a contact claim is measured with: the target's, and the agent's about its position. */
@@ -150,9 +152,8 @@ static void contact_boxes(b3AABB target, b3AABB agent, b3Vec3 at, sync_contact_s
 
 body_sync_t *body_sync_create(const body_sync_config_t *config) {
     if (!config || !b3World_IsValid(config->world) || config->seats < 1 || config->seats > BODY_SYNC_SEATS_MAX ||
-        config->seat >= config->seats || config->tick_hz < 1 || config->tick_hz > 1000 || config->delay_min > 60 || config->delay_max > 60 ||
-        config->authority != BODY_SYNC_AUTHORITY_HOST ||
-        (config->delay_min && config->delay_max && config->delay_min > config->delay_max)) {
+        config->seat >= config->seats || config->tick_hz < 1 || config->tick_hz > 1000 ||
+        config->authority != BODY_SYNC_AUTHORITY_HOST) {
         return NULL;
     }
     sync_limits_t limits;
@@ -175,7 +176,7 @@ body_sync_t *body_sync_create(const body_sync_config_t *config) {
     s->authority.agent_stride = sync_policy_agent_stride(config->tick_hz, SYNC_AUTHORITY_AGENT_POSES);
     sync_sender_init(&s->sender, &s->codec, (uint8_t)config->seats, config->state_budget);
     sync_receiver_init(&s->receiver, config->tick_hz, config->max_speed);
-    sync_playback_init(&s->playback, config->tick_hz, config->delay_min, config->delay_max, config->max_speed);
+    sync_playback_init(&s->playback, config->tick_hz, config->max_speed);
     for (uint32_t i = 0; i < BODY_SYNC_BODIES_MAX; i++) {
         sync_offset_clear(&s->entries[i].offset);
     }
@@ -183,6 +184,17 @@ body_sync_t *body_sync_create(const body_sync_config_t *config) {
         s->hash_index[i] = -1;
     }
     return s;
+}
+
+uint64_t body_sync_config_key(const body_sync_config_t *config) {
+    sync_key_fields_t k = sync_key_fields_now();
+    k.tick_hz = config->tick_hz;
+    k.authority = (uint32_t)config->authority;
+    memcpy(k.bounds_min, config->bounds_min, sizeof(k.bounds_min));
+    memcpy(k.bounds_max, config->bounds_max, sizeof(k.bounds_max));
+    k.max_speed = config->max_speed;
+    k.max_spin = config->max_spin;
+    return sync_config_key_of(&k);
 }
 
 static b3MotionLocks locks_of(uint8_t bits);
@@ -597,12 +609,6 @@ uint32_t body_sync_data(const body_sync_t *s, body_sync_id_t id, void *out, uint
     return size;
 }
 
-void body_sync_set_peer_tick(body_sync_t *s, uint8_t seat, double tick) {
-    (void)s;
-    (void)seat;
-    (void)tick;
-}
-
 static body_sync_result_t format(body_sync_t *s, uint8_t seat, const char *what) {
     snprintf(s->error, sizeof(s->error), "seat %u: %s", (unsigned)seat, what);
     s->traffic[seat].refused++;
@@ -694,8 +700,6 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
         uint8_t timeline;
         uint32_t sample;
         timeline_of(r, seat, tick, &timeline, &sample);
-        /* Ownership first: a record whose sample the clock refuses below still brings the
-           ownership and groups it carries, which its sender counts as delivered. */
         if (is_host(s)) {
             sync_intake_t intake = sync_receiver_host_intake(&s->receiver, seat, tick, r, a->seat, a->number);
             if (intake != SYNC_INTAKE_TAKE) {
@@ -729,23 +733,10 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
            not the groups from before the take. A claimant's motion is its own until then
            (sync_authority_note_motion). */
         const uint8_t held = claiming ? (a->has_in ? a->in_hold : (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE) : 0u;
-        /* A tick far ahead of its timeline's clock would drag every copy of that owner with it:
-           alone its pose is dropped, a run of them restarts the clock (sync_playback_admit). */
-        if (!sync_playback_admit(&s->playback, timeline, sample, s->now)) {
-            t->rejected++;
-            if (sync_receiver_merge_rare(&s->receiver, timeline, sample, r, false)) {
-                sync_playback_groups_now(&s->playback, timeline, r);
-                body_sync_authority_t now;
-                sync_authority_describe(&s->authority, a, &now);
-                note_received(s, a, &s->receiver.bodies[r->slot], r, claiming ? held : (uint8_t)now.hold,
-                              claiming ? (a->has_in ? a->in_flags : a->flags) : a->flags, !claiming, t);
-            }
-            continue;
-        }
         if (claiming) {
             /* Not applied, yet buffered: the host's state of a body this guest still claims is
                what the copy plays once it is one again. */
-            const bool merged = sync_receiver_merge_rare(&s->receiver, timeline, sample, r, true);
+            const bool merged = sync_receiver_merge_rare(&s->receiver, timeline, sample, r);
             sync_playback_arrival(&s->playback, timeline, sample, s->now);
             file_pose(s, timeline, sample, r, merged);
             if (merged) {
@@ -770,7 +761,7 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
         sync_authority_describe(&s->authority, a, &now);
         note_received(s, a, &s->receiver.bodies[r->slot], r, (uint8_t)now.hold, a->flags, true, t);
         if (is_host(s)) {
-            sync_authority_received_pose(&s->authority, a, seat, tick, s->playback.timelines[seat].delay,
+            sync_authority_received_pose(&s->authority, a, seat, tick, SYNC_PLAYBACK_DELAY,
                                          s->config.max_speed / (float)s->config.tick_hz, s->receiver.bodies[r->slot].newest.position);
         }
     }
@@ -1098,9 +1089,10 @@ static bool settled_near(b3BodyId body, const float p[3], const float q[4], cons
 static void place(body_sync_t *s, entry_t *e, const float position[3], const float rotation[4]) {
     float p0[3], q0[4];
     pose_now(e->body, p0, q0);
-    if (e->shown) {
-        float d[3] = {position[0] - p0[0], position[1] - p0[1], position[2] - p0[2]};
-        float moved = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    /* Only a move a player could see counts: a placement within the copy's dead zone is a hair. */
+    float d[3] = {position[0] - p0[0], position[1] - p0[1], position[2] - p0[2]};
+    float moved = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (e->shown && (moved > SYNC_COPY_DEAD_M || turn_of(q0, rotation) > SYNC_COPY_DEAD_RAD)) {
         s->jumps++;
         s->jump_sum_m += (double)moved;
         s->jump_max_m = moved > s->jump_max_m ? moved : s->jump_max_m;
@@ -1569,15 +1561,25 @@ static void release_filters(body_sync_t *s) {
         uint8_t hold = local || !a->has_in ? a->hold : a->in_hold;
         if (holder != BODY_SYNC_ID_NONE) {
             e->carrier = holder;
+            e->carrier_left = 0;
             continue;
         }
         body_sync_id_t carrier = e->carrier;
         if (hold == BODY_SYNC_HOLD_UNTIL_RELEASE) {
             continue; /* let go, its throw's hold not yet heard */
         }
-        e->carrier = BODY_SYNC_ID_NONE;
+        if (e->carrier_left == 0) {
+            e->carrier_left = s->now + 1u;
+        }
+        /* The hold arrives with its packet, the throw's motion a playback delay later: a copy
+           waits that long, and its coast, for the speed that makes it a throw. */
+        const bool waits = !local && s->now - (e->carrier_left - 1u) < (uint32_t)(SYNC_PLAYBACK_DELAY + SYNC_FREEZE_TICKS);
+        if (!waits) {
+            e->carrier = BODY_SYNC_ID_NONE;
+        }
         const sync_authority_body_t *c = sync_authority_body_const(&s->authority, carrier);
         if (hold != BODY_SYNC_HOLD_UNTIL_SETTLED || !c || b3Joint_IsValid(e->release_filter)) {
+            e->carrier = BODY_SYNC_ID_NONE;
             continue;
         }
         b3BodyId her = s->entries[body_sync_id_slot(carrier)].body;
@@ -1597,6 +1599,7 @@ static void release_filters(body_sync_t *s) {
         def.base.bodyIdB = her;
         e->release_filter = b3CreateFilterJoint(s->config.world, &def);
         e->release_end = s->now + (uint32_t)ceilf(clear / (speed * s->dt));
+        e->carrier = BODY_SYNC_ID_NONE;
     }
 }
 

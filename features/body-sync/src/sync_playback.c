@@ -3,15 +3,11 @@
 
 #include "sync_playback.h"
 
-void sync_playback_init(sync_playback_t *p, uint32_t tick_hz, uint32_t delay_min, uint32_t delay_max, float max_speed) {
+void sync_playback_init(sync_playback_t *p, uint32_t tick_hz, float max_speed) {
     memset(p, 0, sizeof(*p));
-    p->dt = 1.0f / (float)(tick_hz ? tick_hz : 60u);
+    p->tick_hz = tick_hz ? tick_hz : 60u;
+    p->dt = 1.0f / (float)p->tick_hz;
     p->max_speed = max_speed;
-    p->delay_min = (uint8_t)(delay_min ? delay_min : SYNC_DELAY_MIN);
-    p->delay_max = (uint8_t)(delay_max ? delay_max : SYNC_DELAY_MAX);
-    if (p->delay_max < p->delay_min) {
-        p->delay_max = p->delay_min;
-    }
 }
 
 void sync_playback_forget_body(sync_playback_t *p, uint16_t slot) {
@@ -61,161 +57,31 @@ void sync_playback_forget_seat(sync_playback_t *p, uint8_t seat, bool keep_state
    across the 32-bit wrap and far from zero. */
 static double at(const sync_timeline_t *t, uint32_t tick) { return (double)(int32_t)(tick - t->base); }
 
-/* Sample ticks against local ticks, relative to the oldest local in the window so the doubles
-   stay small and every endpoint computes the same numbers. */
-typedef struct clock {
-    double rate;
-    double line; /* max of (s - rate * l) */
-    double jitter;
-    uint32_t base_local;
-    uint32_t base_sample;
-} clock_t_;
-
-static void measure(const sync_timeline_t *t, clock_t_ *c) {
-    uint32_t oldest = 0, newest = 0;
-    for (uint32_t i = 0; i < t->count; i++) {
-        uint32_t k = (t->head + i) % SYNC_CLOCK_SAMPLES;
-        if (i == 0 || (int32_t)(t->locals[k] - t->locals[oldest]) < 0) {
-            oldest = k;
-        }
-        if (i == 0 || (int32_t)(t->locals[k] - t->locals[newest]) >= 0) {
-            newest = k;
-        }
-    }
-    c->base_local = t->locals[oldest];
-    c->base_sample = t->samples[oldest];
-    double span = (double)(int32_t)(t->locals[newest] - t->locals[oldest]);
-    c->rate = 1.0;
-    if (span >= (double)SYNC_RATE_SPAN) {
-        /* Least squares over the window: two end samples would carry their jitter whole. */
-        double ml = 0.0, ms = 0.0;
-        for (uint32_t i = 0; i < t->count; i++) {
-            uint32_t k = (t->head + i) % SYNC_CLOCK_SAMPLES;
-            ml += (double)(int32_t)(t->locals[k] - c->base_local);
-            ms += (double)(int32_t)(t->samples[k] - c->base_sample);
-        }
-        ml /= (double)t->count;
-        ms /= (double)t->count;
-        double sll = 0.0, sls = 0.0;
-        for (uint32_t i = 0; i < t->count; i++) {
-            uint32_t k = (t->head + i) % SYNC_CLOCK_SAMPLES;
-            double dl = (double)(int32_t)(t->locals[k] - c->base_local) - ml, ds = (double)(int32_t)(t->samples[k] - c->base_sample) - ms;
-            sll += dl * dl;
-            sls += dl * ds;
-        }
-        double r = sll > 0.0 ? sls / sll : 1.0;
-        c->rate = r < SYNC_RATE_LOW ? SYNC_RATE_LOW : r > SYNC_RATE_HIGH ? SYNC_RATE_HIGH : r;
-    }
-    double terms[SYNC_CLOCK_SAMPLES];
-    c->line = -1e300;
-    for (uint32_t i = 0; i < t->count; i++) {
-        uint32_t k = (t->head + i) % SYNC_CLOCK_SAMPLES;
-        double s = (double)(int32_t)(t->samples[k] - c->base_sample), l = (double)(int32_t)(t->locals[k] - c->base_local);
-        terms[i] = s - c->rate * l;
-        c->line = terms[i] > c->line ? terms[i] : c->line;
-    }
-    /* The 95th percentile of the lags behind the fastest path, by insertion sort (64 at most). */
-    for (uint32_t i = 0; i < t->count; i++) {
-        terms[i] = c->line - terms[i];
-    }
-    for (uint32_t i = 1; i < t->count; i++) {
-        double v = terms[i];
-        uint32_t j = i;
-        for (; j > 0 && terms[j - 1] > v; j--) {
-            terms[j] = terms[j - 1];
-        }
-        terms[j] = v;
-    }
-    c->jitter = t->count ? terms[(t->count * 95u) / 100u] : 0.0;
-}
-
-static void push_sample(sync_timeline_t *t, uint32_t sample, uint32_t local) {
-    uint32_t at = (t->head + t->count) % SYNC_CLOCK_SAMPLES;
-    if (t->count == SYNC_CLOCK_SAMPLES) {
-        at = t->head;
-        t->head = (t->head + 1u) % SYNC_CLOCK_SAMPLES;
-    } else {
-        t->count++;
-    }
-    t->samples[at] = sample;
-    t->locals[at] = local;
-    t->total++;
-}
-
-bool sync_playback_admit(sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t local) {
-    if (timeline >= BODY_SYNC_SEATS_MAX) {
-        return false;
-    }
-    sync_timeline_t *t = &p->timelines[timeline];
-    if (t->verdict_valid && t->verdict_sample == sample) {
-        return t->verdict; /* the packet's other records share its sample */
-    }
-    bool take = true;
-    if (t->active && t->count > 0 && !sync_playback_plausible(p, timeline, sample, local)) {
-        clock_t_ c;
-        measure(t, &c);
-        double now = (double)(int32_t)(c.base_sample - t->newest) + c.line + c.rate * (double)(int32_t)(local - c.base_local);
-        double off = (double)(int32_t)(sample - t->newest) - now;
-        if (t->far_run > 0 && fabs(off - t->far_offset) <= (double)p->delay_max) {
-            t->far_run++;
-        } else {
-            t->far_run = 1;
-            t->far_offset = off;
-        }
-        if (t->far_run >= SYNC_FAR_RUN) {
-            /* The owner's time really moved: the clock starts over on the new samples. Playback
-               stays and catches up by a reported jump, which the render offset absorbs. */
-            t->count = 0;
-            t->head = 0;
-            t->seen = 0;
-            t->far_run = 0;
-            t->restarts++;
-        } else {
-            t->far_dropped++;
-            take = false;
-        }
-    } else {
-        t->far_run = 0;
-    }
-    t->verdict_valid = true;
-    t->verdict_sample = sample;
-    t->verdict = take;
-    return take;
-}
+/* A local tick counted from the timeline's local base. */
+static double local_at(const sync_timeline_t *t, uint32_t local) { return (double)(int32_t)(local - t->local_base); }
 
 void sync_playback_arrival(sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t local) {
-    if (timeline >= BODY_SYNC_SEATS_MAX || !sync_playback_admit(p, timeline, sample, local)) {
+    if (timeline >= BODY_SYNC_SEATS_MAX) {
         return;
     }
     sync_timeline_t *t = &p->timelines[timeline];
     if (!t->active) {
         t->active = true;
-        t->rate = 1.0f;
         t->pace = 1.0f;
         t->newest = sample;
         t->base = sample;
-        t->seen = 1u;
-        push_sample(t, sample, local);
-        return;
+        t->local_base = local;
     }
-    int32_t ahead = (int32_t)(sample - t->newest);
-    if (ahead < -SYNC_REBASE_TICKS) {
-        return; /* so far behind no window holds it: it would wreck the clock's arithmetic */
-    }
-    if (ahead > 0) {
-        t->seen = ahead >= 64 ? 0u : t->seen << ahead;
-        t->seen |= 1u;
+    if ((int32_t)(sample - t->newest) > 0) {
         t->newest = sample;
-    } else {
-        uint32_t back = (uint32_t)(-ahead);
-        if (back < 64u) {
-            if (t->seen & (1ull << back)) {
-                return; /* a duplicate: no new information, no jitter */
-            }
-            t->seen |= 1ull << back;
-        }
     }
-    push_sample(t, sample, local);
+    double o = at(t, sample) - local_at(t, local);
+    t->latest = o;
+    t->heard = local;
+    if (!t->timed || o > t->offset) {
+        t->offset = o;
+        t->timed = true;
+    }
 }
 
 static void play_group(sync_buffered_t *b, const sync_rare_t *rare, uint8_t bit) {
@@ -257,47 +123,43 @@ static void play_groups(sync_buffered_t *b, const sync_rare_t *rare, uint32_t ti
     }
 }
 
-void sync_playback_groups_now(sync_playback_t *p, uint8_t timeline, const sync_record_t *r) {
-    if (r->slot >= BODY_SYNC_BODIES_MAX) {
-        return;
-    }
-    sync_buffered_t *b = &p->bodies[r->slot];
-    if (!b->has || b->timeline != timeline) {
-        return; /* nothing of this owner plays yet: its authority answers */
-    }
+/* A jump passed every snapshot at or before playback: each body keeps only its newest of them
+   when nothing newer is buffered, so no path from before the jump plays. Their groups played. */
+static void drop_passed(sync_buffered_t *b, const sync_timeline_t *t) {
+    uint8_t keep = 0;
     for (uint8_t k = 0; k < b->count; k++) {
-        b->snapshots[k].rare.groups &= (uint8_t)~r->rare.groups;
-    }
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        uint8_t bit = (uint8_t)(1u << g);
-        if (r->rare.groups & bit) {
-            play_group(b, &r->rare, bit);
+        if (at(t, b->snapshots[k].tick) > t->playback || k + 1u == b->count) {
+            b->snapshots[keep++] = b->snapshots[k];
         }
     }
+    b->count = keep;
 }
 
 void sync_playback_advance(sync_playback_t *p, uint32_t local) {
     p->local_tick = local;
+    bool jumped[BODY_SYNC_SEATS_MAX] = {false};
     for (uint8_t i = 0; i < BODY_SYNC_SEATS_MAX; i++) {
         sync_timeline_t *t = &p->timelines[i];
         if (!t->active) {
             continue;
         }
-        if ((int32_t)(t->newest - t->base) > SYNC_REBASE_TICKS) {
-            t->playback -= at(t, t->newest);
+        if ((int32_t)(t->newest - t->base) > SYNC_REBASE_TICKS || (int32_t)(local - t->local_base) > SYNC_REBASE_TICKS) {
+            double shift = at(t, t->newest), local_shift = local_at(t, local);
+            t->playback -= shift;
+            t->offset += local_shift - shift;
+            t->latest += local_shift - shift;
             t->base = t->newest;
+            t->local_base = local;
         }
-        clock_t_ c;
-        measure(t, &c);
-        uint8_t delay = p->delay_max;
-        if (t->total >= SYNC_CLOCK_SETTLE) {
-            double d = ceil(c.jitter) + (double)SYNC_DELAY_MARGIN;
-            delay = (uint8_t)(d < p->delay_min ? p->delay_min : d > p->delay_max ? p->delay_max : d);
+        if (t->timed && (double)(int32_t)(local - t->heard) > SYNC_SILENCE_S * (double)p->tick_hz) {
+            t->timed = false;
         }
-        t->delay = delay;
-        t->rate = (float)c.rate;
-        double now = c.line + c.rate * (double)(int32_t)(local - c.base_local);
-        double target = at(t, c.base_sample) + now - (double)delay;
+        if (!t->timed) {
+            continue; /* waits at its newest sample for the next one to set the offset */
+        }
+        double sunk = t->offset - SYNC_OFFSET_DECAY_TICKS / (double)p->tick_hz;
+        t->offset = sunk > t->latest ? sunk : t->latest;
+        double target = local_at(t, local) + t->offset - (double)SYNC_PLAYBACK_DELAY;
         double newest = at(t, t->newest);
         if (!t->started) {
             t->playback = target < newest ? target : newest;
@@ -310,13 +172,15 @@ void sync_playback_advance(sync_playback_t *p, uint32_t local) {
                 t->playback = to;
                 t->jumps++;
                 t->jumped_at = local + 1u;
+                t->timed = false;
+                jumped[i] = true;
             }
         } else {
             /* The gap after this tick's step: before it, playback would settle a tick late. */
-            double pace = 1.0 + (target - t->playback - c.rate) / 20.0;
+            double pace = 1.0 + (target - t->playback - 1.0) / 20.0;
             pace = pace < SYNC_PACE_SLOW ? SYNC_PACE_SLOW : pace > SYNC_PACE_FAST ? SYNC_PACE_FAST : pace;
             t->pace = (float)pace;
-            t->playback += c.rate * pace;
+            t->playback += pace;
         }
         if (t->playback > newest) {
             t->playback = newest;
@@ -334,6 +198,9 @@ void sync_playback_advance(sync_playback_t *p, uint32_t local) {
                 play_groups(b, &s->rare, s->tick);
                 s->played = true;
             }
+        }
+        if (jumped[b->timeline]) {
+            drop_passed(b, t);
         }
     }
 }
@@ -594,33 +461,19 @@ bool sync_playback_seat_tick(const sync_playback_t *p, uint8_t seat, double *own
     return true;
 }
 
-bool sync_playback_plausible(const sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t local) {
-    if (timeline >= BODY_SYNC_SEATS_MAX) {
-        return false;
-    }
-    const sync_timeline_t *t = &p->timelines[timeline];
-    if (!t->active || t->count == 0) {
-        return true;
-    }
-    clock_t_ c;
-    measure(t, &c);
-    double now = (double)(int32_t)(c.base_sample - t->newest) + c.line + c.rate * (double)(int32_t)(local - c.base_local);
-    return (double)(int32_t)(sample - t->newest) - now <= (double)SYNC_FAR_TICKS;
-}
-
 bool sync_playback_line_tick(const sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t *local) {
-    if (timeline >= BODY_SYNC_SEATS_MAX || !p->timelines[timeline].active || p->timelines[timeline].count == 0) {
+    if (timeline >= BODY_SYNC_SEATS_MAX || !p->timelines[timeline].active) {
         return false;
     }
-    clock_t_ c;
-    measure(&p->timelines[timeline], &c);
-    double l = ((double)(int32_t)(sample - c.base_sample) - c.line) / c.rate;
-    /* A sample half the circle from the window (a forged stamp) puts the step past int32; NaN
+    /* A forgotten offset still names the line until the next sample sets it again. */
+    const sync_timeline_t *t = &p->timelines[timeline];
+    double l = at(t, sample) - t->offset;
+    /* A sample half the circle from the line (a forged stamp) puts the step past int32; NaN
        fails too. Inside, l + 0.5 rounds within int32. */
     if (!(l >= -2147483648.0 && l < 2147483647.0)) {
         return false;
     }
-    *local = c.base_local + (uint32_t)(int32_t)floor(l + 0.5);
+    *local = t->local_base + (uint32_t)(int32_t)floor(l + 0.5);
     return true;
 }
 

@@ -52,8 +52,6 @@ static body_sync_config_t config_for(b3WorldId world, uint8_t seat) {
                                 .max_speed = 100.0f,
                                 .max_spin = 200.0f,
                                 .state_budget = PACKET,
-                                .delay_min = 1,
-                                .delay_max = 1,
                                 .character_category = CAT_CHARACTER,
                                 .authority = BODY_SYNC_AUTHORITY_HOST};
 }
@@ -97,7 +95,6 @@ static void destroy(side_t *s) {
 }
 
 static void step(side_t *s) {
-    body_sync_set_peer_tick(s->sync, s == &host ? GUEST : BODY_SYNC_SEAT_HOST, (double)tick_no);
     body_sync_apply(s->sync, tick_no);
     b3World_Step(s->world, 1.0f / 60.0f, 4);
     body_sync_collect(s->sync, tick_no);

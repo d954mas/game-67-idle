@@ -1,11 +1,11 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "coop-net",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "title": "Coop net",
   "status": "opt-in",
   "kind": "network-foundation",
-  "summary": "A co-op session on any net-link transport: seats and a handshake that refuses another protocol, build or world with a reason, numbered state packets with a 32-bit acknowledgement mask and packet fates, reliable records stamped with the tick, baselines of any size on a low-priority lane, RTT and per-peer tick estimates. The game owns the loop; peer bytes are untrusted.",
+  "summary": "A co-op session on any net-link transport: seats and a handshake that refuses another protocol, build or world with a reason, numbered state packets with a 32-bit acknowledgement mask and packet fates, reliable records stamped with the tick, baselines of any size on a low-priority lane, RTT estimates. The game owns the loop; peer bytes are untrusted.",
   "copy_model": "in-place",
   "layer": "L1",
   "owners": ["features/coop-net"],
@@ -13,7 +13,7 @@
   "provides": [
     "coop_session_lanes / coop_session_host / coop_session_join / coop_session_destroy: a session on a net_link",
     "coop_session_seat / seats / tick_hz / seated / set_open / kick / free_seat / set_world_key: seats, kept seats and the handshake",
-    "coop_session_set_time / tick / end_tick / peer_tick: the game's clock, empty state packets that keep acknowledgements flowing, each peer's tick on both roles",
+    "coop_session_set_time / tick / end_tick: the game's clock and empty state packets that keep acknowledgements flowing",
     "coop_session_poll: WELCOME, SEAT_JOINED, SEAT_LEFT, CLOSED, STATE, RECORD, BASELINE, the host's records on their side of its cut",
     "coop_session_send_state / send_record / send_baseline / baseline_progress / packet_fate / state_max / record_max",
     "coop_session_seat_stats / coop_session_stats / coop_session_stats_format / coop_session_stats_format_compact / coop_session_peer / coop_close_name: per-path measurements and their overlay text",

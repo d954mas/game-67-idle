@@ -674,7 +674,6 @@ static void test_calls_a_role_does_not_have(void) {
     uint8_t byte = 7;
     /* Not welcomed yet. */
     TEST_ASSERT_EQUAL_UINT8(COOP_SEAT_NONE, coop_session_seat(guest));
-    TEST_ASSERT_TRUE(coop_session_peer_tick(guest, 0) < 0.0);
     TEST_ASSERT_EQUAL_UINT32(0, coop_session_seats(guest));
     TEST_ASSERT_EQUAL_UINT32(0, coop_session_tick_hz(guest));
     TEST_ASSERT_EQUAL(COOP_SEND_NO_SEAT, coop_session_send_record(guest, 0, &byte, 1));
@@ -710,9 +709,6 @@ static void test_calls_a_role_does_not_have(void) {
     coop_session_kick(guest, 0, COOP_CLOSE_KICKED);
     coop_world_run(&world, 0.1);
     TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(&world.guest_log[0], COOP_EVENT_CLOSED));
-    TEST_ASSERT_TRUE(coop_session_peer_tick(guest, 0) >= 0.0);
-    TEST_ASSERT_TRUE(coop_session_peer_tick(world.host, 1) >= 0.0);
-    TEST_ASSERT_TRUE(coop_session_peer_tick(world.host, 0) < 0.0 && coop_session_peer_tick(world.host, 2) < 0.0);
     TEST_ASSERT_EQUAL_UINT32(3, coop_session_seats(guest));
     TEST_ASSERT_EQUAL_UINT32(60, coop_session_tick_hz(guest));
     TEST_ASSERT_EQUAL_UINT32(3, coop_session_seats(world.host));
@@ -1018,16 +1014,15 @@ static void test_time_never_goes_back(void) {
     coop_side_config_t side = guest_side(3800, 1);
     coop_world_join(&world, 0, &side);
     coop_world_run(&world, 0.5);
-    double now = net_link_sim_time(world.sim);
-    double before = coop_session_peer_tick(world.host, 1);
+    double before = world.host->now_s;
     TEST_ASSERT_TRUE(before > 0.0);
-    coop_session_set_time(world.host, now - 0.5);
-    TEST_ASSERT_TRUE(fabs(coop_session_peer_tick(world.host, 1) - before) < 1e-9);
+    coop_session_set_time(world.host, before - 0.5);
+    TEST_ASSERT_TRUE(world.host->now_s == before);
     coop_session_set_time(world.host, (double)NAN);
     coop_session_set_time(world.host, (double)INFINITY);
-    TEST_ASSERT_TRUE(fabs(coop_session_peer_tick(world.host, 1) - before) < 1e-9);
-    coop_session_set_time(world.host, now + 0.5);
-    TEST_ASSERT_TRUE(coop_session_peer_tick(world.host, 1) > before + 20.0);
+    TEST_ASSERT_TRUE(world.host->now_s == before);
+    coop_session_set_time(world.host, before + 0.5);
+    TEST_ASSERT_TRUE(world.host->now_s == before + 0.5);
     coop_world_close(&world);
 }
 

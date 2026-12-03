@@ -38,7 +38,6 @@ void sync_receiver_forget_seat(sync_receiver_t *r, uint8_t seat, bool keep_state
         }
         if (b->rare_from == seat) {
             b->rare_ordered = false;
-            b->rare_unconfirmed = false;
             b->rare_tick = 0;
             if (!keep_states) {
                 b->known = 0;
@@ -96,7 +95,7 @@ static void keep_rare(sync_received_t *b, const sync_rare_t *in) {
 
 /* `in`'s groups, from `from` at `tick`: over the kept ones of the same timeline, in place of
    another's, whose values go with them. */
-static void take_rare(sync_received_t *b, uint8_t from, uint32_t tick, const sync_rare_t *in, bool admitted) {
+static void take_rare(sync_received_t *b, uint8_t from, uint32_t tick, const sync_rare_t *in) {
     if (b->rare_from != from) {
         b->known = 0;
         memset(&b->rare, 0, sizeof(b->rare));
@@ -104,24 +103,7 @@ static void take_rare(sync_received_t *b, uint8_t from, uint32_t tick, const syn
     b->rare_from = from;
     b->rare_tick = tick;
     b->rare_ordered = true;
-    b->rare_unconfirmed = !admitted;
-    b->rare_below = 0;
     keep_rare(b, in);
-}
-
-/* An admitted sample on `from` against a refused tick that orders the groups: past it, the clock
-   has reached that time; below it SYNC_FAR_RUN times, the clock kept its own and the far tick
-   orders nothing more. */
-static void confirm_rare(sync_received_t *b, uint8_t from, uint32_t tick) {
-    if (!b->rare_unconfirmed || b->rare_from != from) {
-        return;
-    }
-    if (tick_newer(tick, b->rare_tick)) {
-        b->rare_unconfirmed = false;
-    } else if (++b->rare_below >= SYNC_FAR_RUN) {
-        b->rare_unconfirmed = false;
-        b->rare_ordered = false;
-    }
 }
 
 /* The record's groups are newer than the kept ones: of another timeline, or later on theirs. */
@@ -152,7 +134,6 @@ bool sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const 
         memset(b->velocity, 0, sizeof(b->velocity));
         memset(b->angular, 0, sizeof(b->angular));
     }
-    confirm_rare(b, from, tick);
     sync_rare_t rare = record->rare;
     /* Groups merged from a newer record are newer than these: every group still unacknowledged
        when that record went out went out in it again. */
@@ -165,25 +146,22 @@ bool sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const 
     b->ordered = true;
     b->rare_merged = newer;
     if (newer) {
-        take_rare(b, from, tick, &rare, true);
+        take_rare(b, from, tick, &rare);
     }
     b->newest.rare = b->rare;
     return true;
 }
 
-bool sync_receiver_merge_rare(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record, bool admitted) {
+bool sync_receiver_merge_rare(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record) {
     if (record->slot >= BODY_SYNC_BODIES_MAX) {
         return false;
     }
     sync_received_t *b = &r->bodies[record->slot];
-    if (admitted) {
-        confirm_rare(b, from, tick);
-    }
     if (!rare_newer(b, from, tick)) {
         return false;
     }
     b->rare_merged = true;
-    take_rare(b, from, tick, &record->rare, admitted);
+    take_rare(b, from, tick, &record->rare);
     b->newest.rare = b->rare;
     return true;
 }
