@@ -34,12 +34,12 @@ bool steam_lobby_set_data(const char *key, const char *value) {
     return false;
 }
 
-bool steam_lobby_data(const char *key, char *out, size_t size) {
+steam_lobby_read_t steam_lobby_data(const char *key, char *out, size_t size) {
     (void)key;
     if (out != NULL && size > 0) {
         out[0] = '\0';
     }
-    return false;
+    return STEAM_LOBBY_READ_NONE;
 }
 
 bool steam_lobby_invite_dialog(void) { return false; }

@@ -244,6 +244,10 @@ void coop_session_kick(coop_session_t *session, uint8_t seat, uint32_t reason);
    another client can claim a kept seat. True when `seat` was kept and is now free. Host only. */
 bool coop_session_free_seat(coop_session_t *session, uint8_t seat);
 
+/* True when a seat of this host is seated or kept for the non-zero link `identity`: whether a
+   player of that identity holds a place in the run. False on a guest and for identity zero. */
+bool coop_session_holds(const coop_session_t *session, uint64_t identity);
+
 /* ---- time ---- */
 
 /* The game's clock, in seconds; any origin, negative included, never going back: an earlier

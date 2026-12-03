@@ -13,7 +13,8 @@ extern "C" {
    overlay's invite dialog, the rich presence join string, and the ways a player asks to join (an
    invite or a friend's "Join Game" while running, a launch for one). Everything a lobby, a
    launch or a friend hands the game is untrusted: what does not pass is refused (0 or false),
-   never asserted. Without the SDK every call refuses and no event comes.
+   never asserted. Without the SDK every lobby call refuses and no event comes; the pure rules
+   below and steam_lobby_launch_lobby's argument check still work.
 
    The lobby decides nothing about who plays: coop-net's coop_lobby.h walks the flow and admits
    players, and the route between them is Steam's (steam_net_link P2P). */
@@ -33,8 +34,9 @@ enum {
    CSteamID::IsLobby checks), and a non-zero account. */
 bool steam_lobby_id_valid(uint64_t lobby);
 
-/* A lobby member or owner: a valid universe, an individual account, the desktop instance and a
-   non-zero account (what CSteamID::IsValid and BIndividualAccount check). */
+/* A lobby member or owner: a valid universe, an individual account on the desktop instance, and
+   a non-zero account. Stricter than CSteamID::BIndividualAccount, which also takes console
+   users: those are not Steam friends and never sit in a friends-only lobby. */
 bool steam_lobby_member_valid(uint64_t member);
 
 /* The lobby a join string names: exactly one `+connect_lobby` token followed by one decimal id
@@ -64,9 +66,9 @@ typedef enum steam_lobby_enter {
     STEAM_LOBBY_ENTER_ERROR,  /* Steam's own error, or a response this build does not know */
 } steam_lobby_enter_t;
 
-/* EChatRoomEnterResponse to steam_lobby_enter_t. Any refusal of a lobby this player already
-   owns reads OK: the owner is in it. */
-steam_lobby_enter_t steam_lobby_enter_outcome(uint32_t response, bool self_is_owner);
+/* EChatRoomEnterResponse to steam_lobby_enter_t. Taken as Steam gave it: entering the lobby
+   this player already owns answers success. */
+steam_lobby_enter_t steam_lobby_enter_outcome(uint32_t response);
 
 /* How a member's place changed, from LobbyChatUpdate_t's EChatMemberStateChange bits. A change
    that both enters and removes reads as removed. */
@@ -81,22 +83,25 @@ steam_lobby_change_t steam_lobby_member_change(uint32_t flags);
 
 /* After steam_platform_start: listens for the lobby's callbacks and join requests until
    steam_platform_stop, which also leaves the lobby and clears the join presence. False when
-   Steam is not ready or the platform's listener table is full; true again once started. */
+   Steam is not ready or the platform's listener or hook table is full, and then nothing of it
+   stays: a later call may try again. True again once started. */
 bool steam_lobby_start(void);
 
 /* Asks for a friends-only lobby of `max_members` (1..STEAM_LOBBY_MEMBERS_MAX): visible to
    friends and invitees only, and invitees may invite their own friends. The answer is CREATED.
    False (and no event) when not started, already in a lobby, a create or an enter is in flight,
-   or the size is out of range. */
+   the size is out of range, or there is no room to hear the answer (the platform's call table is
+   full, or four calls a leave abandoned still wait for Steam). */
 bool steam_lobby_create(uint32_t max_members);
 /* Asks to enter `lobby`; the answer is ENTERED. False (and no event) when not started, the id
-   does not pass steam_lobby_id_valid, a create or an enter is in flight, or this player is in
-   another lobby. Entering the lobby it is already in is allowed: Steam's answer reads OK when
-   this player is in it and owns it, whatever Steam answered (Steam answered success when it
-   was tried). */
+   does not pass steam_lobby_id_valid, a create or an enter is in flight, this player is in
+   another lobby, or there is no room to hear the answer (as for create). Entering the lobby it
+   is already in is allowed, and Steam answers it as it does any enter. */
 bool steam_lobby_join(uint64_t lobby);
-/* Leaves the lobby and clears the join presence. A create or an enter in flight is left as
-   soon as Steam answers it, with no event. Safe to call when in none. */
+/* Leaves the lobby and clears the join presence. A create or an enter in flight is abandoned:
+   the lobby it brings is left as soon as Steam answers, with no event, and new calls may go at
+   once. Every queued event but JOIN_REQUESTED is dropped: they were about the lobby left. Safe
+   to call when in none. */
 void steam_lobby_leave(void);
 
 /* The lobby this player is in, 0 for none. */
@@ -110,9 +115,14 @@ uint32_t steam_lobby_members(uint64_t *out, uint32_t capacity);
 /* Owner only (Steam ignores anyone else's); key and value per steam_lobby_key_valid and
    steam_lobby_value_valid; "" deletes the key. Every member gets a DATA event. */
 bool steam_lobby_set_data(const char *key, const char *value);
-/* The value of `key` into `out`, terminated. False with "" when not in a lobby, the key is
-   invalid, the value breaks steam_lobby_value_valid or does not fit; true with "" when unset. */
-bool steam_lobby_data(const char *key, char *out, size_t size);
+/* How a read of the lobby's data went. */
+typedef enum steam_lobby_read {
+    STEAM_LOBBY_READ_NONE = 0, /* not in a lobby, or `key` or `out` refused */
+    STEAM_LOBBY_READ_OK,       /* `out` holds the value; "" when unset */
+    STEAM_LOBBY_READ_REFUSED,  /* the value breaks steam_lobby_value_valid or does not fit `size` */
+} steam_lobby_read_t;
+/* The value of `key` into `out`, terminated; "" unless OK. */
+steam_lobby_read_t steam_lobby_data(const char *key, char *out, size_t size);
 
 /* Opens the overlay's invite dialog for the current lobby. An invitee that accepts while running
    gets JOIN_REQUESTED; one that is not running is launched with `+connect_lobby <id>`. Needs
@@ -139,7 +149,7 @@ typedef enum steam_lobby_event_type {
 
 typedef struct steam_lobby_event {
     steam_lobby_event_type_t type;
-    uint64_t lobby;
+    uint64_t lobby; /* the lobby it is about: for a join request the one asked for, else the one this player was in */
     uint64_t member;
     bool ok;
     steam_lobby_enter_t enter;
@@ -147,7 +157,8 @@ typedef struct steam_lobby_event {
     int result; /* for logs */
 } steam_lobby_event_t;
 
-/* The next event collected by steam_platform_run_frame; false when none waits. At most 16 wait;
+/* The next event collected by steam_platform_run_frame; false (and `out` zeroed) when none
+   waits. At most 16 wait;
    when full the oldest is dropped. */
 bool steam_lobby_next_event(steam_lobby_event_t *out);
 

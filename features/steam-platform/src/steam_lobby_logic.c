@@ -147,8 +147,8 @@ bool steam_lobby_key_valid(const char *key) { return text_valid(key, 1, STEAM_LO
 
 bool steam_lobby_value_valid(const char *value) { return text_valid(value, 0, STEAM_LOBBY_VALUE_MAX, ' '); }
 
-steam_lobby_enter_t steam_lobby_enter_outcome(uint32_t response, bool self_is_owner) {
-    if (response == ENTER_SUCCESS || self_is_owner) {
+steam_lobby_enter_t steam_lobby_enter_outcome(uint32_t response) {
+    if (response == ENTER_SUCCESS) {
         return STEAM_LOBBY_ENTER_OK;
     }
     switch (response) {

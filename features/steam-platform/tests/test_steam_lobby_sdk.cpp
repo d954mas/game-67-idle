@@ -63,15 +63,15 @@ void test_a_member_is_what_csteamid_calls_a_valid_individual(void) {
 }
 
 void test_enter_responses_and_member_changes_are_the_sdks(void) {
-    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_OK, steam_lobby_enter_outcome(k_EChatRoomEnterResponseSuccess, false));
-    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_GONE, steam_lobby_enter_outcome(k_EChatRoomEnterResponseDoesntExist, false));
-    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_FULL, steam_lobby_enter_outcome(k_EChatRoomEnterResponseFull, false));
-    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_ERROR, steam_lobby_enter_outcome(k_EChatRoomEnterResponseError, false));
+    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_OK, steam_lobby_enter_outcome(k_EChatRoomEnterResponseSuccess));
+    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_GONE, steam_lobby_enter_outcome(k_EChatRoomEnterResponseDoesntExist));
+    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_FULL, steam_lobby_enter_outcome(k_EChatRoomEnterResponseFull));
+    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_ERROR, steam_lobby_enter_outcome(k_EChatRoomEnterResponseError));
     const EChatRoomEnterResponse denied[] = {k_EChatRoomEnterResponseNotAllowed,  k_EChatRoomEnterResponseBanned,           k_EChatRoomEnterResponseLimited,
                                              k_EChatRoomEnterResponseClanDisabled, k_EChatRoomEnterResponseCommunityBan,    k_EChatRoomEnterResponseMemberBlockedYou,
                                              k_EChatRoomEnterResponseYouBlockedMember};
     for (EChatRoomEnterResponse response : denied) {
-        TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_DENIED, steam_lobby_enter_outcome(static_cast<uint32_t>(response), false));
+        TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_DENIED, steam_lobby_enter_outcome(static_cast<uint32_t>(response)));
     }
     TEST_ASSERT_EQUAL(STEAM_LOBBY_CHANGE_JOINED, steam_lobby_member_change(k_EChatMemberStateChangeEntered));
     TEST_ASSERT_EQUAL(STEAM_LOBBY_CHANGE_LEFT, steam_lobby_member_change(k_EChatMemberStateChangeLeft));

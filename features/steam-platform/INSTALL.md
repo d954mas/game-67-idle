@@ -139,8 +139,15 @@ and version from `feature.json` in the consuming game's `dependencies.json`.
    `steam_platform_run_frame`. Coop-net's `coop_lobby.h` walks the way in: it
    returns the action to do (`steam_lobby_create`, `steam_lobby_set_data` with
    its card, `steam_lobby_join`, `steam_net_link_join_p2p` to the owner,
-   `steam_lobby_leave`), and its `coop_lobby_admit` over `steam_lobby_members`
-   is the host link's `admit`. `steam_lobby_live.cpp` is a complete example.
+   `steam_lobby_leave`). Feed it every event with the event's `lobby`, the
+   card as `steam_lobby_data` read it (`NULL` when it answered `REFUSED`) into
+   a buffer of `COOP_LOBBY_CARD_READ_MAX`, and `steam_platform_user()` as
+   `self` on entering. Its `coop_lobby_admit(host_session, id, members, n)`
+   over `steam_lobby_members` is the host link's `admit`; host with
+   `keep_seats` so a dropped player keeps its way back. A `NOT_INVITED` close
+   while dialing early comes back as `DIAL` from `coop_lobby_flow_update`:
+   destroy the old link and session, then dial again. `steam_lobby_live.cpp`
+   is a complete example.
 
 All calls are safe when Steam never started, so the game calls them the same
 way in every build.

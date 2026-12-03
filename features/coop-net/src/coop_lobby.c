@@ -36,10 +36,10 @@ uint32_t coop_lobby_card_check(const char *text, uint64_t build_key) {
         return COOP_CLOSE_FORMAT;
     }
     size_t length = 0;
-    while (length < COOP_LOBBY_CARD_MAX && text[length] != '\0') {
+    while (length < COOP_LOBBY_CARD_READ_MAX && text[length] != '\0') {
         length++;
     }
-    if (length == 0 || length >= COOP_LOBBY_CARD_MAX || text[0] != 'p') {
+    if (length == 0 || text[0] != 'p') {
         return COOP_CLOSE_FORMAT;
     }
     size_t at = 1;
@@ -62,7 +62,7 @@ uint32_t coop_lobby_card_check(const char *text, uint64_t build_key) {
         return COOP_CLOSE_VERSION;
     }
     at++;
-    if (length - at != 17 || text[at] != 'b') {
+    if (length >= COOP_LOBBY_CARD_MAX || length - at != 17 || text[at] != 'b') {
         return COOP_CLOSE_FORMAT;
     }
     at++;
@@ -77,35 +77,16 @@ uint32_t coop_lobby_card_check(const char *text, uint64_t build_key) {
     return key == build_key ? 0u : COOP_CLOSE_BUILD;
 }
 
-uint32_t coop_lobby_admit(coop_lobby_admitted_t *admitted, uint64_t id, const uint64_t *members, uint32_t member_count) {
-    if (admitted == NULL || id == 0) {
+uint32_t coop_lobby_admit(const coop_session_t *host, uint64_t id, const uint64_t *members, uint32_t member_count) {
+    if (id == 0) {
         return COOP_CLOSE_NOT_INVITED;
     }
-    for (uint32_t i = 0; i < admitted->count && i < COOP_LOBBY_ADMITTED_MAX; i++) {
-        if (admitted->ids[i] == id) {
+    for (uint32_t i = 0; members != NULL && i < member_count; i++) {
+        if (members[i] == id) {
             return 0;
         }
     }
-    bool member = false;
-    for (uint32_t i = 0; members != NULL && i < member_count; i++) {
-        if (members[i] == id) {
-            member = true;
-            break;
-        }
-    }
-    if (!member) {
-        return COOP_CLOSE_NOT_INVITED;
-    }
-    if (admitted->count < COOP_LOBBY_ADMITTED_MAX) {
-        admitted->ids[admitted->count++] = id;
-    }
-    return 0;
-}
-
-void coop_lobby_admitted_clear(coop_lobby_admitted_t *admitted) {
-    if (admitted != NULL) {
-        memset(admitted, 0, sizeof(*admitted));
-    }
+    return coop_session_holds(host, id) ? 0u : COOP_CLOSE_NOT_INVITED;
 }
 
 const char *coop_lobby_end_name(uint32_t reason) {
@@ -147,12 +128,14 @@ bool coop_lobby_flow_init(coop_lobby_flow_t *flow, const coop_lobby_flow_config_
     if (config != NULL) {
         c = *config;
     }
-    if (!timeout_valid(c.service_timeout_s, 1.0f, 120.0f) || !timeout_valid(c.card_timeout_s, 0.5f, 60.0f)) {
+    if (!timeout_valid(c.service_timeout_s, 1.0f, 120.0f) || !timeout_valid(c.card_timeout_s, 0.5f, 60.0f) || !timeout_valid(c.admit_grace_s, 0.5f, 30.0f)) {
         return false;
     }
     memset(flow, 0, sizeof(*flow));
+    flow->config = c;
     flow->config.service_timeout_s = c.service_timeout_s > 0.0f ? c.service_timeout_s : 20.0f;
     flow->config.card_timeout_s = c.card_timeout_s > 0.0f ? c.card_timeout_s : 5.0f;
+    flow->config.admit_grace_s = c.admit_grace_s > 0.0f ? c.admit_grace_s : 5.0f;
     return true;
 }
 
@@ -163,23 +146,35 @@ static bool can_start(const coop_lobby_flow_t *flow) { return flow->state == COO
 static coop_lobby_action_t end(coop_lobby_flow_t *flow, uint32_t reason) {
     flow->state = COOP_LOBBY_ENDED;
     flow->reason = reason;
+    flow->redial = false;
     return COOP_LOBBY_ACT_LEAVE;
 }
 
+static bool running(const coop_lobby_flow_t *flow) { return flow->state != COOP_LOBBY_IDLE && flow->state != COOP_LOBBY_ENDED; }
+
 static bool guest_past_entering(const coop_lobby_flow_t *flow) {
     return !flow->host && flow->state >= COOP_LOBBY_CHECKING && flow->state <= COOP_LOBBY_IN_ROOM;
+}
+
+/* An answer about another lobby than the flow's, or one before the flow has a lobby. */
+static bool foreign(const coop_lobby_flow_t *flow, uint64_t lobby) { return flow->lobby == 0 || lobby != flow->lobby; }
+
+static void start(coop_lobby_flow_t *flow, coop_lobby_state_t state, bool host, uint64_t lobby, double now) {
+    flow->state = state;
+    flow->host = host;
+    flow->reason = 0;
+    flow->lobby = lobby;
+    flow->host_id = 0;
+    flow->redial = false;
+    flow->grace_until = 0.0;
+    flow->deadline = now + (double)flow->config.service_timeout_s;
 }
 
 coop_lobby_action_t coop_lobby_flow_host(coop_lobby_flow_t *flow, double now) {
     if (flow == NULL || !can_start(flow)) {
         return COOP_LOBBY_ACT_NONE;
     }
-    flow->state = COOP_LOBBY_CREATING;
-    flow->host = true;
-    flow->reason = 0;
-    flow->lobby = 0;
-    flow->host_id = 0;
-    flow->deadline = now + (double)flow->config.service_timeout_s;
+    start(flow, COOP_LOBBY_CREATING, true, 0, now);
     return COOP_LOBBY_ACT_CREATE;
 }
 
@@ -187,12 +182,7 @@ coop_lobby_action_t coop_lobby_flow_join(coop_lobby_flow_t *flow, uint64_t lobby
     if (flow == NULL || lobby == 0 || !can_start(flow)) {
         return COOP_LOBBY_ACT_NONE;
     }
-    flow->state = COOP_LOBBY_ENTERING;
-    flow->host = false;
-    flow->reason = 0;
-    flow->lobby = lobby;
-    flow->host_id = 0;
-    flow->deadline = now + (double)flow->config.service_timeout_s;
+    start(flow, COOP_LOBBY_ENTERING, false, lobby, now);
     return COOP_LOBBY_ACT_ENTER;
 }
 
@@ -208,8 +198,9 @@ coop_lobby_action_t coop_lobby_flow_created(coop_lobby_flow_t *flow, bool ok, ui
     return COOP_LOBBY_ACT_WRITE_CARD;
 }
 
-coop_lobby_action_t coop_lobby_flow_entered(coop_lobby_flow_t *flow, coop_lobby_entered_t answer, uint64_t owner, double now) {
-    if (flow == NULL || flow->state != COOP_LOBBY_ENTERING) {
+coop_lobby_action_t coop_lobby_flow_entered(coop_lobby_flow_t *flow, uint64_t lobby, coop_lobby_entered_t answer, uint64_t owner, uint64_t self,
+                                            double now) {
+    if (flow == NULL || flow->state != COOP_LOBBY_ENTERING || foreign(flow, lobby)) {
         return COOP_LOBBY_ACT_NONE;
     }
     switch (answer) {
@@ -222,17 +213,21 @@ coop_lobby_action_t coop_lobby_flow_entered(coop_lobby_flow_t *flow, coop_lobby_
     if (owner == 0) {
         return end(flow, COOP_LOBBY_END_GONE);
     }
+    if (owner == self && !flow->config.dial_own_lobby) {
+        return end(flow, COOP_CLOSE_HOST_LEFT);
+    }
     flow->host_id = owner;
     flow->state = COOP_LOBBY_CHECKING;
     flow->deadline = now + (double)flow->config.card_timeout_s;
+    flow->grace_until = now + (double)flow->config.admit_grace_s;
     return COOP_LOBBY_ACT_NONE;
 }
 
-coop_lobby_action_t coop_lobby_flow_card(coop_lobby_flow_t *flow, const char *text, uint64_t build_key) {
-    if (flow == NULL || flow->state != COOP_LOBBY_CHECKING || text == NULL || text[0] == '\0') {
+coop_lobby_action_t coop_lobby_flow_card(coop_lobby_flow_t *flow, uint64_t lobby, const char *text, uint64_t build_key) {
+    if (flow == NULL || flow->state != COOP_LOBBY_CHECKING || foreign(flow, lobby) || (text != NULL && text[0] == '\0')) {
         return COOP_LOBBY_ACT_NONE;
     }
-    uint32_t refused = coop_lobby_card_check(text, build_key);
+    const uint32_t refused = coop_lobby_card_check(text, build_key);
     if (refused != 0) {
         return end(flow, refused);
     }
@@ -240,43 +235,50 @@ coop_lobby_action_t coop_lobby_flow_card(coop_lobby_flow_t *flow, const char *te
     return COOP_LOBBY_ACT_DIAL;
 }
 
-coop_lobby_action_t coop_lobby_flow_owner(coop_lobby_flow_t *flow, uint64_t owner) {
-    if (flow == NULL || !guest_past_entering(flow) || owner == flow->host_id) {
+coop_lobby_action_t coop_lobby_flow_owner(coop_lobby_flow_t *flow, uint64_t lobby, uint64_t owner) {
+    if (flow == NULL || !guest_past_entering(flow) || foreign(flow, lobby) || owner == flow->host_id) {
         return COOP_LOBBY_ACT_NONE;
     }
     return end(flow, COOP_CLOSE_HOST_LEFT);
 }
 
-coop_lobby_action_t coop_lobby_flow_member_left(coop_lobby_flow_t *flow, uint64_t member) {
-    if (flow == NULL || !guest_past_entering(flow) || member == 0 || member != flow->host_id) {
+coop_lobby_action_t coop_lobby_flow_member_left(coop_lobby_flow_t *flow, uint64_t lobby, uint64_t member) {
+    if (flow == NULL || !guest_past_entering(flow) || foreign(flow, lobby) || member == 0 || member != flow->host_id) {
         return COOP_LOBBY_ACT_NONE;
     }
     return end(flow, COOP_CLOSE_HOST_LEFT);
 }
 
-coop_lobby_action_t coop_lobby_flow_kicked(coop_lobby_flow_t *flow) {
-    if (flow == NULL || flow->host || flow->state <= COOP_LOBBY_IDLE || flow->state >= COOP_LOBBY_ENDED) {
+coop_lobby_action_t coop_lobby_flow_kicked(coop_lobby_flow_t *flow, uint64_t lobby) {
+    if (flow == NULL || !running(flow) || foreign(flow, lobby)) {
         return COOP_LOBBY_ACT_NONE;
     }
     return end(flow, COOP_LOBBY_END_KICKED);
 }
 
 coop_lobby_action_t coop_lobby_flow_connected(coop_lobby_flow_t *flow) {
-    if (flow != NULL && !flow->host && flow->state == COOP_LOBBY_DIALING) {
+    if (flow != NULL && !flow->host && flow->state == COOP_LOBBY_DIALING && !flow->redial) {
         flow->state = COOP_LOBBY_SEATING;
     }
     return COOP_LOBBY_ACT_NONE;
 }
 
 coop_lobby_action_t coop_lobby_flow_seated(coop_lobby_flow_t *flow) {
-    if (flow != NULL && !flow->host && flow->state == COOP_LOBBY_SEATING) {
+    if (flow != NULL && !flow->host && (flow->state == COOP_LOBBY_SEATING || (flow->state == COOP_LOBBY_DIALING && !flow->redial))) {
         flow->state = COOP_LOBBY_IN_ROOM;
     }
     return COOP_LOBBY_ACT_NONE;
 }
 
-coop_lobby_action_t coop_lobby_flow_closed(coop_lobby_flow_t *flow, uint32_t reason) {
+coop_lobby_action_t coop_lobby_flow_closed(coop_lobby_flow_t *flow, uint32_t reason, double now) {
     if (flow == NULL || flow->host || flow->state < COOP_LOBBY_DIALING || flow->state > COOP_LOBBY_IN_ROOM) {
+        return COOP_LOBBY_ACT_NONE;
+    }
+    if (flow->state == COOP_LOBBY_DIALING && reason == COOP_CLOSE_NOT_INVITED && now < flow->grace_until) {
+        if (!flow->redial) {
+            flow->redial = true;
+            flow->redial_at = now + COOP_LOBBY_REDIAL_S;
+        }
         return COOP_LOBBY_ACT_NONE;
     }
     /* A close without a reason still ends the run; it reads as the peer closing. */
@@ -284,14 +286,24 @@ coop_lobby_action_t coop_lobby_flow_closed(coop_lobby_flow_t *flow, uint32_t rea
 }
 
 coop_lobby_action_t coop_lobby_flow_leave(coop_lobby_flow_t *flow) {
-    if (flow == NULL || flow->state == COOP_LOBBY_IDLE || flow->state == COOP_LOBBY_ENDED) {
+    if (flow == NULL || !running(flow)) {
         return COOP_LOBBY_ACT_NONE;
     }
     return end(flow, flow->host ? COOP_CLOSE_HOST_LEFT : COOP_CLOSE_LEFT);
 }
 
 coop_lobby_action_t coop_lobby_flow_update(coop_lobby_flow_t *flow, double now) {
-    if (flow == NULL || now < flow->deadline) {
+    if (flow == NULL) {
+        return COOP_LOBBY_ACT_NONE;
+    }
+    if (flow->state == COOP_LOBBY_DIALING && flow->redial) {
+        if (now < flow->redial_at) {
+            return COOP_LOBBY_ACT_NONE;
+        }
+        flow->redial = false;
+        return COOP_LOBBY_ACT_DIAL;
+    }
+    if (now < flow->deadline) {
         return COOP_LOBBY_ACT_NONE;
     }
     switch (flow->state) {

@@ -16,17 +16,25 @@
 namespace {
 
 constexpr int EVENTS_MAX = 16;
+constexpr int PENDING_MAX = 4;
 constexpr const char *CONNECT_KEY = "connect";
+
+/* A create or an enter Steam has not answered. A leave abandons it: the lobby it brings is left
+   on arrival and no event comes, while new calls go ahead. */
+struct pending {
+    bool used;
+    bool create;
+    bool abandoned;
+    uint64_t lobby;       /* an enter's lobby */
+    uint32_t asked;       /* a create's size as Steam was asked */
+    uint32_t max_members; /* and as wanted now */
+};
 
 struct module_state {
     bool started;
     uint64_t lobby;
     uint64_t owner;
-    uint64_t create_call;
-    uint64_t join_call;
-    uint64_t joining;
-    /* A leave while a create or an enter was in flight: the lobby it brings is left at once. */
-    bool leave_on_answer;
+    pending calls[PENDING_MAX];
     bool presence;
     steam_lobby_event_t events[EVENTS_MAX];
     int head;
@@ -84,13 +92,58 @@ void owner_check() {
     }
 }
 
-void on_created(void *, int, const void *data, size_t size, bool io_failed) {
-    s.create_call = 0;
+bool in_flight() {
+    for (const pending &p : s.calls) {
+        if (p.used && !p.abandoned) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool entering(uint64_t lobby) {
+    for (const pending &p : s.calls) {
+        if (p.used && !p.abandoned && !p.create && p.lobby == lobby) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Steam makes one lobby at a time: a create asked while an abandoned one is still in Steam's
+   hands takes that one over, as does an enter of the lobby an abandoned enter asked for. */
+pending *abandoned(bool create, uint64_t lobby) {
+    for (pending &p : s.calls) {
+        if (p.used && p.abandoned && p.create == create && (create || p.lobby == lobby)) {
+            return &p;
+        }
+    }
+    return nullptr;
+}
+
+pending *free_pending() {
+    for (pending &p : s.calls) {
+        if (!p.used) {
+            return &p;
+        }
+    }
+    return nullptr;
+}
+
+/* Frees the slot and returns what it held. */
+pending take(void *user) {
+    auto *slot = static_cast<pending *>(user);
+    const pending held = *slot;
+    *slot = pending{};
+    return held;
+}
+
+void on_created(void *user, int, const void *data, size_t size, bool io_failed) {
+    const pending call = take(user);
     const auto *created = static_cast<const LobbyCreated_t *>(data);
     const bool answered = !io_failed && created != nullptr && size >= sizeof(LobbyCreated_t);
     const uint64_t lobby = answered ? created->m_ulSteamIDLobby : 0;
-    if (s.leave_on_answer) {
-        s.leave_on_answer = false;
+    if (call.abandoned) {
         if (lobby != 0) {
             SteamMatchmaking()->LeaveLobby(CSteamID(static_cast<uint64>(lobby)));
         }
@@ -100,6 +153,9 @@ void on_created(void *, int, const void *data, size_t size, bool io_failed) {
     if (ok) {
         s.lobby = lobby;
         s.owner = owner_of(lobby);
+        if (call.max_members != call.asked) {
+            SteamMatchmaking()->SetLobbyMemberLimit(CSteamID(static_cast<uint64>(lobby)), static_cast<int>(call.max_members));
+        }
     } else if (lobby != 0) {
         SteamMatchmaking()->LeaveLobby(CSteamID(static_cast<uint64>(lobby)));
     }
@@ -109,23 +165,21 @@ void on_created(void *, int, const void *data, size_t size, bool io_failed) {
     push(event);
 }
 
-void on_entered(void *, int, const void *data, size_t size, bool io_failed) {
-    const uint64_t lobby = s.joining;
-    s.join_call = 0;
-    s.joining = 0;
+void on_entered(void *user, int, const void *data, size_t size, bool io_failed) {
+    const pending call = take(user);
+    const uint64_t lobby = call.lobby;
     const auto *entered = static_cast<const LobbyEnter_t *>(data);
     const bool answered = !io_failed && entered != nullptr && size >= sizeof(LobbyEnter_t) && entered->m_ulSteamIDLobby == lobby;
-    if (s.leave_on_answer) {
-        s.leave_on_answer = false;
-        SteamMatchmaking()->LeaveLobby(CSteamID(static_cast<uint64>(lobby)));
+    if (call.abandoned) {
+        /* Unless the player is in it, or asked for it again since. */
+        if (lobby != s.lobby && !entering(lobby)) {
+            SteamMatchmaking()->LeaveLobby(CSteamID(static_cast<uint64>(lobby)));
+        }
         return;
     }
     const uint32_t response = answered ? entered->m_EChatRoomEnterResponse : 0;
     const uint64_t owner = owner_of(lobby);
-    /* Steam still names this player the owner of a lobby it left and that is gone since: only
-       the lobby it is in counts as owned. */
-    const bool owns = s.lobby == lobby && owner != 0 && owner == self();
-    const steam_lobby_enter_t enter = answered ? steam_lobby_enter_outcome(response, owns) : STEAM_LOBBY_ENTER_ERROR;
+    const steam_lobby_enter_t enter = answered ? steam_lobby_enter_outcome(response) : STEAM_LOBBY_ENTER_ERROR;
     if (enter == STEAM_LOBBY_ENTER_OK) {
         s.lobby = lobby;
         s.owner = owner;
@@ -203,9 +257,10 @@ void on_presence_join_requested(void *, int, const void *data, size_t size) {
     if (size < sizeof(GameRichPresenceJoinRequested_t)) {
         return;
     }
+    /* Not terminated here: a string that fills the buffer is refused whole, never cut to a
+       shorter id. */
     char connect[STEAM_LOBBY_CONNECT_MAX];
     std::memcpy(connect, static_cast<const GameRichPresenceJoinRequested_t *>(data)->m_rgchConnect, sizeof(connect));
-    connect[sizeof(connect) - 1] = '\0';
     join_requested(steam_lobby_parse_connect(connect));
 }
 
@@ -247,7 +302,27 @@ void on_moment(void *, steam_platform_moment_t moment) {
     s = module_state{};
 }
 
-bool in_flight() { return s.create_call != 0 || s.join_call != 0; }
+/* The events of the lobby just left, and the answers to calls made for it, are not the next
+   lobby's: only join requests outlive a leave. */
+void drop_lobby_events() {
+    steam_lobby_event_t kept[EVENTS_MAX];
+    int count = 0;
+    for (int i = 0; i < s.count; i++) {
+        const steam_lobby_event_t &event = s.events[(s.head + i) % EVENTS_MAX];
+        if (event.type == STEAM_LOBBY_EVENT_JOIN_REQUESTED) {
+            kept[count++] = event;
+        }
+    }
+    for (int i = 0; i < count; i++) {
+        s.events[i] = kept[i];
+    }
+    s.head = 0;
+    s.count = count;
+}
+
+/* Room for one more awaited call: checked before Steam is asked, so an issued call is always
+   heard. */
+pending *call_room() { return steam_platform_internal_call_room() > 0 ? free_pending() : nullptr; }
 
 } // namespace
 
@@ -260,17 +335,16 @@ bool steam_lobby_start(void) {
     if (s.started) {
         return true;
     }
-    if (!steam_platform_internal_hook(on_moment, nullptr)) {
-        return false;
-    }
+    /* The hook last: it cannot be taken back, and a refused start must be able to try again. */
+    bool listening = true;
     for (const listener &l : LISTENERS) {
-        if (!steam_platform_internal_listen(l.id, l.fn, nullptr)) {
-            for (const listener &undo : LISTENERS) {
-                steam_platform_internal_unlisten(undo.id, undo.fn, nullptr);
-            }
-            /* The hook stays until stop; it only resets an empty state there. */
-            return false;
+        listening = listening && steam_platform_internal_listen(l.id, l.fn, nullptr);
+    }
+    if (!listening || !steam_platform_internal_hook(on_moment, nullptr)) {
+        for (const listener &undo : LISTENERS) {
+            steam_platform_internal_unlisten(undo.id, undo.fn, nullptr);
         }
+        return false;
     }
     s = module_state{};
     s.started = true;
@@ -281,11 +355,20 @@ bool steam_lobby_create(uint32_t max_members) {
     if (!s.started || !steam_platform_ready() || s.lobby != 0 || in_flight() || max_members < 1 || max_members > STEAM_LOBBY_MEMBERS_MAX) {
         return false;
     }
-    const SteamAPICall_t call = SteamMatchmaking()->CreateLobby(k_ELobbyTypeFriendsOnly, static_cast<int>(max_members));
-    if (call == k_uAPICallInvalid || !steam_platform_internal_await_call(call, LobbyCreated_t::k_iCallback, on_created, nullptr)) {
+    if (pending *taken_over = abandoned(true, 0)) {
+        taken_over->abandoned = false;
+        taken_over->max_members = max_members;
+        return true;
+    }
+    pending *slot = call_room();
+    if (slot == nullptr) {
         return false;
     }
-    s.create_call = call;
+    const SteamAPICall_t call = SteamMatchmaking()->CreateLobby(k_ELobbyTypeFriendsOnly, static_cast<int>(max_members));
+    if (call == k_uAPICallInvalid || !steam_platform_internal_await_call(call, LobbyCreated_t::k_iCallback, on_created, slot)) {
+        return false;
+    }
+    *slot = pending{true, true, false, 0, max_members, max_members};
     return true;
 }
 
@@ -293,12 +376,19 @@ bool steam_lobby_join(uint64_t lobby) {
     if (!s.started || !steam_platform_ready() || !steam_lobby_id_valid(lobby) || in_flight() || (s.lobby != 0 && s.lobby != lobby)) {
         return false;
     }
-    const SteamAPICall_t call = SteamMatchmaking()->JoinLobby(CSteamID(static_cast<uint64>(lobby)));
-    if (call == k_uAPICallInvalid || !steam_platform_internal_await_call(call, LobbyEnter_t::k_iCallback, on_entered, nullptr)) {
+    if (pending *taken_over = abandoned(false, lobby)) {
+        taken_over->abandoned = false;
+        return true;
+    }
+    pending *slot = call_room();
+    if (slot == nullptr) {
         return false;
     }
-    s.join_call = call;
-    s.joining = lobby;
+    const SteamAPICall_t call = SteamMatchmaking()->JoinLobby(CSteamID(static_cast<uint64>(lobby)));
+    if (call == k_uAPICallInvalid || !steam_platform_internal_await_call(call, LobbyEnter_t::k_iCallback, on_entered, slot)) {
+        return false;
+    }
+    *slot = pending{true, false, false, lobby, 0, 0};
     return true;
 }
 
@@ -306,13 +396,14 @@ void steam_lobby_leave(void) {
     if (!s.started || !steam_platform_ready()) {
         return;
     }
-    if (in_flight()) {
-        s.leave_on_answer = true;
+    for (pending &p : s.calls) {
+        p.abandoned = p.abandoned || p.used;
     }
     if (s.lobby != 0) {
         SteamMatchmaking()->LeaveLobby(CSteamID(static_cast<uint64>(s.lobby)));
     }
     forget_lobby();
+    drop_lobby_events();
 }
 
 uint64_t steam_lobby_current(void) { return s.started ? s.lobby : 0; }
@@ -342,23 +433,22 @@ bool steam_lobby_set_data(const char *key, const char *value) {
     return SteamMatchmaking()->SetLobbyData(CSteamID(static_cast<uint64>(s.lobby)), key, value);
 }
 
-bool steam_lobby_data(const char *key, char *out, size_t size) {
+steam_lobby_read_t steam_lobby_data(const char *key, char *out, size_t size) {
     if (out != nullptr && size > 0) {
         out[0] = '\0';
     }
     if (!s.started || s.lobby == 0 || !steam_platform_ready() || out == nullptr || size == 0 || !steam_lobby_key_valid(key)) {
-        return false;
+        return STEAM_LOBBY_READ_NONE;
     }
     const char *value = SteamMatchmaking()->GetLobbyData(CSteamID(static_cast<uint64>(s.lobby)), key);
-    if (value == nullptr || !steam_lobby_value_valid(value)) {
-        return false;
+    if (value == nullptr) {
+        return STEAM_LOBBY_READ_OK; /* Steam's own "unset" is "", this guards a NULL */
     }
-    const size_t length = std::strlen(value);
-    if (length >= size) {
-        return false;
+    if (!steam_lobby_value_valid(value) || std::strlen(value) >= size) {
+        return STEAM_LOBBY_READ_REFUSED;
     }
-    std::memcpy(out, value, length + 1);
-    return true;
+    std::memcpy(out, value, std::strlen(value) + 1);
+    return STEAM_LOBBY_READ_OK;
 }
 
 bool steam_lobby_invite_dialog(void) {
@@ -395,7 +485,11 @@ uint64_t steam_lobby_launch_lobby(int argc, const char *const *argv) {
 }
 
 bool steam_lobby_next_event(steam_lobby_event_t *out) {
-    if (out == nullptr || s.count == 0) {
+    if (out == nullptr) {
+        return false;
+    }
+    if (s.count == 0) {
+        *out = steam_lobby_event_t{};
         return false;
     }
     *out = s.events[s.head];

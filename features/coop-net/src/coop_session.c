@@ -315,6 +315,19 @@ bool coop_session_free_seat(coop_session_t *session, uint8_t seat) {
     return session && session->host && seat != COOP_SEAT_HOST && seat < session->seats && coop_host_free_seat(session, seat);
 }
 
+bool coop_session_holds(const coop_session_t *session, uint64_t identity) {
+    if (!session || !session->host || identity == 0) {
+        return false;
+    }
+    for (uint32_t seat = 1; seat < session->seats && seat < COOP_SEATS_MAX; seat++) {
+        const coop_seat_t *s = &session->seat[seat];
+        if ((s->seated || s->kept) && s->identity == identity) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The path a send or a measurement of `seat` uses, or NULL. */
 static coop_seat_t *path_of(const coop_session_t *session, uint8_t seat) {
     if (session->host) {
