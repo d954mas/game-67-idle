@@ -43,6 +43,9 @@ typedef void (*steam_platform_call_result_fn)(void *user, int callback_id, const
    zero or already awaited, `fn` is NULL or the table is full. */
 bool steam_platform_internal_await_call(uint64_t api_call, int expected_callback_id, steam_platform_call_result_fn fn, void *user);
 
+/* How many more calls can be awaited now. A caller that must hear an answer checks it before
+   issuing the call: the await right after then cannot fail for want of room. */
+uint32_t steam_platform_internal_call_room(void);
 /* Forgets an awaited call, for an owner that goes away first; its result is then unhandled.
    False when the handle is not awaited. */
 bool steam_platform_internal_cancel_call(uint64_t api_call);

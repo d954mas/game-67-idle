@@ -120,20 +120,17 @@ static void test_keys_and_values_are_printable_and_capped(void) {
     }
 }
 
-static void test_enter_answers_read_by_kind_and_an_owner_is_always_in(void) {
-    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_OK, steam_lobby_enter_outcome(1, false));
-    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_GONE, steam_lobby_enter_outcome(2, false));
-    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_FULL, steam_lobby_enter_outcome(4, false));
+static void test_enter_answers_read_by_kind(void) {
+    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_OK, steam_lobby_enter_outcome(1));
+    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_GONE, steam_lobby_enter_outcome(2));
+    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_FULL, steam_lobby_enter_outcome(4));
     const uint32_t denied[] = {3, 6, 7, 8, 9, 10, 11};
     for (size_t i = 0; i < sizeof(denied) / sizeof(denied[0]); i++) {
-        TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_DENIED, steam_lobby_enter_outcome(denied[i], false));
+        TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_DENIED, steam_lobby_enter_outcome(denied[i]));
     }
     const uint32_t errors[] = {0, 5, 12, 13, 99, UINT32_MAX};
     for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
-        TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_ERROR, steam_lobby_enter_outcome(errors[i], false));
-    }
-    for (uint32_t response = 0; response < 16; response++) {
-        TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_OK, steam_lobby_enter_outcome(response, true));
+        TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_ERROR, steam_lobby_enter_outcome(errors[i]));
     }
 }
 
@@ -160,7 +157,7 @@ static void test_calls_refuse_while_steam_is_not_started(void) {
     TEST_ASSERT_EQUAL_UINT32(0, steam_lobby_members(members, 2));
     TEST_ASSERT_FALSE(steam_lobby_set_data("coop", "x"));
     char out[8] = "junk";
-    TEST_ASSERT_FALSE(steam_lobby_data("coop", out, sizeof(out)));
+    TEST_ASSERT_EQUAL(STEAM_LOBBY_READ_NONE, steam_lobby_data("coop", out, sizeof(out)));
     TEST_ASSERT_EQUAL_STRING("", out);
     TEST_ASSERT_FALSE(steam_lobby_invite_dialog());
     TEST_ASSERT_FALSE(steam_lobby_set_join_presence(true));
@@ -182,7 +179,7 @@ int main(void) {
     RUN_TEST(test_a_join_string_past_its_cap_is_not_read);
     RUN_TEST(test_arguments_name_one_lobby);
     RUN_TEST(test_keys_and_values_are_printable_and_capped);
-    RUN_TEST(test_enter_answers_read_by_kind_and_an_owner_is_always_in);
+    RUN_TEST(test_enter_answers_read_by_kind);
     RUN_TEST(test_a_member_change_reads_its_strongest_removal);
     RUN_TEST(test_calls_refuse_while_steam_is_not_started);
     return UNITY_END();

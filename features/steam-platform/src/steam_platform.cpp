@@ -384,6 +384,14 @@ bool steam_platform_internal_await_call(uint64_t api_call, int expected_callback
     return true;
 }
 
+uint32_t steam_platform_internal_call_room(void) {
+    uint32_t room = 0;
+    for (const pending_call &slot : s_state.calls) {
+        room += slot.fn == nullptr ? 1u : 0u;
+    }
+    return s_state.ready ? room : 0u;
+}
+
 bool steam_platform_internal_cancel_call(uint64_t api_call) {
     for (pending_call &slot : s_state.calls) {
         if (slot.fn != nullptr && slot.handle == api_call) {

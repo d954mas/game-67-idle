@@ -1,11 +1,11 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "steam-platform",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "title": "Steam platform",
   "status": "opt-in",
   "kind": "platform-integration",
-  "summary": "The process's connection to Steam behind a pure C header: start with an optional restart through Steam, a per-frame pump with manual callback dispatch, typed events the game pulls, stop; and a net-link transport on Steam's networking sockets in IP mode (two windows on one PC, a LAN) and P2P mode (a SteamID, with the route left to Steam and the player). Builds without the Steamworks SDK and runs without a Steam client, both as silent solo.",
+  "summary": "The process's connection to Steam behind a pure C header: start with an optional restart through Steam, a per-frame pump with manual callback dispatch, typed events the game pulls, stop; and a net-link transport on Steam's networking sockets in IP mode (two windows on one PC, a LAN) and P2P mode (a SteamID, with the route left to Steam and the player), with an admission predicate; friends-only lobbies, their data and members, the invite dialog, the join presence and join requests. Builds without the Steamworks SDK and runs without a Steam client, both as silent solo.",
   "copy_model": "in-place",
   "layer": "L0",
   "owners": ["features/steam-platform"],

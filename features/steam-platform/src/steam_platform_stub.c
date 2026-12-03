@@ -50,6 +50,8 @@ bool steam_platform_internal_await_call(uint64_t api_call, int expected_callback
     return false;
 }
 
+uint32_t steam_platform_internal_call_room(void) { return 0; }
+
 bool steam_platform_internal_cancel_call(uint64_t api_call) {
     (void)api_call;
     return false;
