@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "steam-platform",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "title": "Steam platform",
   "status": "opt-in",
   "kind": "platform-integration",
@@ -18,6 +18,7 @@
     "steam_net_link_host_ip / steam_net_link_join_ip: net_link_t over ISteamNetworkingSockets in IP mode, NULL without the SDK or Steam; steam_net_link_lingering: the shutdown wait before steam_platform_stop; steam_net_link_set_fake: Steam's process-wide fake network",
     "steam_net_link_host_p2p / steam_net_link_join_p2p: the same link over CreateListenSocketP2P and ConnectP2P to a SteamID, the guest waiting for its certificate and the relay network; steam_net_link_route: direct, relayed or in-process for a connected peer",
     "steam_net_link_p2p_check: a console check for two accounts on two machines (SDK builds only, not in CTest)",
+    "steam_lobby_id_valid / steam_lobby_member_valid / steam_lobby_parse_connect / steam_lobby_parse_argv / steam_lobby_key_valid / steam_lobby_value_valid / steam_lobby_enter_outcome / steam_lobby_member_change: the lobby's rules that need no Steam",
     "src/steam_platform_internal.h: raw callbacks by id, awaited and cancelled call results, frame and stopping hooks, counters and test hooks for the feature's own targets"
   ],
   "manuals": {"install": "features/steam-platform/INSTALL.md"},
@@ -27,5 +28,5 @@
     "test_with_sdk": "cmake -E env STEAM_PLATFORM_REQUIRE_CLIENT=1 ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify-steam -j4 -R \"steam\" -L \"core|slow\" --output-on-failure",
     "skip_reason": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify-steam -R steam -V (or --output-junit <file>): CTest shows a skip only as Skipped"
   },
-  "registers": {"cmake_targets": ["steam_platform", "steam_net_link"], "ctest_targets": ["test_steam_platform", "test_steam_platform_dispatch", "steam_platform_probe", "test_steam_net_link", "test_steam_net_link_sdk", "steam_net_link_contract", "steam_net_link_contract_p2p", "steam_net_link_probe", "steam_net_link_closes_live", "steam_net_link_two_windows", "steam_live_no_client_skips", "steam_live_no_client_fails_when_required"]}
+  "registers": {"cmake_targets": ["steam_platform", "steam_net_link"], "ctest_targets": ["test_steam_platform", "test_steam_platform_dispatch", "test_steam_lobby", "test_steam_lobby_sdk", "steam_platform_probe", "test_steam_net_link", "test_steam_net_link_sdk", "steam_net_link_contract", "steam_net_link_contract_p2p", "steam_net_link_probe", "steam_net_link_closes_live", "steam_net_link_two_windows", "steam_live_no_client_skips", "steam_live_no_client_fails_when_required"]}
 }

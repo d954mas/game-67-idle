@@ -163,6 +163,30 @@ function-pointer callbacks (`k_ESteamNetworkingConfig_Callback_*`, fired by
 `ISteamNetworkingSockets::RunCallbacks`) are not used and must not be mixed
 in: Steam then reports every change twice, once through each path.
 
+### Lobbies
+
+`features/steam_platform/steam_lobby.h`, C11. Everything a lobby, a launch or
+a friend hands the game is untrusted and is refused (0 or false) when it does
+not pass; nothing asserts. The rules need no Steam and are tested in both
+builds:
+
+- A lobby id is what `CSteamID::IsLobby` calls one (valid universe, chat
+  account, the lobby instance flag) with a non-zero account; a member or owner
+  is a valid individual on the desktop instance. A core test with the SDK's
+  headers checks both against `CSteamID` at every field's edge.
+- A join string names exactly one `+connect_lobby <id>`: one decimal spelling,
+  no wrap, a valid lobby id, terminated within 256 bytes
+  (`k_cchMaxRichPresenceValueLength`); other tokens are ignored, two are
+  refused. Arguments: `+connect_lobby` and the id as the next argument, once.
+- A key is 1..255 printable ASCII characters without spaces
+  (`k_nMaxLobbyKeyLength`); a value at most 255 printable ASCII characters
+  (our cap: the headers name none).
+- `EChatRoomEnterResponse` reads OK, FULL, GONE, DENIED (not allowed, banned,
+  limited, clan disabled, community ban, blocked either way) or ERROR; any
+  refusal of a lobby this player owns reads OK. `EChatMemberStateChange` reads
+  the strongest removal (kicked or banned, then dropped, then left), else
+  joined.
+
 ### Threading
 
 Single-threaded by contract: every call from the thread that called `start`.
