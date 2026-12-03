@@ -398,12 +398,14 @@ void body_sync_destroy(body_sync_t *sync) {
     free(sync);
 }
 
-/* The states received from `seat`: on a guest the host's seat brings every timeline, its own
-   and those it relays. */
+/* The states received from `seat` and the clocks they played on, in the receiver and the
+   playback alike: on a guest the host's seat brings every timeline, its own and those it
+   relays, so its join or leave is every timeline's. */
 static void forget_received(body_sync_t *s, uint8_t seat, bool keep_states) {
     for (uint8_t timeline = 0; timeline < BODY_SYNC_SEATS_MAX; timeline++) {
         if (timeline == seat || (!is_host(s) && seat == BODY_SYNC_SEAT_HOST)) {
             sync_receiver_forget_seat(&s->receiver, timeline, keep_states);
+            sync_playback_forget_seat(&s->playback, timeline, keep_states);
         }
     }
 }
@@ -415,7 +417,6 @@ void body_sync_seat_joined(body_sync_t *s, uint8_t seat) {
     sync_authority_seat_joined(&s->authority, seat);
     sync_sender_seat(&s->sender, seat, true);
     forget_received(s, seat, false);
-    sync_playback_forget_seat(&s->playback, seat, false);
     s->joined[seat] = true;
 }
 
@@ -426,7 +427,6 @@ void body_sync_seat_left(body_sync_t *s, uint8_t seat) {
     s->joined[seat] = false;
     sync_sender_seat(&s->sender, seat, false);
     forget_received(s, seat, true);
-    sync_playback_forget_seat(&s->playback, seat, true);
     sync_authority_seat_left(&s->authority, seat);
 }
 
@@ -1656,6 +1656,16 @@ static bool meets_own_body(const body_sync_t *s, b3BodyId copy, float reach) {
    after lost states) would strike harder than the owner did. A speed, not a direction: the copy
    brings no more energy than the owner's body, whatever the contact's normal. Away from those
    bodies it catches up freely. */
+/* A copy's motion goes into Box3D within max_speed and max_spin: it is its owner's untrusted
+   word plus a correction, which may add past the caps what the wire kept under them. `v` and
+   `w` read what was set. */
+static void set_copy_motion(const body_sync_t *s, b3BodyId body, float v[3], float w[3]) {
+    sync_limit3(v, s->config.max_speed);
+    sync_limit3(w, s->config.max_spin);
+    b3Body_SetLinearVelocity(body, (b3Vec3){v[0], v[1], v[2]});
+    b3Body_SetAngularVelocity(body, (b3Vec3){w[0], w[1], w[2]});
+}
+
 static void cap_flight(const body_sync_t *s, b3BodyId copy, float owner, float v[3]) {
     float speed = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     if (speed > owner && !s->plant_flight_catch_up && !s->plant_copy_catch_up && meets_own_body(s, copy, speed * s->dt)) {
@@ -2114,8 +2124,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
         e->handover = e->handover && !handed;
         memset(e->carried_fix, 0, sizeof(e->carried_fix));
         if (dynamic && !play.at_rest) {
-            b3Body_SetLinearVelocity(e->body, (b3Vec3){play.velocity[0], play.velocity[1], play.velocity[2]});
-            b3Body_SetAngularVelocity(e->body, (b3Vec3){play.angular[0], play.angular[1], play.angular[2]});
+            set_copy_motion(s, e->body, play.velocity, play.angular);
         } else {
             stop(e->body);
         }
@@ -2144,11 +2153,10 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
         if (settling) {
             cap_flight(s, e->body, sqrtf(play.velocity[0] * play.velocity[0] + play.velocity[1] * play.velocity[1] + play.velocity[2] * play.velocity[2]), v);
         }
+        set_copy_motion(s, e->body, v, w);
         for (int i = 0; i < 3; i++) {
             e->carried_fix[i] = settling ? v[i] - play.velocity[i] : 0.0f;
         }
-        b3Body_SetLinearVelocity(e->body, (b3Vec3){v[0], v[1], v[2]});
-        b3Body_SetAngularVelocity(e->body, (b3Vec3){w[0], w[1], w[2]});
         /* Locked axes ignore a spin: their part of the owner's rotation is set, as the owner sets
            it; the free axes follow the spin above. */
         float turned[4];

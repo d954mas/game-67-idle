@@ -156,9 +156,12 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 
 static bool finite3(const float v[3]) { return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]); }
 
-static void scale_to(float v[3], float limit) {
+void sync_limit3(float v[3], float limit) {
     float length = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    if (length > limit) {
+    /* A component that is not finite makes the length so; scaling it by anything leaves a NaN. */
+    if (!isfinite(length)) {
+        v[0] = v[1] = v[2] = 0.0f;
+    } else if (length > limit) {
         float k = limit / length;
         v[0] *= k;
         v[1] *= k;
@@ -180,8 +183,8 @@ bool sync_codec_limit(const sync_codec_t *c, sync_record_t *r) {
         memset(r->velocity, 0, sizeof(r->velocity));
         memset(r->angular, 0, sizeof(r->angular));
     }
-    scale_to(r->velocity, c->limits.max_speed);
-    scale_to(r->angular, c->limits.max_spin);
+    sync_limit3(r->velocity, c->limits.max_speed);
+    sync_limit3(r->angular, c->limits.max_spin);
     /* On the grid, and no longer than the limit there: rounding a component up can lengthen
        the vector, so the longest component steps toward zero until it fits. */
     for (int which = 0; which < 2; which++) {

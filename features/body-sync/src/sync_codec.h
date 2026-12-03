@@ -137,6 +137,9 @@ typedef struct sync_codec {
    create then returns NULL. Owns no memory; the codec must not move after init. */
 bool sync_codec_init(sync_codec_t *codec, const sync_limits_t *limits);
 
+/* `v` scaled down to at most `limit` long; zero when a component is not a finite number. */
+void sync_limit3(float v[3], float limit);
+
 /* Brings a record inside the limits before it is written, as body_sync_config_t promises: a
    position clamped to the box, a velocity or spin scaled down to its limit, a velocity that is
    not a number sent as rest, and false (do not send) when the pose is not a number. */

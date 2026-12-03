@@ -24,11 +24,15 @@ typedef struct sync_received {
        from the same sender, so a body taken over from a copy keeps moving. */
     float velocity[3];
     float angular[3];
-    /* Rare groups are sticky: the last value of each group received stays until replaced. */
+    /* Rare groups are sticky: the last value of each group received stays until replaced. They
+       are one timeline's (`rare_from`): the first record on another replaces them all, since a
+       new owner's first record carries every group and the old owner's speak for nobody now. */
     uint8_t known;
     sync_rare_t rare;
-    /* The sender's tick of the newest record whose groups are kept: ahead of `tick` after a
-       merge without the pose (sync_receiver_merge_rare). */
+    uint8_t rare_from;
+    bool rare_ordered; /* `rare_tick` orders that timeline's next groups */
+    /* The tick on `rare_from` of the newest record whose groups are kept: ahead of `tick` after
+       a merge without the pose (sync_receiver_merge_rare). */
     uint32_t rare_tick;
     bool rare_merged; /* the last store or merge took its record's groups (an older record's are not) */
 } sync_received_t;
@@ -74,8 +78,8 @@ bool sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const 
 /* Only the record's rare groups, for a body this side simulates while its claim waits: the
    sender counts every group a packet carried as known once the packet arrived and does not send
    it again unchanged, so a group dropped here would stay unknown. The stored pose stays. False
-   (nothing kept) for a record not newer than the groups kept, or with no ordered state of that
-   sender to order it against. */
+   (nothing kept) with no state stored, or for a record not newer than the groups kept from its
+   timeline; a record of another timeline replaces them. */
 bool sync_receiver_merge_rare(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record);
 
 typedef enum sync_copy_move {

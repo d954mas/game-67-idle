@@ -33,6 +33,7 @@ static uint8_t packet[1500];
 static uint32_t tick_no = 100;
 static int box3d_asserts;
 static float max_speed = 100.0f; /* a test may rebuild the sides with another */
+static float max_spin = 200.0f;
 static float light_mass = 0.0f;  /* the second layer, for the tests that rebuild with it on */
 static uint64_t character_category = 0; /* for the tests that rebuild with one */
 static body_sync_authority_mode_t authority_mode = BODY_SYNC_AUTHORITY_HOST;
@@ -87,7 +88,7 @@ static void build(side_t *s, uint8_t seat) {
                                  .light_mass_max = light_mass,
                                  .character_category = character_category,
                                  .authority = authority_mode,
-                                 .max_spin = 200.0f,
+                                 .max_spin = max_spin,
                                  .delay_min = playback_delay,
                                  .delay_max = playback_delay};
     s->sync = body_sync_create(&config);
@@ -776,6 +777,62 @@ static void test_a_copy_is_never_driven_past_max_speed(void) {
     TEST_ASSERT_TRUE(apart(host.bodies[3], guest.bodies[3]) < 0.05f);
 }
 
+/* The host's copy of a guest's body is driven by the guest's word plus a correction: the motion
+   it reaches Box3D with stays within max_speed and max_spin when the owner sends the most the
+   wire allows and the copy is off its pose. */
+static void test_a_copys_motion_stays_within_the_caps(void) {
+    max_spin = 20.0f; /* a spin Box3D turns in its steps unclipped */
+    tearDown();
+    setUp();
+    tick_all();
+    tick_all();
+    const body_sync_id_t id = body_sync_id_make(3, 1);
+    grant(&guest, id, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    b3Body_SetTransform(guest.bodies[3], (b3Vec3){-30.0f, 3.0f, 0.0f}, b3Quat_identity);
+    b3Body_SetGravityScale(guest.bodies[3], 0.0f);
+    drives[drive_count++] = (drive_t){&guest, 3, {99.9f, 0.0f, 0.0f}};
+    float fastest = 0.0f, spun = 0.0f;
+    for (int i = 0; i < 24; i++) {
+        b3Body_SetAngularVelocity(guest.bodies[3], (b3Vec3){0.0f, 19.99f, 0.0f});
+        tick_no++;
+        step(&guest);
+        state(&guest, &host);
+        records(&guest, &host);
+        /* the copy a step behind its pose and turned off it */
+        b3Vec3 at = b3Body_GetPosition(host.bodies[3]);
+        b3Body_SetTransform(host.bodies[3], (b3Vec3){at.x - 0.1f, at.y, at.z}, b3MakeQuatFromAxisAngle((b3Vec3){0.0f, 1.0f, 0.0f}, 0.05f * (float)i));
+        body_sync_apply(host.sync, tick_no);
+        b3Vec3 v = b3Body_GetLinearVelocity(host.bodies[3]), w = b3Body_GetAngularVelocity(host.bodies[3]);
+        float speed = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z), spin = sqrtf(w.x * w.x + w.y * w.y + w.z * w.z);
+        TEST_ASSERT_TRUE_MESSAGE(speed <= 100.0f * (1.0f + 1e-5f), "a copy went into Box3D past max_speed");
+        TEST_ASSERT_TRUE_MESSAGE(spin <= 20.0f * (1.0f + 1e-5f), "a copy went into Box3D past max_spin");
+        fastest = speed > fastest ? speed : fastest;
+        spun = spin > spun ? spin : spun;
+        b3World_Step(host.world, 1.0f / 60.0f, 4);
+        body_sync_collect(host.sync, tick_no);
+    }
+    TEST_ASSERT_TRUE(fastest > 95.0f && spun > 19.0f); /* the drive ran at the caps */
+    max_spin = 200.0f;
+    tearDown();
+    setUp();
+}
+
+/* A guest hears every timeline through the host: when it joins the host again, the relayed
+   timelines start over in its playback as in its receiver. */
+static void test_a_guest_rejoining_forgets_the_relayed_timelines(void) {
+    tick_all();
+    grant(&other, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    for (int i = 0; i < 20; i++) {
+        b3Body_SetLinearVelocity(other.bodies[0], (b3Vec3){1.0f, 0.0f, 0.0f});
+        tick_all();
+    }
+    double played = 0.0;
+    TEST_ASSERT_TRUE(body_sync_playback(guest.sync, ID0, &played));
+    body_sync_seat_left(guest.sync, BODY_SYNC_SEAT_HOST);
+    body_sync_seat_joined(guest.sync, BODY_SYNC_SEAT_HOST);
+    TEST_ASSERT_FALSE_MESSAGE(body_sync_playback(guest.sync, ID0, &played), "a relayed timeline outlived the guest's new join");
+}
+
 /* The host relays a guest's state with its age, the ticks since it took it, and stops once it
    is older than SYNC_RELAY_AGE_MAX; the other guest plays it at its own time, not the relay's. */
 static void test_a_relayed_state_carries_its_age(void) {
@@ -1075,6 +1132,45 @@ static void test_the_host_relays_no_old_owners_state_under_a_new_owner(void) {
             body_sync_resolve(host.sync, GUEST, number, true);
         }
     }
+}
+
+/* A guest's claim waits while the other guest wins the body and carries it: the host's relay of
+   the new owner's state, the first on that timeline, brings its holder and motion. Acked, they
+   do not come again, so the refused guest's copy keeps them from that one relay. */
+static void test_a_claim_waiting_takes_the_new_owners_groups_from_its_first_relay(void) {
+    tick_all();
+    tick_all();
+    const body_sync_id_t box = body_sync_id_make(5, 1), carrier = body_sync_id_make(39, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, box, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    grant(&other, box, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    b3Body_SetType(other.bodies[5], b3_kinematicBody);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(other.sync, box, carrier));
+    for (int i = 0; i < 10; i++) { /* the guest's claim stays unheard */
+        tick_no++;
+        step(&host);
+        step(&guest);
+        step(&other);
+        state(&other, &host);
+        state(&host, &other);
+        state(&host, &guest);
+        records(&other, &host);
+        records(&host, &other);
+    }
+    records(&guest, &host);
+    body_sync_claim_event_t c;
+    while (body_sync_poll_claim(host.sync, &c)) {
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &c, false));
+    }
+    records(&host, &guest);
+    for (int i = 0; i < 10; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, box));
+    body_sync_authority_t seen;
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, box, &seen));
+    TEST_ASSERT_EQUAL_UINT8(OTHER, seen.seat);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(carrier, seen.holder, "the refused guest lost the new owner's holder");
+    TEST_ASSERT_EQUAL_MESSAGE(b3_kinematicBody, b3Body_GetType(guest.bodies[5]), "the refused guest's copy kept the old motion");
 }
 
 /* A tick far ahead of the clock is dropped and counted, and moves no copy; records the seam does
@@ -4361,6 +4457,8 @@ int main(void) {
     RUN_TEST(test_a_bake_never_lands_inside_this_sides_body);
     RUN_TEST(test_a_claim_bakes_on_a_mesh_ground);
     RUN_TEST(test_a_copy_is_never_driven_past_max_speed);
+    RUN_TEST(test_a_copys_motion_stays_within_the_caps);
+    RUN_TEST(test_a_guest_rejoining_forgets_the_relayed_timelines);
     RUN_TEST(test_a_relayed_state_carries_its_age);
     RUN_TEST(test_a_guests_body_is_dynamic_on_the_host);
     RUN_TEST(test_a_local_body_keeps_its_velocity_on_a_motion_take);
@@ -4369,6 +4467,7 @@ int main(void) {
     RUN_TEST(test_a_forged_relay_is_refused);
     RUN_TEST(test_a_relayed_state_after_the_hosts_own_is_taken);
     RUN_TEST(test_the_host_relays_no_old_owners_state_under_a_new_owner);
+    RUN_TEST(test_a_claim_waiting_takes_the_new_owners_groups_from_its_first_relay);
     RUN_TEST(test_only_honest_taken_records_move_a_timeline);
     RUN_TEST(test_a_copy_again_keeps_its_drawn_pose);
     RUN_TEST(test_the_data_rides_in_the_handover);

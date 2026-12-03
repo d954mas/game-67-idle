@@ -442,18 +442,10 @@ static void normalize(float q[4]) {
 /* A copy record's velocity is the line between two of its sender's poses, the sender's word:
    no faster than max_speed, as a sim record's own is limited on the wire. */
 static void line_velocity(const sync_playback_t *p, const sync_snapshot_t *s0, const sync_snapshot_t *s1, float ticks, float out[3]) {
-    float length = 0.0f;
     for (int i = 0; i < 3; i++) {
         out[i] = (s1->position[i] - s0->position[i]) / (ticks * p->dt);
-        length += out[i] * out[i];
     }
-    length = sqrtf(length);
-    if (!(length <= p->max_speed)) {
-        float k = isfinite(length) && length > 0.0f ? p->max_speed / length : 0.0f;
-        for (int i = 0; i < 3; i++) {
-            out[i] *= k;
-        }
-    }
+    sync_limit3(out, p->max_speed);
 }
 
 static void hold(const sync_snapshot_t *s, sync_play_t *out) {
@@ -641,15 +633,6 @@ bool sync_drive_reachable(const float now_position[3], const float now_rotation[
     return length3(d) <= max_speed * dt && length3(w) <= max_spin * dt;
 }
 
-static void clamp3(float v[3], float limit) {
-    float n = length3(v);
-    if (n > limit) {
-        for (int i = 0; i < 3; i++) {
-            v[i] *= limit / n;
-        }
-    }
-}
-
 void sync_drive_dynamic(const float now_position[3], const float now_rotation[4], const sync_play_t *play, float dt, float velocity[3],
                         float angular[3]) {
     float fix[3], turn[3], err[3];
@@ -664,11 +647,11 @@ void sync_drive_dynamic(const float now_position[3], const float now_rotation[4]
         memset(angular, 0, 3 * sizeof(float));
         return;
     }
-    clamp3(fix, SYNC_CORRECT_SPEED);
+    sync_limit3(fix, SYNC_CORRECT_SPEED);
     for (int i = 0; i < 3; i++) {
         turn[i] /= SYNC_CORRECT_TICKS * dt;
     }
-    clamp3(turn, SYNC_CORRECT_SPIN);
+    sync_limit3(turn, SYNC_CORRECT_SPIN);
     for (int i = 0; i < 3; i++) {
         velocity[i] = play->velocity[i] + fix[i];
         angular[i] = play->angular[i] + turn[i];

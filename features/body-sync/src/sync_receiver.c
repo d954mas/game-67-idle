@@ -32,7 +32,14 @@ void sync_receiver_forget_seat(sync_receiver_t *r, uint8_t seat, bool keep_state
                 b->ordered = false;
             } else {
                 memset(b, 0, sizeof(*b));
+                continue;
             }
+        }
+        if (b->has && b->rare_from == seat) {
+            b->rare_ordered = false;
+            b->known = keep_states ? b->known : 0u;
+            b->rare.groups = b->known;
+            b->newest.rare = b->rare;
         }
     }
 }
@@ -81,6 +88,23 @@ static void keep_rare(sync_received_t *b, const sync_rare_t *in) {
     b->rare.groups = b->known;
 }
 
+/* `in`'s groups, from `from` at `tick`: over the kept ones of the same timeline, in place of
+   another's. */
+static void take_rare(sync_received_t *b, uint8_t from, uint32_t tick, const sync_rare_t *in) {
+    if (b->rare_from != from) {
+        b->known = 0;
+    }
+    b->rare_from = from;
+    b->rare_tick = tick;
+    b->rare_ordered = true;
+    keep_rare(b, in);
+}
+
+/* The record's groups are newer than the kept ones: of another timeline, or later on theirs. */
+static bool rare_newer(const sync_received_t *b, uint8_t from, uint32_t tick) {
+    return !b->has || !b->rare_ordered || b->rare_from != from || tick_newer(tick, b->rare_tick);
+}
+
 bool sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record) {
     if (record->slot >= BODY_SYNC_BODIES_MAX) {
         return false;
@@ -95,18 +119,10 @@ bool sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const 
         memcpy(b->angular, record->angular, sizeof(b->angular));
     } else if (same_sender) {
         float span = (float)(uint32_t)(tick - b->tick) * r->dt;
-        float length = 0.0f;
         for (int i = 0; i < 3; i++) {
             b->velocity[i] = (record->position[i] - b->newest.position[i]) / span;
-            length += b->velocity[i] * b->velocity[i];
         }
-        length = sqrtf(length);
-        if (!(length <= r->max_speed)) {
-            float k = isfinite(length) && length > 0.0f ? r->max_speed / length : 0.0f;
-            for (int i = 0; i < 3; i++) {
-                b->velocity[i] *= k;
-            }
-        }
+        sync_limit3(b->velocity, r->max_speed);
         memset(b->angular, 0, sizeof(b->angular));
     } else {
         memset(b->velocity, 0, sizeof(b->velocity));
@@ -115,17 +131,16 @@ bool sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const 
     sync_rare_t rare = record->rare;
     /* Groups merged from a newer record are newer than these: every group still unacknowledged
        when that record went out went out in it again. */
-    bool rare_newer = !same_sender || tick_newer(tick, b->rare_tick);
+    bool newer = rare_newer(b, from, tick);
     b->newest = *record;
     b->has = true;
     b->fresh = true;
     b->from = from;
     b->tick = tick;
     b->ordered = true;
-    b->rare_merged = rare_newer;
-    if (rare_newer) {
-        b->rare_tick = tick;
-        keep_rare(b, &rare);
+    b->rare_merged = newer;
+    if (newer) {
+        take_rare(b, from, tick, &rare);
     }
     b->newest.rare = b->rare;
     return true;
@@ -136,12 +151,11 @@ bool sync_receiver_merge_rare(sync_receiver_t *r, uint8_t from, uint32_t tick, c
         return false;
     }
     sync_received_t *b = &r->bodies[record->slot];
-    if (!b->has || !b->ordered || b->from != from || !tick_newer(tick, b->rare_tick)) {
+    if (!b->has || !rare_newer(b, from, tick)) {
         return false;
     }
-    b->rare_tick = tick;
     b->rare_merged = true;
-    keep_rare(b, &record->rare);
+    take_rare(b, from, tick, &record->rare);
     b->newest.rare = b->rare;
     return true;
 }

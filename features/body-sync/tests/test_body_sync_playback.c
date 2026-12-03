@@ -785,6 +785,35 @@ static void test_a_copy_line_is_never_faster_than_max_speed(void) {
     TEST_ASSERT_TRUE(known > 0);
 }
 
+/* Two poses too far apart for a float to hold the line between them give no motion, never NaN;
+   nor does a vector with a component off the numbers. */
+static void test_a_line_off_the_numbers_is_no_motion(void) {
+    sync_playback_init(&pb, 60, 0, 0, 100.0f);
+    for (uint32_t local = 0; local < 40; local++) {
+        if (local < 2) {
+            sync_record_t r;
+            memset(&r, 0, sizeof(r));
+            r.slot = 4;
+            r.position[0] = local == 0 ? -3e38f : 3e38f;
+            r.rotation[3] = 1.0f;
+            sync_playback_arrival(&pb, 1, 100u + local, local);
+            sync_playback_file(&pb, 1, 100u + local, &r);
+        }
+        sync_playback_advance(&pb, local);
+        sync_play_t play;
+        sync_playback_sample(&pb, 4, &play);
+        for (int i = 0; i < 3; i++) {
+            TEST_ASSERT_TRUE_MESSAGE(isfinite(play.velocity[i]) && fabsf(play.velocity[i]) <= 100.0f, "a line off the numbers played as motion");
+        }
+    }
+    const float off[3][3] = {{INFINITY, 1.0f, 0.0f}, {NAN, 0.0f, 0.0f}, {1e30f, -INFINITY, NAN}};
+    for (int k = 0; k < 3; k++) {
+        float v[3] = {off[k][0], off[k][1], off[k][2]};
+        sync_limit3(v, 100.0f);
+        TEST_ASSERT_TRUE(v[0] == 0.0f && v[1] == 0.0f && v[2] == 0.0f);
+    }
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_playback_time_is_monotone_and_bounded);
@@ -813,5 +842,6 @@ int main(void) {
     RUN_TEST(test_forget_until_and_a_waiting_copys_motion);
     RUN_TEST(test_the_locked_turn);
     RUN_TEST(test_a_copy_line_is_never_faster_than_max_speed);
+    RUN_TEST(test_a_line_off_the_numbers_is_no_motion);
     return UNITY_END();
 }
