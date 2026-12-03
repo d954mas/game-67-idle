@@ -92,8 +92,10 @@ void closing_close_socket(HSteamListenSocket socket);
 SteamNetworkingMicroseconds closing_port_due();
 
 /* Test hook: P2P connects opened from now on leave ICE out, so Steam can only relay. Never set
-   by a game: the route is Steam's and the player's choice. A platform stop clears it. */
-void test_force_relay(bool on);
+   by a game: the route is Steam's and the player's choice. It holds for one start of the
+   platform: false while the platform is not ready, and a stop clears it. */
+bool test_force_relay(bool on);
+bool force_relay();
 
 /* steam_net_link.cpp, called by the module */
 void link_incoming(link *l, HSteamNetConnection conn, const SteamNetConnectionInfo_t &info);

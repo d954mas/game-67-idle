@@ -27,8 +27,9 @@
    What net_link.h leaves to the transport:
    - identity is the SteamID the peer presents, checked by Steam's certificate; with
      local_without_proof it may be unchecked. Two windows of one account see the same SteamID.
-     Zero when the other side never answered, and also for REFUSED: a host that refuses tells
-     the guest nothing about itself;
+     Zero when the other side never answered. For REFUSED it is what Steam reports of the
+     host: zero over IP, where a refusing host tells the guest nothing about itself, and over
+     P2P the host's SteamID, which the guest dialled it by;
    - a reason in the app range crosses unchanged; any other reason given to net_link_close
      crosses as Steam's generic code and reads as REMOTE_CLOSE on the other side, as does a
      peer whose Steam shut down. A host refuses with a code of this transport outside the app

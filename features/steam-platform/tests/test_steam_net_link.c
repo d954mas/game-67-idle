@@ -718,6 +718,20 @@ static void test_one_deadline_holds_from_the_open_to_connected(void) {
     TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_guest_deadline(deadline + 60 * SECOND, deadline, STEAM_NET_LINK_GUEST_CONNECTED));
 }
 
+static void test_a_connected_read_past_the_deadline_is_a_dial_past_it(void) {
+    const int64_t deadline = 10 * SECOND;
+    /* The last frame before the deadline finds the dial still going. */
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_guest_deadline(deadline - SECOND / 10, deadline, STEAM_NET_LINK_GUEST_DIALLED));
+    /* Steam finishes after the deadline and its callback is read first in the next frame: the
+       promotion refuses it, since the frame's own check would then see a connected guest. */
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, steam_net_link_promotion_refused(false, deadline + SECOND / 5, deadline));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_guest_deadline(deadline + SECOND / 5, deadline, STEAM_NET_LINK_GUEST_CONNECTED));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_UNREACHABLE, steam_net_link_promotion_refused(false, deadline, deadline));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_promotion_refused(false, deadline - 1, deadline));
+    /* A host has no deadline for its peers; its own field is zero. */
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_NONE, steam_net_link_promotion_refused(true, deadline + 60 * SECOND, 0));
+}
+
 static void test_the_route_reads_steams_buffers_before_its_relay(void) {
     TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_DIRECT, steam_net_link_route_of(0));
     TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_DIRECT, steam_net_link_route_of(~(STEAM_NET_LINK_INFO_RELAYED | STEAM_NET_LINK_INFO_LOOPBACK)));
@@ -793,6 +807,7 @@ int main(void) {
     RUN_TEST(test_only_a_host_that_answered_is_named_before_connected);
     RUN_TEST(test_a_failed_relay_is_asked_again_once_a_second);
     RUN_TEST(test_one_deadline_holds_from_the_open_to_connected);
+    RUN_TEST(test_a_connected_read_past_the_deadline_is_a_dial_past_it);
     RUN_TEST(test_the_route_reads_steams_buffers_before_its_relay);
     RUN_TEST(test_a_virtual_port_key_never_equals_an_address_key);
     RUN_TEST(test_fake_values_are_clamped);

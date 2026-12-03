@@ -8,13 +8,13 @@ stop. The game never includes a Steam header; only this feature's C++ files
 do.
 
 Its second target, `steam_net_link`, is a `net-link` transport on Steam's
-networking sockets in IP mode: two windows on one PC, or machines on one LAN,
-meet over plain UDP with Steam's certificates and its reliability layer, and
-the game uses the link through `net_link.h` like any other.
+networking sockets. In IP mode two windows on one PC, or machines on one LAN,
+meet over plain UDP with Steam's certificates and its reliability layer; in
+P2P mode a guest names the host by its SteamID and Steam picks a direct path
+or its relays. The game uses the link through `net_link.h` like any other.
 
 It is not a lobby, an invitation flow or achievements. Lobbies and invitations
-come as later events and calls of the first target; relayed P2P as later opens
-of the second (see Extension points).
+come as later events and calls of the first target (see Extension points).
 
 ### Ways to end up solo
 
@@ -198,7 +198,9 @@ in hand, keepalives, ledger and certificate wait. What differs:
 - One deadline holds from the open to CONNECTED, in both modes
   (`steam_net_link_guest_deadline`): Steam's own connect timer starts again with
   each state, and a P2P connect passes through Connecting and FindingRoute, so
-  left to Steam it could run nearly twice as long.
+  left to Steam it could run nearly twice as long. The promotion to CONNECTED
+  asks it too (`steam_net_link_promotion_refused`), as Steam's callback can be
+  read first in a frame past the deadline.
 - A connect Steam refuses at once, in the open or after the wait, reads
   DISCONNECTED with TRANSPORT on the first poll, in both modes: the open never
   answers by whether the keys happened to be ready.
@@ -208,7 +210,10 @@ in hand, keepalives, ledger and certificate wait. What differs:
   `P2P_Transport_ICE_Enable` or any other route option, so Steam's defaults and
   the player's Steam settings decide between a direct path and the relay. Only
   a test hook (`steam_net_link::test_force_relay`, in the internal header) leaves
-  ICE out, so a check can force the relay.
+  ICE out, so a check can force the relay. It holds for one start of the
+  platform: it is refused while the platform is not ready, and cleared at the
+  start's first use of the module and at the stop, whether or not a link was
+  ever opened.
 - The route is a call of its own rather than a field of `net_link_stats_t`:
   those fields are what every transport fills, and a Steam-only one there would
   be a value the other transports could only leave empty.
@@ -270,7 +275,7 @@ How it maps, all measured on SDK 1.65 against a running client:
 | net-link | Steam |
 |---|---|
 | peer handle | slot and generation, never reused; Steam's connection user data names the link (registry index and serial) and the peer, set before a connection can deliver anything |
-| identity | the SteamID the peer presents, proven by Steam's certificate. Two windows of one account see the same SteamID. Unproven (and so only claimed) under `local_without_proof`; zero for UNREACHABLE and for REFUSED, since a refusing host tells the guest nothing |
+| identity | the SteamID the peer presents, proven by Steam's certificate. Two windows of one account see the same SteamID. Unproven (and so only claimed) under `local_without_proof`; zero for UNREACHABLE. For REFUSED (or a host's app code before CONNECTED) it is what Steam reports of the host: zero over IP, where a refusing host tells the guest nothing about itself, and the host's SteamID over P2P, which the guest dialled by it |
 | close reason | app codes 1001..1999 unchanged; anything else is sent as 1000 and read as REMOTE_CLOSE, as is Steam's shutdown code 2999; a full host refuses with 2001 (REFUSED); a rule-breaking peer is closed with 2002 (TRANSPORT); Steam's own timeouts read TIMEOUT, or UNREACHABLE before the connect; everything else of Steam's reads TRANSPORT |
 | `max_unreliable` | Steam's `MTU_DataSize`, 1200: the largest message that goes in one packet when it is sent alone. Steam's own packet trace showed a message alone in its flush staying in one UDP packet up to 1220 bytes on lane 0 and 1218 on lanes 1..7 (8 lanes), also with acknowledgements flowing back. Steam packs the messages of one flush, so a message behind other data may be split and is then lost when either packet is: under 30 % fake loss a 1200-byte message arrived 0.72 of the time alone and 0.47 behind a 400-byte one (400 tries each; the square of 0.7 is 0.49). A larger unreliable message is refused at send |
 | send results | `k_EResultLimitExceeded` is FULL for reliable, DROPPED for unreliable; a dead or unknown peer is NO_PEER |
@@ -359,7 +364,7 @@ nothing of ours per message or event. Steam allocates its own messages.
 - `steam_net_link_contract` (only with the SDK, `slow`, exit 77 skips): the
   16 cases of net-link's contract suite on this transport, host and guests in
   one process over 127.0.0.1, with the cut done by Steam's fake loss.
-- `steam_net_link_probe` (only with the SDK, `slow`, 16 cases): an unreliable
+- `steam_net_link_probe` (only with the SDK, `slow`, 20 cases): an unreliable
   message of `max_unreliable` sent alone leaves in one UDP packet on lane 7 of
   8 by Steam's packet trace and one byte more is TOO_LARGE; a 524288-byte
   reliable message arrives; a full send buffer answers FULL and DROPPED and
@@ -377,7 +382,16 @@ nothing of ours per message or event. Steam allocates its own messages.
   one a frame; fake lag shows in the ping and clears; fake loss is gone after
   a stop and a start (Steam's own shutdown clears it; the case records that);
   a link that outlives `steam_platform_stop` reports TRANSPORT once and stays
-  inert, and a new start serves new links. `STEAM_NET_LINK_PROBE_ONLY` and
+  inert, and a new start serves new links. P2P, as far as one account shows
+  it (written against SDK 1.65, not yet run with a client): every bad
+  argument refused while ready; a connected IP peer's route is DIRECT or
+  LOCAL from both ends, and NONE for no peer, a non-Steam link or a peer that
+  left; a second host on a held virtual port is refused, and the port hosts
+  again after a destroy, three times; a connect to this account's own SteamID
+  ends in exactly one of CONNECTED or DISCONNECTED, with a route LOCAL or
+  RELAYED when connected, and prints which. The P2P cases use virtual ports
+  from 100 up, moved by `STEAM_LIVE_PORT_SHIFT`, since virtual ports belong
+  to the account. `STEAM_NET_LINK_PROBE_ONLY` and
   `_SKIP` take a part of the case names.
 - `steam_net_link_closes_live` (only with the SDK, `slow`, 10 cases; filters
   `STEAM_NET_LINK_CLOSES_ONLY` / `_SKIP`): a small close in either role is

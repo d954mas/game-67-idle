@@ -34,8 +34,6 @@ static_assert(STEAM_NET_LINK_INFO_LOOPBACK == k_nSteamNetworkConnectionInfoFlags
 namespace steam_net_link {
 namespace {
 
-bool s_force_relay;
-
 ISteamNetworkingSockets *sockets() { return SteamNetworkingSockets(); }
 ISteamNetworkingUtils *utils() { return SteamNetworkingUtils(); }
 SteamNetworkingMicroseconds now_us() { return utils()->GetLocalTimestamp(); }
@@ -150,6 +148,13 @@ bool make_live(link *l, peer *p) {
     if (p->state == peer_state::live) {
         return true;
     }
+    /* A guest's CONNECTED can be read first in a frame past its deadline, before the frame's
+       own deadline check: it is a dial past its deadline all the same. */
+    const uint32_t late = steam_net_link_promotion_refused(l->host, now_us(), l->connect_deadline_us);
+    if (late != NET_LINK_REASON_NONE) {
+        end_peer(l, p, STEAM_NET_LINK_END_GENERIC, late);
+        return false;
+    }
     SteamNetConnectionInfo_t info;
     if (!configure_lanes(l, p->conn) || !sockets()->GetConnectionInfo(p->conn, &info)) {
         /* With the transport's own code, so the other end reads TRANSPORT too. */
@@ -175,7 +180,7 @@ uint32_t options(const link *l, int64 data, int32 connect_timeout_ms, SteamNetwo
     if (l->settings.local_without_proof && !l->p2p) {
         out[n++].SetInt32(k_ESteamNetworkingConfig_IPLocalHost_AllowWithoutAuth, 1);
     }
-    if (s_force_relay && l->p2p) {
+    if (l->p2p && force_relay()) {
         out[n++].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Disable);
     }
     return n;
@@ -640,8 +645,6 @@ void link_orphan(link *l) {
 }
 
 // #endregion
-
-void test_force_relay(bool on) { s_force_relay = on; }
 
 } // namespace steam_net_link
 

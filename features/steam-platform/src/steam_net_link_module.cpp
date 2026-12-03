@@ -17,6 +17,7 @@ namespace {
 
 struct module_state {
     bool hooked; /* listener and hook are in place for this start of the platform */
+    bool force_relay;
     uint32_t next_serial;
     link *links[STEAM_NET_LINK_LINKS_MAX];
 };
@@ -70,7 +71,7 @@ void on_moment(void *, steam_platform_moment_t moment) {
         /* Steam's shutdown closes the kept sockets and cuts every close, and clears the fake
            network too (the probe records it). */
         closing_forget();
-        test_force_relay(false);
+        s_module.force_relay = false;
         s_module.hooked = false;
         return;
     }
@@ -95,6 +96,8 @@ bool hook_up() {
         steam_platform_internal_unlisten(id, on_status, nullptr);
         return false;
     }
+    /* A new start: nothing of a test's earlier start carries over. */
+    s_module.force_relay = false;
     s_module.hooked = true;
     return true;
 }
@@ -133,6 +136,18 @@ bool module_attach(link *l) {
     }
     return false;
 }
+
+/* Set only with the stopping hook in place, so the stop that ends this start clears it. */
+bool test_force_relay(bool on) {
+    if (!steam_platform_ready() || !hook_up()) {
+        s_module.force_relay = false;
+        return false;
+    }
+    s_module.force_relay = on;
+    return true;
+}
+
+bool force_relay() { return s_module.force_relay; }
 
 void module_detach(link *l) {
     if (l->index < STEAM_NET_LINK_LINKS_MAX && s_module.links[l->index] == l) {

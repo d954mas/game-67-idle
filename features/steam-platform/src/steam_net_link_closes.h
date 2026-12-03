@@ -157,6 +157,11 @@ typedef enum steam_net_link_guest_phase {
 
 uint32_t steam_net_link_guest_deadline(int64_t now_us, int64_t deadline_us, steam_net_link_guest_phase_t phase);
 
+/* The same deadline when a peer is about to become CONNECTED, by Steam's callback or by its
+   first message: a guest still dialled at that moment, past its deadline, gives up as a dial
+   past it does. A host's peers have no deadline. */
+uint32_t steam_net_link_promotion_refused(bool host, int64_t now_us, int64_t deadline_us);
+
 steam_net_link_dial_t steam_net_link_dial_decision(int64_t now_us, int64_t deadline_us, steam_net_link_access_t certificate, steam_net_link_access_t relay);
 
 #ifdef __cplusplus

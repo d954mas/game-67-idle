@@ -183,6 +183,10 @@ uint32_t steam_net_link_guest_deadline(int64_t now_us, int64_t deadline_us, stea
     return phase == STEAM_NET_LINK_GUEST_WAITING ? NET_LINK_REASON_TRANSPORT : NET_LINK_REASON_UNREACHABLE;
 }
 
+uint32_t steam_net_link_promotion_refused(bool host, int64_t now_us, int64_t deadline_us) {
+    return host ? NET_LINK_REASON_NONE : steam_net_link_guest_deadline(now_us, deadline_us, STEAM_NET_LINK_GUEST_DIALLED);
+}
+
 steam_net_link_dial_t steam_net_link_dial_decision(int64_t now_us, int64_t deadline_us, steam_net_link_access_t certificate, steam_net_link_access_t relay) {
     if (now_us >= deadline_us || certificate == STEAM_NET_LINK_ACCESS_FAILED || relay == STEAM_NET_LINK_ACCESS_FAILED) {
         return STEAM_NET_LINK_DIAL_GIVE_UP;

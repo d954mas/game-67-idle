@@ -71,8 +71,12 @@ bool write_console_only(const char *line) {
     CloseHandle(console);
     return ok;
 #else
-    (void)line;
-    return false;
+    FILE *tty = fopen("/dev/tty", "w");
+    if (tty == nullptr) {
+        return false;
+    }
+    const bool ok = fputs(line, tty) >= 0;
+    return fclose(tty) == 0 && ok;
 #endif
 }
 
@@ -426,7 +430,8 @@ bool parse(int argc, char **argv, options *o) {
             o->watch = static_cast<double>(n);
             i++;
         } else {
-            printf("not understood: %s%s%s\n", arg.c_str(), value != nullptr ? " " : "", value != nullptr ? value : "");
+            /* Never the values: a SteamID typed in the wrong place would land in a log. */
+            printf("argument %d is not understood, or its value is missing, out of range or repeats a flag\n", i);
             return false;
         }
     }
@@ -472,7 +477,11 @@ int main(int argc, char **argv) {
     if (started != 0) {
         return started;
     }
-    steam_net_link::test_force_relay(o.relay);
+    if (!steam_net_link::test_force_relay(o.relay)) {
+        printf("FAIL: the relay hook could not be set\n");
+        steam_platform_stop();
+        return 1;
+    }
     const int result = o.host ? run_host(o.port, o.seconds) : run_join(o.host_id, o.port, o.relay, o.watch);
     steam_platform_stop();
     return result;
