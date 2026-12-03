@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* The way into a session through a lobby service (a Steam lobby, a room server): the card a host
    publishes so a guest refuses another build before it dials, who the host admits, and the
    flow both sides walk. No lobby service and no transport is named here: the caller does every
@@ -58,7 +62,7 @@ enum {
     COOP_LOBBY_END_ENTER_FAILED = 3005,  /* the service failed to enter it for a reason of its own */
     COOP_LOBBY_END_NO_CARD = 3006,       /* the host published no card in time */
     COOP_LOBBY_END_TIMEOUT = 3007,       /* the service did not answer a create or an enter in time */
-    COOP_LOBBY_END_KICKED = 3008,        /* the lobby's owner removed this player */
+    COOP_LOBBY_END_KICKED = 3008,        /* the service removed this player from the lobby (on Steam: a lost connection) */
 };
 /* A short English name for logs: the lobby ends above, else coop_close_name. */
 const char *coop_lobby_end_name(uint32_t reason);
@@ -152,5 +156,9 @@ uint64_t coop_lobby_flow_lobby(const coop_lobby_flow_t *flow);
 uint64_t coop_lobby_flow_host_id(const coop_lobby_flow_t *flow); /* guest: the owner it dials */
 bool coop_lobby_flow_is_host(const coop_lobby_flow_t *flow);
 const char *coop_lobby_state_name(coop_lobby_state_t state);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

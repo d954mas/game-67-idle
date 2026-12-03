@@ -24,6 +24,8 @@ Depends on `net-link` (public) and `net-bits` (private) only.
 `features/coop_net/coop_session.h`, `features/coop_net/coop_lobby.h` for the
 way in through a lobby, and, for recordings,
 `features/coop_net/coop_capture_report.h`; their comments are the contract.
+The headers are C11 and carry `extern "C"` guards, so C++ includes them
+directly.
 
 | Group | Calls |
 |---|---|
@@ -225,7 +227,9 @@ feeds the answers in, and does the one action each call returns (`CREATE`,
 `WRITE_CARD`, `ENTER`, `DIAL`, `LEAVE`). On Steam the lobby calls are
 `steam_lobby.h` and the dial is `steam_net_link_join_p2p` to the lobby's owner,
 both in `features/steam-platform`, whose `steam_lobby_live` runs this flow end
-to end on one account.
+to end on one account. No game drives the flow yet: love-on-4090 lands an
+invite in its game loop in T0035, and the friend check (a second account on a
+VM) is T0044.
 
 - **Card.** The host writes `p<COOP_SESSION_PROTOCOL>.b<build_key in 16
   lowercase hex>` under the lobby key `coop`. A guest checks it before it dials:
@@ -256,7 +260,7 @@ to end on one account.
 | `COOP_LOBBY_END_ENTER_FAILED` | 3005 | the service failed for a reason of its own |
 | `COOP_LOBBY_END_NO_CARD` | 3006 | no card within `card_timeout_s` (5 s) |
 | `COOP_LOBBY_END_TIMEOUT` | 3007 | no create or enter answer within `service_timeout_s` (20 s) |
-| `COOP_LOBBY_END_KICKED` | 3008 | the lobby's owner removed this player |
+| `COOP_LOBBY_END_KICKED` | 3008 | the service removed this player from the lobby (on Steam, `LobbyKicked_t` names a lost connection) |
 | `VERSION`, `BUILD`, `FORMAT` | 1003, 1004, 1008 | the card, before any dial |
 | `HOST_LEFT` | 1002 | the host ended the run, left the lobby or lost its ownership |
 | `NOT_INVITED` | 1015 | the host's admission refused this player |

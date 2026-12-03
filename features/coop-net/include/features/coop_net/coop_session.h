@@ -7,6 +7,10 @@
 
 #include "features/net_link/net_link.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* A co-op session: who sits where, whether two builds may play together, and three kinds of
    traffic between the host and each guest. It knows no world and no physics: every payload is
    the game's bytes. It rides any net_link, so the transport is the game's choice.
@@ -459,5 +463,9 @@ uint32_t coop_session_stats_format_compact(char *out, uint32_t capacity, const c
 
 /* The link peer behind a seat, for net_link_stats; NET_LINK_PEER_NONE when nobody sits there. */
 net_link_peer_t coop_session_peer(const coop_session_t *session, uint8_t seat);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

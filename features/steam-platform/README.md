@@ -244,6 +244,12 @@ another member's `MEMBER_JOINED`/`MEMBER_LEFT`, `OWNER` when the host quits or
 drops, admission of a real second identity, a full lobby, and a P2P route other
 than LOCAL.
 
+What is done here is the lobby layer, proven live on one account. Two steps
+are still open. In the game, an invite has to land in the game loop with host
+and guest in two windows on one PC (the game's T0035); no game uses these calls
+yet. A friend accepting an invite is checked in T0044, on one PC with a VM
+for the second account; nothing in the list above is claimed before that run.
+
 ### Threading
 
 Single-threaded by contract: every call from the thread that called `start`.

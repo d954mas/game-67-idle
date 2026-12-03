@@ -5,11 +5,8 @@
    needs a second account (an invite accepted, another member's join and leave, an owner
    change) is in the README's list for the two-account run. SteamIDs are never printed. */
 
-/* coop-net's headers are C without C++ guards. */
-extern "C" {
 #include "features/coop_net/coop_lobby.h"
 #include "features/coop_net/coop_session.h"
-}
 #include "features/steam_platform/steam_lobby.h"
 #include "features/steam_platform/steam_net_link.h"
 #include "features/steam_platform/steam_platform.h"

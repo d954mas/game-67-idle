@@ -6,6 +6,10 @@
 
 #include "features/coop_net/coop_session.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Traffic of a co-op session from a net-link capture (net_link_capture.h): bytes per second
    each endpoint sent and received, mean over the recording and worst over a window, per lane.
 
@@ -54,5 +58,9 @@ bool coop_capture_report_read(const char *path, double window_s, coop_capture_re
 /* The report as labelled lines: per endpoint, up and down, mean and worst kilobytes per second
    and each lane's bytes, mean and worst. Same rules as coop_session_stats_format for the buffer. */
 uint32_t coop_capture_report_format(char *out, uint32_t capacity, const coop_capture_report_t *report);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
