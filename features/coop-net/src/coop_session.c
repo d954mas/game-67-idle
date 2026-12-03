@@ -529,7 +529,7 @@ void coop_session_end_tick(coop_session_t *session) {
     if (!session) {
         return;
     }
-    coop_session_flush_outboxes(session, NULL);
+    coop_session_flush_outboxes(session, true);
     /* Claims left behind end before the heartbeat is decided, so it goes in the tick that ends
        them rather than a frame later. */
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
@@ -700,16 +700,17 @@ bool coop_session_send_session(coop_session_t *session, coop_seat_t *path, const
     return true;
 }
 
-void coop_session_flush_outboxes(coop_session_t *session, const coop_seat_t *stating) {
+void coop_session_flush_outboxes(coop_session_t *session, bool beat) {
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
         coop_seat_t *path = path_of(session, seat);
         if (!path) {
             continue; /* the host's own seat, a guest's view of the others, a guest not yet seated */
         }
         coop_seat_slots_look(session, path);
-        /* An overdue state has the tick's first try; on the path the game is sending a state to,
-           that state takes it, not an empty heartbeat ahead of it. */
-        if (path->slots.beat_overdue && path != stating) {
+        /* An overdue state has the tick's first try. Inside a game's state send the game may
+           still send a state on every path this tick, and its state takes that path's turn: the
+           overdue heartbeat waits for end_tick, while the outbox still waits behind it. */
+        if (beat && path->slots.beat_overdue) {
             coop_seat_beat_now(session, path);
         }
         while (path->outbox_count > 0 && coop_slots_ask(&path->slots, COOP_SLOT_SESSION)) {
@@ -753,19 +754,29 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     if (size > coop_session_state_max(session)) {
         return COOP_SEND_TOO_LARGE;
     }
-    coop_session_flush_outboxes(session, path);
+    coop_session_flush_outboxes(session, false);
     coop_seat_slots_look(session, path);
     if (!coop_slots_ask(&path->slots, COOP_SLOT_STATE)) {
         return COOP_SEND_DROPPED; /* the slot order holds the state back: it is replaced every tick */
     }
+    /* Asked on the overdue turn: if this state does not go, the empty heartbeat still takes the
+       turn now, as end_tick would have given it first. */
+    const bool overdue = path->slots.beat_overdue && !path->slots.beat_jumped;
     if (state_queue_full(session, path)) {
-        state_refused(session, path); /* a packet queued behind more would carry a stale acknowledgement */
+        if (overdue) {
+            heartbeat(session, path);
+        } else {
+            state_refused(session, path); /* a packet queued behind more would carry a stale acknowledgement */
+        }
         return COOP_SEND_DROPPED;
     }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .bytes = data, .size = size};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
     uint32_t wire_size = coop_wire_write(&msg, session->scratch, session->scratch_size);
     if (wire_size == 0) {
+        if (overdue) {
+            heartbeat(session, path);
+        }
         return COOP_SEND_TOO_LARGE;
     }
     net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, wire_size);
@@ -780,6 +791,8 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
         if (number) {
             *number = sent;
         }
+    } else if (overdue) {
+        heartbeat(session, path); /* an empty packet may fit where the game's did not */
     } else if (result == NET_LINK_SEND_DROPPED || result == NET_LINK_SEND_FULL) {
         state_refused(session, path);
     }

@@ -361,10 +361,12 @@ emptied the link, so its own stall never reads as the peer's silence:
   tick: once the link refuses it (or the queue cap above holds it), the rest of that tick goes
   by the usual order, and the precedence returns next tick. So a heartbeat leaves within two
   heartbeats and one slot release however many notices or holders wait, and a link that frees a
-  slot only every two heartbeats still carries other work between heartbeats. When the game
-  sends a state on an overdue path, its state takes that turn: no empty heartbeat goes ahead
-  of it. Only paths go anywhere: the host's own seat and a guest's view of the other guests
-  send nothing. The outbox keeps
+  slot only every two heartbeats still carries other work between heartbeats. The game's state
+  on an overdue path takes that path's turn: a state send never sends an empty heartbeat ahead
+  of it, on that path or any other, and those wait for `end_tick`. When the link or the queue
+  cap refuses the game's state on the overdue turn, the empty heartbeat goes at once instead,
+  as it may fit where the game's did not. Only paths go anywhere: the host's own seat and a
+  guest's view of the other guests send nothing. The outbox keeps
   its order, and records still wait behind it. Then three classes take turns
   (`src/coop_slots.c`): the state, records and baseline pieces. The state is
   one class whether the game's state or an empty heartbeat: a state packet is

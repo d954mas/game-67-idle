@@ -192,7 +192,7 @@ void coop_session_count_in(coop_session_t *session, const net_link_event_t *even
    has no room or earlier ones wait; false only when the outbox is full. */
 bool coop_session_send_session(coop_session_t *session, coop_seat_t *path, const coop_wire_msg_t *msg);
 /* Sends what the outboxes hold, in order, while their links take it. */
-void coop_session_flush_outboxes(coop_session_t *session, const coop_seat_t *stating);
+void coop_session_flush_outboxes(coop_session_t *session, bool beat);
 /* Sends one session message; false when the link did not take it. */
 bool coop_session_send_wire(coop_session_t *session, net_link_peer_t peer, const coop_wire_msg_t *msg);
 void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz);
