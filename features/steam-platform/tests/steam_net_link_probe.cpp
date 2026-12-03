@@ -641,6 +641,57 @@ void test_a_p2p_dial_reaches_only_the_virtual_port_it_names(void) {
     host.destroy();
 }
 
+struct admission {
+    uint32_t verdict = 0;
+    uint64_t asked = 0;
+    int calls = 0;
+};
+
+uint32_t admit_by(void *user, uint64_t steam_id) {
+    admission *a = static_cast<admission *>(user);
+    a->asked = steam_id;
+    a->calls++;
+    return a->verdict;
+}
+
+/* The host's predicate sees the knocking SteamID before any accept: a refusal reaches the guest as
+   the app code it chose (or REFUSED for a code that is not an app code), the host never reports
+   the peer, and the same port admits once the predicate does. */
+void test_a_p2p_host_admits_only_whom_its_predicate_admits(void) {
+    admission a;
+    steam_net_link_config_t config = config_of(1, 2);
+    config.connect_timeout_s = 15.0F;
+    config.admit = admit_by;
+    config.admit_user = &a;
+    const int port = virtual_port(5);
+    side host;
+    host.link = steam_net_link_host_p2p(&config, port);
+    TEST_ASSERT_NOT_NULL(host.link);
+    const uint32_t refusals[][2] = {{1777, 1777}, {7, NET_LINK_REASON_REFUSED}};
+    for (const auto &refusal : refusals) {
+        a.verdict = refusal[0];
+        a.calls = 0;
+        side refused;
+        refused.link = steam_net_link_join_p2p(&config, steam_platform_user(), port);
+        TEST_ASSERT_NOT_NULL(refused.link);
+        TEST_ASSERT_TRUE(tick_until({&host, &refused}, 16.0, [&] { return refused.count(NET_LINK_EVENT_DISCONNECTED) + refused.count(NET_LINK_EVENT_CONNECTED) > 0; }));
+        TEST_ASSERT_EQUAL_size_t(0, refused.count(NET_LINK_EVENT_CONNECTED));
+        TEST_ASSERT_EQUAL_UINT32(refusal[1], refused.first(NET_LINK_EVENT_DISCONNECTED)->reason);
+        TEST_ASSERT_EQUAL_INT(1, a.calls);
+        TEST_ASSERT_TRUE(a.asked == steam_platform_user());
+        TEST_ASSERT_EQUAL_size_t(0, host.count(NET_LINK_EVENT_CONNECTED));
+        refused.destroy();
+    }
+    a.verdict = 0;
+    side admitted;
+    admitted.link = steam_net_link_join_p2p(&config, steam_platform_user(), port);
+    TEST_ASSERT_NOT_NULL(admitted.link);
+    connect(&host, &admitted);
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_LOCAL, steam_net_link_route(admitted.link, admitted.peer()));
+    admitted.destroy();
+    host.destroy();
+}
+
 // #endregion
 
 } // namespace
@@ -673,6 +724,7 @@ int main(int argc, char **argv) {
     RUN_CASE(test_a_p2p_host_holds_its_virtual_port_until_destroyed);
     RUN_CASE(test_a_p2p_connect_to_this_account_ends_in_one_outcome);
     RUN_CASE(test_a_p2p_dial_reaches_only_the_virtual_port_it_names);
+    RUN_CASE(test_a_p2p_host_admits_only_whom_its_predicate_admits);
     RUN_CASE(test_fake_loss_set_before_a_stop_is_gone_after_the_next_start);
     RUN_CASE(test_a_link_that_outlives_the_stop_reports_transport_once_and_stays_inert);
     const int failures = UNITY_END();

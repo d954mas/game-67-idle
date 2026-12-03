@@ -541,6 +541,13 @@ net_link_t *start_guest(link *l) {
 // #region calls from the module
 
 void link_incoming(link *l, HSteamNetConnection conn, const SteamNetConnectionInfo_t &info) {
+    if (l->settings.admit != nullptr) {
+        const uint32_t refusal = steam_net_link_admit_close(l->settings.admit(l->settings.admit_user, info.m_identityRemote.GetSteamID64()));
+        if (refusal != 0) {
+            sockets()->CloseConnection(conn, static_cast<int>(refusal), "not admitted", false);
+            return;
+        }
+    }
     uint32_t taken = 0;
     peer *slot = nullptr;
     for (peer &p : l->peers) {

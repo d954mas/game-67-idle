@@ -73,6 +73,10 @@ bool steam_net_link_settle(const steam_net_link_config_t *config, bool host, ste
         }
     }
     settled.max_peers = host ? config->max_peers : 1;
+    if (host) {
+        settled.admit = config->admit;
+        settled.admit_user = config->admit_user;
+    }
     if (settled.max_peers < 1 || settled.max_peers > STEAM_NET_LINK_PEERS_MAX) {
         return false;
     }
@@ -121,6 +125,13 @@ bool steam_net_link_steam_id_valid(uint64_t steam_id) {
 
 bool steam_net_link_p2p_arguments_valid(bool guest, uint64_t steam_id, int virtual_port) {
     return virtual_port >= 0 && virtual_port <= STEAM_NET_LINK_VIRTUAL_PORT_MAX && (!guest || steam_net_link_steam_id_valid(steam_id));
+}
+
+uint32_t steam_net_link_admit_close(uint32_t verdict) {
+    if (verdict == 0) {
+        return 0;
+    }
+    return verdict >= NET_LINK_REASON_APP_FIRST && verdict <= NET_LINK_REASON_APP_LAST ? verdict : (uint32_t)STEAM_NET_LINK_END_REFUSED;
 }
 
 bool steam_net_link_refusal_names_host(uint32_t reason) { return reason == NET_LINK_REASON_REFUSED || (reason >= NET_LINK_REASON_APP_FIRST && reason <= NET_LINK_REASON_APP_LAST); }

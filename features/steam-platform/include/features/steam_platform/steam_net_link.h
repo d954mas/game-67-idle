@@ -103,6 +103,14 @@ typedef struct steam_net_link_config {
        the connect succeeds or fails by whether the certificates happen to be ready. Such a
        peer's identity is the SteamID it claims, unchecked. P2P ignores it. */
     bool local_without_proof;
+    /* Host: who may connect. Asked with the knocking peer's SteamID (0 when Steam could not prove
+       one) before Steam accepts the connection and before the full check, so a refused peer
+       learns nothing about the seats. 0 admits; an app code NET_LINK_REASON_APP_FIRST..LAST
+       refuses with that code, which the guest reads as its DISCONNECTED reason; any other value
+       refuses as REFUSED. Called from inside steam_platform_run_frame, never from a net_link call;
+       it must not destroy this link. NULL admits everyone. Ignored by a guest. */
+    uint32_t (*admit)(void *user, uint64_t steam_id);
+    void *admit_user;
 } steam_net_link_config_t;
 
 /* IP mode: plain UDP to an address, with no relay and no lobby. It is how two windows on one

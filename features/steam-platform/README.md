@@ -277,6 +277,18 @@ it on one end only, the connect works or not by whether the certificates are
 ready). With it on both ends a fresh child process connected before its
 certificate existed and named the host as this account's SteamID.
 
+`admit` (host only) decides who may connect. Steam asks it with the knocking
+peer's SteamID before the connection is accepted and before the full check, so
+a refused peer learns nothing about the seats. 0 admits; an app code
+1001..1999 refuses with that code, which the guest reads as its DISCONNECTED
+reason (over P2P with the host's SteamID, as for REFUSED); any other value
+refuses as REFUSED. It runs inside `steam_platform_run_frame` and knows no
+lobby: a game's admission rule (coop-net's `coop_lobby_admit`, members of the
+lobby and players already admitted in the run) is the predicate it passes.
+Live: a self-dial refused with an app code read that code, one refused with a
+non-app value read REFUSED, the host never reported either, and the same port
+then admitted the same dial with route LOCAL.
+
 How it maps, all measured on SDK 1.65 against a running client:
 
 | net-link | Steam |
