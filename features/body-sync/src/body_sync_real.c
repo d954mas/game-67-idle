@@ -898,6 +898,13 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
             if (r->rare.groups & SYNC_RARE_AUTHORITY) {
                 sync_authority_from_state(&s->authority, a, r->rare.seat, r->rare.number, r->rare.hold);
             }
+            /* The host sends a body only on its owner's timeline, and a new owner's first record
+               names it under a newer number: a record on another timeline than the owner's of the
+               newest number heard is an older ownership's, late, whatever its arrival. */
+            if (timeline != a->seat) {
+                t->stale++;
+                continue;
+            }
             if (sync_authority_local(&s->authority, a)) {
                 /* Not applied, yet buffered: the host's state of a body this guest still holds
                    (its take-back is on the way) is what the copy plays once it is one again.
@@ -2064,7 +2071,9 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
            what is left is its owner's motion as last played, carried on as the owner's would be. */
         b3Vec3 now_v = b3Body_GetLinearVelocity(e->body);
         if (!s->plant_flight_catch_up && !s->plant_copy_catch_up && meets_own_body(s, e->body, b3Length(now_v) * s->dt)) {
-            b3Body_SetLinearVelocity(e->body, (b3Vec3){now_v.x - e->carried_fix[0], now_v.y - e->carried_fix[1], now_v.z - e->carried_fix[2]});
+            b3Vec3 now_w = b3Body_GetAngularVelocity(e->body);
+            float v[3] = {now_v.x - e->carried_fix[0], now_v.y - e->carried_fix[1], now_v.z - e->carried_fix[2]}, w[3] = {now_w.x, now_w.y, now_w.z};
+            set_copy_motion(s, e->body, v, w);
             memset(e->carried_fix, 0, sizeof(e->carried_fix));
         }
         return;
@@ -2770,6 +2779,11 @@ static void read_relayed(body_sync_t *s, uint32_t slot, uint32_t tick, sync_body
     in->state.rare.hold = (uint8_t)now.hold;
     holder_fields(&in->state.rare, now.holder);
     in->state.rare.flags = (got->known & SYNC_RARE_FLAGS) ? got->rare.flags : 0;
+    if (!(got->known & SYNC_RARE_MOTION)) {
+        in->state.rare.kinematic = false;
+        in->state.rare.base_kinematic = false;
+        in->state.rare.locks = 0;
+    }
     if (!(got->known & SYNC_RARE_DATA)) {
         in->state.rare.data_size = 0;
     }

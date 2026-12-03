@@ -35,7 +35,7 @@ void sync_receiver_forget_seat(sync_receiver_t *r, uint8_t seat, bool keep_state
                 continue;
             }
         }
-        if (b->has && b->rare_from == seat) {
+        if ((b->has || b->known) && b->rare_from == seat) {
             b->rare_ordered = false;
             b->known = keep_states ? b->known : 0u;
             b->rare.groups = b->known;
@@ -89,10 +89,11 @@ static void keep_rare(sync_received_t *b, const sync_rare_t *in) {
 }
 
 /* `in`'s groups, from `from` at `tick`: over the kept ones of the same timeline, in place of
-   another's. */
+   another's, whose values go with them. */
 static void take_rare(sync_received_t *b, uint8_t from, uint32_t tick, const sync_rare_t *in) {
     if (b->rare_from != from) {
         b->known = 0;
+        memset(&b->rare, 0, sizeof(b->rare));
     }
     b->rare_from = from;
     b->rare_tick = tick;
@@ -102,7 +103,7 @@ static void take_rare(sync_received_t *b, uint8_t from, uint32_t tick, const syn
 
 /* The record's groups are newer than the kept ones: of another timeline, or later on theirs. */
 static bool rare_newer(const sync_received_t *b, uint8_t from, uint32_t tick) {
-    return !b->has || !b->rare_ordered || b->rare_from != from || tick_newer(tick, b->rare_tick);
+    return !b->rare_ordered || b->rare_from != from || tick_newer(tick, b->rare_tick);
 }
 
 bool sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record) {
@@ -151,7 +152,7 @@ bool sync_receiver_merge_rare(sync_receiver_t *r, uint8_t from, uint32_t tick, c
         return false;
     }
     sync_received_t *b = &r->bodies[record->slot];
-    if (!b->has || !rare_newer(b, from, tick)) {
+    if (!rare_newer(b, from, tick)) {
         return false;
     }
     b->rare_merged = true;
