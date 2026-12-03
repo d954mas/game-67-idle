@@ -207,6 +207,14 @@ static void build_real_records(void) {
         sync_record_t relayed_rest = relayed;
         relayed_rest.at_rest = true;
         add(relayed_rest);
+        /* Ownership stamps: the short form (0) every record above has, and the long form at its
+           smallest and largest, on a sender's own record and a relayed one. */
+        sync_record_t moved = copy;
+        moved.origin.number = middle ? 1u : UINT16_MAX;
+        add(moved);
+        sync_record_t moved_relayed = relayed;
+        moved_relayed.origin.number = middle ? 0x1234u : 0x8000u;
+        add(moved_relayed);
         /* Each rare group alone, then all together, then a holder group naming none and an empty
            data group. */
         for (uint8_t group = 1; group <= SYNC_RARE_DATA; group = (uint8_t)(group << 1)) {
@@ -261,6 +269,7 @@ static void build_real_records(void) {
 
 static void take_real(const sync_record_t *r) {
     take_u32((uint32_t)r->origin.relayed | (uint32_t)r->origin.seat << 8 | (uint32_t)r->origin.age << 16);
+    take_u32(r->origin.number);
     take_u32((uint32_t)r->slot | (uint32_t)r->generation_low << 16);
     take_u32((uint32_t)r->sim | (uint32_t)r->at_rest << 1 | (uint32_t)r->rest_stamped << 2);
     take_u32(r->rest_stamp);

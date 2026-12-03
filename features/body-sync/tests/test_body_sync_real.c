@@ -1163,6 +1163,46 @@ static void test_the_host_relays_no_old_owners_state_under_a_new_owner(void) {
 static uint8_t held_packet[1500];
 static uint32_t held_size, held_tick;
 
+static bool carries(const uint8_t *data, uint32_t size, uint16_t slot) {
+    static sync_codec_t codec;
+    static sync_record_t got[BODY_SYNC_BODIES_MAX];
+    TEST_ASSERT_TRUE(sync_codec_init(&codec, &LIMITS));
+    uint32_t count = 0;
+    char why[96];
+    TEST_ASSERT_TRUE(sync_packet_read(&codec, SEATS, data, size, got, BODY_SYNC_BODIES_MAX, &count, why, sizeof(why)));
+    for (uint32_t k = 0; k < count; k++) {
+        if (got[k].slot == slot) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Ticks every side until the host's packet to the guest carries `slot`, and holds that one back. */
+static void tick_until_held(uint16_t slot) {
+    for (int i = 0; i < 60; i++) {
+        tick_no++;
+        step(&host);
+        step(&guest);
+        step(&other);
+        state(&other, &host);
+        state(&guest, &host);
+        uint32_t size = 0;
+        TEST_ASSERT_TRUE(body_sync_write_state(host.sync, GUEST, held_packet, 1200, &size));
+        uint32_t n = host.numbers[GUEST]++;
+        body_sync_state_sent(host.sync, GUEST, n);
+        body_sync_resolve(host.sync, GUEST, n, true);
+        if (carries(held_packet, size, slot)) {
+            held_size = size;
+            held_tick = tick_no;
+            return;
+        }
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no, held_packet, size));
+        state(&host, &other);
+    }
+    TEST_FAIL_MESSAGE("the host never sent the body");
+}
+
 static void hold_back_host_state(uint16_t slot) {
     held_size = 0;
     TEST_ASSERT_TRUE(body_sync_write_state(host.sync, GUEST, held_packet, 1200, &held_size));
@@ -1422,6 +1462,140 @@ static void test_a_late_state_of_an_earlier_host_ownership_is_refused(void) {
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, held_tick, held_packet, held_size));
     body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &t1);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(t0.stale + count, t1.stale, "a late record of an earlier ownership was taken");
+}
+
+/* Delivers the held-back host packet's record of `slot`, alone, to the guest: it must be refused. */
+static void the_held_record_is_refused(uint16_t slot) {
+    static sync_codec_t codec;
+    static sync_record_t got[BODY_SYNC_BODIES_MAX];
+    static uint8_t one[256];
+    TEST_ASSERT_TRUE(sync_codec_init(&codec, &LIMITS));
+    uint32_t count = 0;
+    char why[96];
+    TEST_ASSERT_TRUE(sync_packet_read(&codec, SEATS, held_packet, held_size, got, BODY_SYNC_BODIES_MAX, &count, why, sizeof(why)));
+    sync_packet_writer_t w;
+    sync_packet_begin(&w, one, sizeof(one));
+    for (uint32_t k = 0; k < count; k++) {
+        if (got[k].slot == slot) {
+            TEST_ASSERT_TRUE(sync_packet_add(&w, &codec, &got[k]));
+        }
+    }
+    uint32_t size = sync_packet_finish(&w);
+    body_sync_traffic_t t0, t1;
+    body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &t0);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, held_tick, one, size));
+    body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &t1);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(t0.stale + 1u, t1.stale, "a late record of an earlier ownership was taken");
+}
+
+/* The guest has followed the other guest's box; the host's announcement of its own take reaches
+   it before any host state of the box. A relay of the other's, its newest sample, late, is of
+   the ownership before: refused. */
+static void test_an_announced_ownership_orders_before_its_first_state(void) {
+    the_other_drives_the_box();
+    const body_sync_id_t box = body_sync_id_make(5, 1);
+    tick_until_held(5);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, box, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    records(&host, &guest);
+    body_sync_authority_t seen;
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, box, &seen));
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, seen.seat, "the announcement did not reach the guest");
+    the_held_record_is_refused(5);
+}
+
+/* HOST -> other guest -> HOST, and the guest hears no state between: the announcement alone moves
+   its ownership past the host's first, whose late state is refused. */
+static void test_an_announcement_alone_moves_past_the_first_ownership(void) {
+    tick_all();
+    const body_sync_id_t box = body_sync_id_make(5, 1);
+    drives[drive_count++] = (drive_t){&host, 5, {1.0f, 0.0f, 0.0f}};
+    tick_until_held(5);
+    drive_count--;
+    grant(&other, box, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, box, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    records(&host, &guest);
+    records(&host, &other);
+    body_sync_authority_t seen;
+    TEST_ASSERT_TRUE(body_sync_authority(guest.sync, box, &seen));
+    TEST_ASSERT_TRUE_MESSAGE(seen.number != 0, "the announcement did not reach the guest");
+    the_held_record_is_refused(5);
+}
+
+/* HOST -> the guest -> HOST, the guest's own take and release: a host state from before its take,
+   late past the whole ownership, is of the first ownership and refused. */
+static void test_a_state_from_before_the_guests_own_take_is_refused_after_it(void) {
+    tick_all();
+    const body_sync_id_t box = body_sync_id_make(5, 1);
+    drives[drive_count++] = (drive_t){&host, 5, {1.0f, 0.0f, 0.0f}};
+    tick_until_held(5);
+    drive_count--;
+    grant(&guest, box, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, box));
+    for (int i = 0; i < 5; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, box));
+    records(&guest, &host);
+    records(&host, &guest);
+    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, box));
+    the_held_record_is_refused(5);
+}
+
+/* One record of the other guest's box at a tick far ahead of its clock, under the right number:
+   its pose is refused, and the host goes on taking the owner's ordinary ticks after it. */
+static void test_a_refused_future_tick_leaves_the_hosts_order(void) {
+    the_other_drives_the_box();
+    uint32_t size = 0;
+    for (int i = 0; i < 60 && size == 0; i++) {
+        tick_no++;
+        step(&host);
+        step(&guest);
+        step(&other);
+        TEST_ASSERT_TRUE(body_sync_write_state(other.sync, BODY_SYNC_SEAT_HOST, packet, 1200, &size));
+        if (!carries(packet, size, 5)) {
+            TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(host.sync, OTHER, tick_no, packet, size));
+            uint32_t m = other.numbers[BODY_SYNC_SEAT_HOST]++;
+            body_sync_state_sent(other.sync, BODY_SYNC_SEAT_HOST, m);
+            body_sync_resolve(other.sync, BODY_SYNC_SEAT_HOST, m, true);
+            size = 0;
+        }
+    }
+    TEST_ASSERT_TRUE_MESSAGE(size != 0, "the other guest never sent the box");
+    body_sync_traffic_t t0, t1;
+    body_sync_traffic(host.sync, OTHER, &t0);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(host.sync, OTHER, tick_no + 5000u, packet, size));
+    body_sync_traffic(host.sync, OTHER, &t1);
+    TEST_ASSERT_TRUE_MESSAGE(t1.rejected > t0.rejected, "the far tick was not refused");
+    uint32_t n = other.numbers[BODY_SYNC_SEAT_HOST]++;
+    body_sync_state_sent(other.sync, BODY_SYNC_SEAT_HOST, n);
+    body_sync_resolve(other.sync, BODY_SYNC_SEAT_HOST, n, true);
+    drives[drive_count - 1].v = (b3Vec3){-2.0f, 0.0f, 0.0f}; /* a coasting copy would go on the other way */
+    body_sync_traffic(host.sync, OTHER, &t0);
+    for (int i = 0; i < 60; i++) {
+        tick_all();
+    }
+    body_sync_traffic(host.sync, OTHER, &t1);
+    TEST_ASSERT_TRUE_MESSAGE(t1.stale - t0.stale < 10u, "the owner's ticks after the far one read as stale");
+    TEST_ASSERT_TRUE_MESSAGE(apart(other.bodies[5], host.bodies[5]) < 0.3f, "the host's copy froze behind the far tick");
+}
+
+/* The host's flags of a box change in the first packet after the guest's clock of the host
+   jumps: refused, its groups are known at the host all the same and never sent again. The copy
+   plays them once the clock recovers. */
+static void test_groups_of_a_refused_sample_play_after_the_clock_recovers(void) {
+    const body_sync_id_t box = body_sync_id_make(5, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_flags(host.sync, box, 3));
+    drives[drive_count++] = (drive_t){&host, 5, {1.0f, 0.0f, 0.0f}};
+    for (int i = 0; i < 20; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_EQUAL_UINT8(3, body_sync_flags(guest.sync, box));
+    guest_tick_offset = 200;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_flags(host.sync, box, 5));
+    for (int i = 0; i < 60; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(5, body_sync_flags(guest.sync, box), "the copy plays the flags from before the refused sample");
 }
 
 /* A tick far ahead of the clock is dropped and counted, and moves no copy; records the seam does
@@ -4727,6 +4901,11 @@ int main(void) {
     RUN_TEST(test_samples_the_clock_refuses_still_bring_the_owner);
     RUN_TEST(test_a_body_bound_after_its_states_takes_the_owner_from_the_stamps);
     RUN_TEST(test_a_late_state_of_an_earlier_host_ownership_is_refused);
+    RUN_TEST(test_an_announced_ownership_orders_before_its_first_state);
+    RUN_TEST(test_an_announcement_alone_moves_past_the_first_ownership);
+    RUN_TEST(test_a_state_from_before_the_guests_own_take_is_refused_after_it);
+    RUN_TEST(test_a_refused_future_tick_leaves_the_hosts_order);
+    RUN_TEST(test_groups_of_a_refused_sample_play_after_the_clock_recovers);
     RUN_TEST(test_only_honest_taken_records_move_a_timeline);
     RUN_TEST(test_a_copy_again_keeps_its_drawn_pose);
     RUN_TEST(test_the_data_rides_in_the_handover);

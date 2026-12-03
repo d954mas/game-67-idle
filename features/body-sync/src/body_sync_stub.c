@@ -540,7 +540,12 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
                 continue;
             }
         } else {
-            sync_authority_from_state(&s->authority, a, b->seat, b->number, b->hold);
+            /* Ordered against the body's one authority: a state of an older ownership, or of
+               another owner under the same number, is late (sync_authority_state_order). */
+            if (!sync_authority_state_order(&s->authority, a, b->seat, b->number, b->hold)) {
+                t->stale++;
+                continue;
+            }
             if (sync_authority_local(&s->authority, a)) {
                 /* The host's base while a claim waits: what the copy goes on with if it is refused. */
                 if (a->claim_pending) {

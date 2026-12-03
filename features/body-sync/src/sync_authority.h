@@ -520,6 +520,14 @@ uint32_t sync_authority_old_owner_drops(const sync_authority_t *a, body_sync_id_
    endpoint local: only an announcement or its own claim does. */
 void sync_authority_from_state(sync_authority_t *a, sync_authority_body_t *b, uint8_t seat, uint16_t number, uint8_t hold);
 
+/* Guest: a host state of the body on `timeline`, stamped with the authority `number` it was
+   taken under. The body's one authority orders it, whichever word moved that last (a stamp, the
+   authority group, an announcement, a grant, the bind): a newer number names the owner now
+   (sync_authority_from_state with `hold`). True when the state is of the ownership this guest
+   holds now; an older number, or another owner under the same one, is a late state. Numbers
+   compare on the 16-bit circle, newer within 32767 moves. */
+bool sync_authority_state_order(sync_authority_t *a, sync_authority_body_t *b, uint8_t timeline, uint16_t number, uint8_t hold);
+
 /* One reliable record from `seat`: FORMAT for bytes stub_wire refuses, its reason in `why`.
    A record naming no bound body counts in *stale. */
 body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uint32_t tick, const uint8_t *data, uint32_t size, uint32_t *stale,

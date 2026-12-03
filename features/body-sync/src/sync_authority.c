@@ -795,6 +795,13 @@ void sync_authority_from_state(sync_authority_t *a, sync_authority_body_t *b, ui
     guest_authority(a, b, &seen, false, NULL);
 }
 
+bool sync_authority_state_order(sync_authority_t *a, sync_authority_body_t *b, uint8_t timeline, uint16_t number, uint8_t hold) {
+    if (newer16(number, b->number)) {
+        sync_authority_from_state(a, b, timeline, number, hold);
+    }
+    return number == b->number && timeline == b->seat;
+}
+
 /* Host: a guest's take, answered here by the policy. Only the claimant hears the grant at once:
    the other guests read the new owner from the state the host relays, so a pile's takes do not
    cost an announcement per guest; one with its own claim pending hears its refusal. */

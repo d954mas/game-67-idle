@@ -15,7 +15,8 @@ static sync_record_t first[RECORDS_MAX], second[RECORDS_MAX];
 static uint8_t buffer[BUFFER_BYTES];
 
 static void same_record(const sync_record_t *a, const sync_record_t *b) {
-    FUZZ_CHECK(a->origin.relayed == b->origin.relayed && a->origin.seat == b->origin.seat && a->origin.age == b->origin.age);
+    FUZZ_CHECK(a->origin.relayed == b->origin.relayed && a->origin.seat == b->origin.seat && a->origin.age == b->origin.age &&
+               a->origin.number == b->origin.number);
     FUZZ_CHECK(a->slot == b->slot && a->generation_low == b->generation_low && a->sim == b->sim && a->at_rest == b->at_rest);
     for (int i = 0; i < 3; i++) {
         FUZZ_CHECK(fuzz_same_float(a->position[i], b->position[i]));
@@ -85,6 +86,9 @@ static void write_seeds(void) {
                 r.origin = (sync_origin_t){.relayed = true, .seat = (uint8_t)(fuzz_rand(&rng) % BODY_SYNC_SEATS_MAX),
                                            .age = (uint8_t)(fuzz_rand(&rng) % (SYNC_RELAY_AGE_MAX + 1u))};
             }
+            /* The ownership stamp in both forms: 0 in one bit, else the bit and 16, at both ends. */
+            const uint16_t stamps[4] = {0, 1, UINT16_MAX, (uint16_t)fuzz_rand(&rng)};
+            r.origin.number = stamps[(seed + i) % 4u];
             FUZZ_CHECK(sync_codec_limit(&codec, &r));
             FUZZ_CHECK(sync_packet_add(&w, &codec, &r));
         }

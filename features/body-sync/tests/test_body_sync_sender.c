@@ -503,13 +503,15 @@ static void test_rare_groups_go_with_their_timeline(void) {
     r.rare.kinematic = true;
     r.rare.locks = 0x3f;
     r.rare.flags = 9;
-    TEST_ASSERT_TRUE_MESSAGE(sync_receiver_merge_rare(&peer, 1, 20, &r), "groups with no pose held were dropped");
+    TEST_ASSERT_TRUE_MESSAGE(sync_receiver_merge_rare(&peer, 1, 20, &r, true), "groups with no pose held were dropped");
     TEST_ASSERT_FALSE(peer.bodies[4].has);
     sync_record_t plain = r;
     plain.rare.groups = 0;
     TEST_ASSERT_TRUE(sync_receiver_store(&peer, 1, 19, &plain)); /* the pose of an older record */
     TEST_ASSERT_TRUE(peer.bodies[4].known == (SYNC_RARE_MOTION | SYNC_RARE_FLAGS) && peer.bodies[4].rare.kinematic);
-    TEST_ASSERT_FALSE(sync_receiver_merge_rare(&peer, 1, 20, &r)); /* not newer on its timeline */
+    TEST_ASSERT_FALSE(sync_receiver_merge_rare(&peer, 1, 20, &r, true)); /* not newer on its timeline */
+    TEST_ASSERT_TRUE(sync_receiver_merge_rare(&peer, 1, 5000, &r, false)); /* groups of a refused far tick */
+    TEST_ASSERT_TRUE_MESSAGE(sync_receiver_merge_rare(&peer, 1, 21, &r, true), "a refused far tick shut out the groups after it");
     sync_record_t next = r;
     next.rare.groups = SYNC_RARE_AUTHORITY;
     next.rare.seat = 2;
@@ -676,21 +678,21 @@ static void test_rare_groups_are_sticky(void) {
     TEST_ASSERT_TRUE(peer.bodies[2].known & SYNC_RARE_FLAGS);
 }
 
-/* The host's intake: tick order first, so a late packet neither counts nor moves the number
-   back; poses count under the number declared. */
-static void test_the_host_intake_orders_before_it_declares(void) {
+/* The host's intake: a guest's state is taken under the owner's seat and stamped with its
+   number; only a taken pose moves the seat's tick order, so neither a refused far tick nor a
+   rejected one shuts out the ticks after it. */
+static void test_the_host_intake_orders_only_taken_poses(void) {
     sync_receiver_init(&peer, 60, 100.0f);
     sync_record_t r;
     memset(&r, 0, sizeof(r));
     r.slot = 8;
     r.rotation[3] = 1.0f;
-    TEST_ASSERT_EQUAL(SYNC_INTAKE_REJECTED, sync_receiver_host_intake(&peer, 1, 10, &r, 1, 3)); /* nothing declared */
-    r.rare.groups = SYNC_RARE_AUTHORITY;
-    r.rare.number = 3;
+    TEST_ASSERT_EQUAL(SYNC_INTAKE_REJECTED, sync_receiver_host_intake(&peer, 1, 10, &r, 1, 3)); /* stamped 0 */
+    r.origin.number = 3;
     TEST_ASSERT_EQUAL(SYNC_INTAKE_TAKE, sync_receiver_host_intake(&peer, 1, 11, &r, 1, 3));
-    r.rare.number = 2;
-    TEST_ASSERT_EQUAL(SYNC_INTAKE_STALE, sync_receiver_host_intake(&peer, 1, 9, &r, 1, 3)); /* late, an old number */
-    r.rare.groups = 0;
+    sync_receiver_host_ordered(&peer, 1, 8, 11);
+    TEST_ASSERT_EQUAL(SYNC_INTAKE_STALE, sync_receiver_host_intake(&peer, 1, 9, &r, 1, 3)); /* late */
+    TEST_ASSERT_EQUAL(SYNC_INTAKE_TAKE, sync_receiver_host_intake(&peer, 1, 5000, &r, 1, 3)); /* not taken after all */
     TEST_ASSERT_EQUAL(SYNC_INTAKE_TAKE, sync_receiver_host_intake(&peer, 1, 12, &r, 1, 3));
     TEST_ASSERT_EQUAL(SYNC_INTAKE_REJECTED, sync_receiver_host_intake(&peer, 1, 13, &r, 2, 3)); /* not that seat's */
     TEST_ASSERT_EQUAL(SYNC_INTAKE_REJECTED, sync_receiver_host_intake(&peer, 1, 14, &r, 1, 4)); /* a newer number */
@@ -752,7 +754,7 @@ int main(void) {
     RUN_TEST(test_an_unsent_packet_resets_no_priority);
     RUN_TEST(test_a_budget_too_small_is_refused);
     RUN_TEST(test_rare_groups_are_sticky);
-    RUN_TEST(test_the_host_intake_orders_before_it_declares);
+    RUN_TEST(test_the_host_intake_orders_only_taken_poses);
     RUN_TEST(test_a_hit_goes_out_at_once);
     RUN_TEST(test_rest_resends_leave_the_staleness_alone);
     return UNITY_END();

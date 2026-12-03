@@ -1103,6 +1103,42 @@ static void tick_dark(void) {
     step(&other);
 }
 
+/* HOST -> the guest -> HOST, the guest's own take and release: a host state from before its take,
+   late past the whole ownership, is of the first ownership and plays nothing. */
+static void test_a_state_from_before_a_guests_own_take_plays_nothing_after_it(void) {
+    static uint8_t late[8][CAPACITY + 64];
+    static uint32_t late_size[8];
+    tick_all();
+    tick_all();
+    const b3Vec3 start = b3Body_GetPosition(guest.bodies[0]);
+    b3Body_SetLinearVelocity(host.bodies[0], (b3Vec3){0.0f, 0.5f, 0.0f}); /* awake: sent this tick */
+    tick_dark();
+    uint32_t held = 0, size = 0;
+    while (held < 8 && body_sync_write_state(host.sync, GUEST, late[held], CAPACITY, &size)) {
+        late_size[held++] = size;
+        uint32_t n = numbers[BODY_SYNC_SEAT_HOST][GUEST]++;
+        body_sync_state_sent(host.sync, GUEST, n);
+        body_sync_resolve(host.sync, GUEST, n, true);
+    }
+    const uint32_t late_tick = tick_no;
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0));
+    b3Body_SetTransform(guest.bodies[0], (b3Vec3){start.x + 5.0f, start.y, start.z}, b3Quat_identity);
+    for (int i = 0; i < 10; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
+    records(&guest, &host);
+    records(&host, &guest);
+    for (uint32_t k = 0; k < held; k++) {
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, late_tick, late[k], late_size[k]));
+    }
+    for (int i = 0; i < 40; i++) {
+        tick_dark();
+        TEST_ASSERT_TRUE_MESSAGE(b3Body_GetPosition(guest.bodies[0]).x > start.x + 4.0f, "the copy went back to the pose from before the guest's take");
+    }
+}
+
 /* A handover does not wait for the state that would carry the body's flags and locks: the grant
    and the release carry them. The type is the hold's on both sides. */
 static void test_a_handover_carries_flags_and_locks(void) {
@@ -2476,6 +2512,7 @@ int main(void) {
     RUN_TEST(test_locks_follow_the_last_owner_when_its_seat_leaves);
     RUN_TEST(test_locks_follow_the_last_owner_on_a_forced_move);
     RUN_TEST(test_no_copy_goes_back_to_an_old_owners_pose);
+    RUN_TEST(test_a_state_from_before_a_guests_own_take_plays_nothing_after_it);
     RUN_TEST(test_a_handover_carries_flags_and_locks);
     RUN_TEST(test_a_grant_of_the_hosts_body_carries_the_hosts_flags);
     RUN_TEST(test_a_grant_as_an_unclaimable_hold_is_refused);

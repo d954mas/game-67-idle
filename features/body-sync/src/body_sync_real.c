@@ -841,6 +841,14 @@ static void note_received(body_sync_t *s, sync_authority_body_t *a, const sync_r
     }
 }
 
+/* Playback plays the groups the receiver holds, never a record's own: a group merged from a
+   sample the clock refused, sent once and acknowledged, plays with the poses after it. */
+static void file_merged(body_sync_t *s, uint8_t timeline, uint32_t sample, const sync_record_t *r) {
+    sync_record_t filed = *r;
+    filed.rare = s->receiver.bodies[r->slot].rare;
+    sync_playback_file(&s->playback, timeline, sample, &filed);
+}
+
 body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_t tick, const uint8_t *data, uint32_t size) {
     if (!seat_ok(s, seat) || !s->joined[seat] || (!is_host(s) && seat != BODY_SYNC_SEAT_HOST)) {
         return invalid(s, "receive_state: not a seat this side hears");
@@ -893,15 +901,11 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
         } else {
             /* The host stamps every record with the ownership it was taken under: an older one is
                late, whatever its arrival; a newer one names the owner now, the authority group
-               with it or not (sync_receiver_stamp). */
-            sync_stamp_t stamp = sync_receiver_stamp(&s->receiver, r->slot, timeline, r->origin.number, a->seat, a->number);
-            if (stamp == SYNC_STAMP_OLDER) {
+               with it or not (sync_authority_state_order). */
+            uint8_t hold = (r->rare.groups & SYNC_RARE_AUTHORITY) ? r->rare.hold : a->has_in ? a->in_hold : a->hold;
+            if (!sync_authority_state_order(&s->authority, a, timeline, r->origin.number, hold)) {
                 t->stale++;
                 continue;
-            }
-            if (stamp == SYNC_STAMP_NEWER) {
-                uint8_t hold = (r->rare.groups & SYNC_RARE_AUTHORITY) ? r->rare.hold : a->has_in ? a->in_hold : a->hold;
-                sync_authority_from_state(&s->authority, a, timeline, r->origin.number, hold);
             }
         }
         /* A body this guest holds and claims nothing of: the host sends it nothing once a claim
@@ -921,7 +925,7 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
            alone its pose is dropped, a run of them restarts the clock (sync_playback_admit). */
         if (!sync_playback_admit(&s->playback, timeline, sample, s->now)) {
             t->rejected++;
-            if (sync_receiver_merge_rare(&s->receiver, timeline, sample, r)) {
+            if (sync_receiver_merge_rare(&s->receiver, timeline, sample, r, false)) {
                 body_sync_authority_t now;
                 sync_authority_describe(&s->authority, a, &now);
                 note_received(s, a, &s->receiver.bodies[r->slot], r, claiming ? held : (uint8_t)now.hold,
@@ -932,9 +936,10 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
         if (claiming) {
             /* Not applied, yet buffered: the host's state of a body this guest still claims is
                what the copy plays once it is one again. */
+            const bool merged = sync_receiver_merge_rare(&s->receiver, timeline, sample, r, true);
             sync_playback_arrival(&s->playback, timeline, sample, s->now);
-            sync_playback_file(&s->playback, timeline, sample, r);
-            if (sync_receiver_merge_rare(&s->receiver, timeline, sample, r)) {
+            file_merged(s, timeline, sample, r);
+            if (merged) {
                 note_received(s, a, &s->receiver.bodies[r->slot], r, held, a->has_in ? a->in_flags : a->flags, false, t);
             }
             continue;
@@ -946,9 +951,12 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
             continue;
         }
         s->entries[r->slot].in_number = a->number;
+        if (is_host(s)) {
+            sync_receiver_host_ordered(&s->receiver, seat, r->slot, tick);
+        }
         /* The clock hears only what the seam took: a record dropped above moves no timeline. */
         sync_playback_arrival(&s->playback, timeline, sample, s->now);
-        sync_playback_file(&s->playback, timeline, sample, r);
+        file_merged(s, timeline, sample, r);
         body_sync_authority_t now;
         sync_authority_describe(&s->authority, a, &now);
         note_received(s, a, &s->receiver.bodies[r->slot], r, (uint8_t)now.hold, a->flags, true, t);

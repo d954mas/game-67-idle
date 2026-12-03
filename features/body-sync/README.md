@@ -249,10 +249,15 @@ take any of them back at any tick, with velocities); the host sends each
 guest every body that guest does not simulate as copy records, relaying other
 guests' bodies from what it decoded. A rest pose goes out as the precise
 record (sim at rest, no velocities) both ways: it is what the worlds agree on
-and where a new owner starts. A guest declares its authority number in the
-authority group; the host takes its poses only under the current number, and
-a guest's records count in that guest's tick order: a late packet neither
-counts nor moves the declared number back. The reliable records that move
+and where a new owner starts. Every record carries the body's authority
+number it was taken under (the ownership stamp). The host takes a guest's poses
+only from the owner and under the current number, in that guest's tick order,
+which only a taken pose moves: a late packet is stale, and a tick the clock
+refuses shuts out none after it. A guest orders the host's records by the same
+number against the one authority it holds of the body, whatever moved it last
+(a stamp, an announcement, a grant, the table): an older number, or another
+owner under the same one, is late; a newer one names the owner on the spot. The
+reliable records that move
 authority (a grant, a forced move, a release) carry the body's flags, motion
 type and locks, so a handover never waits for the state that would carry
 them; a new owner that changed them itself since its claim keeps its own.
