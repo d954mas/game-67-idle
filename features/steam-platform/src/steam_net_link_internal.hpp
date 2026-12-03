@@ -6,6 +6,7 @@
    callbacks and the per-frame hook, the fake network), steam_net_link_closing.cpp the closes
    that outlive their peer. */
 
+#include "steam_net_link_closes.h"
 #include "steam_net_link_common.h"
 
 #include "features/net_link/net_link_transport.h"
@@ -40,15 +41,18 @@ struct peer {
 struct link {
     net_link_t base; /* first: net_link.h's calls hand this pointer back */
     bool host;
+    bool p2p;
     bool orphaned; /* the platform stopped under it: no Steam call is valid any more */
     uint8_t keepalive_lane;
     uint32_t index;
     uint32_t serial;
     steam_net_link_settings_t settings;
     HSteamListenSocket listen;
-    SteamNetworkingIPAddr local; /* host */
+    steam_net_link_address_t local; /* host: what its socket holds */
     HSteamNetPollGroup group;
-    SteamNetworkingIPAddr remote; /* guest */
+    SteamNetworkingIPAddr remote; /* IP guest */
+    uint64_t remote_id;           /* P2P guest */
+    int virtual_port;             /* P2P */
     SteamNetworkingMicroseconds connect_deadline_us;
     uint32_t next_handle;
     steam_net_link_ledger_t ledger;
@@ -67,7 +71,7 @@ void module_detach(link *l);
 /* steam_net_link_closing.cpp: closes that outlive their peer. */
 /* Takes over a connection net_link_close ended: no longer read, closed with `code` once Steam has
    everything acknowledged. `socket` is the host's listen socket it came through, or invalid. */
-void closing_take(HSteamNetConnection conn, int code, int32_t timeout_ms, int32_t close_wait_ms, HSteamListenSocket socket, const SteamNetworkingIPAddr &local);
+void closing_take(HSteamNetConnection conn, int code, int32_t timeout_ms, int32_t close_wait_ms, HSteamListenSocket socket, const steam_net_link_address_t &local);
 /* True when `conn` is a close in hand; a report that it ended frees it. */
 bool closing_status(HSteamNetConnection conn, const SteamNetConnectionInfo_t &info);
 void closing_frame(SteamNetworkingMicroseconds now);
@@ -77,13 +81,18 @@ bool closing_keeps(HSteamListenSocket socket);
 /* A destroyed host's socket, kept for its closes: newcomers are turned away. */
 bool closing_turns_away(HSteamListenSocket socket);
 /* Hosting again on `local`: cuts the closes that keep a socket there; true when there were any. */
-bool closing_take_port(const SteamNetworkingIPAddr &local);
+bool closing_take_port(const steam_net_link_address_t &local);
+steam_net_link_address_t address_key(const SteamNetworkingIPAddr &local);
 bool closing_any();
 void closing_forget();
 /* Closes a listen socket. Steam frees its port a moment later, from its own thread: a bind there
    may fail until closing_port_due(), which is zero while no socket was closed lately. */
 void closing_close_socket(HSteamListenSocket socket);
 SteamNetworkingMicroseconds closing_port_due();
+
+/* Test hook: P2P connects opened from now on leave ICE out, so Steam can only relay. Never set
+   by a game: the route is Steam's and the player's choice. */
+void test_force_relay(bool on);
 
 /* steam_net_link.cpp, called by the module */
 void link_incoming(link *l, HSteamNetConnection conn, const SteamNetConnectionInfo_t &info);

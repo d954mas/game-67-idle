@@ -137,6 +137,19 @@ typedef struct steam_net_link_fake_values {
 steam_net_link_fake_values_t steam_net_link_fake_values(const steam_net_link_fake_t *fake);
 int32_t steam_net_link_reorder_ms(float reorder_ms);
 
+/* A SteamID a P2P guest may dial: an individual account (type 1) of a real universe (1..4) with
+   an account number and a user instance (0..4), as CSteamID::IsValid has it. */
+bool steam_net_link_steam_id_valid(uint64_t steam_id);
+
+/* SteamNetConnectionInfo_t::m_nFlags bits, checked against Steam's header in the C++ build. */
+enum {
+    STEAM_NET_LINK_INFO_LOOPBACK = 4,
+    STEAM_NET_LINK_INFO_RELAYED = 16,
+};
+
+/* The route of a connection by its info flags; Steam's in-process buffers before the relay. */
+steam_net_link_route_t steam_net_link_route_of(int info_flags);
+
 #ifdef __cplusplus
 }
 #endif

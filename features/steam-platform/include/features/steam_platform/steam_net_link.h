@@ -100,7 +100,7 @@ typedef struct steam_net_link_config {
     /* IP mode, development only: a peer on this machine may connect while Steam cannot
        prove who it is (no certificate yet, Steam offline). Set it on both ends: with only one,
        the connect succeeds or fails by whether the certificates happen to be ready. Such a
-       peer's identity is the SteamID it claims, unchecked. */
+       peer's identity is the SteamID it claims, unchecked. P2P ignores it. */
     bool local_without_proof;
 } steam_net_link_config_t;
 
@@ -131,6 +131,41 @@ net_link_t *steam_net_link_host_ip(const steam_net_link_config_t *config, const 
    or DISCONNECTED follows. A disconnected guest link stays dead: open a new one to return.
    NULL also when the address does not parse or names a port. */
 net_link_t *steam_net_link_join_ip(const steam_net_link_config_t *config, const char *address, uint16_t port);
+
+/* P2P mode: the guest names the host by its SteamID and Steam's backend introduces them; no
+   address is ever typed or shown. Steam picks the route, a direct path where both networks
+   allow one or its relay network, by its own defaults and the player's Steam settings; this
+   transport never overrides them. Everything else (lanes, closes, keepalives, deadlines) is as
+   in IP mode.
+
+   `virtual_port` tells apart listen sockets of one SteamID, 0..STEAM_NET_LINK_VIRTUAL_PORT_MAX
+   (Steam asks for a small number; most games use 0).
+
+   The first P2P open of a start asks Steam for the relay network, which takes a few seconds; a
+   guest waits for it and for its certificate before it dials, both within connect_timeout_s.
+   A deadline that passes during that wait, or a relay network Steam cannot try, reads
+   TRANSPORT, as this side could not even try.
+
+   NULL when the config is out of range, the port is outside its range, the SteamID is not an
+   individual account (guest), STEAM_NET_LINK_LINKS_MAX links are open, or Steam is not
+   ready. A destroyed host keeps its socket for its closes as in IP mode; hosting again on that
+   virtual port ends the wait. */
+enum { STEAM_NET_LINK_VIRTUAL_PORT_MAX = 999 };
+
+net_link_t *steam_net_link_host_p2p(const steam_net_link_config_t *config, int virtual_port);
+net_link_t *steam_net_link_join_p2p(const steam_net_link_config_t *config, uint64_t steam_id, int virtual_port);
+
+/* How a connected peer's packets travel, where Steam tells it. */
+typedef enum steam_net_link_route {
+    STEAM_NET_LINK_ROUTE_NONE = 0, /* not a connected peer of a Steam link, or no SDK */
+    STEAM_NET_LINK_ROUTE_DIRECT,   /* UDP between the two machines */
+    STEAM_NET_LINK_ROUTE_RELAYED,  /* through Steam's relays (or a TURN server) */
+    STEAM_NET_LINK_ROUTE_LOCAL,    /* both ends in this process: Steam's buffers, no network */
+} steam_net_link_route_t;
+
+/* Kept apart from net_link_stats, whose fields every transport fills; it may change while
+   connected, as Steam moves to a better path. */
+steam_net_link_route_t steam_net_link_route(const net_link_t *link, net_link_peer_t peer);
 
 /* True while a close made through net_link_close is in hand, on a host or a guest, whether its
    link is destroyed or not. A close is in hand until Steam reports everything sent before it

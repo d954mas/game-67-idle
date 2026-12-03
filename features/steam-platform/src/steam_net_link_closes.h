@@ -21,10 +21,15 @@ extern "C" {
 
 enum { STEAM_NET_LINK_CLOSES_MAX = 32, STEAM_NET_LINK_ADDRESS_BYTES = 20 };
 
-/* A listen socket's local address, compared byte for byte. */
+/* What a listen socket holds, compared byte for byte: an IP socket's local address in the
+   first 18 bytes (the last two zero), or a P2P socket's virtual port. */
 typedef struct steam_net_link_address {
     uint8_t bytes[STEAM_NET_LINK_ADDRESS_BYTES];
 } steam_net_link_address_t;
+
+/* A P2P socket's key: never equal to an IP address's, so hosting again on one never cuts the
+   closes kept on the other. */
+steam_net_link_address_t steam_net_link_address_virtual(int virtual_port);
 
 typedef struct steam_net_link_close_entry {
     bool used;
@@ -103,21 +108,37 @@ bool steam_net_link_closes_any(const steam_net_link_closes_t *closes);
 /* The platform stopped: Steam's shutdown already cut every connection and socket. */
 void steam_net_link_closes_forget(steam_net_link_closes_t *closes);
 
-/* Wait for the certificate, dial now, or give up (TRANSPORT): the deadline comes first, so a
-   certificate that lands in the frame the deadline passes is too late. */
+/* Wait for what a connect needs, dial now, or give up (TRANSPORT): the deadline comes first,
+   so a certificate or relay that lands in the frame the deadline passes is too late. A P2P
+   connect needs this process's certificate and the relay network; an IP connect only the
+   certificate, and passes the relay as CURRENT. */
 typedef enum steam_net_link_dial {
     STEAM_NET_LINK_DIAL_WAIT = 1,
     STEAM_NET_LINK_DIAL_NOW,
     STEAM_NET_LINK_DIAL_GIVE_UP,
 } steam_net_link_dial_t;
 
-typedef enum steam_net_link_certificate {
-    STEAM_NET_LINK_CERTIFICATE_PENDING = 1,
-    STEAM_NET_LINK_CERTIFICATE_CURRENT,
-    STEAM_NET_LINK_CERTIFICATE_FAILED,
-} steam_net_link_certificate_t;
+typedef enum steam_net_link_access {
+    STEAM_NET_LINK_ACCESS_PENDING = 1,
+    STEAM_NET_LINK_ACCESS_CURRENT,
+    STEAM_NET_LINK_ACCESS_FAILED,
+} steam_net_link_access_t;
 
-steam_net_link_dial_t steam_net_link_dial_decision(int64_t now_us, int64_t deadline_us, steam_net_link_certificate_t certificate);
+/* ESteamNetworkingAvailability, checked against Steam's header in the C++ build. */
+enum {
+    STEAM_NET_LINK_AVAILABILITY_CANNOT_TRY = -102,
+    STEAM_NET_LINK_AVAILABILITY_FAILED = -101,
+    STEAM_NET_LINK_AVAILABILITY_CURRENT = 100,
+};
+
+/* The certificate fails for good when Steam says it failed or cannot try. */
+steam_net_link_access_t steam_net_link_certificate_access(int availability);
+
+/* Steam keeps retrying the relay network after a failure by itself, so only "cannot try" ends
+   the wait before the deadline. */
+steam_net_link_access_t steam_net_link_relay_access(int availability);
+
+steam_net_link_dial_t steam_net_link_dial_decision(int64_t now_us, int64_t deadline_us, steam_net_link_access_t certificate, steam_net_link_access_t relay);
 
 #ifdef __cplusplus
 }

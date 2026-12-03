@@ -145,9 +145,35 @@ bool steam_net_link_closes_any(const steam_net_link_closes_t *closes) {
 
 void steam_net_link_closes_forget(steam_net_link_closes_t *closes) { memset(closes, 0, sizeof *closes); }
 
-steam_net_link_dial_t steam_net_link_dial_decision(int64_t now_us, int64_t deadline_us, steam_net_link_certificate_t certificate) {
-    if (now_us >= deadline_us || certificate == STEAM_NET_LINK_CERTIFICATE_FAILED) {
+steam_net_link_address_t steam_net_link_address_virtual(int virtual_port) {
+    steam_net_link_address_t key;
+    memset(&key, 0, sizeof key);
+    const uint32_t port = (uint32_t)virtual_port;
+    key.bytes[0] = (uint8_t)port;
+    key.bytes[1] = (uint8_t)(port >> 8);
+    key.bytes[2] = (uint8_t)(port >> 16);
+    key.bytes[3] = (uint8_t)(port >> 24);
+    key.bytes[STEAM_NET_LINK_ADDRESS_BYTES - 1] = 1;
+    return key;
+}
+
+steam_net_link_access_t steam_net_link_certificate_access(int availability) {
+    if (availability == STEAM_NET_LINK_AVAILABILITY_CURRENT) {
+        return STEAM_NET_LINK_ACCESS_CURRENT;
+    }
+    return availability == STEAM_NET_LINK_AVAILABILITY_FAILED || availability == STEAM_NET_LINK_AVAILABILITY_CANNOT_TRY ? STEAM_NET_LINK_ACCESS_FAILED : STEAM_NET_LINK_ACCESS_PENDING;
+}
+
+steam_net_link_access_t steam_net_link_relay_access(int availability) {
+    if (availability == STEAM_NET_LINK_AVAILABILITY_CURRENT) {
+        return STEAM_NET_LINK_ACCESS_CURRENT;
+    }
+    return availability == STEAM_NET_LINK_AVAILABILITY_CANNOT_TRY ? STEAM_NET_LINK_ACCESS_FAILED : STEAM_NET_LINK_ACCESS_PENDING;
+}
+
+steam_net_link_dial_t steam_net_link_dial_decision(int64_t now_us, int64_t deadline_us, steam_net_link_access_t certificate, steam_net_link_access_t relay) {
+    if (now_us >= deadline_us || certificate == STEAM_NET_LINK_ACCESS_FAILED || relay == STEAM_NET_LINK_ACCESS_FAILED) {
         return STEAM_NET_LINK_DIAL_GIVE_UP;
     }
-    return certificate == STEAM_NET_LINK_CERTIFICATE_CURRENT ? STEAM_NET_LINK_DIAL_NOW : STEAM_NET_LINK_DIAL_WAIT;
+    return certificate == STEAM_NET_LINK_ACCESS_CURRENT && relay == STEAM_NET_LINK_ACCESS_CURRENT ? STEAM_NET_LINK_DIAL_NOW : STEAM_NET_LINK_DIAL_WAIT;
 }

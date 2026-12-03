@@ -75,6 +75,8 @@ if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK)
     add_test(NAME steam_net_link_closes_live COMMAND steam_net_link_closes_live)
     set_tests_properties(steam_net_link_closes_live PROPERTIES LABELS "slow" SKIP_RETURN_CODE 77 TIMEOUT 300)
     # Starts itself again as the guest processes.
+    # Two accounts on two machines; built, never run by CTest (see the README).
+    _steam_net_link_live(steam_net_link_p2p_check steam_net_link_p2p_check.cpp)
     _steam_net_link_live(steam_net_link_two_windows steam_net_link_two_windows.cpp)
     add_test(NAME steam_net_link_two_windows COMMAND steam_net_link_two_windows)
     set_tests_properties(steam_net_link_two_windows PROPERTIES LABELS "slow" SKIP_RETURN_CODE 77 TIMEOUT 240)

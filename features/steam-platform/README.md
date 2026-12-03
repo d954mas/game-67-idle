@@ -179,8 +179,33 @@ else is `net_link.h`.
 |---|---|
 | `steam_net_link_host_ip(config, address, port)` | A host link listening on `port`: on every interface for a NULL `address`, on `"127.0.0.1"` for this machine only (loopback, nothing a firewall filters). NULL for a bad config, port 0, a taken port, a bad address or one that names a port, 8 links open, or a platform not ready. An open right after a host of this process left the port waits for Steam to free it, 250 ms at most. |
 | `steam_net_link_join_ip(config, address, port)` | A guest link dialling `address:port`; CONNECTED or DISCONNECTED follows. |
+| `steam_net_link_host_p2p(config, virtual_port)` | A host link on `CreateListenSocketP2P`: guests find it by this account's SteamID and `virtual_port` (0..999, Steam asks for a small number; most games use 0). NULL for a bad config or port, 8 links open, or a platform not ready. |
+| `steam_net_link_join_p2p(config, steam_id, virtual_port)` | A guest link on `ConnectP2P` to that SteamID. NULL also for a SteamID that is not an individual account (`CSteamID::IsValid`'s rules: universe 1..4, type 1, an account number, instance 0..4). It dials once this process has its certificate and Steam's relay network is usable, within `connect_timeout_s`; a deadline that passes first, or a relay network Steam cannot try, reads TRANSPORT. |
+| `steam_net_link_route(link, peer)` | How a connected peer's packets go: `DIRECT`, `RELAYED` (Steam's relays or TURN) or `LOCAL` (both ends in this process), from `GetConnectionInfo`'s flags; `NONE` for anything else and without the SDK. It may change while connected. |
 | `steam_net_link_lingering()` | True while a close made through `net_link_close` is in hand (host or guest, link destroyed or not); false by itself within `close_wait_s` plus 3 s (8 s by default), false without the SDK or a ready platform. |
 | `steam_net_link_set_fake(send, recv, reorder_ms)` | Steam's process-wide fake loss, lag, reorder and duplicates, clamped. Steam's own shutdown clears them: fake loss set before a stop was gone after the next start, which the probe records. |
+
+P2P mode is the IP mode's link with two other opens: the same lanes, closes
+in hand, keepalives, ledger and certificate wait. What differs:
+
+- The first P2P open of a start calls `InitRelayNetworkAccess`; Steam takes a
+  few seconds to join the relay network. A guest's wait for its certificate
+  (`steam_net_link_dial_decision`, pure C) also waits for
+  `GetRelayNetworkStatus` to be current. Steam retries the relay network after a
+  failure by itself, so only "cannot try" ends that wait early.
+- The route is Steam's and the player's: the link sets no
+  `P2P_Transport_ICE_Enable` or any other route option, so Steam's defaults and
+  the player's Steam settings decide between a direct path and the relay. Only
+  a test hook (`steam_net_link::test_force_relay`, in the internal header) leaves
+  ICE out, so a check can force the relay.
+- The route is a call of its own rather than a field of `net_link_stats_t`:
+  those fields are what every transport fills, and a Steam-only one there would
+  be a value the other transports could only leave empty.
+- A host's listen socket is keyed by its virtual port in the table of closes in
+  hand: hosting again on that virtual port ends the wait of the closes kept on
+  the old socket, as hosting again on an IP address and port does. The two
+  keys never meet.
+- `local_without_proof` is ignored: P2P always needs the certificate.
 
 Shutdown order: destroy every link, run frames while
 `steam_net_link_lingering()`, then `steam_platform_stop()`. A stop cuts every
@@ -376,6 +401,8 @@ nothing of ours per message or event. Steam allocates its own messages.
   certificate does not come in time, since the case exists for that branch);
   a host process that sends 400 KB, closes, destroys and lingers before its
   stop delivers all of it and its code to this process.
+- `steam_net_link_p2p_check` (only with the SDK, built and never run by
+  CTest): the check for two accounts on two machines, below.
 - `steam_live_no_client_skips` and `steam_live_no_client_fails_when_required`
   (only with the SDK, `slow`: they run the live executables, though they never
   touch Steam): every live run above on its simulated no-client path exits 77,
@@ -393,6 +420,31 @@ claims Steam was there sets `STEAM_PLATFORM_REQUIRE_CLIENT=1`, and then a
 missing client fails every live run:
 `cmake -E env STEAM_PLATFORM_REQUIRE_CLIENT=1 ctest --test-dir <tree> -j4 -R steam -L "core|slow"`.
 - `node features/validate_contracts.mjs` checks this contract.
+
+### Two machines over P2P
+
+`steam_net_link_p2p_check` connects two Steam accounts through Steam's
+backend and runs a fixed exchange: the connect, the host's identity, a
+reliable message on each of three lanes both ways, 50 unreliable ones, a
+400 KB reliable message there and back, the stats, and a close by the host
+with an app code. The guest prints PASS or FAIL per step and the route; exit
+0 means every step passed.
+
+1. Copy one folder to each machine: `steam_net_link_p2p_check.exe` from a
+   Release build (static runtime, so nothing else needs installing),
+   `steam_api64.dll` from the SDK's `redistributable_bin/win64`, and a
+   `steam_appid.txt` holding `480`. None of it enters git.
+2. On each machine, Steam runs and is signed in, each with its own account.
+3. Host: `steam_net_link_p2p_check --host`. It prints its SteamID masked and
+   one line `copy for the guest:  --join <id>`, the only place the full id is
+   shown.
+4. Guest: `steam_net_link_p2p_check --join <id>`, then again with `--relay`,
+   which forces the relay on the guest's side through the test hook.
+5. Host restart check: `--join <id> --watch 60`, then close the host's window
+   while the guest watches, and start it again; the guest prints what it reads
+   and when.
+
+`--port N` picks another virtual port on both sides.
 
 ## Compatibility
 
@@ -450,8 +502,8 @@ was fetched goes first, a peer's connection is drained before its
 DISCONNECTED, then the poll group). Only the C++ files include Steam's headers. They never cache
 `SteamNetworkingSockets()`, whose pointer changes across a stop and start,
 never call `ISteamNetworkingSockets::RunCallbacks` and never set the
-library's function-pointer callbacks. Relayed P2P (`CreateListenSocketP2P`,
-`ConnectP2P` to a SteamID) is the next pair of opens of this target, on the
-same link code; lobbies and invitations (`GameLobbyJoinRequested_t`,
+library's function-pointer callbacks. P2P (`CreateListenSocketP2P`,
+`ConnectP2P` to a SteamID) is a second pair of opens on the same link code;
+lobbies and invitations (`GameLobbyJoinRequested_t`,
 `CreateLobby` results) extend the first target through new events and the
 call results above. Install: [INSTALL.md](INSTALL.md).

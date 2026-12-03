@@ -10,7 +10,6 @@
 
 #include <string.h>
 
-static_assert(sizeof(SteamNetworkingIPAddr) <= STEAM_NET_LINK_ADDRESS_BYTES, "address key");
 static_assert(sizeof(HSteamNetConnection) == sizeof(uint32_t) && sizeof(HSteamListenSocket) == sizeof(uint32_t), "opaque handles");
 
 namespace steam_net_link {
@@ -25,11 +24,6 @@ SteamNetworkingMicroseconds s_port_due_us;
 ISteamNetworkingSockets *sockets() { return SteamNetworkingSockets(); }
 SteamNetworkingMicroseconds now_us() { return SteamNetworkingUtils()->GetLocalTimestamp(); }
 
-steam_net_link_address_t key_of(const SteamNetworkingIPAddr &local) {
-    steam_net_link_address_t key{};
-    memcpy(key.bytes, &local, sizeof local);
-    return key;
-}
 
 steam_net_link_close_probe_t probe(void *, uint32_t conn) {
     SteamNetConnectionRealTimeStatus_t status{};
@@ -59,13 +53,12 @@ void perform(const steam_net_link_close_actions_t &todo) {
 
 } // namespace
 
-void closing_take(HSteamNetConnection conn, int code, int32_t timeout_ms, int32_t close_wait_ms, HSteamListenSocket socket, const SteamNetworkingIPAddr &local) {
+void closing_take(HSteamNetConnection conn, int code, int32_t timeout_ms, int32_t close_wait_ms, HSteamListenSocket socket, const steam_net_link_address_t &local) {
     /* Nothing more is read from it: its messages stay in Steam until the close discards them. */
     sockets()->SetConnectionPollGroup(conn, k_HSteamNetPollGroup_Invalid);
     sockets()->FlushMessagesOnConnection(conn);
     steam_net_link_close_actions_t todo{};
-    const steam_net_link_address_t key = key_of(local);
-    steam_net_link_closes_take(&s_closes, conn, code, timeout_ms, static_cast<int64_t>(close_wait_ms) * 1000, socket, &key, now_us(), &todo);
+    steam_net_link_closes_take(&s_closes, conn, code, timeout_ms, static_cast<int64_t>(close_wait_ms) * 1000, socket, &local, now_us(), &todo);
     perform(todo);
 }
 
@@ -94,10 +87,16 @@ bool closing_keeps(HSteamListenSocket socket) { return steam_net_link_closes_kee
 
 bool closing_turns_away(HSteamListenSocket socket) { return steam_net_link_closes_turns_away(&s_closes, socket); }
 
-bool closing_take_port(const SteamNetworkingIPAddr &local) {
+steam_net_link_address_t address_key(const SteamNetworkingIPAddr &local) {
+    static_assert(sizeof local <= STEAM_NET_LINK_ADDRESS_BYTES - 2, "an IP key ends in two zero bytes");
+    steam_net_link_address_t key{};
+    memcpy(key.bytes, &local, sizeof local);
+    return key;
+}
+
+bool closing_take_port(const steam_net_link_address_t &local) {
     steam_net_link_close_actions_t todo{};
-    const steam_net_link_address_t key = key_of(local);
-    const bool took = steam_net_link_closes_take_port(&s_closes, &key, &todo);
+    const bool took = steam_net_link_closes_take_port(&s_closes, &local, &todo);
     perform(todo);
     return took;
 }

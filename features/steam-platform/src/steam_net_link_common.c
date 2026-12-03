@@ -107,6 +107,21 @@ uint8_t steam_net_link_keepalive_lane(const net_link_lanes_t *lanes) {
     return first;
 }
 
+bool steam_net_link_steam_id_valid(uint64_t steam_id) {
+    const uint32_t account = (uint32_t)steam_id;
+    const uint32_t instance = (uint32_t)(steam_id >> 32) & 0xFFFFFU;
+    const uint32_t type = (uint32_t)(steam_id >> 52) & 0xFU;
+    const uint32_t universe = (uint32_t)(steam_id >> 56);
+    return account != 0 && instance <= 4 && type == 1 && universe >= 1 && universe <= 4;
+}
+
+steam_net_link_route_t steam_net_link_route_of(int info_flags) {
+    if ((info_flags & STEAM_NET_LINK_INFO_LOOPBACK) != 0) {
+        return STEAM_NET_LINK_ROUTE_LOCAL;
+    }
+    return (info_flags & STEAM_NET_LINK_INFO_RELAYED) != 0 ? STEAM_NET_LINK_ROUTE_RELAYED : STEAM_NET_LINK_ROUTE_DIRECT;
+}
+
 bool steam_net_link_address_names_port(const char *text) {
     if (!text) {
         return false;

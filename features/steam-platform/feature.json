@@ -1,11 +1,11 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "steam-platform",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "title": "Steam platform",
   "status": "opt-in",
   "kind": "platform-integration",
-  "summary": "The process's connection to Steam behind a pure C header: start with an optional restart through Steam, a per-frame pump with manual callback dispatch, typed events the game pulls, stop; and a net-link transport on Steam's networking sockets in IP mode (two windows on one PC, a LAN). Builds without the Steamworks SDK and runs without a Steam client, both as silent solo.",
+  "summary": "The process's connection to Steam behind a pure C header: start with an optional restart through Steam, a per-frame pump with manual callback dispatch, typed events the game pulls, stop; and a net-link transport on Steam's networking sockets in IP mode (two windows on one PC, a LAN) and P2P mode (a SteamID, with the route left to Steam and the player). Builds without the Steamworks SDK and runs without a Steam client, both as silent solo.",
   "copy_model": "in-place",
   "layer": "L0",
   "owners": ["features/steam-platform"],
@@ -16,6 +16,8 @@
     "steam_platform_user / steam_platform_overlay_ready / steam_platform_open_overlay",
     "steam_platform_deploy(<target> [APP_ID <id>]): the runtime library beside an executable, a development steam_appid.txt with APP_ID, its removal without",
     "steam_net_link_host_ip / steam_net_link_join_ip: net_link_t over ISteamNetworkingSockets in IP mode, NULL without the SDK or Steam; steam_net_link_lingering: the shutdown wait before steam_platform_stop; steam_net_link_set_fake: Steam's process-wide fake network",
+    "steam_net_link_host_p2p / steam_net_link_join_p2p: the same link over CreateListenSocketP2P and ConnectP2P to a SteamID, the guest waiting for its certificate and the relay network; steam_net_link_route: direct, relayed or in-process for a connected peer",
+    "steam_net_link_p2p_check: a console check for two accounts on two machines (SDK builds only, not in CTest)",
     "src/steam_platform_internal.h: raw callbacks by id, awaited and cancelled call results, frame and stopping hooks, counters and test hooks for the feature's own targets"
   ],
   "manuals": {"install": "features/steam-platform/INSTALL.md"},

@@ -1,5 +1,5 @@
-/* One net_link over ISteamNetworkingSockets in IP mode: a host's listen socket or a guest's
-   connection, the peers on it and the events poll owes for them. Steam's callbacks reach a link
+/* One net_link over ISteamNetworkingSockets, in IP or P2P mode: a host's listen socket or a
+   guest's connection, the peers on it and the events poll owes for them. Steam's callbacks reach a link
    through steam_net_link_module.cpp. */
 
 #include "features/steam_platform/steam_net_link.h"
@@ -24,9 +24,15 @@ static_assert(int{STEAM_NET_LINK_END_TIMEOUT} == int{k_ESteamNetConnectionEnd_Mi
 static_assert(int{NET_LINK_REASON_APP_FIRST} == int{k_ESteamNetConnectionEnd_App_Min} + 1 && int{NET_LINK_REASON_APP_LAST} == int{k_ESteamNetConnectionEnd_App_Max}, "app range");
 static_assert(STEAM_NET_LINK_PEERS_MAX <= (1 << STEAM_NET_LINK_SLOT_BITS), "slot bits");
 static_assert(STEAM_NET_LINK_LINKS_MAX <= 8, "link index bits");
+static_assert(int{STEAM_NET_LINK_AVAILABILITY_CANNOT_TRY} == int{k_ESteamNetworkingAvailability_CannotTry} && int{STEAM_NET_LINK_AVAILABILITY_FAILED} == int{k_ESteamNetworkingAvailability_Failed}
+                  && int{STEAM_NET_LINK_AVAILABILITY_CURRENT} == int{k_ESteamNetworkingAvailability_Current},
+              "availability");
+static_assert(STEAM_NET_LINK_INFO_LOOPBACK == k_nSteamNetworkConnectionInfoFlags_LoopbackBuffers && STEAM_NET_LINK_INFO_RELAYED == k_nSteamNetworkConnectionInfoFlags_Relayed, "info flags");
 
 namespace steam_net_link {
 namespace {
+
+bool s_force_relay;
 
 ISteamNetworkingSockets *sockets() { return SteamNetworkingSockets(); }
 ISteamNetworkingUtils *utils() { return SteamNetworkingUtils(); }
@@ -164,8 +170,11 @@ uint32_t options(const link *l, int64 data, int32 connect_timeout_ms, SteamNetwo
     /* Steam closes a peer that sends more; an unreliable message needs room too. */
     const uint32_t largest = l->settings.max_reliable > l->base.max_unreliable ? l->settings.max_reliable : l->base.max_unreliable;
     out[n++].SetInt32(k_ESteamNetworkingConfig_RecvMaxMessageSize, static_cast<int32>(largest));
-    if (l->settings.local_without_proof) {
+    if (l->settings.local_without_proof && !l->p2p) {
         out[n++].SetInt32(k_ESteamNetworkingConfig_IPLocalHost_AllowWithoutAuth, 1);
+    }
+    if (s_force_relay && l->p2p) {
+        out[n++].SetInt32(k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable, k_nSteamNetworkingConfig_P2P_Transport_ICE_Enable_Disable);
     }
     return n;
 }
@@ -178,7 +187,13 @@ void dial(link *l) {
     const int32 left_ms = left_us > 1000 ? static_cast<int32>(left_us / 1000) : 1;
     SteamNetworkingConfigValue_t opts[OPTIONS_MAX];
     const uint32_t n = options(l, user_data(l, p->handle), left_ms, opts);
-    p->conn = sockets()->ConnectByIPAddress(l->remote, static_cast<int>(n), opts);
+    if (l->p2p) {
+        SteamNetworkingIdentity identity;
+        identity.SetSteamID64(l->remote_id);
+        p->conn = sockets()->ConnectP2P(identity, l->virtual_port, static_cast<int>(n), opts);
+    } else {
+        p->conn = sockets()->ConnectByIPAddress(l->remote, static_cast<int>(n), opts);
+    }
     if (p->conn == k_HSteamNetConnection_Invalid || !sockets()->SetConnectionPollGroup(p->conn, l->group)) {
         end_peer(l, p, STEAM_NET_LINK_END_GENERIC, NET_LINK_REASON_TRANSPORT);
         return;
@@ -414,6 +429,15 @@ bool link_stats(const net_link_t *base, net_link_peer_t handle, net_link_stats_t
     return true;
 }
 
+steam_net_link_route_t link_route(const link *l, net_link_peer_t handle) {
+    const peer *p = l->orphaned ? nullptr : find(l, handle);
+    SteamNetConnectionInfo_t info;
+    if (p == nullptr || p->state != peer_state::live || p->conn == k_HSteamNetConnection_Invalid || !sockets()->GetConnectionInfo(p->conn, &info)) {
+        return STEAM_NET_LINK_ROUTE_NONE;
+    }
+    return steam_net_link_route_of(info.m_nFlags);
+}
+
 uint64_t link_identity(const net_link_t *base, net_link_peer_t handle) {
     const peer *p = find(of(base), handle);
     return p != nullptr && (p->state == peer_state::live || p->state == peer_state::ending) ? p->identity : 0;
@@ -423,7 +447,7 @@ const net_link_ops_t LINK_OPS = {link_send, link_poll, link_flush, link_close, l
 
 // #endregion
 
-link *open(const steam_net_link_config_t *config, bool host) {
+link *open(const steam_net_link_config_t *config, bool host, bool p2p) {
     steam_net_link_settings_t settings;
     if (!steam_net_link_settle(config, host, &settings) || !steam_platform_ready()) {
         return nullptr;
@@ -437,6 +461,7 @@ link *open(const steam_net_link_config_t *config, bool host) {
         return nullptr;
     }
     l->host = host;
+    l->p2p = p2p;
     l->settings = settings;
     l->keepalive_lane = steam_net_link_keepalive_lane(&settings.lanes);
     net_link_init(&l->base, &LINK_OPS, settings.lanes.count, max_unreliable, settings.max_reliable);
@@ -452,8 +477,12 @@ link *open(const steam_net_link_config_t *config, bool host) {
         free(l);
         return nullptr;
     }
-    /* Starts fetching the certificate and Steam's keys now if this start has not yet. */
+    /* Starts fetching the certificate and Steam's keys now if this start has not yet; P2P also
+       needs the relay network, which Steam only joins when asked. */
     sockets()->InitAuthentication();
+    if (p2p) {
+        utils()->InitRelayNetworkAccess();
+    }
     return l;
 }
 
@@ -461,6 +490,39 @@ void drop(link *l) {
     sockets()->DestroyPollGroup(l->group);
     module_detach(l);
     free(l);
+}
+
+/* A socket kept on `l->local` for its closes goes now. Steam frees a port a moment after its
+   socket closes, so a create that follows one is retried until then. */
+template <typename Create> net_link_t *listen_on(link *l, Create create) {
+    SteamNetworkingConfigValue_t opts[OPTIONS_MAX];
+    const uint32_t n = options(l, user_data(l, NET_LINK_PEER_NONE), l->settings.connect_timeout_ms, opts);
+    closing_take_port(l->local);
+    while ((l->listen = create(static_cast<int>(n), opts)) == k_HSteamListenSocket_Invalid && now_us() < closing_port_due()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if (l->listen == k_HSteamListenSocket_Invalid) {
+        drop(l);
+        return nullptr;
+    }
+    return &l->base;
+}
+
+/* A connect before Steam has its keys fails on the certificate; a P2P one also needs the relay. */
+net_link_t *start_guest(link *l) {
+    l->connect_deadline_us = now_us() + static_cast<SteamNetworkingMicroseconds>(l->settings.connect_timeout_ms) * 1000;
+    peer *p = &l->peers[0];
+    *p = fresh_peer(peer_state::waiting_auth, k_HSteamNetConnection_Invalid, steam_net_link_mint_peer(&l->next_handle, 0), 0);
+    const bool unproven = l->settings.local_without_proof && !l->p2p;
+    const bool relay = !l->p2p || utils()->GetRelayNetworkStatus(nullptr) == k_ESteamNetworkingAvailability_Current;
+    if (unproven || (relay && sockets()->GetAuthenticationStatus(nullptr) == k_ESteamNetworkingAvailability_Current)) {
+        dial(l);
+        if (p->state != peer_state::connecting) {
+            drop(l);
+            return nullptr;
+        }
+    }
+    return &l->base;
 }
 
 } // namespace
@@ -519,17 +581,14 @@ void link_status(link *l, net_link_peer_t handle, HSteamNetConnection conn, cons
 void link_frame(link *l, SteamNetworkingMicroseconds now) {
     peer *guest = &l->peers[0];
     if (!l->host && guest->state == peer_state::waiting_auth) {
-        const ESteamNetworkingAvailability auth = sockets()->GetAuthenticationStatus(nullptr);
-        const steam_net_link_certificate_t certificate = auth == k_ESteamNetworkingAvailability_Current ? STEAM_NET_LINK_CERTIFICATE_CURRENT
-                                                         : auth == k_ESteamNetworkingAvailability_Failed || auth == k_ESteamNetworkingAvailability_CannotTry
-                                                             ? STEAM_NET_LINK_CERTIFICATE_FAILED
-                                                             : STEAM_NET_LINK_CERTIFICATE_PENDING;
-        switch (steam_net_link_dial_decision(now, l->connect_deadline_us, certificate)) {
+        const steam_net_link_access_t certificate = steam_net_link_certificate_access(sockets()->GetAuthenticationStatus(nullptr));
+        const steam_net_link_access_t relay = l->p2p ? steam_net_link_relay_access(utils()->GetRelayNetworkStatus(nullptr)) : STEAM_NET_LINK_ACCESS_CURRENT;
+        switch (steam_net_link_dial_decision(now, l->connect_deadline_us, certificate, relay)) {
         case STEAM_NET_LINK_DIAL_NOW:
             dial(l);
             break;
         case STEAM_NET_LINK_DIAL_GIVE_UP:
-            /* This side could not prove itself: not the same as nobody hosting. */
+            /* This side could not prove itself or reach the relay: not the same as nobody hosting. */
             owe_disconnect(l, guest, NET_LINK_REASON_TRANSPORT);
             break;
         case STEAM_NET_LINK_DIAL_WAIT:
@@ -564,6 +623,8 @@ void link_orphan(link *l) {
 
 // #endregion
 
+void test_force_relay(bool on) { s_force_relay = on; }
+
 } // namespace steam_net_link
 
 using namespace steam_net_link;
@@ -575,24 +636,12 @@ net_link_t *steam_net_link_host_ip(const steam_net_link_config_t *config, const 
     if (port == 0 || !steam_platform_ready() || !parse_address(address, port, &local)) {
         return nullptr;
     }
-    link *l = open(config, true);
+    link *l = open(config, true, false);
     if (l == nullptr) {
         return nullptr;
     }
-    l->local = local;
-    SteamNetworkingConfigValue_t opts[OPTIONS_MAX];
-    const uint32_t n = options(l, user_data(l, NET_LINK_PEER_NONE), l->settings.connect_timeout_ms, opts);
-    /* A socket kept on this address for its closes goes now. Steam frees a port a moment after
-       its socket closes, so a bind that follows one is retried until then. */
-    closing_take_port(local);
-    while ((l->listen = sockets()->CreateListenSocketIP(local, static_cast<int>(n), opts)) == k_HSteamListenSocket_Invalid && now_us() < closing_port_due()) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    if (l->listen == k_HSteamListenSocket_Invalid) {
-        drop(l);
-        return nullptr;
-    }
-    return &l->base;
+    l->local = address_key(local);
+    return listen_on(l, [&](int n, const SteamNetworkingConfigValue_t *opts) { return sockets()->CreateListenSocketIP(local, n, opts); });
 }
 
 net_link_t *steam_net_link_join_ip(const steam_net_link_config_t *config, const char *address, uint16_t port) {
@@ -600,23 +649,45 @@ net_link_t *steam_net_link_join_ip(const steam_net_link_config_t *config, const 
     if (port == 0 || address == nullptr || !steam_platform_ready() || !parse_address(address, port, &remote)) {
         return nullptr;
     }
-    link *l = open(config, false);
+    link *l = open(config, false, false);
     if (l == nullptr) {
         return nullptr;
     }
     l->remote = remote;
-    l->connect_deadline_us = now_us() + static_cast<SteamNetworkingMicroseconds>(l->settings.connect_timeout_ms) * 1000;
-    peer *p = &l->peers[0];
-    *p = fresh_peer(peer_state::waiting_auth, k_HSteamNetConnection_Invalid, steam_net_link_mint_peer(&l->next_handle, 0), 0);
-    /* A connect before Steam has its keys fails on the certificate. */
-    if (l->settings.local_without_proof || sockets()->GetAuthenticationStatus(nullptr) == k_ESteamNetworkingAvailability_Current) {
-        dial(l);
-        if (p->state != peer_state::connecting) {
-            drop(l);
-            return nullptr;
-        }
+    return start_guest(l);
+}
+
+net_link_t *steam_net_link_host_p2p(const steam_net_link_config_t *config, int virtual_port) {
+    if (virtual_port < 0 || virtual_port > STEAM_NET_LINK_VIRTUAL_PORT_MAX || !steam_platform_ready()) {
+        return nullptr;
     }
-    return &l->base;
+    link *l = open(config, true, true);
+    if (l == nullptr) {
+        return nullptr;
+    }
+    l->virtual_port = virtual_port;
+    l->local = steam_net_link_address_virtual(virtual_port);
+    return listen_on(l, [&](int n, const SteamNetworkingConfigValue_t *opts) { return sockets()->CreateListenSocketP2P(virtual_port, n, opts); });
+}
+
+net_link_t *steam_net_link_join_p2p(const steam_net_link_config_t *config, uint64_t steam_id, int virtual_port) {
+    if (virtual_port < 0 || virtual_port > STEAM_NET_LINK_VIRTUAL_PORT_MAX || !steam_net_link_steam_id_valid(steam_id) || !steam_platform_ready()) {
+        return nullptr;
+    }
+    link *l = open(config, false, true);
+    if (l == nullptr) {
+        return nullptr;
+    }
+    l->remote_id = steam_id;
+    l->virtual_port = virtual_port;
+    return start_guest(l);
+}
+
+steam_net_link_route_t steam_net_link_route(const net_link_t *base, net_link_peer_t peer) {
+    if (base == nullptr || base->ops != &LINK_OPS || !steam_platform_ready()) {
+        return STEAM_NET_LINK_ROUTE_NONE;
+    }
+    return link_route(of(base), peer);
 }
 
 } // extern "C"

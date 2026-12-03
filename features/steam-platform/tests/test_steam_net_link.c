@@ -25,6 +25,9 @@ static steam_net_link_config_t valid_config(void) {
     return config;
 }
 
+/* Universe 1, an individual account, desktop instance, account 12345: made up. */
+#define SOME_STEAM_ID ((1ULL << 56) | (1ULL << 52) | (1ULL << 32) | 12345ULL)
+
 static void assert_every_open_refused(void) {
     const steam_net_link_config_t config = valid_config();
     TEST_ASSERT_NULL(steam_net_link_host_ip(&config, NULL, 27500));
@@ -33,6 +36,9 @@ static void assert_every_open_refused(void) {
     TEST_ASSERT_NULL(steam_net_link_host_ip(NULL, NULL, 27500));
     TEST_ASSERT_NULL(steam_net_link_join_ip(&config, NULL, 27500));
     TEST_ASSERT_NULL(steam_net_link_join_ip(NULL, "127.0.0.1", 27500));
+    TEST_ASSERT_NULL(steam_net_link_host_p2p(&config, 0));
+    TEST_ASSERT_NULL(steam_net_link_join_p2p(&config, SOME_STEAM_ID, 0));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_NONE, steam_net_link_route(NULL, NET_LINK_PEER_NONE));
     const steam_net_link_fake_t fake = {.loss = 1.0F};
     steam_net_link_set_fake(&fake, &fake, 50.0F);
     steam_net_link_set_fake(NULL, NULL, 0.0F);
@@ -592,12 +598,99 @@ static void test_forget_drops_every_close(void) {
 }
 
 static void test_the_deadline_comes_before_a_certificate_of_the_same_frame(void) {
-    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_GIVE_UP, steam_net_link_dial_decision(100, 100, STEAM_NET_LINK_CERTIFICATE_CURRENT));
-    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_GIVE_UP, steam_net_link_dial_decision(101, 100, STEAM_NET_LINK_CERTIFICATE_CURRENT));
-    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_NOW, steam_net_link_dial_decision(99, 100, STEAM_NET_LINK_CERTIFICATE_CURRENT));
-    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_WAIT, steam_net_link_dial_decision(99, 100, STEAM_NET_LINK_CERTIFICATE_PENDING));
-    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_GIVE_UP, steam_net_link_dial_decision(100, 100, STEAM_NET_LINK_CERTIFICATE_PENDING));
-    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_GIVE_UP, steam_net_link_dial_decision(0, 100, STEAM_NET_LINK_CERTIFICATE_FAILED));
+    const steam_net_link_access_t ok = STEAM_NET_LINK_ACCESS_CURRENT;
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_GIVE_UP, steam_net_link_dial_decision(100, 100, ok, ok));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_GIVE_UP, steam_net_link_dial_decision(101, 100, ok, ok));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_NOW, steam_net_link_dial_decision(99, 100, ok, ok));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_WAIT, steam_net_link_dial_decision(99, 100, STEAM_NET_LINK_ACCESS_PENDING, ok));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_GIVE_UP, steam_net_link_dial_decision(100, 100, STEAM_NET_LINK_ACCESS_PENDING, ok));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_GIVE_UP, steam_net_link_dial_decision(0, 100, STEAM_NET_LINK_ACCESS_FAILED, ok));
+}
+
+static void test_a_p2p_dial_waits_for_the_certificate_and_the_relay_both(void) {
+    const steam_net_link_access_t states[] = {STEAM_NET_LINK_ACCESS_PENDING, STEAM_NET_LINK_ACCESS_CURRENT, STEAM_NET_LINK_ACCESS_FAILED};
+    for (int c = 0; c < 3; c++) {
+        for (int r = 0; r < 3; r++) {
+            const steam_net_link_dial_t before = steam_net_link_dial_decision(99, 100, states[c], states[r]);
+            const bool failed = states[c] == STEAM_NET_LINK_ACCESS_FAILED || states[r] == STEAM_NET_LINK_ACCESS_FAILED;
+            const bool both = states[c] == STEAM_NET_LINK_ACCESS_CURRENT && states[r] == STEAM_NET_LINK_ACCESS_CURRENT;
+            TEST_ASSERT_EQUAL_INT(failed ? STEAM_NET_LINK_DIAL_GIVE_UP : both ? STEAM_NET_LINK_DIAL_NOW : STEAM_NET_LINK_DIAL_WAIT, before);
+            /* The deadline wins whatever came in its frame. */
+            TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_DIAL_GIVE_UP, steam_net_link_dial_decision(100, 100, states[c], states[r]));
+        }
+    }
+}
+
+static void test_the_relay_fails_only_when_steam_cannot_try_and_the_certificate_also_on_failure(void) {
+    /* Steam's other values, between its failures and CURRENT: previously, retrying, unknown,
+       never tried, waiting, attempting. */
+    const int between[] = {-100, -10, 0, 1, 2, 3};
+    for (size_t i = 0; i < sizeof between / sizeof between[0]; i++) {
+        TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ACCESS_PENDING, steam_net_link_relay_access(between[i]));
+        TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ACCESS_PENDING, steam_net_link_certificate_access(between[i]));
+    }
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ACCESS_CURRENT, steam_net_link_relay_access(STEAM_NET_LINK_AVAILABILITY_CURRENT));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ACCESS_CURRENT, steam_net_link_certificate_access(STEAM_NET_LINK_AVAILABILITY_CURRENT));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ACCESS_PENDING, steam_net_link_relay_access(STEAM_NET_LINK_AVAILABILITY_FAILED));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ACCESS_FAILED, steam_net_link_certificate_access(STEAM_NET_LINK_AVAILABILITY_FAILED));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ACCESS_FAILED, steam_net_link_relay_access(STEAM_NET_LINK_AVAILABILITY_CANNOT_TRY));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ACCESS_FAILED, steam_net_link_certificate_access(STEAM_NET_LINK_AVAILABILITY_CANNOT_TRY));
+}
+
+static void test_only_an_individual_account_is_a_p2p_target(void) {
+    TEST_ASSERT_TRUE(steam_net_link_steam_id_valid(SOME_STEAM_ID));
+    /* Every field at its edge still valid: universe 4, instance 4, the largest account. */
+    TEST_ASSERT_TRUE(steam_net_link_steam_id_valid((4ULL << 56) | (1ULL << 52) | (4ULL << 32) | 0xFFFFFFFFULL));
+    TEST_ASSERT_TRUE(steam_net_link_steam_id_valid((1ULL << 56) | (1ULL << 52) | 1ULL));
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid(0));
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid(SOME_STEAM_ID & ~0xFFFFFFFFULL)); /* no account */
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid((SOME_STEAM_ID & ~(0xFULL << 52)) | (3ULL << 52))); /* a game server */
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid((SOME_STEAM_ID & ~(0xFULL << 52)) | (7ULL << 52))); /* a clan */
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid(SOME_STEAM_ID & ~(0xFFULL << 56))); /* universe 0 */
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid((SOME_STEAM_ID & ~(0xFFULL << 56)) | (5ULL << 56)));
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid((SOME_STEAM_ID & ~(0xFFFFFULL << 32)) | (5ULL << 32))); /* instance 5 */
+    TEST_ASSERT_FALSE(steam_net_link_steam_id_valid(UINT64_MAX));
+}
+
+static void test_the_route_reads_steams_buffers_before_its_relay(void) {
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_DIRECT, steam_net_link_route_of(0));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_DIRECT, steam_net_link_route_of(~(STEAM_NET_LINK_INFO_RELAYED | STEAM_NET_LINK_INFO_LOOPBACK)));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_RELAYED, steam_net_link_route_of(STEAM_NET_LINK_INFO_RELAYED));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_LOCAL, steam_net_link_route_of(STEAM_NET_LINK_INFO_LOOPBACK));
+    TEST_ASSERT_EQUAL_INT(STEAM_NET_LINK_ROUTE_LOCAL, steam_net_link_route_of(STEAM_NET_LINK_INFO_LOOPBACK | STEAM_NET_LINK_INFO_RELAYED));
+}
+
+static void test_a_virtual_port_key_never_equals_an_address_key(void) {
+    /* An IP key is the address's bytes and ends in two zero bytes. */
+    steam_net_link_address_t ip;
+    memset(&ip, 0, sizeof ip);
+    const steam_net_link_address_t zero = steam_net_link_address_virtual(0);
+    TEST_ASSERT_NOT_EQUAL_INT(0, memcmp(&ip, &zero, sizeof ip));
+    const int ports[] = {0, 1, 256, STEAM_NET_LINK_VIRTUAL_PORT_MAX};
+    for (size_t i = 0; i < sizeof ports / sizeof ports[0]; i++) {
+        const steam_net_link_address_t a = steam_net_link_address_virtual(ports[i]);
+        const steam_net_link_address_t again = steam_net_link_address_virtual(ports[i]);
+        TEST_ASSERT_EQUAL_MEMORY(&a, &again, sizeof a);
+        TEST_ASSERT_NOT_EQUAL_INT(0, a.bytes[STEAM_NET_LINK_ADDRESS_BYTES - 1] | a.bytes[STEAM_NET_LINK_ADDRESS_BYTES - 2]);
+        for (size_t j = i + 1; j < sizeof ports / sizeof ports[0]; j++) {
+            const steam_net_link_address_t b = steam_net_link_address_virtual(ports[j]);
+            TEST_ASSERT_NOT_EQUAL_INT(0, memcmp(&a, &b, sizeof a));
+        }
+    }
+    /* Hosting again on a virtual port cuts the closes kept there and none kept on an address. */
+    steam_net_link_closes_t c;
+    memset(&c, 0, sizeof c);
+    steam_net_link_close_actions_t a;
+    memset(&a, 0, sizeof a);
+    steam_net_link_closes_take(&c, 7, 1234, 2000, WAIT_US, 9, &ip, 0, &a);
+    steam_net_link_closes_keep_socket(&c, 9);
+    TEST_ASSERT_FALSE(steam_net_link_closes_take_port(&c, &zero, &a));
+    TEST_ASSERT_TRUE(steam_net_link_closes_any(&c));
+    steam_net_link_closes_take(&c, 8, 1234, 2000, WAIT_US, 10, &zero, 0, &a);
+    steam_net_link_closes_keep_socket(&c, 10);
+    TEST_ASSERT_TRUE(steam_net_link_closes_take_port(&c, &zero, &a));
+    TEST_ASSERT_TRUE(steam_net_link_closes_turns_away(&c, 9));
+    TEST_ASSERT_FALSE(steam_net_link_closes_turns_away(&c, 10));
 }
 
 // #endregion
@@ -627,6 +720,11 @@ int main(void) {
     RUN_TEST(test_hosting_again_on_an_address_cuts_its_closes_with_the_hand_over);
     RUN_TEST(test_forget_drops_every_close);
     RUN_TEST(test_the_deadline_comes_before_a_certificate_of_the_same_frame);
+    RUN_TEST(test_a_p2p_dial_waits_for_the_certificate_and_the_relay_both);
+    RUN_TEST(test_the_relay_fails_only_when_steam_cannot_try_and_the_certificate_also_on_failure);
+    RUN_TEST(test_only_an_individual_account_is_a_p2p_target);
+    RUN_TEST(test_the_route_reads_steams_buffers_before_its_relay);
+    RUN_TEST(test_a_virtual_port_key_never_equals_an_address_key);
     RUN_TEST(test_fake_values_are_clamped);
     return UNITY_END();
 }
