@@ -16,6 +16,13 @@ Minimize optional commentary. During execution, send only required notices,
 blocking questions, meaningful progress updates, risk/verification notes, and
 the final result.
 
+## Playgama Publishing Preferences
+
+For the lead's games on Playgama, enable distribution to all available partner
+platforms and leave partner exclusions empty. Select Plain JS for Studio HTML5
+builds, including builds with a WebAssembly runtime. Verify both settings after
+saving a draft.
+
 ## Fast Iteration
 
 Fast local feedback is a priority. Use incremental builds, local preview and
@@ -85,6 +92,22 @@ heads; source working-tree changes are intentionally not transferred.
 ## Hard Invariants
 
 - Engine boundary: use `external/neotolis-engine` public APIs before custom code.
+- Reuse before building from scratch: before writing rendering, lighting,
+  shadow, HUD/UI, physics, audio, or progression code for a game or prototype,
+  inspect `features/README.md`, existing games under `games/` and
+  `games/private/`, and the shared asset library
+  (`ai_studio/assets/catalog/search.mjs`). Reuse existing `features/*` modules
+  (`ui-kit`, `shader-programs`, `shadow-cascades`, `box3d`, `audio-core`,
+  `scenes-core`, `graphics-quality`, etc.) and existing game visual stacks
+  (including `games/new_game.mjs --from` derivatives) instead of hand-rolling
+  local substitutes or custom 2D HUD shaders. Follow
+  `.codex/skills/nt-game-prototype/SKILL.md` for new prototypes.
+- No programmer-art primitives as prototype visuals: raw code-built cubes,
+  cylinders, or unlit shapes are forbidden for hero objects, vehicles,
+  characters, weapons, or environments unless the lead explicitly asked for a
+  greybox-only mechanics blockout. Pull ready GLB/texture/audio assets from the
+  shared library or author/adapt them via `nt-blender-production`, and check
+  live screenshots against existing Studio games before handoff.
 - The engine working tree is read-only for agents. Suspected engine problem:
   first establish where the ROOT CAUSE lives — the existence of a game/template
   workaround does not settle it (a workaround can be a hack that leaves the
@@ -222,6 +245,9 @@ the knowledge belongs in `games/<game-id>/design/knowledge/` or the owning
   `ai_studio/architecture_map/README.md`.
 - Templates, games, and features: `templates/README.md`, `games/README.md`,
   and `features/README.md`.
+- Fast high-quality prototyping & reuse rules:
+  `.codex/skills/nt-game-prototype/SKILL.md` (and `nt-game-iteration` for
+  ongoing edits).
 - Shared reusable game-development knowledge: `ai_studio/game_design/knowledge_base/README.md`.
 - Game-specific design knowledge and GDDs:
   `games/<game-id>/design/README.md`.

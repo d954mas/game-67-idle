@@ -22,6 +22,9 @@ Rules:
 
 ## Reference Studies
 
+- [Core loop, пилларс и хук](core_loop_pillars_hook_2026-12-01.md) — материалы встречи с Вячеславом Байрамовым о проверке игровой идеи.
+
+- [Как довести проект до инвестора](indie_investor_pitch_2026-11-30.md) — конспект лекции о трекшне, команде, бюджете и рисках инди-проекта.
 - [Game Caster: AI-Powered Game Marketing](game_caster_ai_marketing_2026-11-05.md) —
   все 28 слайдов, ограничения статистики и уточнения по документации Valve.
 - [Короткий ролик с ярким моментом игры](short_gameplay_hook_clips_2026-11-03.md) —

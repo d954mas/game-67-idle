@@ -140,7 +140,7 @@ function extension(path) {
   return index >= 0 ? path.slice(index).toLowerCase() : "";
 }
 
-async function serveEntries(entries, entrypoint) {
+async function serveEntries(entries, entrypoint, target) {
   const server = createServer((request, response) => {
     let path = "";
     try {
@@ -151,7 +151,8 @@ async function serveEntries(entries, entrypoint) {
       return;
     }
     if (!path) path = entrypoint;
-    const bytes = entries.get(path);
+    // The hosted Yandex page supplies /sdk.js. No SDK global models an offline SDK without a spurious 404.
+    const bytes = entries.get(path) ?? (target === "yandex" && path === "sdk.js" ? Buffer.alloc(0) : undefined);
     if (!bytes || !["GET", "HEAD"].includes(request.method || "")) {
       response.writeHead(bytes ? 405 : 404, {
         "content-type": "text/plain; charset=utf-8",
@@ -1187,7 +1188,7 @@ export async function smokePackagedWebArtifact({
   if (readinessAsset !== undefined && (typeof readinessAsset !== "string" || !entries.has(readinessAsset))) {
     throw new Error("readiness asset must name a file in the package");
   }
-  const server = await serveEntries(entries, release.entrypoint);
+  const server = await serveEntries(entries, release.entrypoint, expectedTarget);
   // the poki adapter is REQUIRED to fetch the official SDK from the poki CDN;
   // that single origin is exempt from the hermetic no-remote rule (offline the
   // adapter degrades to no-ops, which the smoke still proves)
