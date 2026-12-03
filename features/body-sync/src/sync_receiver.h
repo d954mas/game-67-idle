@@ -38,6 +38,12 @@ typedef struct sync_received {
        a merge without the pose (sync_receiver_merge_rare). */
     uint32_t rare_tick;
     bool rare_merged; /* the last store or merge took its record's groups (an older record's are not) */
+    /* Guest: the newest ownership the host stamped a record of the body with (sync_origin_t
+       number) and its owner, whose timeline that ownership's records play on. Only stamps move
+       it; unknown, it starts from the authority the guest bound the body under. */
+    bool stamp_known;
+    uint8_t stamp_seat;
+    uint16_t stamp_number;
 } sync_received_t;
 
 /* Host: what each guest last declared about a body it sends, in its own tick order. */
@@ -74,6 +80,19 @@ typedef enum sync_intake {
    the number counts from the authority group of a record that passed it. */
 sync_intake_t sync_receiver_host_intake(sync_receiver_t *r, uint8_t seat, uint32_t tick, const sync_record_t *record, uint8_t owner_seat,
                                         uint16_t owner_number);
+
+typedef enum sync_stamp {
+    SYNC_STAMP_OLDER = 0, /* an older ownership's, or another owner under the same number: stale */
+    SYNC_STAMP_SAME,      /* the ownership heard: samples order it on its timeline */
+    SYNC_STAMP_NEWER,     /* a newer ownership: its owner and number are the body's now */
+} sync_stamp_t;
+
+/* Guest: a host record of the body on `timeline` stamped with authority `number`, against the
+   newest stamp heard, or (none heard since the body was bound or its owner's seat joined) the
+   authority `base_seat`/`base_number` it was bound under. Numbers compare on the 16-bit circle:
+   an ownership is newer within 32767 moves of the one heard, so a guest that missed more than
+   that must be given the authority again (a join's table). A newer stamp is kept. */
+sync_stamp_t sync_receiver_stamp(sync_receiver_t *r, uint16_t slot, uint8_t timeline, uint16_t number, uint8_t base_seat, uint16_t base_number);
 
 /* One decoded record from `from` stamped `tick`. False (stale) when that sender's same or a
    newer tick already arrived for the body; nothing of a stale record is kept. */

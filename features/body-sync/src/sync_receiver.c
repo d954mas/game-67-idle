@@ -35,11 +35,18 @@ void sync_receiver_forget_seat(sync_receiver_t *r, uint8_t seat, bool keep_state
                 continue;
             }
         }
-        if ((b->has || b->known) && b->rare_from == seat) {
+        if (b->rare_from == seat) {
             b->rare_ordered = false;
-            b->known = keep_states ? b->known : 0u;
+            b->rare_tick = 0;
+            if (!keep_states) {
+                b->known = 0;
+                memset(&b->rare, 0, sizeof(b->rare));
+            }
             b->rare.groups = b->known;
             b->newest.rare = b->rare;
+        }
+        if (!keep_states && b->stamp_seat == seat) {
+            b->stamp_known = false;
         }
     }
 }
@@ -86,6 +93,28 @@ static void keep_rare(sync_received_t *b, const sync_rare_t *in) {
     }
     b->known |= in->groups;
     b->rare.groups = b->known;
+}
+
+sync_stamp_t sync_receiver_stamp(sync_receiver_t *r, uint16_t slot, uint8_t timeline, uint16_t number, uint8_t base_seat, uint16_t base_number) {
+    if (slot >= BODY_SYNC_BODIES_MAX) {
+        return SYNC_STAMP_OLDER;
+    }
+    sync_received_t *b = &r->bodies[slot];
+    if (!b->stamp_known) {
+        b->stamp_known = true;
+        b->stamp_seat = base_seat;
+        b->stamp_number = base_number;
+    }
+    int16_t ahead = (int16_t)(uint16_t)(number - b->stamp_number);
+    if (ahead < 0 || (ahead == 0 && timeline != b->stamp_seat)) {
+        return SYNC_STAMP_OLDER;
+    }
+    if (ahead == 0) {
+        return SYNC_STAMP_SAME;
+    }
+    b->stamp_seat = timeline;
+    b->stamp_number = number;
+    return SYNC_STAMP_NEWER;
 }
 
 /* `in`'s groups, from `from` at `tick`: over the kept ones of the same timeline, in place of

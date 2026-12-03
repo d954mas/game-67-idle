@@ -180,7 +180,8 @@ One record, bits:
 
 | Part | Fields | Range and precision |
 |---|---|---|
-| head | slot 10, generation 4, sim 1, rest 1, rare 1, relayed 1 | slot below 1024 |
+| head | slot 10, generation 4, moved 1, sim 1, rest 1, rare 1, relayed 1 | slot below 1024 |
+| stamp (moved only) | ownership number 16 | the body's authority number when the state was taken, by which a guest orders records across owners; absent, 0 |
 | origin (relayed only) | owner seat 2, age 6 | host ticks since the host took the owner's state, 0..63 |
 | copy pose | position x y z, rotation | 1/512 m over the limits' box; smallest three at 9 bits |
 | sim pose | position x y z, rotation | 1/4096 m over the box; smallest three at 15 bits |

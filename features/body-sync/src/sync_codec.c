@@ -8,6 +8,7 @@
 typedef struct w_head {
     uint32_t slot;
     uint32_t gen;
+    bool moved;
     bool sim;
     bool rest;
     bool rare;
@@ -101,7 +102,7 @@ bool sync_codec_init(sync_codec_t *c, const sync_limits_t *limits) {
     const float *lo = limits->bounds_min, *hi = limits->bounds_max;
     const net_bits_range_t v = symmetric(limits->max_speed, SYNC_VELOCITY_STEP), w = symmetric(limits->max_spin, SYNC_SPIN_STEP);
     const net_bits_field_t head[] = {NET_BITS_UINT(w_head_t, slot, SYNC_SLOT_BITS), NET_BITS_UINT(w_head_t, gen, SYNC_GEN_BITS),
-                                     NET_BITS_BOOL(w_head_t, sim), NET_BITS_BOOL(w_head_t, rest), NET_BITS_BOOL(w_head_t, rare),
+                                     NET_BITS_BOOL(w_head_t, moved), NET_BITS_BOOL(w_head_t, sim), NET_BITS_BOOL(w_head_t, rest), NET_BITS_BOOL(w_head_t, rare),
                                      NET_BITS_BOOL(w_head_t, relayed)};
     const net_bits_field_t origin[] = {NET_BITS_UINT(w_origin_t, seat, 2), NET_BITS_UINT(w_origin_t, age, SYNC_RELAY_AGE_BITS)};
     net_bits_range_t cp[3], sp[3];
@@ -136,7 +137,7 @@ bool sync_codec_init(sync_codec_t *c, const sync_limits_t *limits) {
     memcpy(c->rauthority_fields, rauthority, sizeof(rauthority));
     memcpy(c->rholder_fields, rholder, sizeof(rholder));
     uint64_t hash = net_bits_hash_mix(net_bits_hash_mix(SYNC_PROTOCOL, SYNC_GEN_BITS), SYNC_DATA_MAX);
-    if (!layout(&c->head, c->head_fields, 6, sizeof(w_head_t), &hash) || !layout(&c->origin, c->origin_fields, 2, sizeof(w_origin_t), &hash) || !layout(&c->copy_pose, c->copy_fields, 4, sizeof(w_pose_t), &hash) ||
+    if (!layout(&c->head, c->head_fields, 7, sizeof(w_head_t), &hash) || !layout(&c->origin, c->origin_fields, 2, sizeof(w_origin_t), &hash) || !layout(&c->copy_pose, c->copy_fields, 4, sizeof(w_pose_t), &hash) ||
         !layout(&c->sim_pose, c->sim_fields, 4, sizeof(w_pose_t), &hash) || !layout(&c->motion, c->motion_fields, 6, sizeof(w_motion_t), &hash) ||
         !layout(&c->rare_mask, c->mask_fields, 1, sizeof(w_mask_t), &hash) ||
         !layout(&c->rare_motion, c->rmotion_fields, 3, sizeof(w_rmotion_t), &hash) ||
@@ -145,8 +146,9 @@ bool sync_codec_init(sync_codec_t *c, const sync_limits_t *limits) {
         !layout(&c->rare_holder, c->rholder_fields, 3, sizeof(w_rholder_t), &hash)) {
         return false;
     }
+    hash = net_bits_hash_mix(hash, SYNC_STAMP_BITS);
     c->hash = hash;
-    c->record_bits_max = 1 + c->head.bits + c->origin.bits + c->sim_pose.bits + c->motion.bits + c->rare_mask.bits + c->rare_motion.bits +
+    c->record_bits_max = 1 + c->head.bits + SYNC_STAMP_BITS + c->origin.bits + c->sim_pose.bits + c->motion.bits + c->rare_mask.bits + c->rare_motion.bits +
                          c->rare_flags.bits + c->rare_authority.bits + c->rare_holder.bits + 4u + 8u * SYNC_DATA_MAX;
     c->record_bits_min = 1 + c->head.bits + c->copy_pose.bits;
     return c->record_bits_max <= BODY_SYNC_RECORD_MAX * 8u;
@@ -234,14 +236,17 @@ uint32_t sync_codec_rare_bits(const sync_codec_t *c, const sync_rare_t *rare) {
 }
 
 uint32_t sync_codec_record_bits(const sync_codec_t *c, const sync_record_t *r) {
-    return 1 + c->head.bits + (r->origin.relayed ? c->origin.bits : 0) + (r->sim ? c->sim_pose.bits : c->copy_pose.bits) +
+    return 1 + c->head.bits + (r->origin.number != 0 ? SYNC_STAMP_BITS : 0u) + (r->origin.relayed ? c->origin.bits : 0) + (r->sim ? c->sim_pose.bits : c->copy_pose.bits) +
            (has_motion(r) ? c->motion.bits : 0) + (stamped(r) ? 32u : 0u) + sync_codec_rare_bits(c, &r->rare);
 }
 
 static void write_body(net_bits_writer_t *wr, const sync_codec_t *c, const sync_record_t *r) {
     uint8_t g = r->rare.groups & SYNC_RARE_ALL;
-    w_head_t head = {.slot = r->slot, .gen = r->generation_low, .sim = r->sim && !stamped(r), .rest = r->at_rest, .rare = g != 0, .relayed = r->origin.relayed};
+    w_head_t head = {.slot = r->slot, .gen = r->generation_low, .moved = r->origin.number != 0, .sim = r->sim && !stamped(r), .rest = r->at_rest, .rare = g != 0, .relayed = r->origin.relayed};
     net_bits_write_record(wr, &c->head, &head);
+    if (head.moved) {
+        net_bits_write(wr, r->origin.number, SYNC_STAMP_BITS);
+    }
     if (r->origin.relayed) {
         w_origin_t o = {r->origin.seat, r->origin.age};
         net_bits_write_record(wr, &c->origin, &o);
@@ -368,6 +373,12 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
         r->sim = head.sim || head.rest;
         r->at_rest = head.rest;
         r->rest_stamped = head.rest && !head.sim;
+        if (head.moved) {
+            r->origin.number = (uint16_t)net_bits_read(&rd, SYNC_STAMP_BITS);
+            if (!rd.ok || r->origin.number == 0) {
+                return fail(error, error_size, "ownership stamp cut short or zero in its long form");
+            }
+        }
         if (head.relayed) {
             w_origin_t o;
             if (!net_bits_read_record(&rd, &c->origin, &o)) {
@@ -376,7 +387,9 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
             if (o.seat >= seats) {
                 return fail(error, error_size, "origin names a seat out of range");
             }
-            r->origin = (sync_origin_t){.relayed = true, .seat = (uint8_t)o.seat, .age = (uint8_t)o.age};
+            r->origin.relayed = true;
+            r->origin.seat = (uint8_t)o.seat;
+            r->origin.age = (uint8_t)o.age;
         }
         if (!net_bits_read_record(&rd, r->sim ? &c->sim_pose : &c->copy_pose, &pose)) {
             return fail(error, error_size, "pose cut short or off its grid");

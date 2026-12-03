@@ -52,7 +52,8 @@ enum {
     SYNC_GEN_BITS = 4,
     SYNC_GEN_MASK = (1 << SYNC_GEN_BITS) - 1,
     SYNC_RARE_GROUPS = 5,
-    SYNC_PROTOCOL = 4,
+    SYNC_PROTOCOL = 5,
+    SYNC_STAMP_BITS = 16,
     SYNC_RELAY_AGE_BITS = 6, /* up to 63 ticks */
     SYNC_RELAY_AGE_MAX = (1 << SYNC_RELAY_AGE_BITS) - 1,
     SYNC_DATA_MAX = BODY_SYNC_DATA_MAX,
@@ -97,11 +98,16 @@ typedef struct sync_rare {
     uint8_t data[SYNC_DATA_MAX];
 } sync_rare_t;
 
-/* Where a record plays: its sender's own timeline, or (relayed by the host) its owner's. */
+/* Where a record plays: its sender's own timeline, or (relayed by the host) its owner's; and
+   the ownership it was taken under. */
 typedef struct sync_origin {
     bool relayed;
     uint8_t seat; /* the owner whose timeline the record plays on */
     uint8_t age;  /* host ticks between taking the state and this packet's tick */
+    /* The body's authority number when the state was taken, on every record: a guest orders a
+       body's records across owners by it, never by arrival or by what it last remembered. On
+       the wire a body never moved (0, as bound with the scene) pays one bit, another 1 + 16. */
+    uint16_t number;
 } sync_origin_t;
 
 typedef struct sync_record {
@@ -124,7 +130,7 @@ typedef struct sync_record {
 /* The tables of one seam, built once at create from its limits. */
 typedef struct sync_codec {
     sync_limits_t limits;
-    net_bits_field_t head_fields[6], origin_fields[2], copy_fields[4], sim_fields[4], motion_fields[6];
+    net_bits_field_t head_fields[7], origin_fields[2], copy_fields[4], sim_fields[4], motion_fields[6];
     net_bits_field_t mask_fields[1], rmotion_fields[3], rflags_fields[1], rauthority_fields[3], rholder_fields[3];
     net_bits_layout_t head, origin, copy_pose, sim_pose, motion, rare_mask, rare_motion, rare_flags, rare_authority, rare_holder;
     uint32_t record_bits_max; /* a sim record in motion with every rare group, its "more" bit included */

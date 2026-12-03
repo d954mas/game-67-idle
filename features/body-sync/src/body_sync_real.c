@@ -878,12 +878,8 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
         uint8_t timeline;
         uint32_t sample;
         timeline_of(r, seat, tick, &timeline, &sample);
-        /* A tick far ahead of its timeline's clock would drag every copy of that owner with it:
-           alone it is dropped, a run of them restarts the clock (sync_playback_admit). */
-        if (!sync_playback_admit(&s->playback, timeline, sample, s->now)) {
-            t->rejected++;
-            continue;
-        }
+        /* Ownership first: a record whose sample the clock refuses below still brings the
+           ownership and groups it carries, which its sender counts as delivered. */
         if (is_host(s)) {
             sync_intake_t intake = sync_receiver_host_intake(&s->receiver, seat, tick, r, a->seat, a->number);
             if (intake != SYNC_INTAKE_TAKE) {
@@ -895,38 +891,53 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
                 continue;
             }
         } else {
-            if (r->rare.groups & SYNC_RARE_AUTHORITY) {
-                sync_authority_from_state(&s->authority, a, r->rare.seat, r->rare.number, r->rare.hold);
-            }
-            /* The host sends a body only on its owner's timeline, and a new owner's first record
-               names it under a newer number: a record on another timeline than the owner's of the
-               newest number heard is an older ownership's, late, whatever its arrival. */
-            if (timeline != a->seat) {
+            /* The host stamps every record with the ownership it was taken under: an older one is
+               late, whatever its arrival; a newer one names the owner now, the authority group
+               with it or not (sync_receiver_stamp). */
+            sync_stamp_t stamp = sync_receiver_stamp(&s->receiver, r->slot, timeline, r->origin.number, a->seat, a->number);
+            if (stamp == SYNC_STAMP_OLDER) {
                 t->stale++;
                 continue;
             }
-            if (sync_authority_local(&s->authority, a)) {
-                /* Not applied, yet buffered: the host's state of a body this guest still holds
-                   (its take-back is on the way) is what the copy plays once it is one again.
-                   Once its claim is granted the host sends it nothing of the body: a state still
-                   arriving is from before the grant, and played later (a rest pose at its spawn)
-                   it would pull the body back there. */
-                if (!a->claim_pending) {
-                    t->stale++;
-                    continue;
-                }
-                sync_playback_arrival(&s->playback, timeline, sample, s->now);
-                sync_playback_file(&s->playback, timeline, sample, r);
-                /* Its rare groups count as known at the host once this packet's fate comes back:
-                   a refusal then leaves a copy holding what the host holds (a hold its agents set
-                   going), not the groups from before the take. Its motion is the claimant's own
-                   until then (sync_authority_note_motion). */
-                if (sync_receiver_merge_rare(&s->receiver, timeline, sample, r)) {
-                    note_received(s, a, &s->receiver.bodies[r->slot], r, a->has_in ? a->in_hold : (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE,
-                                  a->has_in ? a->in_flags : a->flags, false, t);
-                }
-                continue;
+            if (stamp == SYNC_STAMP_NEWER) {
+                uint8_t hold = (r->rare.groups & SYNC_RARE_AUTHORITY) ? r->rare.hold : a->has_in ? a->in_hold : a->hold;
+                sync_authority_from_state(&s->authority, a, timeline, r->origin.number, hold);
             }
+        }
+        /* A body this guest holds and claims nothing of: the host sends it nothing once a claim
+           is granted, so a state still arriving is from before the grant, and played later (a
+           rest pose at its spawn) it would pull the body back there. */
+        const bool claiming = !is_host(s) && sync_authority_local(&s->authority, a);
+        if (claiming && !a->claim_pending) {
+            t->stale++;
+            continue;
+        }
+        /* Its rare groups count as known at the host once this packet's fate comes back: a
+           refusal then leaves a copy holding what the host holds (a hold its agents set going),
+           not the groups from before the take. A claimant's motion is its own until then
+           (sync_authority_note_motion). */
+        const uint8_t held = claiming ? (a->has_in ? a->in_hold : (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE) : 0u;
+        /* A tick far ahead of its timeline's clock would drag every copy of that owner with it:
+           alone its pose is dropped, a run of them restarts the clock (sync_playback_admit). */
+        if (!sync_playback_admit(&s->playback, timeline, sample, s->now)) {
+            t->rejected++;
+            if (sync_receiver_merge_rare(&s->receiver, timeline, sample, r)) {
+                body_sync_authority_t now;
+                sync_authority_describe(&s->authority, a, &now);
+                note_received(s, a, &s->receiver.bodies[r->slot], r, claiming ? held : (uint8_t)now.hold,
+                              claiming ? (a->has_in ? a->in_flags : a->flags) : a->flags, !claiming, t);
+            }
+            continue;
+        }
+        if (claiming) {
+            /* Not applied, yet buffered: the host's state of a body this guest still claims is
+               what the copy plays once it is one again. */
+            sync_playback_arrival(&s->playback, timeline, sample, s->now);
+            sync_playback_file(&s->playback, timeline, sample, r);
+            if (sync_receiver_merge_rare(&s->receiver, timeline, sample, r)) {
+                note_received(s, a, &s->receiver.bodies[r->slot], r, held, a->has_in ? a->in_flags : a->flags, false, t);
+            }
+            continue;
         }
         /* Ordered on the timeline its sample is on: on a guest, the host's or a relayed guest
            owner's, whose ticks run behind the host's by the relay's age. */
@@ -2740,6 +2751,7 @@ static void read_local(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
     r->rare.data_size = a->data_size;
     memcpy(r->rare.data, a->data, sizeof(r->rare.data));
     r->rare.number = sync_authority_declared_number(&s->authority, a);
+    r->origin.number = r->rare.number;
     in->present = true;
     /* A quiet body owned by interaction goes out as a rest pose though awake (a pile leaning on a
        character never sleeps): the pose the host continues from at its release. */
@@ -2776,6 +2788,7 @@ static void read_relayed(body_sync_t *s, uint32_t slot, uint32_t tick, sync_body
     sync_authority_describe(&s->authority, a, &now);
     in->state.rare.seat = now.seat;
     in->state.rare.number = now.number;
+    in->state.origin.number = now.number;
     in->state.rare.hold = (uint8_t)now.hold;
     holder_fields(&in->state.rare, now.holder);
     in->state.rare.flags = (got->known & SYNC_RARE_FLAGS) ? got->rare.flags : 0;

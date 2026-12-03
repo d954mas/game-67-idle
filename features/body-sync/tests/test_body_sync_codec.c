@@ -187,7 +187,7 @@ static void test_a_record_never_splits(void) {
     big.at_rest = false;
     big.rare.groups = SYNC_RARE_ALL;
     big.rare.data_size = SYNC_DATA_MAX;
-    big.origin = (sync_origin_t){.relayed = true, .seat = 2, .age = 9};
+    big.origin = (sync_origin_t){.relayed = true, .seat = 2, .age = 9, .number = 9};
     TEST_ASSERT_TRUE(sync_codec_limit(&codec, &big));
     TEST_ASSERT_EQUAL_UINT32(codec.record_bits_max, sync_codec_record_bits(&codec, &big));
     uint32_t exact = (codec.record_bits_max + 1u + 7u) / 8u; /* one record and the end bit */
@@ -239,6 +239,7 @@ static void test_the_reader_refuses_malformed_packets(void) {
     net_bits_write(&w, 1, 1);
     net_bits_write(&w, 5, SYNC_SLOT_BITS);
     net_bits_write(&w, 1, SYNC_GEN_BITS);
+    net_bits_write(&w, 0, 1); /* not moved: no ownership stamp */
     net_bits_write(&w, 0, 1);
     net_bits_write(&w, 0, 1);
     net_bits_write(&w, 1, 1);
@@ -252,11 +253,30 @@ static void test_the_reader_refuses_malformed_packets(void) {
     net_bits_write(&w, 0, 1);
     size = (uint32_t)net_bits_writer_finish(&w);
     TEST_ASSERT_FALSE(read_packet(size, &count));
+    /* A moved body's stamp of 0 is the short form's, which the writer always uses for it. */
+    net_bits_writer_init(&w, packet, sizeof(packet));
+    net_bits_write(&w, 1, 1);
+    net_bits_write(&w, 5, SYNC_SLOT_BITS);
+    net_bits_write(&w, 1, SYNC_GEN_BITS);
+    net_bits_write(&w, 1, 1);
+    net_bits_write(&w, 0, 1);
+    net_bits_write(&w, 0, 1);
+    net_bits_write(&w, 0, 1);
+    net_bits_write(&w, 0, 1);
+    net_bits_write(&w, 0, SYNC_STAMP_BITS);
+    net_bits_write_ranged(&w, codec.copy_fields[0].range, 0.0f);
+    net_bits_write_ranged(&w, codec.copy_fields[1].range, 0.0f);
+    net_bits_write_ranged(&w, codec.copy_fields[2].range, 0.0f);
+    net_bits_write_quat(&w, pose, SYNC_COPY_QUAT_BITS);
+    net_bits_write(&w, 0, 1);
+    size = (uint32_t)net_bits_writer_finish(&w);
+    TEST_ASSERT_FALSE(read_packet(size, &count));
     /* A velocity past the limit by a step or more is refused; the writer never sends one. */
     net_bits_writer_init(&w, packet, sizeof(packet));
     net_bits_write(&w, 1, 1);
     net_bits_write(&w, 5, SYNC_SLOT_BITS);
     net_bits_write(&w, 1, SYNC_GEN_BITS);
+    net_bits_write(&w, 0, 1); /* not moved: no ownership stamp */
     net_bits_write(&w, 1, 1);
     net_bits_write(&w, 0, 1);
     net_bits_write(&w, 0, 1);
@@ -275,11 +295,11 @@ static void test_the_reader_refuses_malformed_packets(void) {
     /* A relayed record's owner seat must be a seat of the session. */
     sync_record_t o = random_record();
     o.rare.groups = 0;
-    o.origin = (sync_origin_t){.relayed = true, .seat = 2, .age = 5};
+    o.origin = (sync_origin_t){.relayed = true, .seat = 2, .age = 5, .number = 65000};
     TEST_ASSERT_TRUE(sync_codec_limit(&codec, &o));
     size = write_packet(&o, 1, sizeof(packet));
     TEST_ASSERT_TRUE(sync_packet_read(&codec, 3, packet, size, out, MAX, &count, why, sizeof(why)));
-    TEST_ASSERT_TRUE(out[0].origin.relayed && out[0].origin.seat == 2 && out[0].origin.age == 5);
+    TEST_ASSERT_TRUE(out[0].origin.relayed && out[0].origin.seat == 2 && out[0].origin.age == 5 && out[0].origin.number == 65000);
     TEST_ASSERT_FALSE(sync_packet_read(&codec, 2, packet, size, out, MAX, &count, why, sizeof(why)));
     /* A data group longer than SYNC_DATA_MAX, by hand: the writer clamps and never sends one. */
     for (uint32_t bytes = SYNC_DATA_MAX; bytes <= SYNC_DATA_MAX + 1; bytes++) {
@@ -287,6 +307,7 @@ static void test_the_reader_refuses_malformed_packets(void) {
         net_bits_write(&w, 1, 1);
         net_bits_write(&w, 5, SYNC_SLOT_BITS);
         net_bits_write(&w, 1, SYNC_GEN_BITS);
+        net_bits_write(&w, 0, 1); /* not moved: no ownership stamp */
         net_bits_write(&w, 0, 1);
         net_bits_write(&w, 0, 1);
         net_bits_write(&w, 1, 1);
@@ -422,6 +443,7 @@ static void test_room_holder_bits_and_the_empty_packet(void) {
     net_bits_write(&w, 1, 1);
     net_bits_write(&w, 5, SYNC_SLOT_BITS);
     net_bits_write(&w, 1, SYNC_GEN_BITS);
+    net_bits_write(&w, 0, 1); /* not moved: no ownership stamp */
     net_bits_write(&w, 0, 1);
     net_bits_write(&w, 0, 1);
     net_bits_write(&w, 1, 1);
@@ -435,6 +457,7 @@ static void test_room_holder_bits_and_the_empty_packet(void) {
     net_bits_write(&w, 0, 1);  /* no holder */
     net_bits_write(&w, 7, SYNC_SLOT_BITS); /* yet a slot */
     net_bits_write(&w, 0, SYNC_GEN_BITS);
+    net_bits_write(&w, 0, 1); /* not moved: no ownership stamp */
     net_bits_write(&w, 0, 1);
     uint32_t size = (uint32_t)net_bits_writer_finish(&w), count = 0;
     TEST_ASSERT_FALSE(read_packet(size, &count));

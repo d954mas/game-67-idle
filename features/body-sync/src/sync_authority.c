@@ -534,7 +534,9 @@ body_sync_result_t sync_authority_release(sync_authority_t *a, body_sync_id_t id
         b->in_base_kinematic = b->base_kinematic;
     }
     b->number_lag = b->seat == a->self ? SYNC_LAG_ONE : SYNC_LAG_UNKNOWN;
-    b->seat = BODY_SYNC_SEAT_HOST;
+    /* An owner's release gives the body to the host. A claim's, cancelled or timed out, moves
+       nothing: the owner and number stay the host's word, which only the host's next word moves. */
+    b->seat = b->seat == a->self ? (uint8_t)BODY_SYNC_SEAT_HOST : b->seat;
     b->claim_pending = false;
     rest_forget(b);
     b->hold = BODY_SYNC_HOLD_UNTIL_RELEASE;
