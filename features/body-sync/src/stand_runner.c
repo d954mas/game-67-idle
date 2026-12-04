@@ -520,17 +520,16 @@ static bool cue_make(body_sync_stand_t *st, endpoint_t *ep, uint32_t tick, body_
     return true;
 }
 
-/* The tick this endpoint's picture of `origin` shows, its playback timeline with or without a
-   copy of its character (body_sync_seat_playback): in `origin`'s own count, except on a guest for
-   another guest, whose timeline is relayed on the host's clock line for her. False while unknown. */
+/* The tick this endpoint's picture of `origin` shows, with or without a copy of its character
+   (body_sync_seat_playback): in `origin`'s own count on the host, the host's on a guest. False
+   while unknown. */
 static bool origin_picture(const body_sync_stand_t *st, const endpoint_t *ep, uint8_t origin, double *tick) {
     (void)st;
     return body_sync_seat_playback(ep->sync, origin, tick);
 }
 
 /* The same picture as body_sync_cues_take judges a cue's tick against: its whole ticks, in the
-   count the cue's tick is in. A guest's picture of another guest plays on the host's clock line
-   for that guest, the count the host relays her cues on, whatever tick each seat counts from. */
+   count the cue's tick is in. */
 static body_sync_cue_picture_t cue_picture(const body_sync_stand_t *st, const endpoint_t *ep, uint8_t origin) {
     double tick;
     if (!origin_picture(st, ep, origin, &tick) || !(tick >= 0.0 && tick < 4294967296.0)) {
@@ -598,8 +597,8 @@ static void cue_release_due(body_sync_stand_t *st, endpoint_t *ep) {
 
 /* The host plays a cue it made or accepted and sends the same id to every seated guest, its
    origin among them: the origin's window knows it as its own. A guest's cue, at `tick` of her own
-   count, the host holds on its picture of her and relays on its clock line for her, the count
-   every guest's picture of her runs on. */
+   count, the host holds on its picture of her and relays at its own tick: every guest's picture
+   of her is the host's world, on the host's clock. */
 static void cue_relay(body_sync_stand_t *st, body_sync_cue_id_t id, uint32_t tick, stand_cue_kind_t kind, body_sync_id_t target) {
     endpoint_t *host = &st->ep[0];
     cue_entry_t *e = cue_find(st, id);
@@ -609,10 +608,8 @@ static void cue_relay(body_sync_stand_t *st, body_sync_cue_id_t id, uint32_t tic
     if (id.origin != BODY_SYNC_SEAT_HOST) {
         cue_hold(st, host, id, tick);
     }
-    uint32_t line = 0;
-    bool line_known = body_sync_seat_line_tick(host->sync, id.origin, tick, &line);
-    uint32_t relayed = body_sync_cues_relay_tick(&host->cues, id.origin, line_known, line, coop_session_tick(host->session));
-    stand_record_t r = {.type = STAND_REC_CUE, .target = target, .cue_origin = id.origin, .cue = id.sequence, .tick = relayed, .cue_kind = (uint8_t)kind};
+    stand_record_t r = {
+        .type = STAND_REC_CUE, .target = target, .cue_origin = id.origin, .cue = id.sequence, .tick = coop_session_tick(host->session), .cue_kind = (uint8_t)kind};
     for (uint32_t g = 1; g < st->endpoints; g++) {
         if (st->seated[g] && st->ep[g].active) {
             if (e) {
@@ -4499,6 +4496,7 @@ static void evaluate(body_sync_stand_t *st) {
         gm->stale_max_ticks = a.stale_max_ticks > b.stale_max_ticks ? a.stale_max_ticks : b.stale_max_ticks;
         gm->flush_over_limit = st->flush_over[g - 1];
         gm->packets_to_guest = a.packets_sent;
+        gm->records_to_guest = a.state_records_sent;
         gm->claims = st->claims_in[g];
         gm->claims_overflow = st->claims_overflow[g];
         gm->claims_repeat = st->claims_repeat[g];

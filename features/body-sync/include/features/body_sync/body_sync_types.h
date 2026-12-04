@@ -145,6 +145,7 @@ typedef struct body_sync_traffic {
     uint64_t sent_bytes[BODY_SYNC_TRAFFIC_COUNT];
     uint64_t received_bytes[BODY_SYNC_TRAFFIC_COUNT];
     uint32_t packets_sent;
+    uint64_t state_records_sent; /* body records in those packets */
     uint32_t records_sent;
     uint32_t stale;    /* records naming an unbound id, an old generation, an old tick or number */
     uint32_t rejected; /* poses of bodies the sender had no authority over */

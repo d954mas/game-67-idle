@@ -22,8 +22,8 @@ extern "C" {
      divergence however good the sync is: it is not the sync's error, and it grows with the
      receiver's playback delay by design (a body at speed v shows v times the delay more).
    - the playback measures, for each copy whose owner sends to it directly (the host's bodies
-     on a guest, a guest's on the host; a guest's body relayed to another guest plays on a
-     clock the stand cannot map back and is left out), at the owner tick P the copy shows
+     on a guest, a guest's on the host; a guest's body another guest plays through the host
+     runs on the host's clock, not its owner's, and is left out), at the owner tick P the copy shows
      (body_sync_playback):
        lag-aligned divergence  |drawn(t) - owner(P)|, the owner's own position at P: what the
                                sync gets wrong once its latency is taken out
@@ -148,8 +148,8 @@ extern "C" {
      counts the claims the seam's gate passed after the agent's ownership ended, within its grace.
    - lag-aligned gap: two pictures of one moment, while the body moves. A copy an endpoint plays
      (a guest the host's bodies, the host a guest's) against what its owner drew at the owner tick
-     the copy shows. It takes the latency out of divergence. A third seat's body plays a relayed
-     clock and is left out.
+     the copy shows. It takes the latency out of divergence. A third seat's body plays on the
+     host's clock and is left out.
    - local correction: what the seam moved a body a guest simulates (its character excepted)
      beyond its own step, its move at the apply plus the change of its render offset: the
      thrower's own corrections; local_turn the same of its rotation, the offset's turn after the
@@ -245,6 +245,7 @@ typedef struct body_sync_guest_metrics {
     uint32_t stale_max_ticks;          /* the worse end */
     uint32_t flush_over_limit;         /* ticks, both directions */
     uint32_t packets_to_guest;         /* state packets the host's seam wrote to this seat */
+    uint64_t records_to_guest;         /* body records in them */
     /* This seat's claims on the host (see "claims" above): claims = overflow + repeat + rejected
        + idle + effects. */
     uint32_t claims, claims_overflow, claims_repeat, claims_rejected, claims_idle, claim_effects, claims_format;

@@ -106,30 +106,6 @@ body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from
     return host && count > cues->per_tick ? BODY_SYNC_CUE_CAPPED : BODY_SYNC_CUE_PLAY;
 }
 
-uint32_t body_sync_cues_relay_tick(body_sync_cues_t *cues, uint8_t origin, bool line_known, uint32_t line_tick, uint32_t now) {
-    uint32_t tick = line_known ? line_tick : now;
-    /* The line gives the earliest arrival, and this cue has arrived: a tick past `now` is a line
-       not yet moved after a clock jump, or a forged stamp. */
-    if (before(now, tick)) {
-        tick = now;
-    }
-    if (!cues || origin >= cues->seats || origin == cues->seat) {
-        return tick;
-    }
-    /* No honest line lies further back than the far bound, and a forged one taken as the order
-       floor would make every later cue of its origin relay at it, far on every guest. */
-    if (before(tick, now - cues->far_ticks)) {
-        tick = now - cues->far_ticks;
-    }
-    body_sync_cue_origin_t *o = &cues->heard[origin];
-    if (o->relayed_any && before(tick, o->relayed)) {
-        tick = o->relayed;
-    }
-    o->relayed = tick;
-    o->relayed_any = true;
-    return tick;
-}
-
 bool body_sync_cues_due(body_sync_cue_picture_t picture, uint32_t tick) { return !picture.known || !before(picture.tick, tick); }
 
 bool body_sync_cues_hold(body_sync_cues_t *cues, body_sync_cue_id_t id, uint32_t tick, uint32_t now, body_sync_cue_held_t *play) {

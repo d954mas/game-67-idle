@@ -48,7 +48,7 @@ static float uniform(void) {
 
 static void start(uint32_t budget, uint32_t cap, float lose, uint64_t seed, uint32_t first_number) {
     TEST_ASSERT_TRUE(sync_codec_init(&codec, &STAND));
-    sync_sender_init(&sender, &codec, SEATS, budget);
+    sync_sender_init(&sender, &codec, SEATS, budget, 60);
     sync_sender_seat(&sender, GUEST, true);
     sync_receiver_init(&peer, 60, STAND.max_speed);
     memset(input, 0, sizeof(input));
@@ -122,12 +122,9 @@ static uint32_t step(void) {
     return size;
 }
 
-/* Records of one packet at the stand's limits, the widest kind with every rare group: what the
+/* Copy records of one packet at the stand's limits, with a holder and empty data: what the
    budget surely holds. */
-static uint32_t room_in_records(uint32_t budget) {
-    return (budget * 8u - 1u) / (codec.record_bits_min + codec.rare_mask.bits + codec.rare_motion.bits + codec.rare_flags.bits +
-                                 codec.rare_authority.bits + codec.rare_holder.bits);
-}
+static uint32_t room_in_records(uint32_t budget) { return (budget * 8u - 1u) / (codec.record_bits_min + codec.holder.bits + 4u); }
 
 static uint32_t bound(uint32_t awake, uint32_t room) {
     uint32_t overflow = SYNC_AGE_MAX + (awake + room - 1u) / room;
@@ -196,7 +193,7 @@ static void test_a_rest_pose_arrives_at_ten_percent_loss(void) {
             sync_record_t expect = input[s].state;
             expect.sim = true;
             expect.at_rest = true;
-            expect.rare.groups = 0;
+            expect.rare.has_data = false;
             TEST_ASSERT_TRUE(sync_codec_limit(&codec, &expect));
             sync_codec_quantize(&codec, &expect);
             const sync_record_t *have = &peer.bodies[s].newest;
@@ -205,11 +202,18 @@ static void test_a_rest_pose_arrives_at_ten_percent_loss(void) {
             TEST_ASSERT_EQUAL_MEMORY(expect.rotation, have->rotation, sizeof(expect.rotation));
             TEST_ASSERT_TRUE_MESSAGE(sender.bodies[GUEST][s].rest_acked, "an arrived rest pose was not acknowledged");
         }
-        uint32_t quiet = 0;
-        for (uint32_t t = 0; t < 20; t++) {
-            quiet += step() == 0 ? 1u : 0u;
+        /* At rest and acknowledged, each body goes once per refresh, never more. */
+        uint32_t seen[40] = {0}, before[40];
+        for (uint32_t t = 0; t < 2u * sender.refresh + 1u; t++) {
+            memcpy(before, last_seen, sizeof(before));
+            step();
+            for (uint16_t s = 0; s < 40; s++) {
+                seen[s] += last_seen[s] != before[s] ? 1u : 0u;
+            }
         }
-        TEST_ASSERT_EQUAL_UINT32_MESSAGE(20, quiet, "bodies at rest and acknowledged were sent again");
+        for (uint16_t s = 0; s < 40; s++) {
+            TEST_ASSERT_TRUE_MESSAGE(seen[s] >= 2 && seen[s] <= 3, "a resting body missed its refresh or went more often");
+        }
     }
 }
 
@@ -265,7 +269,7 @@ static void test_the_budget_overflows_for_ten_seconds(void) {
     }
     for (uint16_t s = 0; s < M + 20u; s++) {
         TEST_ASSERT_TRUE(peer.bodies[s].has);
-        TEST_ASSERT_EQUAL_UINT8_MESSAGE(input[s].state.rare.flags, peer.bodies[s].rare.flags, "a rare change was lost in the overflow");
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(input[s].state.rare.flags, peer.bodies[s].newest.rare.flags, "a block change was lost in the overflow");
         if (s >= M) {
             TEST_ASSERT_TRUE_MESSAGE(peer.bodies[s].newest.at_rest, "a rest pose was lost in the overflow");
         }
@@ -275,9 +279,10 @@ static void test_the_budget_overflows_for_ten_seconds(void) {
 /* Card edge 2: a record larger than the room is never split: the body is left out and counted,
    and every packet still decodes alone. */
 static void test_a_record_larger_than_the_room_is_left_out_whole(void) {
-    start(15, 1200, 0.0f, 9, 0); /* 15 bytes: a copy fits, a copy with its rare groups does not */
+    TEST_ASSERT_TRUE(sync_codec_init(&codec, &STAND));
+    start((codec.record_bits_min + 1u + 7u) / 8u, 1200, 0.0f, 9, 0); /* a copy fits, a copy with its data does not */
     body(0, 1.0f, 1.0f, false);
-    input[0].state.rare.flags = 3;
+    input[0].state.rare.data_size = SYNC_DATA_MAX;
     uint64_t before = sender.stats[GUEST].deferred;
     for (uint32_t t = 0; t < 10; t++) {
         TEST_ASSERT_EQUAL_UINT32(0, step());
@@ -304,13 +309,12 @@ static void test_the_packet_number_wraps(void) {
         step();
         uint32_t which = (t / 997u) % 10u;
         if (t % 997u == 0) {
-            input[which].state.rare.flags = (uint8_t)((input[which].state.rare.flags + 1u) & 15u);
+            input[which].state.rare.data_size = 1;
+            input[which].state.rare.data[0]++;
         }
         if (t % 997u == 3u * FATE_DELAY) {
             const sync_seat_body_t *b = &sender.bodies[GUEST][which];
-            for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-                TEST_ASSERT_EQUAL_UINT8_MESSAGE(b->version[g], b->acked_version[g], "a rare change was not acknowledged");
-            }
+            TEST_ASSERT_EQUAL_UINT8_MESSAGE(b->data_version, b->acked_data_version, "a data change was not acknowledged");
         }
     }
     TEST_ASSERT_TRUE(number < 0xFFFFFFFFu - 5000u); /* it wrapped */
@@ -355,76 +359,80 @@ static void test_an_unsent_packet_acknowledges_nothing(void) {
     TEST_ASSERT_EQUAL_UINT32(101, pending[0]);
 }
 
-/* A rare group is acknowledged only by a packet that carried its current version: an older
-   carrier arriving after the value changed again does not end the resend. */
-static void test_a_rare_change_is_sent_until_its_own_version_arrives(void) {
+/* The data is acknowledged only by a packet that carried its current value: an older carrier
+   arriving after the value changed again does not end the resend. */
+static void test_the_data_is_sent_until_its_own_value_arrives(void) {
     start(0, 1200, 0.0f, 8, 0);
     body(7, 1.0f, 0.0f, false);
     for (uint32_t t = 0; t < 20; t++) {
         step();
     }
-    input[7].state.rare.flags = 9;
+    const sync_seat_body_t *b = &sender.bodies[GUEST][7];
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(b->data_version, b->acked_data_version, "the first data never settled: the case proves nothing");
+    input[7].state.rare.data_size = 1;
+    input[7].state.rare.data[0] = 9;
     tick_now++;
     sync_sender_tick(&sender, tick_now, input, send_to);
     TEST_ASSERT_TRUE(sync_sender_write(&sender, GUEST, false, packet, capacity) > 0);
-    sync_sender_sent(&sender, GUEST, 500); /* carries flags 9 */
-    input[7].state.rare.flags = 10;
+    sync_sender_sent(&sender, GUEST, 500); /* carries 9 */
+    input[7].state.rare.data[0] = 10;
     tick_now++;
     sync_sender_tick(&sender, tick_now, input, send_to);
     TEST_ASSERT_TRUE(sync_sender_write(&sender, GUEST, false, packet, capacity) > 0);
-    sync_sender_sent(&sender, GUEST, 501); /* carries flags 10 */
+    sync_sender_sent(&sender, GUEST, 501); /* carries 10 */
     sync_sender_resolve(&sender, GUEST, 500, true);
     sync_sender_resolve(&sender, GUEST, 501, false);
-    const sync_seat_body_t *b = &sender.bodies[GUEST][7];
-    TEST_ASSERT_TRUE_MESSAGE(b->version[1] != b->acked_version[1], "an older version acknowledged the newer flags");
+    TEST_ASSERT_TRUE_MESSAGE(b->data_version != b->acked_data_version, "an older value acknowledged the newer data");
     tick_now++;
     sync_sender_tick(&sender, tick_now, input, send_to);
     uint32_t size = sync_sender_write(&sender, GUEST, false, packet, capacity), count = 0;
     TEST_ASSERT_TRUE(size > 0);
     TEST_ASSERT_TRUE(sync_packet_read(&codec, SEATS, packet, size, decoded, BODY_SYNC_BODIES_MAX, &count, NULL, 0));
-    TEST_ASSERT_TRUE(count == 1 && (decoded[0].rare.groups & SYNC_RARE_FLAGS) && decoded[0].rare.flags == 10);
+    TEST_ASSERT_TRUE(count == 1 && decoded[0].rare.has_data && decoded[0].rare.data[0] == 10);
 }
 
-/* Every rare group goes out again when the authority a record names moves to another seat or
-   number: a take's states declare the grant's number while it waits, and the host refused them
-   then (the body was still its own), so the grant changes only the seat. A hold of its own (a
-   throw) keeps the ownership: only its group goes out. */
-static void test_a_new_owner_sends_every_group_again(void) {
+/* Acknowledged data rides only the refresh: a moving body carries the block in every record and
+   the data once per SYNC_REFRESH_S. */
+static void test_acknowledged_data_rides_the_refresh(void) {
+    start(0, 1200, 0.0f, 10, 0);
+    body(7, 1.0f, 3.0f, false);
+    input[7].state.rare.data_size = 3;
+    uint32_t records = 0, with_data = 0;
+    for (uint32_t t = 0; t < 4u * sender.refresh; t++) {
+        uint32_t size = step(), count = 0;
+        if (size && t >= 20u) {
+            TEST_ASSERT_TRUE(sync_packet_read(&codec, SEATS, packet, size, decoded, BODY_SYNC_BODIES_MAX, &count, NULL, 0));
+            records += count;
+            with_data += count && decoded[0].rare.has_data ? 1u : 0u;
+        }
+    }
+    TEST_ASSERT_TRUE(records > 100u);
+    TEST_ASSERT_TRUE_MESSAGE(with_data >= 3u && with_data <= 5u, "acknowledged data rode other records than the refresh");
+}
+
+/* The rest record carries the block: a block change while asleep is a new rest, sent until
+   acknowledged, then quiet again. */
+static void test_a_block_change_asleep_is_sent_until_acknowledged(void) {
     start(0, 1200, 0.0f, 9, 0);
-    body(7, 1.0f, 0.0f, false);
-    input[7].state.rare.seat = BODY_SYNC_SEAT_HOST;
-    input[7].state.rare.number = 4;
+    body(7, 1.0f, 0.0f, true);
+    for (uint32_t t = 0; t < 20; t++) {
+        step();
+    }
+    TEST_ASSERT_TRUE(sender.bodies[GUEST][7].rest_acked);
     input[7].state.rare.flags = 3;
+    tick_now++;
+    sync_sender_tick(&sender, tick_now, input, send_to);
+    TEST_ASSERT_FALSE_MESSAGE(sender.bodies[GUEST][7].rest_acked, "a block change asleep kept the old rest acknowledged");
     for (uint32_t t = 0; t < 20; t++) {
         step();
     }
-    const sync_seat_body_t *b = &sender.bodies[GUEST][7];
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        TEST_ASSERT_EQUAL_UINT16_MESSAGE(b->version[g], b->acked_version[g], "the groups never settled: the case proves nothing");
-    }
-    uint16_t before[SYNC_RARE_GROUPS];
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        before[g] = b->version[g];
-    }
-    input[7].state.rare.seat = GUEST; /* the take granted: the number it declared, its own seat */
-    tick_now++;
-    sync_sender_tick(&sender, tick_now, input, send_to);
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        TEST_ASSERT_TRUE_MESSAGE(b->version[g] != before[g], "a seat change left a group acknowledged under the old owner");
-    }
+    TEST_ASSERT_TRUE(sender.bodies[GUEST][7].rest_acked);
+    TEST_ASSERT_EQUAL_UINT8(3, peer.bodies[7].newest.rare.flags);
+    uint32_t before = last_seen[7];
     for (uint32_t t = 0; t < 20; t++) {
         step();
     }
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        before[g] = b->version[g];
-    }
-    input[7].state.rare.hold = BODY_SYNC_HOLD_UNTIL_SETTLED;
-    tick_now++;
-    sync_sender_tick(&sender, tick_now, input, send_to);
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        bool authority = (1u << g) == SYNC_RARE_AUTHORITY;
-        TEST_ASSERT_TRUE_MESSAGE(authority ? b->version[g] != before[g] : b->version[g] == before[g], "a hold change resent another group");
-    }
+    TEST_ASSERT_EQUAL_UINT32(before, last_seen[7]);
 }
 
 /* A lost packet acknowledges no rest pose: the rest goes out again. */
@@ -466,59 +474,87 @@ static void test_a_rest_on_the_acknowledged_pose_is_not_resent(void) {
     TEST_ASSERT_EQUAL_UINT32(before, last_seen[9]);
 }
 
-/* The receiver: newest wins per sender, a new sender starts over, and a copy's velocity is
-   estimated from its last two poses. */
+/* A new ownership is a new rest and resends the data: the host refuses a state of any ownership
+   but the one it holds, so what a packet of the old one acknowledged may never have been read. */
+static void test_a_new_ownership_is_sent_again(void) {
+    start(0, 1200, 0.0f, 11, 0);
+    body(7, 1.0f, 0.0f, true);
+    input[7].state.rare.data_size = 2;
+    for (uint32_t t = 0; t < 20; t++) {
+        step();
+    }
+    const sync_seat_body_t *b = &sender.bodies[GUEST][7];
+    TEST_ASSERT_TRUE(b->rest_acked && b->data_version == b->acked_data_version);
+    input[7].state.owner = GUEST;
+    input[7].state.epoch = 1;
+    tick_now++;
+    sync_sender_tick(&sender, tick_now, input, send_to);
+    TEST_ASSERT_FALSE_MESSAGE(b->rest_acked, "a new ownership kept the old rest acknowledged");
+    TEST_ASSERT_TRUE_MESSAGE(b->data_version != b->acked_data_version, "a new ownership kept the old data acknowledged");
+    for (uint32_t t = 0; t < 20; t++) {
+        step();
+    }
+    TEST_ASSERT_TRUE(b->rest_acked && b->data_version == b->acked_data_version);
+    TEST_ASSERT_TRUE(peer.bodies[7].newest.owner == GUEST && peer.bodies[7].newest.epoch == 1);
+}
+
+/* The receiver's order: newest within an ownership, a newer epoch whatever its tick, an older
+   one never; a copy's velocity is estimated from its last two poses of one ownership. */
 static void test_the_receiver_keeps_the_newest_and_estimates_speed(void) {
     sync_receiver_init(&peer, 60, 100.0f);
     sync_record_t r;
     memset(&r, 0, sizeof(r));
     r.slot = 4;
     r.rotation[3] = 1.0f;
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 0, 10, &r));
+    r.owner = 1;
+    r.epoch = 5;
+    TEST_ASSERT_TRUE(sync_receiver_accept(&peer, 4, 1, 5, 10));
+    sync_receiver_store(&peer, 0, 10, &r);
     r.position[0] = 0.1f;
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 0, 12, &r));
+    TEST_ASSERT_TRUE(sync_receiver_accept(&peer, 4, 1, 5, 12));
+    sync_receiver_store(&peer, 0, 12, &r);
     TEST_ASSERT_TRUE(fabsf(peer.bodies[4].velocity[0] - 3.0f) < 1e-3f);
-    TEST_ASSERT_FALSE(sync_receiver_store(&peer, 0, 11, &r));
-    TEST_ASSERT_FALSE(sync_receiver_store(&peer, 0, 12, &r));
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 2, 5, &r)); /* another sender's clock */
-    float now_p[3] = {0.1f, 0.0f, 0.0f}, now_q[4] = {0, 0, 0, 1}, tp[3], tq[4];
-    TEST_ASSERT_EQUAL(SYNC_COPY_PLACE, sync_receiver_decide(&peer, 4, now_p, now_q, false, tp, tq));
-    TEST_ASSERT_EQUAL(SYNC_COPY_HOLD, sync_receiver_decide(&peer, 4, now_p, now_q, true, tp, tq)); /* consumed */
-    r.position[0] = 0.3f;
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 2, 6, &r));
-    TEST_ASSERT_EQUAL(SYNC_COPY_DRIVE, sync_receiver_decide(&peer, 4, now_p, now_q, true, tp, tq));
+    TEST_ASSERT_FALSE(sync_receiver_accept(&peer, 4, 1, 5, 11));
+    TEST_ASSERT_FALSE(sync_receiver_accept(&peer, 4, 1, 5, 12));
+    TEST_ASSERT_FALSE(sync_receiver_accept(&peer, 4, 2, 5, 13)); /* another owner in the same epoch */
+    TEST_ASSERT_FALSE(sync_receiver_accept(&peer, 4, 2, 4, 500)); /* an older epoch */
+    TEST_ASSERT_TRUE(sync_receiver_accept(&peer, 4, 2, 6, 3));    /* a newer epoch, its own ticks */
+    TEST_ASSERT_TRUE(sync_receiver_accept(&peer, 4, 1, 5u + 0x8000u - 1u, 3)); /* newer on the 16-bit circle */
+    r.owner = 2;
+    r.epoch = 6;
     r.position[0] = 9.0f;
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 2, 7, &r));
-    TEST_ASSERT_EQUAL(SYNC_COPY_PLACE, sync_receiver_decide(&peer, 4, now_p, now_q, true, tp, tq));
+    sync_receiver_store(&peer, 0, 3, &r);
+    TEST_ASSERT_TRUE_MESSAGE(peer.bodies[4].velocity[0] == 0.0f, "a velocity was estimated across ownerships");
+    sync_receiver_forget_seat(&peer, 0, true);
+    TEST_ASSERT_TRUE(peer.bodies[4].has);
+    TEST_ASSERT_TRUE_MESSAGE(sync_receiver_accept(&peer, 4, 2, 6, 1), "a leave kept its sender's order");
 }
 
-/* Rare groups are a timeline's: merged with no pose held, ordered within one timeline, and on a
-   new owner's timeline replaced whole, values and all, by its first record's. */
-static void test_rare_groups_go_with_their_timeline(void) {
+/* The block is every record's; the data the newest that came, kept while later records carry
+   none. A claim's block-only store keeps the pose. */
+static void test_the_receiver_keeps_the_data_across_records_without_it(void) {
     sync_receiver_init(&peer, 60, 100.0f);
     sync_record_t r;
     memset(&r, 0, sizeof(r));
-    r.slot = 4;
+    r.slot = 2;
     r.rotation[3] = 1.0f;
-    r.rare.groups = SYNC_RARE_MOTION | SYNC_RARE_FLAGS;
-    r.rare.kinematic = true;
-    r.rare.locks = 0x3f;
-    r.rare.flags = 9;
-    TEST_ASSERT_TRUE_MESSAGE(sync_receiver_merge_rare(&peer, 1, 20, &r), "groups with no pose held were dropped");
-    TEST_ASSERT_FALSE(peer.bodies[4].has);
-    sync_record_t plain = r;
-    plain.rare.groups = 0;
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 1, 19, &plain)); /* the pose of an older record */
-    TEST_ASSERT_TRUE(peer.bodies[4].known == (SYNC_RARE_MOTION | SYNC_RARE_FLAGS) && peer.bodies[4].rare.kinematic);
-    TEST_ASSERT_FALSE(sync_receiver_merge_rare(&peer, 1, 20, &r)); /* not newer on its timeline */
-    sync_record_t next = r;
-    next.rare.groups = SYNC_RARE_AUTHORITY;
-    next.rare.seat = 2;
-    next.rare.number = 7;
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 2, 3, &next));
-    TEST_ASSERT_EQUAL_UINT8(SYNC_RARE_AUTHORITY, peer.bodies[4].known);
-    TEST_ASSERT_TRUE_MESSAGE(!peer.bodies[4].rare.kinematic && peer.bodies[4].rare.locks == 0 && peer.bodies[4].rare.flags == 0,
-                             "the old timeline's values outlived its groups");
+    r.rare.flags = 7;
+    r.rare.has_data = true;
+    r.rare.data_size = 1;
+    r.rare.data[0] = 0x42;
+    sync_receiver_store(&peer, 0, 1, &r);
+    r.rare.flags = 1;
+    r.rare.has_data = false;
+    r.rare.data[0] = 0;
+    sync_receiver_store(&peer, 0, 2, &r);
+    const sync_rare_t *kept = &peer.bodies[2].newest.rare;
+    TEST_ASSERT_EQUAL_UINT8(1, kept->flags);
+    TEST_ASSERT_TRUE(kept->has_data && kept->data_size == 1 && kept->data[0] == 0x42);
+    r.position[0] = 5.0f;
+    r.rare.flags = 2;
+    sync_receiver_store_block(&peer, 0, 3, &r);
+    TEST_ASSERT_TRUE(peer.bodies[2].newest.position[0] == 0.0f && kept->flags == 2 && kept->data[0] == 0x42);
+    TEST_ASSERT_FALSE(sync_receiver_accept(&peer, 2, 0, 0, 3));
 }
 
 /* An acknowledgement counts for the sleep it was sent for: a packet of an old sleep arriving
@@ -551,16 +587,14 @@ static void test_aged_bodies_go_oldest_first(void) {
     }
     sender.bodies[GUEST][1].last_sent_tick = tick_now - 40;
     sender.bodies[GUEST][2].last_sent_tick = tick_now - 60;
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        sender.bodies[GUEST][1].acked_version[g] = sender.bodies[GUEST][1].version[g];
-        sender.bodies[GUEST][2].acked_version[g] = sender.bodies[GUEST][2].version[g];
-    }
+    sender.bodies[GUEST][1].acked_data_version = sender.bodies[GUEST][1].data_version;
+    sender.bodies[GUEST][2].acked_data_version = sender.bodies[GUEST][2].data_version;
     uint32_t before1 = last_seen[1], before2 = last_seen[2];
     step();
     TEST_ASSERT_TRUE_MESSAGE(last_seen[2] != before2 && last_seen[1] == before1, "the newer aged body went first");
 }
 
-/* A slot bound again starts from versions no packet still in the window carried. */
+/* A slot bound again starts from a data version and a sleep no packet still in the window carried. */
 static void test_a_rebound_slot_is_not_acknowledged_by_its_old_body(void) {
     start(0, 1200, 0.0f, 14, 0);
     body(5, 1.0f, 1.0f, false);
@@ -574,9 +608,7 @@ static void test_a_rebound_slot_is_not_acknowledged_by_its_old_body(void) {
     sync_sender_tick(&sender, tick_now, input, send_to);
     sync_sender_resolve(&sender, GUEST, 90, true);
     const sync_seat_body_t *b = &sender.bodies[GUEST][5];
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        TEST_ASSERT_TRUE_MESSAGE(b->version[g] != b->acked_version[g], "the old body's packet acknowledged the new body");
-    }
+    TEST_ASSERT_TRUE_MESSAGE(b->data_version != b->acked_data_version, "the old body's packet acknowledged the new body");
 }
 
 /* What slow and sleeping bodies cost: a still body goes out about once in four ticks, a
@@ -657,46 +689,6 @@ static void test_a_budget_too_small_is_refused(void) {
     TEST_ASSERT_TRUE(sync_sender_budget_ok(&codec, 4, 0)); /* the default */
 }
 
-/* The receiver keeps each rare group until a newer value of that group arrives. */
-static void test_rare_groups_are_sticky(void) {
-    sync_receiver_init(&peer, 60, 100.0f);
-    sync_record_t r;
-    memset(&r, 0, sizeof(r));
-    r.slot = 2;
-    r.rotation[3] = 1.0f;
-    r.rare.groups = SYNC_RARE_FLAGS | SYNC_RARE_MOTION;
-    r.rare.flags = 7;
-    r.rare.locks = 5;
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 0, 1, &r));
-    r.rare.groups = 0;
-    r.rare.flags = 0;
-    r.rare.locks = 0;
-    TEST_ASSERT_TRUE(sync_receiver_store(&peer, 0, 2, &r));
-    TEST_ASSERT_EQUAL_UINT8(7, peer.bodies[2].rare.flags);
-    TEST_ASSERT_EQUAL_UINT8(5, peer.bodies[2].rare.locks);
-    TEST_ASSERT_TRUE(peer.bodies[2].known & SYNC_RARE_FLAGS);
-}
-
-/* The host's intake: a guest's state is taken under the owner's seat and stamped with its
-   number; only a taken pose moves the seat's tick order, so neither a refused far tick nor a
-   rejected one shuts out the ticks after it. */
-static void test_the_host_intake_orders_only_taken_poses(void) {
-    sync_receiver_init(&peer, 60, 100.0f);
-    sync_record_t r;
-    memset(&r, 0, sizeof(r));
-    r.slot = 8;
-    r.rotation[3] = 1.0f;
-    TEST_ASSERT_EQUAL(SYNC_INTAKE_REJECTED, sync_receiver_host_intake(&peer, 1, 10, &r, 1, 3)); /* stamped 0 */
-    r.origin.number = 3;
-    TEST_ASSERT_EQUAL(SYNC_INTAKE_TAKE, sync_receiver_host_intake(&peer, 1, 11, &r, 1, 3));
-    sync_receiver_host_ordered(&peer, 1, 8, 11);
-    TEST_ASSERT_EQUAL(SYNC_INTAKE_STALE, sync_receiver_host_intake(&peer, 1, 9, &r, 1, 3)); /* late */
-    TEST_ASSERT_EQUAL(SYNC_INTAKE_TAKE, sync_receiver_host_intake(&peer, 1, 5000, &r, 1, 3)); /* not taken after all */
-    TEST_ASSERT_EQUAL(SYNC_INTAKE_TAKE, sync_receiver_host_intake(&peer, 1, 12, &r, 1, 3));
-    TEST_ASSERT_EQUAL(SYNC_INTAKE_REJECTED, sync_receiver_host_intake(&peer, 1, 13, &r, 2, 3)); /* not that seat's */
-    TEST_ASSERT_EQUAL(SYNC_INTAKE_REJECTED, sync_receiver_host_intake(&peer, 1, 14, &r, 1, 4)); /* a newer number */
-}
-
 /* A hit goes out at once: a body whose speed jumped is sent the next tick, before its rate
    would have brought it due. */
 static void test_a_hit_goes_out_at_once(void) {
@@ -739,12 +731,14 @@ int main(void) {
     RUN_TEST(test_a_record_larger_than_the_room_is_left_out_whole);
     RUN_TEST(test_the_packet_number_wraps);
     RUN_TEST(test_an_unsent_packet_acknowledges_nothing);
-    RUN_TEST(test_a_rare_change_is_sent_until_its_own_version_arrives);
-    RUN_TEST(test_a_new_owner_sends_every_group_again);
+    RUN_TEST(test_the_data_is_sent_until_its_own_value_arrives);
+    RUN_TEST(test_acknowledged_data_rides_the_refresh);
+    RUN_TEST(test_a_block_change_asleep_is_sent_until_acknowledged);
+    RUN_TEST(test_a_new_ownership_is_sent_again);
     RUN_TEST(test_a_lost_packet_acknowledges_no_rest_pose);
     RUN_TEST(test_a_rest_on_the_acknowledged_pose_is_not_resent);
     RUN_TEST(test_the_receiver_keeps_the_newest_and_estimates_speed);
-    RUN_TEST(test_rare_groups_go_with_their_timeline);
+    RUN_TEST(test_the_receiver_keeps_the_data_across_records_without_it);
     RUN_TEST(test_a_rest_ack_counts_for_its_own_sleep);
     RUN_TEST(test_aged_bodies_go_oldest_first);
     RUN_TEST(test_a_rebound_slot_is_not_acknowledged_by_its_old_body);
@@ -752,8 +746,6 @@ int main(void) {
     RUN_TEST(test_a_rest_after_a_moving_record_is_sent_again);
     RUN_TEST(test_an_unsent_packet_resets_no_priority);
     RUN_TEST(test_a_budget_too_small_is_refused);
-    RUN_TEST(test_rare_groups_are_sticky);
-    RUN_TEST(test_the_host_intake_orders_only_taken_poses);
     RUN_TEST(test_a_hit_goes_out_at_once);
     RUN_TEST(test_rest_resends_leave_the_staleness_alone);
     return UNITY_END();

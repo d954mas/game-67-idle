@@ -1069,9 +1069,9 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, "},");
         key(&j, "seam");
         putf(&j, "{\"refused\":%u,\"stale\":%u,\"rejected\":%u,\"late_drops\":%u,\"deferred\":%llu,\"stale_max_ticks\":%u,"
-                 "\"flush_over_limit\":%u,\"packets_to_guest\":%u}",
+                 "\"flush_over_limit\":%u,\"packets_to_guest\":%u,\"records_to_guest\":%llu}",
              gm->refused, gm->stale, gm->rejected, gm->late_drops, (unsigned long long)gm->deferred, gm->stale_max_ticks,
-             gm->flush_over_limit, gm->packets_to_guest);
+             gm->flush_over_limit, gm->packets_to_guest, (unsigned long long)gm->records_to_guest);
         if (with_series && m) {
             series(&j, m, g);
         }

@@ -190,9 +190,9 @@ static uint32_t one_state(body_sync_id_t id, uint8_t seat, uint16_t number, floa
     r.position[1] = y;
     r.position[2] = z;
     r.rotation[3] = 1.0f;
-    r.rare.groups = SYNC_RARE_AUTHORITY;
-    r.rare.seat = seat;
-    r.rare.number = number;
+    r.owner = seat;
+    r.epoch = number;
+    r.rare.holder_slot = BODY_SYNC_BODIES_MAX;
     TEST_ASSERT_TRUE(sync_codec_limit(&codec, &r));
     sync_packet_writer_t w;
     sync_packet_begin(&w, packet, sizeof(packet));
@@ -409,14 +409,6 @@ static void test_the_host_does_not_echo_a_guests_bodies(void) {
 
 /* An honest body past the box or the speeds is written at the limits, so the peer accepts it
    and no session closes over it. */
-/* The host's clock line is its own seat's tick for the host, and none on a guest. */
-static void test_the_line_is_the_hosts_own_tick(void) {
-    uint32_t at = 0;
-    TEST_ASSERT_TRUE(body_sync_seat_line_tick(host.sync, BODY_SYNC_SEAT_HOST, 77, &at));
-    TEST_ASSERT_EQUAL_UINT32(77, at);
-    TEST_ASSERT_FALSE(body_sync_seat_line_tick(guest.sync, BODY_SYNC_SEAT_HOST, 77, &at));
-}
-
 static void test_writes_stay_within_the_limits(void) {
     tick_all();
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED);
@@ -2403,7 +2395,6 @@ int main(void) {
     RUN_TEST(test_a_released_claim_is_withdrawn);
     RUN_TEST(test_the_owner_keeps_its_hold_through_the_grant);
     RUN_TEST(test_the_host_does_not_echo_a_guests_bodies);
-    RUN_TEST(test_the_line_is_the_hosts_own_tick);
     RUN_TEST(test_writes_stay_within_the_limits);
     RUN_TEST(test_new_owners_start_without_the_old_carrier);
     RUN_TEST(test_a_stale_release_does_not_undo_a_forced_move);

@@ -99,9 +99,10 @@ const char *body_sync_last_error(const body_sync_t *sync);
 /* A seat that is not joined gets no state and no records, and its bytes are INVALID. The
    order of a seat's state ticks holds within one session of it: a seat that joins again counts
    anew, and what it sent before is forgotten. The seam relies on the session's order: nothing
-   of a seat arrives after its leave, and its join comes before the new session's packets. On the
-   host the seat's first state that names a body sends everything to it again: a late joiner drops
-   the host's states until its table binds the world, though each arrived. */
+   of a seat arrives after its leave, and its join comes before the new session's packets. Every
+   state record carries the body's whole block and a resting body is sent again at least every
+   2 s, so a late joiner that dropped the host's states until its table bound the world holds it
+   all within that. */
 void body_sync_seat_joined(body_sync_t *sync, uint8_t seat);
 /* On the host every body under that seat's authority returns to the host at once (its number
    grows), starting from the newest state that seat sent: pose, velocity, flags, hold and holder
@@ -375,11 +376,11 @@ void body_sync_collect(body_sync_t *sync, uint32_t tick);
    packet per seat between two body_sync_collect calls. A capacity below 64 writes nothing. The capacity is what the transport carries after
    its own prefix (coop_session_state_max).
 
-   The real seam relays a guest's bodies to the other guests from what the host decoded, one
-   tick after the host took them. It needs the fates: without body_sync_unresolved and
-   body_sync_resolve nothing is acknowledged, so sleeping bodies stay due at half a packet a
-   tick each and every changed rare field rides every packet (about 1 KB a tick for 200
-   sleeping bodies, against nothing once acknowledged). */
+   The host sends the other guests a guest's bodies as its world plays them back, on its own
+   clock. The seam needs the fates: without body_sync_unresolved and body_sync_resolve nothing is
+   acknowledged, so sleeping bodies stay due at half a packet a tick each and the data rides
+   every record (about 1 KB a tick for 200 sleeping bodies, against one record per body every
+   2 s once acknowledged). */
 bool body_sync_write_state(body_sync_t *sync, uint8_t seat, uint8_t *buffer, uint32_t capacity, uint32_t *size);
 /* The smallest capacity a paced sender (coop_pace) may offer body_sync_write_state and still
    carry state, headers included, never below 64: the real seam's room for one widest record a
@@ -423,22 +424,12 @@ body_sync_result_t body_sync_teleported(body_sync_t *sync, body_sync_id_t id);
    since has come. */
 bool body_sync_playback(const body_sync_t *sync, body_sync_id_t id, double *owner_tick);
 
-/* The tick of `seat`'s own clock this endpoint's copies of that seat's bodies show now (its
-   playback timeline), whatever bodies it has; this endpoint's own seat reads its last apply tick.
-   On a guest another guest's timeline is relayed and counts on the host's clock line for that
-   guest (body_sync_seat_line_tick), whatever tick each seat counts from. False while unknown.
-   A game holds a relayed cue
+/* The tick this endpoint's copies of `seat`'s bodies show now, whatever bodies it has: on the
+   host a guest's own clock (her playback timeline); on a guest the host's clock for every other
+   seat, since the host sends its whole world, another guest's bodies as it plays them back. This
+   endpoint's own seat reads its last apply tick. False while unknown. A game holds a relayed cue
    (body_sync_cues.h) until this reaches the cue's tick. */
 bool body_sync_seat_playback(const body_sync_t *sync, uint8_t seat, double *owner_tick);
-
-/* Host: the host's tick at which `seat`'s own tick `owner_tick` lies on the host's clock line for
-   that seat, its earliest arrival. Every guest's picture of `seat` counts on this line (relayed
-   states play at packet tick - age), so a cue of `seat` the host relays carries it to play in
-   step there (body_sync_cues_relay_tick). The host's own seat is its own line: `owner_tick`.
-   False on a guest, while the seam holds no clock sample of that seat (before its first state
-   since it joined) and for a tick so far from
-   the line that it leaves the signed 32-bit step. */
-bool body_sync_seat_line_tick(const body_sync_t *sync, uint8_t seat, uint32_t owner_tick, uint32_t *host_tick);
 
 /* Measurement: a take of this side's that lost while its claim waited turns back into a copy, its
    drawn pose handed back to the winner's (README "Conflicts"). Sets how many this body had here

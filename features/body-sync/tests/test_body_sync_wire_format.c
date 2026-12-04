@@ -158,16 +158,14 @@ static sync_record_t record_of(bool middle) {
     return r;
 }
 
-static sync_rare_t rare_of(bool middle, uint8_t groups) {
-    sync_rare_t rare = {.groups = groups,
-                        .kinematic = true,
+/* The block at its legal maximum or at distinct middle values, a holder named, no data. */
+static sync_rare_t rare_of(bool middle) {
+    sync_rare_t rare = {.kinematic = true,
                         .base_kinematic = !middle,
                         .locks = (uint8_t)(middle ? 0x15 : LOCKS_ALL),
                         .flags = (uint8_t)(middle ? 0x6 : FLAGS_ALL),
-                        .seat = (uint8_t)(middle ? 2 : BODY_SYNC_SEATS_MAX - 1),
-                        .number = (uint16_t)(middle ? 0x1234 : UINT16_MAX),
                         .hold = middle ? BODY_SYNC_HOLD_UNTIL_RELEASE : BODY_SYNC_HOLD_UNTIL_SETTLED,
-                        .holder_slot = (uint16_t)(middle ? 0x123 : BODY_SYNC_BODIES_MAX - 1),
+                        .holder_slot = (uint16_t)(middle ? 0x123 : BODY_SYNC_BODIES_MAX - 2),
                         .holder_generation_low = (uint8_t)(middle ? 0x9 : SYNC_GEN_MASK),
                         .data_size = (uint8_t)(middle ? 5 : SYNC_DATA_MAX)};
     for (uint32_t i = 0; i < SYNC_DATA_MAX; i++) {
@@ -179,69 +177,51 @@ static sync_rare_t rare_of(bool middle, uint8_t groups) {
 static void build_real_records(void) {
     record_count = 0;
     for (int middle = 0; middle < 2; middle++) {
-        const sync_record_t base = record_of(middle);
-        /* The head's four booleans each alone, and all off: sim, rest, rare, relayed. */
+        sync_record_t base = record_of(middle);
+        base.owner = (uint8_t)(middle ? 2 : BODY_SYNC_SEATS_MAX - 1);
+        base.epoch = (uint16_t)(middle ? 0x1234 : UINT16_MAX);
+        base.rare = rare_of(middle);
+        /* The head's three booleans each alone, and all off: sim, rest, data. */
         add(base);
         sync_record_t copy = base;
         copy.sim = false;
         add(copy);
-        sync_record_t copy_rare = copy;
-        copy_rare.rare = rare_of(middle, SYNC_RARE_FLAGS);
-        add(copy_rare);
-        sync_record_t copy_relayed = copy;
-        copy_relayed.origin = (sync_origin_t){.relayed = true, .seat = (uint8_t)(middle ? 1 : BODY_SYNC_SEATS_MAX - 1), .age = (uint8_t)(middle ? 37 : SYNC_RELAY_AGE_MAX)};
-        add(copy_relayed);
-        /* A rest record, and relayed ones. */
         sync_record_t rest = base;
         rest.at_rest = true;
         add(rest);
-        sync_record_t relayed = base;
-        relayed.origin = copy_relayed.origin;
-        add(relayed);
-        sync_record_t relayed_rest = relayed;
-        relayed_rest.at_rest = true;
-        add(relayed_rest);
-        /* Ownership stamps: the short form (0) every record above has, and the long form at its
-           smallest and largest, on a sender's own record and a relayed one. */
-        sync_record_t moved = copy;
-        moved.origin.number = middle ? 1u : UINT16_MAX;
-        add(moved);
-        sync_record_t moved_relayed = relayed;
-        moved_relayed.origin.number = middle ? 0x1234u : 0x8000u;
-        add(moved_relayed);
-        /* Each rare group alone, then all together, then a holder group naming none and an empty
-           data group. */
-        for (uint8_t group = 1; group <= SYNC_RARE_DATA; group = (uint8_t)(group << 1)) {
-            sync_record_t one = base;
-            one.rare = rare_of(middle, group);
-            add(one);
-        }
-        sync_record_t every = base;
-        every.rare = rare_of(middle, SYNC_RARE_ALL);
-        add(every);
-        sync_record_t no_holder = base;
-        no_holder.rare = rare_of(middle, SYNC_RARE_HOLDER);
-        no_holder.rare.holder_slot = BODY_SYNC_BODIES_MAX;
-        add(no_holder);
-        sync_record_t no_data = base;
-        no_data.rare = rare_of(middle, SYNC_RARE_DATA);
+        sync_record_t data = copy;
+        data.rare.has_data = true;
+        add(data);
+        sync_record_t sim_data = base;
+        sim_data.rare.has_data = true;
+        add(sim_data);
+        /* Empty data, no holder, and the smallest ownership. */
+        sync_record_t no_data = data;
         no_data.rare.data_size = 0;
         add(no_data);
+        sync_record_t no_holder = base;
+        no_holder.rare.holder_slot = BODY_SYNC_BODIES_MAX;
+        add(no_holder);
+        sync_record_t first = copy;
+        first.owner = 0;
+        first.epoch = 0;
+        add(first);
     }
     /* Fine values, each rotation selector, sim and copy. */
     for (int largest = 0; largest < 4; largest++) {
         sync_record_t fine = record_of(true);
+        fine.rare.holder_slot = BODY_SYNC_BODIES_MAX;
         fine_vectors(largest, fine.position, fine.rotation, fine.velocity, fine.angular);
         add(fine);
         fine.sim = false;
         add(fine);
     }
-    /* The rare motion group's two booleans and six lock bits each alone, and all off; the flag
-       bits each alone, and none; every hold. */
-    const sync_record_t base = record_of(true);
+    /* The block's two booleans and six lock bits each alone, and all off; the flag bits each
+       alone, and none; every hold. */
+    sync_record_t base = record_of(true);
+    base.rare = rare_of(true);
     for (int bit = -1; bit < 8; bit++) {
         sync_record_t one = base;
-        one.rare = rare_of(true, SYNC_RARE_MOTION);
         one.rare.kinematic = bit == 0;
         one.rare.base_kinematic = bit == 1;
         one.rare.locks = (uint8_t)(bit >= 2 ? 1U << (bit - 2) : 0U);
@@ -249,21 +229,18 @@ static void build_real_records(void) {
     }
     for (int bit = -1; bit < BODY_SYNC_FLAG_BITS; bit++) {
         sync_record_t one = base;
-        one.rare = rare_of(true, SYNC_RARE_FLAGS);
         one.rare.flags = (uint8_t)(bit >= 0 ? 1U << bit : 0U);
         add(one);
     }
     for (int hold = BODY_SYNC_HOLD_UNTIL_RELEASE; hold <= BODY_SYNC_HOLD_UNTIL_SETTLED; hold++) {
         sync_record_t one = base;
-        one.rare = rare_of(true, SYNC_RARE_AUTHORITY);
         one.rare.hold = (uint8_t)hold;
         add(one);
     }
 }
 
 static void take_real(const sync_record_t *r) {
-    take_u32((uint32_t)r->origin.relayed | (uint32_t)r->origin.seat << 8 | (uint32_t)r->origin.age << 16);
-    take_u32(r->origin.number);
+    take_u32((uint32_t)r->owner | (uint32_t)r->epoch << 8);
     take_u32((uint32_t)r->slot | (uint32_t)r->generation_low << 16);
     take_u32((uint32_t)r->sim | (uint32_t)r->at_rest << 1);
     take_floats(r->position, 3);
@@ -271,8 +248,8 @@ static void take_real(const sync_record_t *r) {
     take_floats(r->velocity, 3);
     take_floats(r->angular, 3);
     const sync_rare_t *a = &r->rare;
-    take_u32((uint32_t)a->groups | (uint32_t)a->kinematic << 8 | (uint32_t)a->base_kinematic << 9 | (uint32_t)a->locks << 16 | (uint32_t)a->flags << 24);
-    take_u32((uint32_t)a->seat | (uint32_t)a->number << 8 | (uint32_t)a->hold << 24);
+    take_u32((uint32_t)a->kinematic | (uint32_t)a->base_kinematic << 1 | (uint32_t)a->has_data << 2 | (uint32_t)a->locks << 8 | (uint32_t)a->flags << 16 |
+             (uint32_t)a->hold << 24);
     take_u32((uint32_t)a->holder_slot | (uint32_t)a->holder_generation_low << 16 | (uint32_t)a->data_size << 24);
     take(a->data, a->data_size);
 }

@@ -9,27 +9,23 @@ bool sync_sender_budget_ok(const sync_codec_t *codec, uint8_t seats, uint32_t bu
     return bytes * 8u >= (uint64_t)(seats + 1u) * codec->record_bits_max + 1u;
 }
 
-void sync_sender_init(sync_sender_t *s, const sync_codec_t *codec, uint8_t seats, uint32_t budget) {
+void sync_sender_init(sync_sender_t *s, const sync_codec_t *codec, uint8_t seats, uint32_t budget, uint32_t tick_hz) {
     memset(s, 0, sizeof(*s));
     s->codec = codec;
     s->seats = seats;
     s->budget = budget ? budget : SYNC_DEFAULT_BUDGET;
+    s->refresh = (uint32_t)(SYNC_REFRESH_S * (double)(tick_hz ? tick_hz : 60u) + 0.5);
 }
 
-/* A body's memory for one seat starts over. Versions and the sleep epoch move on instead of
-   going back to zero, so a packet still in the window cannot acknowledge the new state. */
+/* A body's memory for one seat starts over. The sleep epoch and the data version move on
+   instead of going back to zero, so a packet still in the window cannot acknowledge the new
+   state. */
 static void reset_body(sync_seat_body_t *b) {
-    uint8_t epoch = (uint8_t)(b->sleep_epoch + 1u);
-    uint8_t version[SYNC_RARE_GROUPS];
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        version[g] = (uint8_t)(b->version[g] + 1u);
-    }
+    uint8_t epoch = (uint8_t)(b->sleep_epoch + 1u), version = (uint8_t)(b->data_version + 1u);
     memset(b, 0, sizeof(*b));
     b->sleep_epoch = epoch;
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        b->version[g] = version[g];
-        b->acked_version[g] = (uint8_t)(version[g] - 1u);
-    }
+    b->data_version = version;
+    b->acked_data_version = (uint8_t)(version - 1u);
 }
 
 void sync_sender_seat(sync_sender_t *s, uint8_t seat, bool joined) {
@@ -58,29 +54,20 @@ static void pose_of(const sync_record_t *r, float out[7]) {
     memcpy(out + 3, r->rotation, 4 * sizeof(float));
 }
 
-static bool same_value(const sync_rare_t *a, const sync_rare_t *b, uint8_t group) {
-    switch (group) {
-    case SYNC_RARE_MOTION:
-        return a->kinematic == b->kinematic && a->base_kinematic == b->base_kinematic && a->locks == b->locks;
-    case SYNC_RARE_FLAGS:
-        return a->flags == b->flags;
-    case SYNC_RARE_AUTHORITY:
-        return a->seat == b->seat && a->number == b->number && a->hold == b->hold;
-    case SYNC_RARE_DATA:
-        return a->data_size == b->data_size && memcmp(a->data, b->data, a->data_size) == 0;
-    default:
-        return a->holder_slot == b->holder_slot && a->holder_generation_low == b->holder_generation_low;
-    }
+static sync_word_t word_of(const sync_record_t *r) { return (sync_word_t){r->owner, r->epoch, r->rare}; }
+
+static bool same_word(const sync_word_t *x, const sync_word_t *y) {
+    const sync_rare_t *a = &x->block, *b = &y->block;
+    return x->owner == y->owner && x->epoch == y->epoch && a->kinematic == b->kinematic && a->base_kinematic == b->base_kinematic &&
+           a->locks == b->locks && a->flags == b->flags && a->hold == b->hold && a->holder_slot == b->holder_slot &&
+           a->holder_generation_low == b->holder_generation_low;
 }
 
-static uint8_t pending_groups(const sync_seat_body_t *b) {
-    uint8_t g = 0;
-    for (int i = 0; i < SYNC_RARE_GROUPS; i++) {
-        if (b->version[i] != b->acked_version[i]) {
-            g |= (uint8_t)(1u << i);
-        }
-    }
-    return g;
+static bool data_pending(const sync_seat_body_t *b) { return b->data_version != b->acked_data_version; }
+
+/* Nothing to say: asleep, its rest acknowledged, its data too, and no refresh due. */
+static bool quiet(const sync_sender_t *s, const sync_body_input_t *in, const sync_seat_body_t *b) {
+    return in->asleep && b->rest_acked && !data_pending(b) && s->tick - b->last_sent_tick < s->refresh;
 }
 
 static float speed_of(const sync_record_t *r) {
@@ -91,7 +78,7 @@ static float speed_of(const sync_record_t *r) {
 }
 
 static float rate_of(const sync_body_input_t *in, const sync_seat_body_t *b, bool hit) {
-    if (pending_groups(b)) {
+    if (data_pending(b)) {
         return 1.0f;
     }
     if (in->asleep) {
@@ -109,7 +96,7 @@ static void rest_pose(const sync_codec_t *c, const sync_body_input_t *in, float 
     sync_record_t r = in->state;
     r.sim = true;
     r.at_rest = true;
-    r.rare.groups = 0;
+    r.rare.has_data = false;
     if (!sync_codec_limit(c, &r)) {
         memset(out, 0, 7 * sizeof(float));
         return;
@@ -125,9 +112,13 @@ void sync_sender_tick(sync_sender_t *s, uint32_t tick, const sync_body_input_t *
     for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
         const float *v = bodies[slot].state.velocity;
         float d[3] = {v[0] - s->velocity[slot][0], v[1] - s->velocity[slot][1], v[2] - s->velocity[slot][2]};
-        s->hit[slot] = bodies[slot].present && s->has_velocity[slot] && d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= SYNC_HIT_SPEED * SYNC_HIT_SPEED;
+        const sync_word_t word = word_of(&bodies[slot].state);
+        bool turned = !same_word(&s->word[slot], &word);
+        s->owned_anew[slot] = bodies[slot].present && s->has_velocity[slot] && (word.owner != s->word[slot].owner || word.epoch != s->word[slot].epoch);
+        s->hit[slot] = bodies[slot].present && s->has_velocity[slot] && (turned || d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= SYNC_HIT_SPEED * SYNC_HIT_SPEED);
         s->has_velocity[slot] = bodies[slot].present;
         memcpy(s->velocity[slot], v, sizeof(s->velocity[slot]));
+        s->word[slot] = word;
     }
     for (uint8_t seat = 0; seat < s->seats; seat++) {
         s->wrote[seat] = false;
@@ -147,32 +138,33 @@ void sync_sender_tick(sync_sender_t *s, uint32_t tick, const sync_body_input_t *
             if (!b->eligible) {
                 b->eligible = true;
                 b->last_sent_tick = tick;
+                b->data_sent_tick = tick - s->refresh;
             }
             /* A body that needed nothing starts its age when it wants a packet again. */
-            bool was_idle = b->asleep && b->rest_acked && !pending_groups(b);
-            sync_rare_t now = in->state.rare;
-            /* The host takes a guest's state only under the ownership it holds for her, so a group
-               acknowledged under another may never have been read there: a claim's states before
-               its grant name the old number, a take's the grant's number but the host's seat. A new
-               number or seat sends every group again; a hold change alone (a throw) keeps the
-               ownership the host read the other groups under. */
-            bool renumbered = b->groups_known && (b->last_value.number != now.number || b->last_value.seat != now.seat);
-            for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-                if (!b->groups_known || renumbered || !same_value(&b->last_value, &now, (uint8_t)(1u << g))) {
-                    b->version[g]++;
-                }
+            bool was_quiet = b->asleep && b->rest_acked && !data_pending(b);
+            const sync_rare_t *now = &in->state.rare;
+            /* Data acknowledged under another ownership may never have been read: the host refuses
+               a state of any ownership but the one it holds. */
+            if (!b->data_known || s->owned_anew[slot] || b->data_size != now->data_size || memcmp(b->data, now->data, now->data_size) != 0) {
+                b->data_known = true;
+                b->data_size = now->data_size > SYNC_DATA_MAX ? (uint8_t)SYNC_DATA_MAX : now->data_size;
+                memcpy(b->data, now->data, b->data_size);
+                b->data_version++;
             }
-            b->last_value = now;
-            b->groups_known = true;
-            if (in->asleep && !b->asleep) {
+            /* The rest record carries the ownership and block: either changed asleep is a new rest
+               to acknowledge. */
+            const sync_word_t word = word_of(&in->state);
+            if (in->asleep && (!b->asleep || !same_word(&b->sleep_word, &word))) {
                 b->sleep_epoch++;
                 rest_pose(s->codec, in, b->sleep_pose);
-                b->rest_acked = b->rest_pose_known && memcmp(b->sleep_pose, b->acked_pose, sizeof(b->acked_pose)) == 0;
+                b->sleep_word = word;
+                b->rest_acked = b->rest_pose_known && memcmp(b->sleep_pose, b->acked_pose, sizeof(b->acked_pose)) == 0 &&
+                                same_word(&b->sleep_word, &b->acked_word);
             } else if (!in->asleep) {
                 b->rest_acked = false;
             }
             b->asleep = in->asleep;
-            if (was_idle && !(b->asleep && b->rest_acked && !pending_groups(b))) {
+            if (was_quiet && !(b->asleep && b->rest_acked && !data_pending(b))) {
                 b->last_sent_tick = tick;
             }
             float rate = rate_of(in, b, s->hit[slot]);
@@ -222,12 +214,16 @@ uint32_t sync_sender_write(sync_sender_t *s, uint8_t seat, bool sim, uint8_t *bu
             continue;
         }
         uint32_t age = s->tick - b->last_sent_tick;
-        bool idle = in->asleep && b->rest_acked && !pending_groups(b);
+        bool resting = in->asleep && b->rest_acked && !data_pending(b);
         if (in->character) {
             candidates[n++] = (sync_candidate_t){(uint16_t)slot, 0, 0.0f};
-        } else if (!idle && age >= SYNC_AGE_MAX) {
+        } else if (resting) {
+            if (!quiet(s, in, b)) {
+                candidates[n++] = (sync_candidate_t){(uint16_t)slot, 3, (float)age};
+            }
+        } else if (age >= SYNC_AGE_MAX) {
             candidates[n++] = (sync_candidate_t){(uint16_t)slot, 1, (float)age};
-        } else if (!idle && b->acc >= 1.0f) {
+        } else if (b->acc >= 1.0f) {
             /* Ties go round: a turning cursor decides which equal body leads this tick. */
             float turn = (float)((slot + BODY_SYNC_BODIES_MAX - s->cursor) % BODY_SYNC_BODIES_MAX) / (float)BODY_SYNC_BODIES_MAX;
             candidates[n++] = (sync_candidate_t){(uint16_t)slot, 2, b->acc - 1e-3f * turn};
@@ -254,7 +250,7 @@ uint32_t sync_sender_write(sync_sender_t *s, uint8_t seat, bool sim, uint8_t *bu
         r.slot = slot;
         r.at_rest = in->asleep;
         r.sim = sim || in->asleep;
-        r.rare.groups = pending_groups(b);
+        r.rare.has_data = data_pending(b) || s->tick - b->data_sent_tick >= s->refresh;
         if (!sync_codec_limit(s->codec, &r)) {
             continue;
         }
@@ -265,12 +261,13 @@ uint32_t sync_sender_write(sync_sender_t *s, uint8_t seat, bool sim, uint8_t *bu
         uint16_t at = s->staged_slot_count[seat]++;
         s->staged_slots[seat][at] = slot;
         s->staged_rest[seat][at] = in->asleep;
+        s->staged_data[seat][at] = r.rare.has_data;
         count_bits(st, s->codec, &r, in->held);
+        st->records++;
         used_bits += sync_codec_record_bits(s->codec, &r);
-        if ((in->asleep || r.rare.groups) && staged->count < SYNC_SENT_RECORDS) {
-            sync_sent_record_t *e = &staged->records[staged->count++];
-            *e = (sync_sent_record_t){.slot = slot, .rest = in->asleep, .sleep_epoch = b->sleep_epoch, .groups = r.rare.groups};
-            memcpy(e->version, b->version, sizeof(e->version));
+        if ((in->asleep || r.rare.has_data) && staged->count < SYNC_SENT_RECORDS) {
+            staged->records[staged->count++] = (sync_sent_record_t){
+                .slot = slot, .rest = in->asleep, .data = r.rare.has_data, .sleep_epoch = b->sleep_epoch, .data_version = b->data_version};
         }
     }
     uint32_t size = sync_packet_finish(&w);
@@ -300,6 +297,9 @@ void sync_sender_sent(sync_sender_t *s, uint8_t seat, uint32_t number) {
         }
         b->acc = 0.0f;
         b->last_sent_tick = p->tick;
+        if (s->staged_data[seat][k]) {
+            b->data_sent_tick = p->tick;
+        }
         if (!rest) {
             b->rest_pose_known = false; /* the peer's newest pose of it is no longer the rest */
         }
@@ -346,11 +346,10 @@ void sync_sender_resolve(sync_sender_t *s, uint8_t seat, uint32_t number, bool a
                 b->rest_acked = true;
                 b->rest_pose_known = true;
                 memcpy(b->acked_pose, b->sleep_pose, sizeof(b->acked_pose));
+                b->acked_word = b->sleep_word;
             }
-            for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-                if ((e->groups & (1u << g)) && e->version[g] == b->version[g]) {
-                    b->acked_version[g] = e->version[g];
-                }
+            if (e->data && e->data_version == b->data_version) {
+                b->acked_data_version = e->data_version;
             }
         }
         return;

@@ -80,8 +80,6 @@ typedef struct entry {
     float sleep_at[3], sleep_turn[4];
     /* A body a guest released at rest: her rest pose, which the host goes on from. */
     float rest_at[7];
-    /* Host: the ownership number the newest state received of a guest's body was taken under. */
-    uint16_t in_number;
     bool rest_set; /* set on its owner's rest pose since that rest began */
 } entry_t;
 
@@ -97,7 +95,6 @@ struct body_sync {
     sync_playback_t playback;
     entry_t entries[BODY_SYNC_BODIES_MAX];
     bool joined[BODY_SYNC_SEATS_MAX];
-    bool heard[BODY_SYNC_SEATS_MAX]; /* host: a state naming a body came from the seat since it joined */
     body_sync_traffic_t traffic[BODY_SYNC_SEATS_MAX];
     /* Placements of a shown copy: the census's jumps. */
     uint64_t jumps;
@@ -174,7 +171,7 @@ body_sync_t *body_sync_create(const body_sync_config_t *config) {
     sync_authority_init(&s->authority, config->seat, (uint8_t)config->seats, s->error, sizeof(s->error));
     s->authority.rebind_ticks = sync_policy_rebind_ticks(config->tick_hz);
     s->authority.agent_stride = sync_policy_agent_stride(config->tick_hz, SYNC_AUTHORITY_AGENT_POSES);
-    sync_sender_init(&s->sender, &s->codec, (uint8_t)config->seats, config->state_budget);
+    sync_sender_init(&s->sender, &s->codec, (uint8_t)config->seats, config->state_budget, config->tick_hz);
     sync_receiver_init(&s->receiver, config->tick_hz, config->max_speed);
     sync_playback_init(&s->playback, config->tick_hz, config->max_speed);
     for (uint32_t i = 0; i < BODY_SYNC_BODIES_MAX; i++) {
@@ -216,16 +213,11 @@ void body_sync_destroy(body_sync_t *sync) {
     free(sync);
 }
 
-/* The states received from `seat` and the clocks they played on, in the receiver and the
-   playback alike: on a guest the host's seat brings every timeline, its own and those it
-   relays, so its join or leave is every timeline's. */
+/* The states received from `seat` and the clock they played on, in the receiver and the
+   playback alike. */
 static void forget_received(body_sync_t *s, uint8_t seat, bool keep_states) {
-    for (uint8_t timeline = 0; timeline < BODY_SYNC_SEATS_MAX; timeline++) {
-        if (timeline == seat || (!is_host(s) && seat == BODY_SYNC_SEAT_HOST)) {
-            sync_receiver_forget_seat(&s->receiver, timeline, keep_states);
-            sync_playback_forget_seat(&s->playback, timeline, keep_states);
-        }
-    }
+    sync_receiver_forget_seat(&s->receiver, seat, keep_states);
+    sync_playback_forget_seat(&s->playback, seat, keep_states);
 }
 
 void body_sync_seat_joined(body_sync_t *s, uint8_t seat) {
@@ -236,7 +228,6 @@ void body_sync_seat_joined(body_sync_t *s, uint8_t seat) {
     sync_sender_seat(&s->sender, seat, true);
     forget_received(s, seat, false);
     s->joined[seat] = true;
-    s->heard[seat] = false;
 }
 
 void body_sync_seat_left(body_sync_t *s, uint8_t seat) {
@@ -475,7 +466,6 @@ static void host_handover(body_sync_t *s, uint32_t slot, uint8_t from) {
         return;
     }
     s->receiver.bodies[slot].has = false;
-    s->receiver.bodies[slot].fresh = false;
     sync_playback_end(&s->playback, (uint16_t)slot);
     s->entries[slot].handover = true;
 }
@@ -570,19 +560,20 @@ body_sync_result_t body_sync_set_base_motion(body_sync_t *s, body_sync_id_t id, 
     }
     return BODY_SYNC_OK;
 }
-/* A copy's rare groups as of its playback time, only while they are its owner's: groups played of
-   an earlier owner (kept since a guest owned the host's body, or the old owner's before the new
-   one's first state) are another ownership's, and authority's own values answer instead. */
-static bool played_is_owners(const body_sync_t *s, uint32_t slot, const sync_authority_body_t *a) {
-    return s->playback.bodies[slot].has && s->playback.bodies[slot].timeline == a->seat;
+/* A copy's block as of its playback time, only while it is its owner's: one played of an earlier
+   owner (the old owner's before the new one's first state) is another ownership's, and
+   authority's own values answer instead. NULL then. */
+static const sync_rare_t *played_block(const body_sync_t *s, uint32_t slot, const sync_authority_body_t *a) {
+    uint8_t owner = 0;
+    const sync_rare_t *rare = sync_playback_rare(&s->playback, (uint16_t)slot, &owner);
+    return rare && owner == a->seat ? rare : NULL;
 }
 
 uint8_t body_sync_flags(const body_sync_t *s, body_sync_id_t id) {
     const sync_authority_body_t *a = sync_authority_body_const(&s->authority, id);
     if (a && !sync_authority_local(&s->authority, a)) {
-        uint8_t known = 0;
-        const sync_rare_t *rare = sync_playback_rare(&s->playback, (uint16_t)body_sync_id_slot(id), &known);
-        if ((known & SYNC_RARE_FLAGS) && played_is_owners(s, body_sync_id_slot(id), a)) {
+        const sync_rare_t *rare = played_block(s, body_sync_id_slot(id), a);
+        if (rare) {
             return rare->flags; /* as of the copy's playback time */
         }
     }
@@ -598,9 +589,8 @@ uint32_t body_sync_data(const body_sync_t *s, body_sync_id_t id, void *out, uint
     if (!a || !out) {
         return 0;
     }
-    uint8_t known = 0;
-    const sync_rare_t *rare = sync_playback_rare(&s->playback, (uint16_t)body_sync_id_slot(id), &known);
-    if (sync_authority_local(&s->authority, a) || !(known & SYNC_RARE_DATA) || !played_is_owners(s, body_sync_id_slot(id), a)) {
+    const sync_rare_t *rare = sync_authority_local(&s->authority, a) ? NULL : played_block(s, body_sync_id_slot(id), a);
+    if (!rare || !rare->has_data) {
         return sync_authority_data(&s->authority, id, out, capacity);
     }
     uint32_t size = rare->data_size; /* as of playback time */
@@ -615,46 +605,28 @@ static body_sync_result_t format(body_sync_t *s, uint8_t seat, const char *what)
     return BODY_SYNC_FORMAT;
 }
 
-/* The timeline a record plays on and its sample tick there. */
-static void timeline_of(const sync_record_t *r, uint8_t seat, uint32_t tick, uint8_t *timeline, uint32_t *sample) {
-    *timeline = r->origin.relayed ? r->origin.seat : seat;
-    *sample = r->origin.relayed ? tick - r->origin.age : tick;
-}
-
-/* The groups the receiver keeps for a body, as authority reads them; `hold` and `flags` stand in
-   for a group never received. */
-static void note_received(body_sync_t *s, sync_authority_body_t *a, const sync_received_t *in, const sync_record_t *r, uint8_t hold,
-                          uint8_t flags, bool motion, body_sync_traffic_t *t) {
-    bool named = (in->known & SYNC_RARE_HOLDER) && in->rare.holder_slot < BODY_SYNC_BODIES_MAX;
-    body_sync_id_t holder = named ? sync_authority_holder_id(&s->authority, in->rare.holder_slot, in->rare.holder_generation_low, SYNC_GEN_BITS)
-                                  : BODY_SYNC_ID_NONE;
-    /* A holder not bound here, or one that loops in this view, reads as none: counted stale, once,
-       with the state that named it (the receiver keeps the group for the states after). A record
-       not newer than the stored group did not merge its own, so it names nothing to count. */
-    bool read = sync_authority_received(&s->authority, a, (in->known & SYNC_RARE_AUTHORITY) ? in->rare.hold : hold, holder,
-                                        (in->known & SYNC_RARE_FLAGS) ? in->rare.flags : flags);
-    t->stale += (r->rare.groups & SYNC_RARE_HOLDER) && in->rare_merged && ((named && holder == BODY_SYNC_ID_NONE) || !read) ? 1u : 0u;
-    if (in->known & SYNC_RARE_MOTION) {
-        sync_authority_received_base(a, in->rare.base_kinematic);
-    }
-    if (motion) {
-        sync_authority_received_motion(a, (in->known & SYNC_RARE_MOTION) != 0, in->rare.kinematic, in->rare.locks);
-    }
-    if (in->known & SYNC_RARE_DATA) {
-        sync_authority_received_data(a, in->rare.data_size, in->rare.data);
-    }
-}
-
-/* A snapshot plays at its sample tick the groups the receiver took from its record, and none it
-   did not: an older record's groups, late, are not the body's at that tick. */
-static void file_pose(body_sync_t *s, uint8_t timeline, uint32_t sample, const sync_record_t *r, bool groups_taken) {
-    if (groups_taken) {
-        sync_playback_file(&s->playback, timeline, sample, r);
+/* The block the receiver keeps for a body, as authority reads it; `motion` says whether the
+   owner's motion type is taken, `renamed` whether this record named another holder than the one
+   kept before it. */
+static void note_received(body_sync_t *s, sync_authority_body_t *a, const sync_received_t *in, bool renamed, bool motion, body_sync_traffic_t *t) {
+    if (!in->block) {
         return;
     }
-    sync_record_t filed = *r;
-    filed.rare.groups = 0;
-    sync_playback_file(&s->playback, timeline, sample, &filed);
+    const sync_rare_t *rare = &in->newest.rare;
+    bool named = rare->holder_slot < BODY_SYNC_BODIES_MAX;
+    body_sync_id_t holder = named ? sync_authority_holder_id(&s->authority, rare->holder_slot, rare->holder_generation_low, SYNC_GEN_BITS)
+                                  : BODY_SYNC_ID_NONE;
+    /* A holder not bound here, or one that loops in this view, reads as none: counted stale once,
+       with the state that first named it. */
+    bool read = sync_authority_received(&s->authority, a, rare->hold, holder, rare->flags);
+    t->stale += renamed && ((named && holder == BODY_SYNC_ID_NONE) || !read) ? 1u : 0u;
+    sync_authority_received_base(a, rare->base_kinematic);
+    if (motion) {
+        sync_authority_received_motion(a, true, rare->kinematic, rare->locks);
+    }
+    if (rare->has_data) {
+        sync_authority_received_data(a, rare->data_size, rare->data);
+    }
 }
 
 body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_t tick, const uint8_t *data, uint32_t size) {
@@ -665,25 +637,6 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
     char why[96];
     if (!sync_packet_read(&s->codec, (uint8_t)s->config.seats, data, size, s->scratch, BODY_SYNC_BODIES_MAX, &count, why, sizeof(why))) {
         return format(s, seat, why);
-    }
-    /* Only the host relays, and only a guest's body to another guest. No body holds itself: that
-       is no ordering of honest states, and the packet goes whole. */
-    for (uint32_t i = 0; i < count; i++) {
-        const sync_record_t *r = &s->scratch[i];
-        const sync_origin_t *o = &r->origin;
-        if (o->relayed && (is_host(s) || o->seat == BODY_SYNC_SEAT_HOST || o->seat == s->config.seat)) {
-            return format(s, seat, "a relayed record from a guest, or naming the host or this seat");
-        }
-        if ((r->rare.groups & SYNC_RARE_HOLDER) && r->rare.holder_slot == r->slot &&
-            ((r->rare.holder_generation_low ^ r->generation_low) & SYNC_GEN_MASK) == 0) {
-            return format(s, seat, "a body named its own holder");
-        }
-    }
-    /* A joiner drops the host's states until it holds the world, yet each arrived and counts as
-       delivered. Its first state naming a body says it holds the world now: everything goes again. */
-    if (is_host(s) && count > 0 && !s->heard[seat]) {
-        s->heard[seat] = true;
-        sync_sender_seat(&s->sender, seat, true);
     }
     body_sync_traffic_t *t = &s->traffic[seat];
     t->received_bytes[BODY_SYNC_TRAFFIC_HEADER] += 1;
@@ -697,69 +650,43 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
             sync_authority_old_owner_drop(&s->authority, seat, r->slot, r->generation_low, SYNC_GEN_BITS);
             continue;
         }
-        uint8_t timeline;
-        uint32_t sample;
-        timeline_of(r, seat, tick, &timeline, &sample);
+        /* The epoch gate: the host takes a guest's state only of a body she simulates, under the
+           number it holds for her; a guest takes the host's stamp as the ownership now, an older
+           one as late (sync_authority_state_order). */
         if (is_host(s)) {
-            sync_intake_t intake = sync_receiver_host_intake(&s->receiver, seat, tick, r, a->seat, a->number);
-            if (intake != SYNC_INTAKE_TAKE) {
-                t->stale += intake == SYNC_INTAKE_STALE ? 1u : 0u;
-                t->rejected += intake == SYNC_INTAKE_REJECTED ? 1u : 0u;
-                if (intake == SYNC_INTAKE_REJECTED) {
-                    sync_authority_old_owner_drop(&s->authority, seat, r->slot, a->generation, 16u);
-                }
+            if (a->seat != seat || r->epoch != a->number) {
+                t->rejected++;
+                sync_authority_old_owner_drop(&s->authority, seat, r->slot, a->generation, 16u);
                 continue;
             }
-        } else {
-            /* The host stamps every record with the ownership it was taken under: an older one is
-               late, whatever its arrival; a newer one names the owner now, the authority group
-               with it or not (sync_authority_state_order). */
-            uint8_t hold = (r->rare.groups & SYNC_RARE_AUTHORITY) ? r->rare.hold : a->has_in ? a->in_hold : a->hold;
-            if (!sync_authority_state_order(&s->authority, a, timeline, r->origin.number, hold)) {
-                t->stale++;
-                continue;
-            }
+        } else if (!sync_authority_state_order(&s->authority, a, r->owner, r->epoch, r->rare.hold)) {
+            t->stale++;
+            continue;
         }
         /* A body this guest holds and claims nothing of: the host sends it nothing once a claim
            is granted, so a state still arriving is from before the grant, and played later (a
            rest pose at its spawn) it would pull the body back there. */
         const bool claiming = !is_host(s) && sync_authority_local(&s->authority, a);
-        if (claiming && !a->claim_pending) {
+        if ((claiming && !a->claim_pending) || !sync_receiver_accept(&s->receiver, r->slot, r->owner, r->epoch, tick)) {
             t->stale++;
             continue;
         }
-        /* Its rare groups count as known at the host once this packet's fate comes back: a
-           refusal then leaves a copy holding what the host holds (a hold its agents set going),
-           not the groups from before the take. A claimant's motion is its own until then
-           (sync_authority_note_motion). */
-        const uint8_t held = claiming ? (a->has_in ? a->in_hold : (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE) : 0u;
+        const sync_received_t *kept = &s->receiver.bodies[r->slot];
+        const bool renamed = !kept->block || kept->newest.rare.holder_slot != r->rare.holder_slot ||
+                             kept->newest.rare.holder_generation_low != r->rare.holder_generation_low;
+        /* The sender's clock: on a guest the host's, which every body comes on. */
+        sync_playback_arrival(&s->playback, seat, tick, s->now);
+        sync_playback_file(&s->playback, seat, tick, r);
         if (claiming) {
             /* Not applied, yet buffered: the host's state of a body this guest still claims is
-               what the copy plays once it is one again. */
-            const bool merged = sync_receiver_merge_rare(&s->receiver, timeline, sample, r);
-            sync_playback_arrival(&s->playback, timeline, sample, s->now);
-            file_pose(s, timeline, sample, r, merged);
-            if (merged) {
-                note_received(s, a, &s->receiver.bodies[r->slot], r, held, a->has_in ? a->in_flags : a->flags, false, t);
-            }
+               what the copy plays once it is one again. A claimant's motion is its own until the
+               claim is answered (sync_authority_note_motion). */
+            sync_receiver_store_block(&s->receiver, seat, tick, r);
+            note_received(s, a, kept, renamed, false, t);
             continue;
         }
-        /* Ordered on the timeline its sample is on: on a guest, the host's or a relayed guest
-           owner's, whose ticks run behind the host's by the relay's age. */
-        if (!sync_receiver_store(&s->receiver, timeline, sample, r)) {
-            t->stale++;
-            continue;
-        }
-        s->entries[r->slot].in_number = a->number;
-        if (is_host(s)) {
-            sync_receiver_host_ordered(&s->receiver, seat, r->slot, tick);
-        }
-        /* The clock hears only what the seam took: a record dropped above moves no timeline. */
-        sync_playback_arrival(&s->playback, timeline, sample, s->now);
-        file_pose(s, timeline, sample, r, s->receiver.bodies[r->slot].rare_merged);
-        body_sync_authority_t now;
-        sync_authority_describe(&s->authority, a, &now);
-        note_received(s, a, &s->receiver.bodies[r->slot], r, (uint8_t)now.hold, a->flags, true, t);
+        sync_receiver_store(&s->receiver, seat, tick, r);
+        note_received(s, a, kept, renamed, true, t);
         if (is_host(s)) {
             sync_authority_received_pose(&s->authority, a, seat, tick, s->playback.delay,
                                          s->config.max_speed / (float)s->config.tick_hz, s->receiver.bodies[r->slot].newest.position);
@@ -1155,7 +1082,7 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
     a->released = false;
     bool was_simulated = b3Body_GetType(e->body) == b3_dynamicBody;
     e->rest_set = false;
-    uint8_t locks = sync_authority_resume_locks(a, in->has && (in->known & SYNC_RARE_MOTION) != 0, in->rare.locks, locks_bits(e->bound_locks));
+    uint8_t locks = sync_authority_resume_locks(a, in->has && in->block, in->newest.rare.locks, locks_bits(e->bound_locks));
     bool kinematic = sync_authority_resume_kinematic(a);
     b3Body_SetType(e->body, kinematic ? b3_kinematicBody : b3_dynamicBody);
     if (!in->has && !was_copy && !a->take_motion) {
@@ -1221,7 +1148,7 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
     }
     /* A copy its owner drove (a carry) moved at its driver's velocity, and no throw let it go:
        freed of its holder, it falls from rest, whichever picture it goes on from. */
-    if (was_copy && !kinematic && in->has && (in->known & SYNC_RARE_MOTION) != 0 && in->rare.kinematic) {
+    if (was_copy && !kinematic && in->has && in->block && in->newest.rare.kinematic) {
         b3Body_SetLinearVelocity(e->body, (b3Vec3){0.0f, 0.0f, 0.0f});
         b3Body_SetAngularVelocity(e->body, (b3Vec3){0.0f, 0.0f, 0.0f});
     }
@@ -1359,8 +1286,8 @@ static bool agent_pressed(const body_sync_t *s, entry_t *e, const sync_authority
 static bool copy_kinematic(const body_sync_t *s, uint32_t slot) {
     const sync_received_t *in = &s->receiver.bodies[slot];
     const sync_authority_body_t *a = &s->authority.bodies[slot];
-    if (in->has && (in->known & SYNC_RARE_MOTION)) {
-        return in->rare.kinematic;
+    if (in->has && in->block) {
+        return in->newest.rare.kinematic;
     }
     body_sync_authority_t now;
     sync_authority_describe(&s->authority, a, &now);
@@ -1405,7 +1332,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
         e->lost_hand_back = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         e->lost_glide = true;
     }
-    b3MotionLocks locks = dynamic && (in->known & SYNC_RARE_MOTION) ? locks_of(in->rare.locks) : (b3MotionLocks){0};
+    b3MotionLocks locks = dynamic && in->block ? locks_of(in->newest.rare.locks) : (b3MotionLocks){0};
     if (!e->copy_mode || (b3Body_GetType(e->body) == b3_dynamicBody) != dynamic) {
         /* A copy starts with a placement at its playback pose; a body that was local has a
            drawn pose, so that placement goes to the render offset instead of jumping. */
@@ -1723,13 +1650,12 @@ static void read_local(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
     r->rare.base_kinematic = a->base_kinematic;
     r->rare.locks = locks;
     r->rare.flags = a->flags;
-    r->rare.seat = a->seat;
-    r->rare.number = a->number;
     r->rare.hold = a->hold;
     holder_fields(&r->rare, a->holder);
     r->rare.data_size = a->data_size;
     memcpy(r->rare.data, a->data, sizeof(r->rare.data));
-    r->origin.number = r->rare.number;
+    r->owner = a->seat;
+    r->epoch = a->number;
     in->present = true;
     in->asleep = body_rests(s, e, r->position, r->rotation);
     in->held = a->holder != BODY_SYNC_ID_NONE;
@@ -1737,46 +1663,42 @@ static void read_local(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
     in->character = e->body_class == BODY_SYNC_CLASS_CHARACTER;
 }
 
-/* Host: a guest's body relayed to the other guests from the state that guest sent, stamped
-   with its age so it plays on that guest's timeline; too old a state is not relayed, nor one of
-   an earlier owner or number, which would go out stamped as the owner's now. */
-static void read_relayed(body_sync_t *s, uint32_t slot, uint32_t tick, sync_body_input_t *in) {
+/* Host: a guest's body as this world plays it back, sent to the other guests on the host's own
+   clock: the pose and motion at playback time, the block played with it (or the newest received
+   while none played), and the ownership and hold as the host holds them now. */
+static void read_copy(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
     const sync_authority_body_t *a = &s->authority.bodies[slot];
     const sync_received_t *got = &s->receiver.bodies[slot];
-    uint32_t arrived = 0;
-    if (got->from != a->seat || s->entries[slot].in_number != a->number ||
-        !sync_playback_line_tick(&s->playback, got->from, got->tick, &arrived)) {
+    /* Only the current ownership's states: the old owner's pose never goes out as the new one's. */
+    if (!got->has || got->from != a->seat || got->epoch != a->number || s->playback.bodies[slot].timeline != a->seat) {
         return;
     }
-    int32_t age = (int32_t)(tick - arrived);
-    if (age < 0 || age > SYNC_RELAY_AGE_MAX) {
+    sync_play_t play;
+    sync_playback_sample(&s->playback, (uint16_t)slot, &play);
+    if (!play.known) {
         return;
     }
-    in->state = got->newest;
-    in->state.slot = (uint16_t)slot;
-    in->state.generation_low = (uint8_t)(a->generation & SYNC_GEN_MASK);
-    in->state.origin = (sync_origin_t){.relayed = true, .seat = a->seat, .age = (uint8_t)age};
-    memcpy(in->state.velocity, got->velocity, sizeof(got->velocity));
-    memcpy(in->state.angular, got->angular, sizeof(got->angular));
-    in->state.rare = got->rare;
+    sync_record_t *r = &in->state;
+    memset(r, 0, sizeof(*r));
+    r->slot = (uint16_t)slot;
+    r->generation_low = (uint8_t)(a->generation & SYNC_GEN_MASK);
+    memcpy(r->position, play.position, sizeof(r->position));
+    memcpy(r->rotation, play.rotation, sizeof(r->rotation));
+    memcpy(r->velocity, play.velocity, sizeof(r->velocity));
+    memcpy(r->angular, play.angular, sizeof(r->angular));
+    const sync_rare_t *played = played_block(s, slot, a);
+    r->rare = played ? *played : got->newest.rare;
+    if (!r->rare.has_data) {
+        r->rare.data_size = 0;
+    }
     body_sync_authority_t now;
     sync_authority_describe(&s->authority, a, &now);
-    in->state.rare.seat = now.seat;
-    in->state.rare.number = now.number;
-    in->state.origin.number = now.number;
-    in->state.rare.hold = (uint8_t)now.hold;
-    holder_fields(&in->state.rare, now.holder);
-    in->state.rare.flags = (got->known & SYNC_RARE_FLAGS) ? got->rare.flags : 0;
-    if (!(got->known & SYNC_RARE_MOTION)) {
-        in->state.rare.kinematic = false;
-        in->state.rare.base_kinematic = false;
-        in->state.rare.locks = 0;
-    }
-    if (!(got->known & SYNC_RARE_DATA)) {
-        in->state.rare.data_size = 0;
-    }
+    r->owner = now.seat;
+    r->epoch = now.number;
+    r->rare.hold = (uint8_t)now.hold;
+    holder_fields(&r->rare, now.holder);
     in->present = true;
-    in->asleep = got->newest.at_rest;
+    in->asleep = play.at_rest;
     in->held = now.holder != BODY_SYNC_ID_NONE;
     in->flying = now.hold == BODY_SYNC_HOLD_UNTIL_SETTLED;
     in->character = s->entries[slot].body_class == BODY_SYNC_CLASS_CHARACTER;
@@ -1809,7 +1731,7 @@ void body_sync_collect(body_sync_t *s, uint32_t tick) {
         if (mine) {
             read_local(s, slot, in);
         } else if (is_host(s) && have) {
-            read_relayed(s, slot, tick, in);
+            read_copy(s, slot, in);
         }
         s->send_to[slot] = in->present ? sync_authority_route(&s->authority, slot, have) : 0u;
     }
@@ -1901,18 +1823,8 @@ bool body_sync_seat_playback(const body_sync_t *s, uint8_t seat, double *owner_t
         *owner_tick = (double)s->now;
         return true;
     }
-    return sync_playback_seat_tick(&s->playback, seat, owner_tick);
-}
-
-bool body_sync_seat_line_tick(const body_sync_t *s, uint8_t seat, uint32_t owner_tick, uint32_t *host_tick) {
-    if (!s || !host_tick || !is_host(s) || seat >= s->config.seats) {
-        return false;
-    }
-    if (seat == s->config.seat) {
-        *host_tick = owner_tick;
-        return true;
-    }
-    return sync_playback_line_tick(&s->playback, seat, owner_tick, host_tick);
+    /* A guest sees every other seat in the host's world, on the host's clock. */
+    return sync_playback_seat_tick(&s->playback, is_host(s) ? seat : (uint8_t)BODY_SYNC_SEAT_HOST, owner_tick);
 }
 
 bool body_sync_lost_take(const body_sync_t *s, body_sync_id_t id, uint32_t *count, float *hand_back_m) {
@@ -1947,6 +1859,7 @@ bool body_sync_traffic(const body_sync_t *s, uint8_t seat, body_sync_traffic_t *
         out->sent_bytes[k] += st->bits[k] / 8u;
     }
     out->deferred = st->deferred;
+    out->state_records_sent = st->records;
     out->stale_max_ticks = st->stale_max_ticks;
     const sync_authority_t *a = &s->authority;
     if (!sync_authority_is_host(a) && seat == BODY_SYNC_SEAT_HOST) {
@@ -1988,4 +1901,5 @@ void body_sync_stats(const body_sync_t *s, body_sync_stats_t *out) {
 }
 
 const sync_authority_t *body_sync_core_authority(const body_sync_t *s) { return &s->authority; }
+const sync_playback_t *body_sync_core_playback(const body_sync_t *s) { return &s->playback; }
 const body_sync_config_t *body_sync_core_config(const body_sync_t *s) { return &s->config; }

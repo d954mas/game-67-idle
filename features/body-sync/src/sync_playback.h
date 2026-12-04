@@ -1,16 +1,14 @@
 #ifndef BODY_SYNC_SYNC_PLAYBACK_H
 #define BODY_SYNC_SYNC_PLAYBACK_H
 
-/* The playback receiver: one timeline per owner seat, a buffer of snapshots per body, and what
+/* The playback receiver: one timeline per sender, a buffer of snapshots per body, and what
    each copy does this tick. Pure C: records and ticks in; per body a pose at playback time and
    how to move there out. The Box3D shell performs it and decides nothing.
 
-   Timeline. A record belongs to the timeline of the seat that simulates its body: on a guest
-   the host's bodies play on the host's, another guest's (relayed, see sync_codec.h) on that
-   guest's, so a character, what it carries and what it threw play back together. A record's
-   sample tick is in its timeline's units: the sender's tick for a direct record, the host's
-   tick at which the owner's state lay on the host's clock line for that owner, its earliest
-   arrival (packet tick - age), so the first leg's jitter does not reach the second.
+   Timeline. A record plays on the timeline of the seat that sent it, in that sender's ticks: on
+   a guest everything comes from the host, which sends its whole world on its own clock (a
+   guest's body as the host plays it back), so a guest has one timeline; on the host each guest
+   sends her own bodies on hers. A character, what it carries and what it threw play together.
 
    Clock, per timeline: one offset, o = sample tick - local tick of each arriving sample. A
    sample above the offset raises it at once (the fastest path so far); otherwise it sinks by
@@ -34,7 +32,7 @@
    Buffer. Up to SYNC_PLAYBACK_SNAPSHOTS per body, by sample tick. A full buffer drops the oldest
    once the next one is at or before playback; otherwise it keeps its span and drops the inner
    snapshot whose neighbours lie closest (a longer delay plays on coarser snapshots, never on a
-   cut path), its rare groups passed on to the next. At playback time t a body
+   cut path). At playback time t a body
    takes the snapshots around t: position by cubic Hermite when both carry velocities (sim
    records) kept inside the box of the two snapshots' positions, linearly otherwise;
    rotation by normalized lerp on the shorter arc; velocities (for copy records, which carry
@@ -43,9 +41,10 @@
    pose with that snapshot's velocities (for a dynamic hold; none once frozen); past it, waiting
    (the seam lets a flight go on its own motion), frozen once t is the freeze span past it, and is driven on when the
    next snapshot comes. A rest snapshot at or before t gives its pose exactly and stops it.
-   Rare groups (flags, motion, authority, holder, data) are those of the newest snapshot at or
-   before t that carried them, of its current timeline only: a new owner's first snapshot
-   forgets the groups played of the old one. */
+   The block (sync_codec.h) and its owner are the newest played snapshot's; the data the newest
+   played snapshot's that carried some. A snapshot is played once playback reaches it, or when
+   it is filed late or evicted unplayed while newer than the block played. A body's first
+   snapshot on another timeline forgets what played of the old one. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -104,12 +103,13 @@ typedef struct sync_snapshot {
     uint32_t tick; /* sample tick in its timeline */
     bool sim;
     bool at_rest;
+    uint8_t owner;
     float position[3];
     float rotation[4];
     float velocity[3];
     float angular[3];
-    sync_rare_t rare; /* the groups this snapshot carried */
-    bool played;      /* its rare groups were applied */
+    sync_rare_t rare; /* its block, and its data when it carried some */
+    bool played;
 } sync_snapshot_t;
 
 typedef struct sync_timeline {
@@ -132,9 +132,10 @@ typedef struct sync_buffered {
     uint8_t timeline;
     uint8_t count;
     sync_snapshot_t snapshots[SYNC_PLAYBACK_SNAPSHOTS]; /* oldest first */
-    uint8_t known;    /* rare groups played so far */
-    sync_rare_t rare; /* their values at playback time */
-    uint32_t rare_tick[SYNC_RARE_GROUPS];
+    bool played;      /* a snapshot played: `rare` and `owner` hold */
+    uint8_t owner;    /* the played snapshot's owner */
+    sync_rare_t rare; /* the block at playback time; rare.has_data: data played */
+    uint32_t block_tick, data_tick;
     bool ended; /* its owner changed (sync_playback_end): past its newest snapshot it holds still */
 } sync_buffered_t;
 
@@ -156,7 +157,7 @@ bool sync_playback_newest(const sync_playback_t *p, uint16_t slot, uint32_t *tic
    after its playback time, drops the rest (a path its new owner never saw) and holds there with no
    motion, frozen, until a snapshot is filed again. */
 void sync_playback_end(sync_playback_t *p, uint16_t slot);
-/* Drops a body's snapshots at or before `tick` (its rare groups stay as played). */
+/* Drops a body's snapshots at or before `tick` (what played stays). */
 void sync_playback_forget_until(sync_playback_t *p, uint16_t slot, uint32_t tick);
 /* A join forgets that seat's timeline and every snapshot on it; a leave forgets the timeline
    (its clock starts over) and keeps the snapshots. */
@@ -165,14 +166,14 @@ void sync_playback_forget_seat(sync_playback_t *p, uint8_t seat, bool keep_state
 typedef enum sync_file {
     SYNC_FILE_TAKEN = 0,
     SYNC_FILE_DUPLICATE, /* that body already holds this sample tick */
-    SYNC_FILE_LATE,      /* behind playback: only newer rare groups were kept */
+    SYNC_FILE_LATE,      /* behind playback: played at once if newer than what played */
 } sync_file_t;
 
 /* A sample's arrival on a timeline, before its record is filed; a repeated one is harmless. */
 void sync_playback_arrival(sync_playback_t *p, uint8_t timeline, uint32_t sample_tick, uint32_t local_tick);
 sync_file_t sync_playback_file(sync_playback_t *p, uint8_t timeline, uint32_t sample_tick, const sync_record_t *record);
 
-/* Once per local tick, before apply: timelines move and played snapshots give their groups. */
+/* Once per local tick, before apply: timelines move and snapshots they reach play. */
 void sync_playback_advance(sync_playback_t *p, uint32_t local_tick);
 
 typedef struct sync_play {
@@ -189,19 +190,14 @@ typedef struct sync_play {
 } sync_play_t;
 
 void sync_playback_sample(const sync_playback_t *p, uint16_t slot, sync_play_t *out);
-/* The rare groups as of playback time; *known: which groups ever played. */
-const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t *known);
+/* The block and data as of playback time and the owner whose snapshot played them; NULL while
+   nothing played. */
+const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t *owner);
 /* The owner tick the slot plays; false while it has nothing to play (sync_play_t.known): a
    timeline's tick is no picture of a body whose snapshots were all dropped. */
 bool sync_playback_tick(const sync_playback_t *p, uint16_t slot, double *owner_tick);
 /* The owner tick `seat`'s timeline plays now, whatever bodies it carries; false before it starts. */
 bool sync_playback_seat_tick(const sync_playback_t *p, uint8_t seat, double *owner_tick);
-
-/* Host: the local tick at which `sample` lies on the timeline's clock line (sample - offset), its
-   earliest arrival, so a relayed record's age leaves out the first leg's jitter. False before
-   the timeline's first sample and for a sample so far from the line that the local tick leaves
-   the signed 32-bit step. */
-bool sync_playback_line_tick(const sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t *local);
 
 /* The rotation taking `from` to `to` on the shorter arc, as world axis times angle (radians). */
 void sync_turn_between(const float from[4], const float to[4], float out[3]);

@@ -1,4 +1,4 @@
-# The host's channel to the guest narrows below what full pace sends (about 1.8 KB/s on the link
+# The host's channel to the guest narrows below what full pace sends (about 2.1 KB/s on the link
 # in this scene) for 8 s, then frees.
 # The host's pace (coop_pace) slows its state packets by itself and comes back once the channel
 # carries again; the run stays playable throughout.

@@ -11,15 +11,18 @@
    within min(budget, capacity):
      1. characters (class CHARACTER), every packet;
      2. bodies unsent for SYNC_AGE_MAX ticks or more, oldest first;
-     3. due bodies, highest acc first, ties by slot from a cursor that turns every tick.
+     3. due bodies, highest acc first, ties by slot from a cursor that turns every tick;
+     4. resting bodies due their refresh, oldest first.
    A record that does not fit is skipped and the next one tried.
 
    rate = 1                      held, flying (hold until settled), just hit (its speed changed
-                                 by SYNC_HIT_SPEED in one tick), or a rare group unacknowledged
+                                 by SYNC_HIT_SPEED in one tick, or its ownership or block
+                                 changed), or its data unacknowledged
           SYNC_RATE_MIN + (1 - SYNC_RATE_MIN) * min(1, speed / SYNC_FAST_SPEED)
                                  any other awake body, speed = |v| + SYNC_SPIN_RADIUS * |w|
-          SYNC_RATE_REST         asleep, its rest pose not acknowledged by this seat
-          0                      asleep and acknowledged: not sent until it wakes
+          SYNC_RATE_REST         asleep, its rest record not acknowledged by this seat
+          0                      asleep and acknowledged: not sent until it wakes, its block
+                                 changes or SYNC_REFRESH_S passes (the refresh, rank 4)
 
    Staleness bound: with M awake bodies for a seat and room for N >= 1 records a packet after
    the characters, an awake body goes at most max(1 / SYNC_RATE_MIN, SYNC_AGE_MAX + ceil(M / N))
@@ -29,32 +32,44 @@
    room for them). A body's priority and age reset when the packet that
    carried it is handed to the session (sync_sender_sent), not when it is written.
 
-   A rest pose goes out as the precise record (sim at rest) whatever the seat's record kind:
+   Every record carries the body's whole block (sync_codec.h), so a lost one needs no repair:
+   the next record says it all again. Only the data rides behind a bit: in every record while
+   this seat has not acknowledged the data's current value, and once per SYNC_REFRESH_S.
+
+   A rest record goes out as the precise record (sim at rest) whatever the seat's record kind:
    it is the pose the worlds agree on and the one a new owner starts from.
 
-   Acknowledgement: a packet's rest poses and rare groups are remembered per seat for
+   Acknowledgement: a packet's rest records and data are remembered per seat for
    SYNC_SENT_WINDOW packets under the 32-bit number the session gave it. ARRIVED acknowledges a
-   rest pose when the body is still in the sleep it was sent for, and a rare group when the
-   group still has the version it carried. LOST, a packet never handed to the session, and one
-   that leaves the window unresolved acknowledge nothing. Numbers are matched exactly inside
-   the window. "Changed" means changed on the wire: a body
-   that falls asleep again on the quantized pose already acknowledged is not sent again, unless
-   a moving record of it went out after that acknowledgement (the peer then holds that one).
-   Without fates (no body_sync_resolve) nothing is ever acknowledged: sleeping bodies stay due
-   at SYNC_RATE_REST and every rare group at every packet. */
+   rest record when the body is still in the rest it was sent for (a change of ownership or
+   block starts a new one: the host refuses a state of another ownership, so an arrived one
+   may never have been read; a new ownership resends the data for the same reason), and the data when it still has the value the packet carried. LOST, a packet never
+   handed to the session, and one that leaves the window unresolved acknowledge nothing.
+   Numbers are matched exactly inside the window. "Changed" means changed on the wire: a body
+   that falls asleep again on the quantized pose, ownership and block already acknowledged is not sent
+   again, unless a moving record of it went out after that acknowledgement (the peer then holds
+   that one). Without fates (no body_sync_resolve) nothing is ever acknowledged: sleeping bodies
+   stay due at SYNC_RATE_REST and the data rides every record. */
 
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "sync_codec.h"
 
+/* What a record says besides its pose and data: whose state it is and its block. */
+typedef struct sync_word {
+    uint8_t owner;
+    uint16_t epoch;
+    sync_rare_t block;
+} sync_word_t;
+
 enum {
     SYNC_AGE_MAX = 30,
     /* Fates awaited per seat: the session names 33 packets an acknowledgement, plus about half
        a second of round trip at 60 packets a second. */
     SYNC_SENT_WINDOW = 64,
-    /* Rest poses and rare groups one packet's fate can acknowledge; past it a packet still
-       carries them, and they stay due until a later packet's fate acknowledges them. */
+    /* Rest records and data one packet's fate can acknowledge; past it a packet still carries
+       them, and they stay due until a later packet's fate acknowledges them. */
     SYNC_SENT_RECORDS = 128,
 };
 #define SYNC_RATE_MIN 0.25f
@@ -63,9 +78,12 @@ enum {
 #define SYNC_HIT_SPEED 1.0f    /* m/s of speed change in one tick that counts as a hit */
 #define SYNC_SPIN_RADIUS 0.25f /* m: turns spin into a comparable speed without the body's size */
 #define SYNC_DEFAULT_BUDGET 1000u
+/* The longest a resting body or a body's acknowledged data goes unsent: what a lost or dropped
+   record took heals within it. */
+#define SYNC_REFRESH_S 2.0
 
-/* One body after collect. `state` is at full precision with every rare group's current value
-   (its groups member is ignored); the sender limits, picks and quantizes. */
+/* One body after collect. `state` is at full precision with the block's and the data's current
+   values (its has_data is ignored); the sender limits, picks and quantizes. */
 typedef struct sync_body_input {
     bool present;
     bool character;
@@ -77,7 +95,7 @@ typedef struct sync_body_input {
 
 typedef struct sync_candidate {
     uint16_t slot;
-    uint8_t rank; /* 0 characters, 1 aged, 2 due */
+    uint8_t rank; /* 0 characters, 1 aged, 2 due, 3 refresh */
     float key;    /* larger first */
 } sync_candidate_t;
 
@@ -86,23 +104,27 @@ typedef struct sync_seat_body {
     uint32_t last_sent_tick; /* or the tick it became eligible */
     bool eligible;
     bool asleep;
-    uint8_t sleep_epoch;
+    uint8_t sleep_epoch; /* moves at each sleep and at each block change asleep */
     bool rest_acked;
     bool rest_pose_known;
     float sleep_pose[7];     /* the quantized pose of the current sleep */
     float acked_pose[7];     /* the quantized rest pose this seat acknowledged */
-    bool groups_known;
-    sync_rare_t last_value;
-    uint8_t version[SYNC_RARE_GROUPS];
-    uint8_t acked_version[SYNC_RARE_GROUPS];
+    sync_word_t sleep_word; /* the ownership and block of the current sleep */
+    sync_word_t acked_word; /* those of the rest this seat acknowledged */
+    bool data_known;
+    uint8_t data_size;
+    uint8_t data[SYNC_DATA_MAX];
+    uint8_t data_version; /* moves at each data change */
+    uint8_t acked_data_version;
+    uint32_t data_sent_tick;
 } sync_seat_body_t;
 
 typedef struct sync_sent_record {
     uint16_t slot;
     bool rest;
+    bool data;
     uint8_t sleep_epoch;
-    uint8_t groups;
-    uint8_t version[SYNC_RARE_GROUPS];
+    uint8_t data_version;
 } sync_sent_record_t;
 
 typedef struct sync_sent_packet {
@@ -118,25 +140,32 @@ typedef struct sync_sender_stats {
     uint64_t deferred;
     uint32_t stale_max_ticks;
     uint32_t packets;
+    uint64_t records;
 } sync_sender_stats_t;
 
 typedef struct sync_sender {
     const sync_codec_t *codec;
     uint8_t seats;
     uint32_t budget;
+    uint32_t refresh; /* ticks: SYNC_REFRESH_S */
     uint32_t tick;
     bool joined[BODY_SYNC_SEATS_MAX];
     bool wrote[BODY_SYNC_SEATS_MAX];
     bool staged_valid[BODY_SYNC_SEATS_MAX];
     uint16_t cursor;
     const sync_body_input_t *inputs; /* the tick's, valid until the next sync_sender_tick */
-    bool hit[BODY_SYNC_BODIES_MAX]; /* this tick's speed changed by SYNC_HIT_SPEED or more */
+    /* This tick's speed changed by SYNC_HIT_SPEED or more, or its ownership or block changed:
+       either goes out at once rather than at the body's rate. */
+    bool hit[BODY_SYNC_BODIES_MAX];
     bool has_velocity[BODY_SYNC_BODIES_MAX];
+    sync_word_t word[BODY_SYNC_BODIES_MAX]; /* last tick's, beside its velocity */
+    bool owned_anew[BODY_SYNC_BODIES_MAX]; /* this tick's ownership is not last tick's */
     float velocity[BODY_SYNC_BODIES_MAX][3];
     sync_candidate_t candidates[BODY_SYNC_BODIES_MAX]; /* one write's scratch */
     /* Every body of the packet written and not yet handed over, for the reset at the hand-over. */
     uint16_t staged_slots[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
     bool staged_rest[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
+    bool staged_data[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
     uint16_t staged_slot_count[BODY_SYNC_SEATS_MAX];
     sync_seat_body_t bodies[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
     sync_sent_packet_t staged[BODY_SYNC_SEATS_MAX];
@@ -150,11 +179,11 @@ typedef struct sync_sender {
    below it the staleness bound has nothing to stand on. 0 takes SYNC_DEFAULT_BUDGET. */
 bool sync_sender_budget_ok(const sync_codec_t *codec, uint8_t seats, uint32_t budget);
 
-/* budget 0 takes SYNC_DEFAULT_BUDGET. */
-void sync_sender_init(sync_sender_t *sender, const sync_codec_t *codec, uint8_t seats, uint32_t budget);
+/* budget 0 takes SYNC_DEFAULT_BUDGET; tick_hz 0 takes 60. */
+void sync_sender_init(sync_sender_t *sender, const sync_codec_t *codec, uint8_t seats, uint32_t budget, uint32_t tick_hz);
 
 /* A seat joined or left: its priorities, acknowledgements and window start over, so a seat
-   that comes back gets every rest pose and rare group again. */
+   that comes back gets every rest record and the data again. */
 void sync_sender_seat(sync_sender_t *sender, uint8_t seat, bool joined);
 /* A slot bound or unbound: its memory starts over, and no packet still in a window can
    acknowledge anything of the new body. */
@@ -162,7 +191,7 @@ void sync_sender_forget(sync_sender_t *sender, uint16_t slot);
 
 /* After collect: `bodies` holds BODY_SYNC_BODIES_MAX inputs by slot and `send_to` a seat mask
    per slot (which seats that body goes to); both stay valid until the writes of this tick are
-   done. Updates rates, sleeps, rare versions and staleness. */
+   done. Updates rates, sleeps, data versions and staleness. */
 void sync_sender_tick(sync_sender_t *sender, uint32_t tick, const sync_body_input_t *bodies, const uint8_t *send_to);
 
 /* The tick's one packet for `seat`: at most min(budget, capacity) bytes, moving bodies as sim

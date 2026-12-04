@@ -40,22 +40,19 @@ static sync_record_t random_record(void) {
     for (int i = 0; i < 4; i++) {
         r.rotation[i] = q[i] / n;
     }
-    r.rare.groups = (uint8_t)(next() & SYNC_RARE_ALL);
+    r.owner = (uint8_t)(next() % SEATS);
+    r.epoch = (uint16_t)next();
+    r.rare.has_data = next() & 1u;
     r.rare.kinematic = next() & 1u;
     r.rare.base_kinematic = next() & 1u;
     r.rare.locks = (uint8_t)(next() & 0x3Fu);
     r.rare.flags = (uint8_t)(next() & 0x0Fu);
-    r.rare.seat = (uint8_t)(next() % SEATS);
-    r.rare.number = (uint16_t)next();
     r.rare.hold = (uint8_t)(next() & 1u);
     r.rare.holder_slot = (next() & 1u) ? (uint16_t)(next() % BODY_SYNC_BODIES_MAX) : BODY_SYNC_BODIES_MAX;
     r.rare.holder_generation_low = r.rare.holder_slot < BODY_SYNC_BODIES_MAX ? (uint8_t)(next() & SYNC_GEN_MASK) : 0;
     r.rare.data_size = (uint8_t)(next() % (SYNC_DATA_MAX + 1u));
     for (uint8_t i = 0; i < r.rare.data_size; i++) {
         r.rare.data[i] = (uint8_t)next();
-    }
-    if (next() & 1u) {
-        r.origin = (sync_origin_t){.relayed = true, .seat = (uint8_t)(next() % SEATS), .age = (uint8_t)(next() % (SYNC_RELAY_AGE_MAX + 1u))};
     }
     return r;
 }
@@ -88,8 +85,9 @@ static bool read_packet(uint32_t size, uint32_t *count) {
 
 static void test_widths_follow_the_limits(void) {
     TEST_ASSERT_TRUE(sync_codec_init(&codec, &STAND));
-    /* 80 m at 1/512 m is 40961 points: 16 bits; a copy record sits near 11 bytes. */
-    TEST_ASSERT_TRUE(codec.record_bits_min > 80 && codec.record_bits_min < 104);
+    /* 80 m at 1/512 m is 40961 points: 16 bits; a copy record with its ownership and block
+       sits near 16 bytes. */
+    TEST_ASSERT_TRUE(codec.record_bits_min > 112 && codec.record_bits_min < 144);
     TEST_ASSERT_TRUE(codec.record_bits_max <= BODY_SYNC_RECORD_MAX * 8u);
     sync_limits_t small = STAND;
     small.bounds_min[1] = -1.0f;
@@ -110,7 +108,8 @@ static void test_widths_follow_the_limits(void) {
     TEST_ASSERT_FALSE(sync_codec_init(&other, &broken));
 }
 
-/* Every kind and every rare mask reads back as quantize says, within half a step of the value. */
+/* Every kind, with and without a holder and data, reads back as quantize says, within half a
+   step of the value; the block and the ownership exactly. */
 static void test_records_round_trip_within_their_steps(void) {
     TEST_ASSERT_TRUE(sync_codec_init(&codec, &STAND));
     for (int trial = 0; trial < 400; trial++) {
@@ -139,12 +138,10 @@ static void test_records_round_trip_within_their_steps(void) {
             }
             double bound = (double)net_bits_quat_error(in[i].sim ? SYNC_SIM_QUAT_BITS : SYNC_COPY_QUAT_BITS);
             TEST_ASSERT_TRUE(angle_between(in[i].rotation, out[i].rotation) <= bound + 1e-6);
-            TEST_ASSERT_EQUAL_UINT8(in[i].rare.groups, out[i].rare.groups);
-            if (in[i].rare.groups & SYNC_RARE_MOTION) {
-                TEST_ASSERT_EQUAL(in[i].rare.kinematic, out[i].rare.kinematic);
-                TEST_ASSERT_EQUAL(in[i].rare.base_kinematic, out[i].rare.base_kinematic);
-                TEST_ASSERT_EQUAL_UINT8(in[i].rare.locks, out[i].rare.locks);
-            }
+            TEST_ASSERT_TRUE(in[i].owner == out[i].owner && in[i].epoch == out[i].epoch);
+            TEST_ASSERT_TRUE(in[i].rare.kinematic == out[i].rare.kinematic && in[i].rare.base_kinematic == out[i].rare.base_kinematic);
+            TEST_ASSERT_TRUE(in[i].rare.locks == out[i].rare.locks && in[i].rare.flags == out[i].rare.flags && in[i].rare.hold == out[i].rare.hold);
+            TEST_ASSERT_TRUE(in[i].rare.holder_slot == out[i].rare.holder_slot && in[i].rare.has_data == out[i].rare.has_data);
             /* A record is only as long as what it carries. */
             TEST_ASSERT_TRUE(sync_codec_record_bits(&codec, &in[i]) <= codec.record_bits_max);
         }
@@ -185,9 +182,9 @@ static void test_a_record_never_splits(void) {
     sync_record_t big = random_record();
     big.sim = true;
     big.at_rest = false;
-    big.rare.groups = SYNC_RARE_ALL;
+    big.rare.has_data = true;
     big.rare.data_size = SYNC_DATA_MAX;
-    big.origin = (sync_origin_t){.relayed = true, .seat = 2, .age = 9, .number = 9};
+    big.rare.holder_slot = (uint16_t)((big.slot + 1u) % BODY_SYNC_BODIES_MAX);
     TEST_ASSERT_TRUE(sync_codec_limit(&codec, &big));
     TEST_ASSERT_EQUAL_UINT32(codec.record_bits_max, sync_codec_record_bits(&codec, &big));
     uint32_t exact = (codec.record_bits_max + 1u + 7u) / 8u; /* one record and the end bit */
@@ -204,14 +201,50 @@ static void test_a_record_never_splits(void) {
     TEST_ASSERT_EQUAL_UINT32(1, count);
 }
 
-/* Truncations, set padding, missing end bits, out-of-range codes and seats, an empty rare
-   mask and too many records are refused whole. */
+static const float IDENTITY[4] = {0, 0, 0, 1};
+
+/* A record by hand up to its pose: the "more" bit, the head and the ownership. */
+static void begin_record(net_bits_writer_t *w, uint32_t slot, uint32_t gen, bool sim, bool rest, bool data, uint32_t owner) {
+    net_bits_write(w, 1, 1);
+    net_bits_write(w, slot, SYNC_SLOT_BITS);
+    net_bits_write(w, gen, SYNC_GEN_BITS);
+    net_bits_write(w, sim, 1);
+    net_bits_write(w, rest, 1);
+    net_bits_write(w, data, 1);
+    net_bits_write(w, owner, 2);
+    net_bits_write(w, 7, 16);
+}
+
+static void copy_pose(net_bits_writer_t *w) {
+    for (int i = 0; i < 3; i++) {
+        net_bits_write_ranged(w, codec.copy_fields[i].range, 0.0f);
+    }
+    net_bits_write_quat(w, IDENTITY, SYNC_COPY_QUAT_BITS);
+}
+
+/* The block: kinematic, base, locks, flags, hold, then the holder bit. */
+static void block(net_bits_writer_t *w, uint32_t hold, bool holder) {
+    net_bits_write(w, 0, 1);
+    net_bits_write(w, 0, 1);
+    net_bits_write(w, 0, 6);
+    net_bits_write(w, 0, BODY_SYNC_FLAG_BITS);
+    net_bits_write(w, hold, 2);
+    net_bits_write(w, holder, 1);
+}
+
+static uint32_t end_packet(net_bits_writer_t *w) {
+    net_bits_write(w, 0, 1);
+    return (uint32_t)net_bits_writer_finish(w);
+}
+
+/* Truncations at every byte, set padding, missing end bits, out-of-range seats, holds and data
+   sizes, a body holding itself and too many records are refused whole, never asserted on. */
 static void test_the_reader_refuses_malformed_packets(void) {
     TEST_ASSERT_TRUE(sync_codec_init(&codec, &STAND));
     sync_record_t r[3];
     for (int i = 0; i < 3; i++) {
         r[i] = random_record();
-        r[i].rare.groups = SYNC_RARE_ALL;
+        r[i].rare.has_data = true;
         TEST_ASSERT_TRUE(sync_codec_limit(&codec, &r[i]));
     }
     uint32_t size = write_packet(r, 3, sizeof(packet)), count = 0;
@@ -225,105 +258,62 @@ static void test_the_reader_refuses_malformed_packets(void) {
     char why[96];
     /* Fewer records allowed than sent. */
     TEST_ASSERT_FALSE(sync_packet_read(&codec, SEATS, packet, size, out, 2, &count, why, sizeof(why)));
-    /* Fewer seats than the authority group names. */
+    /* Fewer seats than the owner names. */
     sync_record_t s = random_record();
-    s.rare.groups = SYNC_RARE_AUTHORITY;
-    s.rare.seat = 3;
+    s.owner = 3;
     TEST_ASSERT_TRUE(sync_codec_limit(&codec, &s));
     size = write_packet(&s, 1, sizeof(packet));
     TEST_ASSERT_TRUE(sync_packet_read(&codec, 4, packet, size, out, MAX, &count, why, sizeof(why)));
     TEST_ASSERT_FALSE(sync_packet_read(&codec, 3, packet, size, out, MAX, &count, why, sizeof(why)));
-    /* An empty rare mask: a rare bit and four zero bits. Built by hand from the head's layout. */
     net_bits_writer_t w;
+    /* A rest record without its sim pose. */
     net_bits_writer_init(&w, packet, sizeof(packet));
-    net_bits_write(&w, 1, 1);
-    net_bits_write(&w, 5, SYNC_SLOT_BITS);
-    net_bits_write(&w, 1, SYNC_GEN_BITS);
-    net_bits_write(&w, 0, 1); /* not moved: no ownership stamp */
-    net_bits_write(&w, 0, 1);
-    net_bits_write(&w, 0, 1);
-    net_bits_write(&w, 1, 1);
-    net_bits_write(&w, 0, 1); /* not relayed */
-    float pose[4] = {0, 0, 0, 1};
-    net_bits_write_ranged(&w, codec.copy_fields[0].range, 0.0f);
-    net_bits_write_ranged(&w, codec.copy_fields[1].range, 0.0f);
-    net_bits_write_ranged(&w, codec.copy_fields[2].range, 0.0f);
-    net_bits_write_quat(&w, pose, SYNC_COPY_QUAT_BITS);
-    net_bits_write(&w, 0, SYNC_RARE_GROUPS);
-    net_bits_write(&w, 0, 1);
-    size = (uint32_t)net_bits_writer_finish(&w);
-    TEST_ASSERT_FALSE(read_packet(size, &count));
-    /* A moved body's stamp of 0 is the short form's, which the writer always uses for it. */
-    net_bits_writer_init(&w, packet, sizeof(packet));
-    net_bits_write(&w, 1, 1);
-    net_bits_write(&w, 5, SYNC_SLOT_BITS);
-    net_bits_write(&w, 1, SYNC_GEN_BITS);
-    net_bits_write(&w, 1, 1);
-    net_bits_write(&w, 0, 1);
-    net_bits_write(&w, 0, 1);
-    net_bits_write(&w, 0, 1);
-    net_bits_write(&w, 0, 1);
-    net_bits_write(&w, 0, SYNC_STAMP_BITS);
-    net_bits_write_ranged(&w, codec.copy_fields[0].range, 0.0f);
-    net_bits_write_ranged(&w, codec.copy_fields[1].range, 0.0f);
-    net_bits_write_ranged(&w, codec.copy_fields[2].range, 0.0f);
-    net_bits_write_quat(&w, pose, SYNC_COPY_QUAT_BITS);
-    net_bits_write(&w, 0, 1);
-    size = (uint32_t)net_bits_writer_finish(&w);
-    TEST_ASSERT_FALSE(read_packet(size, &count));
+    begin_record(&w, 5, 1, false, true, false, 0);
+    copy_pose(&w);
+    block(&w, 0, false);
+    TEST_ASSERT_FALSE(read_packet(end_packet(&w), &count));
+    /* A hold past UNTIL_SETTLED: the writer never sends one. */
+    for (uint32_t hold = BODY_SYNC_HOLD_UNTIL_SETTLED; hold <= BODY_SYNC_HOLD_UNTIL_SETTLED + 1u; hold++) {
+        net_bits_writer_init(&w, packet, sizeof(packet));
+        begin_record(&w, 5, 1, false, false, false, 0);
+        copy_pose(&w);
+        block(&w, hold, false);
+        TEST_ASSERT_EQUAL(hold <= BODY_SYNC_HOLD_UNTIL_SETTLED, read_packet(end_packet(&w), &count));
+    }
+    /* A body named as its own holder; another generation of its slot is another body. */
+    for (uint32_t gen = 1; gen <= 2; gen++) {
+        net_bits_writer_init(&w, packet, sizeof(packet));
+        begin_record(&w, 5, 1, false, false, false, 0);
+        copy_pose(&w);
+        block(&w, 0, true);
+        net_bits_write(&w, 5, SYNC_SLOT_BITS);
+        net_bits_write(&w, gen, SYNC_GEN_BITS);
+        TEST_ASSERT_EQUAL(gen != 1, read_packet(end_packet(&w), &count));
+    }
     /* A velocity past the limit by a step or more is refused; the writer never sends one. */
     net_bits_writer_init(&w, packet, sizeof(packet));
-    net_bits_write(&w, 1, 1);
-    net_bits_write(&w, 5, SYNC_SLOT_BITS);
-    net_bits_write(&w, 1, SYNC_GEN_BITS);
-    net_bits_write(&w, 0, 1); /* not moved: no ownership stamp */
-    net_bits_write(&w, 1, 1);
-    net_bits_write(&w, 0, 1);
-    net_bits_write(&w, 0, 1);
-    net_bits_write(&w, 0, 1); /* not relayed */
+    begin_record(&w, 5, 1, true, false, false, 0);
     for (int i = 0; i < 3; i++) {
         net_bits_write_ranged(&w, codec.sim_fields[i].range, 0.0f);
     }
-    net_bits_write_quat(&w, pose, SYNC_SIM_QUAT_BITS);
+    net_bits_write_quat(&w, IDENTITY, SYNC_SIM_QUAT_BITS);
     for (int i = 0; i < 6; i++) {
         net_bits_write_ranged(&w, codec.motion_fields[i].range, i < 3 ? 99.0f : 0.0f);
     }
-    net_bits_write(&w, 0, 1);
-    size = (uint32_t)net_bits_writer_finish(&w);
-    TEST_ASSERT_FALSE(read_packet(size, &count));
+    block(&w, 0, false);
+    TEST_ASSERT_FALSE(read_packet(end_packet(&w), &count));
     TEST_ASSERT_FALSE(read_packet(0, &count));
-    /* A relayed record's owner seat must be a seat of the session. */
-    sync_record_t o = random_record();
-    o.rare.groups = 0;
-    o.origin = (sync_origin_t){.relayed = true, .seat = 2, .age = 5, .number = 65000};
-    TEST_ASSERT_TRUE(sync_codec_limit(&codec, &o));
-    size = write_packet(&o, 1, sizeof(packet));
-    TEST_ASSERT_TRUE(sync_packet_read(&codec, 3, packet, size, out, MAX, &count, why, sizeof(why)));
-    TEST_ASSERT_TRUE(out[0].origin.relayed && out[0].origin.seat == 2 && out[0].origin.age == 5 && out[0].origin.number == 65000);
-    TEST_ASSERT_FALSE(sync_packet_read(&codec, 2, packet, size, out, MAX, &count, why, sizeof(why)));
-    /* A data group longer than SYNC_DATA_MAX, by hand: the writer clamps and never sends one. */
+    /* Data longer than SYNC_DATA_MAX, by hand: the writer clamps and never sends one. */
     for (uint32_t bytes = SYNC_DATA_MAX; bytes <= SYNC_DATA_MAX + 1; bytes++) {
         net_bits_writer_init(&w, packet, sizeof(packet));
-        net_bits_write(&w, 1, 1);
-        net_bits_write(&w, 5, SYNC_SLOT_BITS);
-        net_bits_write(&w, 1, SYNC_GEN_BITS);
-        net_bits_write(&w, 0, 1); /* not moved: no ownership stamp */
-        net_bits_write(&w, 0, 1);
-        net_bits_write(&w, 0, 1);
-        net_bits_write(&w, 1, 1);
-        net_bits_write(&w, 0, 1);
-        for (int i = 0; i < 3; i++) {
-            net_bits_write_ranged(&w, codec.copy_fields[i].range, 0.0f);
-        }
-        net_bits_write_quat(&w, pose, SYNC_COPY_QUAT_BITS);
-        net_bits_write(&w, SYNC_RARE_DATA, SYNC_RARE_GROUPS);
+        begin_record(&w, 5, 1, false, false, true, 0);
+        copy_pose(&w);
+        block(&w, 0, false);
         net_bits_write(&w, bytes, 4);
         for (uint32_t i = 0; i < bytes; i++) {
             net_bits_write(&w, 0xA5, 8);
         }
-        net_bits_write(&w, 0, 1);
-        size = (uint32_t)net_bits_writer_finish(&w);
-        TEST_ASSERT_EQUAL(bytes <= SYNC_DATA_MAX, read_packet(size, &count));
+        TEST_ASSERT_EQUAL(bytes <= SYNC_DATA_MAX, read_packet(end_packet(&w), &count));
     }
 }
 
@@ -354,7 +344,8 @@ static void test_fuzz(void) {
                 }
                 float v2 = out[i].velocity[0] * out[i].velocity[0] + out[i].velocity[1] * out[i].velocity[1] + out[i].velocity[2] * out[i].velocity[2];
                 TEST_ASSERT_TRUE(v2 < (STAND.max_speed + SYNC_VELOCITY_STEP) * (STAND.max_speed + SYNC_VELOCITY_STEP));
-                TEST_ASSERT_TRUE(out[i].slot < BODY_SYNC_BODIES_MAX && out[i].rare.seat < SEATS);
+                TEST_ASSERT_TRUE(out[i].slot < BODY_SYNC_BODIES_MAX && out[i].owner < SEATS && out[i].rare.hold <= BODY_SYNC_HOLD_UNTIL_SETTLED);
+                TEST_ASSERT_TRUE(out[i].rare.data_size <= SYNC_DATA_MAX);
             }
         } else {
             TEST_ASSERT_EQUAL_UINT32(0, count);
@@ -366,8 +357,8 @@ static void test_fuzz(void) {
     }
 }
 
-/* A decoded value never lies outside its limit. Encoded again, positions, velocities and rare
-   groups give the same values; a rotation the same rotation within its step (a tie of its two
+/* A decoded value never lies outside its limit. Encoded again, positions, velocities and the
+   block give the same values; a rotation the same rotation within its step (a tie of its two
    largest components may change which one is dropped). */
 static void test_values_stay_inside_and_honest_packets_reencode(void) {
     TEST_ASSERT_TRUE(sync_codec_init(&codec, &STAND));
@@ -423,8 +414,8 @@ static void test_the_box_rule_holds_at_its_edges(void) {
 }
 
 /* The room a record needs includes the end bit: whatever the capacity, an added record leaves a
-   packet that finishes and decodes. A holder group naming no holder carries no bits. An end bit
-   alone is a legal, empty packet. */
+   packet that finishes and decodes. A record without a holder or data is the shortest, and an
+   end bit alone is a legal, empty packet. */
 static void test_room_holder_bits_and_the_empty_packet(void) {
     TEST_ASSERT_TRUE(sync_codec_init(&codec, &STAND));
     for (int trial = 0; trial < 3000; trial++) {
@@ -438,29 +429,12 @@ static void test_room_holder_bits_and_the_empty_packet(void) {
             TEST_ASSERT_TRUE_MESSAGE(size > 0 && size <= cap && read_packet(size, &count) && count == 1, "an added record left a packet that does not finish");
         }
     }
-    net_bits_writer_t w;
-    net_bits_writer_init(&w, packet, sizeof(packet));
-    net_bits_write(&w, 1, 1);
-    net_bits_write(&w, 5, SYNC_SLOT_BITS);
-    net_bits_write(&w, 1, SYNC_GEN_BITS);
-    net_bits_write(&w, 0, 1); /* not moved: no ownership stamp */
-    net_bits_write(&w, 0, 1);
-    net_bits_write(&w, 0, 1);
-    net_bits_write(&w, 1, 1);
-    net_bits_write(&w, 0, 1); /* not relayed */
-    float pose[4] = {0, 0, 0, 1};
-    for (int i = 0; i < 3; i++) {
-        net_bits_write_ranged(&w, codec.copy_fields[i].range, 0.0f);
-    }
-    net_bits_write_quat(&w, pose, SYNC_COPY_QUAT_BITS);
-    net_bits_write(&w, SYNC_RARE_HOLDER, SYNC_RARE_GROUPS);
-    net_bits_write(&w, 0, 1);  /* no holder */
-    net_bits_write(&w, 7, SYNC_SLOT_BITS); /* yet a slot */
-    net_bits_write(&w, 0, SYNC_GEN_BITS);
-    net_bits_write(&w, 0, 1); /* not moved: no ownership stamp */
-    net_bits_write(&w, 0, 1);
-    uint32_t size = (uint32_t)net_bits_writer_finish(&w), count = 0;
-    TEST_ASSERT_FALSE(read_packet(size, &count));
+    sync_record_t bare;
+    memset(&bare, 0, sizeof(bare));
+    bare.rotation[3] = 1.0f;
+    bare.rare.holder_slot = BODY_SYNC_BODIES_MAX;
+    TEST_ASSERT_EQUAL_UINT32(codec.record_bits_min, sync_codec_record_bits(&codec, &bare));
+    uint32_t count = 0;
     packet[0] = 0;
     TEST_ASSERT_TRUE(read_packet(1, &count));
     TEST_ASSERT_EQUAL_UINT32(0, count);

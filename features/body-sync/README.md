@@ -35,7 +35,7 @@ one process or in two.
 | `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact claims (`check_contact`, with the claimant's `contact_number`), the tick (`receive_state`, `receive_record`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`, `peek_record`/`pop_record`), `render_offset`, `traffic` by kind, `meets_characters`, `lost_take` and `round_trip`. Includes Box3D. |
 | `features/body_sync/body_sync_types.h` | The seam's plain numbers and types without Box3D. |
 | `features/body_sync/body_sync_table.h` | A late joiner's table as bytes with no Box3D: its entry (id, owner, number, hold, holder, flags, base type, source, pose and velocities), `encode`, the joiner's limits, and `check`, which refuses the whole table on any field out of place before any of it is applied. |
-| `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN, REFUSED, CAPPED or FAR for a cue from the wire), `relay_tick` (the host's tick for a cue it relays), `hold`, `release`, `due` and `held` (a cue waiting for its picture), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
+| `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN, REFUSED, CAPPED or FAR for a cue from the wire), `hold`, `release`, `due` and `held` (a cue waiting for its picture), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
 | `features/body_sync/body_sync_scene.h` | Scenes as C data: body descriptors (shape, size, mass or density, friction, restitution, linear and angular damping, pose, motion, role, flags, model tag, routes, breakable templates), player spawns, the character's tuning, `validate`, the 8-scene catalog and lookup in it or in a caller's table. |
 | `features/body_sync/body_sync_scenario.h` | The scenario grammar (top comment), the parsed struct, `parse` and `load`, which refuse with a line and a reason. |
 | `features/body_sync/body_sync_metrics.h` | Metric definitions and names, the report structs, schema `body_sync.metrics.v2`. |
@@ -150,10 +150,12 @@ calls them and moves bodies as they say. None of the parts includes Box3D
   the packet number, tick and acknowledgements, so the seam adds no header.
 - **Sender** (`sync_sender`): per seat, priorities, the budget, what was sent
   and acknowledged.
-- **Receiver** (`sync_receiver`): the newest record per body, newest wins per
-  sender tick: what a take-over continues from and what the host relays. A
-  copy record has no velocities: a body taken over from a copy continues with
-  a velocity estimated from its last two poses.
+- **Receiver** (`sync_receiver`): the newest record per body, by one rule
+  (`sync_receiver_accept`): a newer epoch whatever its tick, the same owner and
+  epoch only at a newer sender tick, an older epoch never. It is what a
+  take-over continues from. A copy record has no velocities: a body taken over
+  from a copy continues with a velocity estimated from its last two poses of
+  one ownership.
 - **Playback** (`sync_playback`): where each copy is drawn and how it is held;
   see "Playback" below.
 - **Policy** (`sync_policy`): every handover the caller does not ask for (a
@@ -169,22 +171,20 @@ One record, bits:
 
 | Part | Fields | Range and precision |
 |---|---|---|
-| head | slot 10, generation 4, moved 1, sim 1, rest 1, rare 1, relayed 1 | slot below 1024 |
-| stamp (moved only) | ownership number 16 | the body's authority number when the state was taken, by which a guest orders records across owners; absent, 0 |
-| origin (relayed only) | owner seat 2, age 6 | host ticks since the host took the owner's state, 0..63 |
+| head | slot 10, generation 4, sim 1, rest 1, data 1 | slot below 1024; rest only on a sim record |
+| owner | seat 2, epoch 16 | the body's owner and the authority number its state was taken under |
 | copy pose | position x y z, rotation | 1/512 m over the limits' box; smallest three at 9 bits |
 | sim pose | position x y z, rotation | 1/4096 m over the box; smallest three at 15 bits |
 | motion (sim, not at rest) | velocity, spin | 1/32 m/s in ±max_speed; 1/16 rad/s in ±max_spin |
-| rare (when its bit is set) | 5-bit group mask, then the groups present | |
-| - motion | kinematic 1, base kinematic 1, locks 6 | |
-| - flags | the caller's 4 bits | |
-| - authority | seat 2, number 16, hold 2 | |
-| - holder | present 1, slot 10, generation 4 | |
-| - data | size 4, then that many bytes | 0..8 bytes, the caller's |
+| block | kinematic 1, base kinematic 1, locks 6, the caller's 4 flag bits, hold 2, holder present 1 | in every record |
+| holder (present only) | slot 10, generation 4 | never the body itself |
+| data (its head bit set) | size 4, then that many bytes | 0..8 bytes, the caller's |
 
-On the stand's limits (box 80 x 65 x 80 m, 100 m/s, 200 rad/s) a copy is 96
-bits, a moving sim record 201, a rest record 123, a relayed record 8 more,
-every rare group 52 more and the data group 4 plus 8 a byte.
+On the stand's limits (box 80 x 65 x 80 m, 100 m/s, 200 rad/s) a copy is 127
+bits, a moving sim record 232, a rest record 154, a named holder 14 more and
+data 4 plus 8 a byte. The owner and the block are 33 bits of every record: the
+price of a record that is whole on its own, with no acknowledged state to
+resend.
 
 Two endpoints must share three byte layouts: these state records
 (`SYNC_PROTOCOL`), the reliable records (`STUB_RECORD_FORMAT`) and the late
@@ -205,8 +205,8 @@ step shows). They put each field at its legal maximum and at distinct middle
 values and at fine values (low mantissa bits set, every rotation selector),
 walk every flag and lock bit and every boolean alone, reach the largest
 legal count (1024 bodies, 1024 table entries), and pack state records three to
-a packet, so records start and end mid-byte; a rest and a holder group naming
-none are among them. A layout change under the same version fails
+a packet, so records start and end mid-byte; a rest, no holder
+and no data are among them. A layout change under the same version fails
 and names the constant to bump; after the bump, re-record with
 `GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop the old key.
 The generation goes as its low **4 bits**: a stale record whose generation
@@ -230,20 +230,20 @@ past them. A position grid ends at its last point inside the box and a
 velocity grid has no point past its limit; the writer keeps a velocity or spin
 vector no longer than its limit on the grid, and a reader refuses a longer one,
 so nothing decoded lies outside the limits. Decoded and encoded again,
-positions, velocities and rare groups give the same bits and a rotation the same
+positions, velocities, blocks and data give the same bits and a rotation the same
 rotation within its step (near a tie of its two largest components the dropped
 one may change). A packet of the end bit alone is legal and empty.
 
 Which record: a guest sends what it simulates as sim records (the host may
 take any of them back at any tick, with velocities); the host sends each
-guest every body that guest does not simulate as copy records, relaying other
-guests' bodies from what it decoded. A rest pose goes out as the precise
+guest every body that guest does not simulate as copy records, another guest's
+body as its own world plays it back, on its own clock (one timeline per sender:
+a guest keeps only the host's). A rest pose goes out as the precise
 record (sim at rest, no velocities) both ways: it is what the worlds agree on
-and where a new owner starts. Every record carries the body's authority
-number it was taken under (the ownership stamp). The host takes a guest's poses
-only from the owner and under the current number, in that guest's tick order,
-which only a taken pose moves: a late packet is stale, and a tick the clock
-refuses shuts out none after it. A guest orders the host's records by the same
+and where a new owner starts. Every record carries the body's owner seat and
+epoch, the authority number it was taken under. The host takes a guest's poses
+only from the owner and under the current number, in that guest's tick order: a
+late packet is stale. A guest orders the host's records by the same
 number against the one authority it holds of the body, whatever moved it last
 (a stamp, an announcement, a grant, the table): an older number, or another
 owner under the same one, is late; a newer one names the owner on the spot. The
@@ -260,10 +260,10 @@ due bodies by `acc`. A record that does not fit is left out whole and counted
 
 | Body | rate |
 |---|---|
-| held, flying (hold until settled), just hit (speed changed by 1 m/s in a tick), or a rare group unacknowledged | 1 |
+| held, flying (hold until settled), just hit (speed changed by 1 m/s in a tick), its ownership or block changed this tick, or its data unacknowledged | 1 |
 | any other awake body | 0.25 + 0.75 min(1, (abs(v) + 0.25 m abs(w)) / 2 m/s) |
 | asleep, its rest pose not acknowledged | 0.5 |
-| asleep and acknowledged | 0, not sent until it wakes |
+| asleep and acknowledged | 0, sent once per refresh (2 s) until it wakes |
 
 Asleep means at rest: Box3D keeps a body asleep while the game moves it by
 transform (a carried body, kinematic, set to its hold point every tick), so
@@ -277,23 +277,24 @@ the characters, an awake body goes at most max(4, 30 + ceil(M / N)) ticks
 between two packets that carry it, overflow or not. `stale_ticks.max` and
 `deferred.count` measure it in a scenario.
 
-Acknowledgement: a packet's rest poses and rare groups are kept for 64
-packets per seat under the session's 32-bit number. ARRIVED acknowledges a
-rest pose while the body is still in that sleep, and a rare group while it
-still has the version the packet carried; LOST, a packet never handed to the
-session (no `body_sync_state_sent` before the next write) and one that leaves
-the window acknowledge nothing. Numbers match exactly inside the window. "Changed" is on the wire: a body that sleeps again on
-the quantized pose already acknowledged is not sent again, unless a moving
-record of it went out since. A body's priority and age reset when its packet
-is handed to the session, not when it is written. Without fates (no
+Acknowledgement: a packet's rest poses and data are kept for 64 packets per
+seat under the session's 32-bit number. ARRIVED acknowledges a rest pose while
+the body is still in that sleep (a change of ownership or block while asleep
+is a new sleep: the host refuses a state of another ownership, so an arrived
+one may never have been read), and the data while it still has the value the
+packet carried and the ownership it was sent under; LOST, a packet
+never handed to the session (no `body_sync_state_sent` before the next write)
+and one that leaves the window acknowledge nothing. Numbers match exactly
+inside the window. "Changed" is on the wire: a body that sleeps again on the
+quantized pose already acknowledged is not sent again, unless a moving record
+of it went out since. A body's priority and age reset when its packet is
+handed to the session, not when it is written. Without fates (no
 `body_sync_resolve`) nothing is acknowledged: 200 sleeping bodies then cost
-about 1 KB a tick for ever, against nothing once acknowledged.
-A record whose authority number or seat changed (a claim granted, a take, a
-move) carries every rare group again: the host takes a guest's state only under
-the ownership it holds for her, so a group acknowledged under another (a holder
-set at the grab, before the grant; a take's states, which declare the grant's
-number while the body is still the host's) may never have been read there. A
-change of hold alone (a throw) keeps the ownership and resends nothing more.
+about 1 KB a tick for ever, against nothing once acknowledged. The block
+(motion type, locks, flags, hold, holder) needs no acknowledgement: it rides
+every record, and the refresh brings it to a seat that lost the last one
+within 2 s and a round trip. The data rides while unacknowledged and with each
+refresh.
 
 The budget is 1000 bytes (`state_budget`, 0 takes it), clamped by each
 write's capacity. `body_sync_create` refuses a budget without room for one
@@ -325,25 +326,20 @@ a sudden change of motion starts that change a tick early); a cut, a hitch or a
 starved body shows as a catch-up the render offset or a dynamic hold smooths
 (`src/sync_playback.h` holds every rule and constant).
 
-- **Timelines.** One per owner seat: on a guest the host's bodies play on the
-  host's, another guest's (relayed) on that guest's, so a character, what it
-  carries and what it threw move together. A relayed record carries its owner
-  seat and an age; its sample tick is the packet's tick less the age, the tick
-  at which the owner's state lay on the host's clock line for that owner, so
-  the first leg's jitter does not reach the second. A state older than 63 host
-  ticks is not relayed. Only the host relays: a relayed record from a guest, or
-  one naming the host or the receiving seat, is FORMAT.
+- **Timelines.** One per sender: on a guest only the host's, on which every
+  body plays, another guest's too (the host sends it as its own world plays it
+  back, so it shows two playback delays behind its owner); on the host one per
+  guest, so a character, what it carries and what it threw move together. The
+  owner a record names is separate from the timeline it plays on.
 - **What feeds the clock.** Only records the seam takes (a stale, rejected or
   unknown body's record moves no timeline), and on a guest the host's records of
   a body it still simulates, which are buffered for when it is a copy again: a
   claimant refused plays the owner's states from before and during its claim,
   while a body whose take was confirmed drops the snapshots from before it (it
   simulated on since) and stays where it is until the owner's next state. The
-  rare groups those records carry are kept while the claim waits (its hold,
-  holder, flags, motion and data, not the pose): the host counts each group a
-  packet carried as known once the packet arrived and never sends it again
-  unchanged, so a refused claimant dropping them would hold the groups from
-  before its take, and take a body the host's agents set going again and again.
+  block and data those records carry are kept while the claim waits (not the
+  pose), so a refused claimant holds what the host holds (a hold its agents set
+  going), not what it had before its take.
 - **The clock.** One offset per timeline: each arriving sample gives
   o = sample tick - local tick. A sample above the offset raises it at once (the
   fastest path); otherwise the offset sinks 1 tick a second, never below the
@@ -375,9 +371,10 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
   its two snapshots, so a fast body that stopped dead between them (a wall) is
   never drawn past where it stopped. A rest snapshot gives its pose to the bit.
   A full buffer drops the oldest once the next one is played, else thins its
-  densest stretch, so a long delay plays coarser, never shorter. Rare groups
-  (flags, motion, authority, holder, data) take effect at their snapshot's time
-  and stay; a late record keeps only groups newer than those played.
+  densest stretch, so a long delay plays coarser, never shorter. A snapshot's
+  block takes effect at its time; its data, when it carries some, stays until
+  newer data plays. A late record plays only when it is newer than the one
+  played.
 - **Two ways a copy is held.** On a guest, and the host's own bodies anywhere:
   kinematic, driven to the playback pose. On the host, a guest's body that its
   owner simulates dynamically (its character, what it carries or threw): dynamic,
@@ -483,8 +480,8 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
   rose from 1.99 to 4.51 m over seeds 1-6, under the 10.5 m bound. `test_body_sync_real` requires
   the copy of a frozen flight to fly on.
 - **Data and characters.** `body_sync_set_data` gives a local body up to 8
-  opaque bytes (the stand's character activity), sent as the fifth rare group
-  until acknowledged; `body_sync_data` reads them, on a copy as of its playback
+  opaque bytes (the stand's character activity), sent while unacknowledged and
+  with every refresh; `body_sync_data` reads them, on a copy as of its playback
   time; the handover records (grant, forced move, release) carry them as they
   carry flags. With `character_category` set, a LIGHT copy's shapes stop
   colliding with that category (this endpoint's own characters): the seam takes
@@ -696,8 +693,8 @@ bits, never 0), and tells each endpoint whether to play one:
   the intent goes without one (the stand's cue 0, which parses): an intent is
   never dropped for its cue.
 - When the host accepts the intent it sends the same id to every seated guest,
-  the origin among them, with the tick moved onto the host's clock line (the
-  restamp, below). The origin's `take` returns OWN on the sequence alone: its
+  the origin among them, stamped with the host's own tick (the restamp,
+  below). The origin's `take` returns OWN on the sequence alone: its
   own cue is never played twice. Every other endpoint, the
   host included, holds the cue (`body_sync_cues_hold`) until its picture of the
   origin (that seat's playback timeline, `body_sync_seat_playback`, with or
@@ -773,25 +770,12 @@ counts FAR apart from REFUSED (`cue_implausible`), and `cues_once` fails on any.
 
 The restamp. Each side counts its own ticks (coop-net), so a guest's tick means
 nothing to another guest. The host's picture of a guest runs on that guest's
-count, and the host judges and holds her cue on it. Every other guest's picture
-of her runs on the host's clock line for her: her states are relayed to play
-at packet tick - age (`sync_codec.h`). So the host relays her cue with
-`body_sync_cues_relay_tick(cues, origin, line_known, line, now)`, where `line`
-is `body_sync_seat_line_tick` of the cue's tick: the host tick at which that
-tick's state arrived at the earliest (`now` while the seam has no line for
-her). The earliest arrival is never after the actual one, so a tick past `now`
-is cut to `now`: a line that has not yet followed a jump of her clock, or a
-stamp she forged inside the far bound, would otherwise hold that cue and every later one of hers on every
-guest. Then the relayed tick never goes before the last one relayed for that
-origin, so a guest's order rule holds while the line moves. The host's own seat
-is its own line (`body_sync_seat_line_tick` returns the tick itself), so its
-cues go as made. The line is the least lag of the seat's last 64 state
-packets, the clock window, so a clock that falls behind moves it.
-`body_sync_seat_line_tick` is unknown while the seam holds no clock sample and
-for a tick half the circle from the line. A guest then judges, holds and orders every relayed
-cue against its picture in one count, whatever tick each seat started from.
-Her own cue comes back on the host's line and is OWN on its sequence; its tick
-is not judged.
+count, and the host judges and holds her cue on it. Every other guest plays her
+body as the host's world plays it, on the host's timeline, so the host relays
+her cue at its own tick when it accepts the intent (`coop_session_tick`): the
+other guests then judge, hold and order every relayed cue against one picture,
+the host's. Her own cue comes back on the host's tick and is OWN on its
+sequence; its tick is not judged.
 
 The stand's out-queues put state before cues: a queue full when a removal,
 spawn, verdict or claim comes sheds its oldest cue (counted in `cue_shed`, still
@@ -1160,8 +1144,8 @@ here). A check of a playback metric on a guest with no copy measured fails: no
 sample is no evidence. Each scenario says which of its bounds are derived and
 from what, and which were measured. Most of `step.count` on the real seam is a
 dynamic hold on the host closing its error at its correction speed (after a cut
-in `cut_short`, at a walk's start in `two_walk`). A guest's body relayed to another guest plays on
-a clock the stand cannot map back and is left out of them.
+in `cut_short`, at a walk's start in `two_walk`). A guest's body another guest plays through the host
+runs on the host's clock, not its owner's, and is left out of them.
 
 **The lag-aligned gap** (`aligned_gap.max`, `.p95`) compares two pictures of one
 moment while a body moves: a copy, and a predicted copy once its pull runs (the
@@ -1181,7 +1165,7 @@ at most 3.1 m, the farthest the random three-participant sweep made, measured:
 10.5 m. A host-mode grab in the 100-throw sweep reached
 4.79 m, a copy's 1.26 m glide against the host's own. Against the host at the
 guest's moment a copy would be off by its speed times the round trip and two
-delays however true it plays. Another guest's body (a relayed clock, and each
+delays however true it plays. Another guest's body (on the host's clock, and each
 side meets that guest's motion at its own stage) is not measured.
 A copy with nothing to play (one just turned back from
 local, before its owner's first state since) is not measured. Same-tick divergence counts the shower's latency. `local_correction.max` is what the seam
@@ -1368,7 +1352,7 @@ holds, recalls and generations. `test_body_sync_real` (core) runs three real
 seams with Box3D: rest poses agree and go quiet, an old grant's pose is
 rejected, both receive calls fuzzed through apply, a step and collect with
 Box3D's asserts counted, a claim bakes the drawn offset, a copy is never driven
-past `max_speed`, a relayed state carries its age. `test_body_sync_table`
+past `max_speed`, a guest keeps one timeline, the host's. `test_body_sync_table`
 (core) holds the late joiner's table to its check, field by field, and 20 000
 tables with random bit flips are refused or taken whole.
 `test_body_sync_logic` (core) parses every shipped scenario, refuses a corpus
@@ -1414,7 +1398,7 @@ FUZZ_SEED_DIR=corpus/fuzz_sync_packet ~/g67-fuzz/body-sync/fuzz_sync_packet
 | `fuzz_stub_record` | `stub_wire_read_record` | written again, the same bytes; a claim's sequence never 0 |
 | `fuzz_table` | `body_sync_table_check`, `body_sync_table_apply` | the verdict matches every rule `body_sync_table.h` states, read again on its own (slots, generations, a body named once, seats, holds, holders named by their whole id and no loop, flags, scene bodies the joiner has, spawns of a template above the spawn base, poses, rotations within the tolerance and speeds within the limits); a table taken encodes back to the same bytes, and the stub seam applies it into a Box3D world whole, with no assert: every body bound under its entry, rotations normalised, the scene bodies it lacks removed |
 | `fuzz_stand_record` | `stand_record_decode` | every rule `stand_logic.h` states per kind; encoded again, the same bytes; a spawn's normalised rotation keeps the direction sent |
-| `fuzz_cues` | `body_sync_cues_take`, `_make`, `_relay_tick`, `_hold`, `_release`, `_held` | a shadow from `body_sync_cues.h` predicts every verdict, every id made or refused, every relayed tick and every cue the hold hands back (order, early) with each origin's held cues, ticks anywhere on the 32-bit circle |
+| `fuzz_cues` | `body_sync_cues_take`, `_make`, `_hold`, `_release`, `_held` | a shadow from `body_sync_cues.h` predicts every verdict, every id made or refused and every cue the hold hands back (order, early) with each origin's held cues, ticks anywhere on the 32-bit circle |
 | `fuzz_authority` | `sync_authority_receive` among honest claims, answers and moves, stamps near or anywhere | a record moves at most the body it names, on the host only to its seat or the host; the host's number rises on every move; a seat that left owns nothing; no claim waits past `SYNC_POLICY_CLAIM_ANSWER_MAX_S` |
 | `fuzz_seam_real` | `body_sync_receive_state` and `_record` on Box3D worlds, payloads to 1200 bytes, stamps near or anywhere | OK or FORMAT only; no Box3D assert; every body's seat and hold in range |
 
@@ -1437,7 +1421,15 @@ the rough network column (`--net rough`, `net` in the JSON) and renames the
 JSON object `layer` to `carry`; 0.20.0 plays a fixed 0.1 s delay behind one
 offset per timeline, which an underrun forgets, and replaces `body_sync_wire_key` with
 `body_sync_config_key(config)`, removing `delay_min`, `delay_max`,
-the set-peer-tick call, the far rule and the tick-rate fit; 0.3.0 changed what the seam promises (writes
+the set-peer-tick call, the far rule and the tick-rate fit; 0.21.0 puts a fixed
+block in every record (motion type, locks, flags, hold, holder, owner seat and
+epoch; only the data behind a bit), refreshes a resting body every 2 s, orders
+records by one rule (`sync_receiver_accept`), relays a guest's body as the
+host's world plays it on the host's own timeline (a guest keeps one timeline)
+and cues at the host's tick, removing `body_sync_seat_line_tick`,
+`body_sync_cues_relay_tick` and `body_sync_cue_origin_t.relayed_any` and
+`.relayed`, and adds `body_sync_traffic_t.state_records_sent` and the metric
+`records_to_guest` (fields inserted: a layout change); 0.3.0 changed what the seam promises (writes
 clamped to the limits, no inherited holder, stale releases); 0.4.0 added a
 body's damping, a character's facing and activity, motion locks that travel
 with the state, the report printer and the viewer's drawer hook; 0.6.0 the

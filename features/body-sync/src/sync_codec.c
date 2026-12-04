@@ -8,17 +8,15 @@
 typedef struct w_head {
     uint32_t slot;
     uint32_t gen;
-    bool moved;
     bool sim;
     bool rest;
-    bool rare;
-    bool relayed;
+    bool data;
 } w_head_t;
 
-typedef struct w_origin {
+typedef struct w_owner {
     uint32_t seat;
-    uint32_t age;
-} w_origin_t;
+    uint32_t epoch;
+} w_owner_t;
 
 typedef struct w_pose {
     float x, y, z;
@@ -29,35 +27,23 @@ typedef struct w_motion {
     float vx, vy, vz, wx, wy, wz;
 } w_motion_t;
 
-typedef struct w_mask {
-    uint32_t mask;
-} w_mask_t;
-
-typedef struct w_rmotion {
+typedef struct w_block {
     bool kinematic;
     bool base;
     uint32_t locks;
-} w_rmotion_t;
-
-typedef struct w_rflags {
     uint32_t flags;
-} w_rflags_t;
-
-typedef struct w_rauthority {
-    uint32_t seat;
-    uint32_t number;
     uint32_t hold; /* body_sync_hold_t: 2 bits, UNTIL_SETTLED the largest */
-} w_rauthority_t;
+    bool holder;
+} w_block_t;
 
-typedef struct w_rholder {
-    bool present;
+typedef struct w_holder {
     uint32_t slot;
     uint32_t gen;
-} w_rholder_t;
+} w_holder_t;
 
 _Static_assert(BODY_SYNC_BODIES_MAX == 1 << SYNC_SLOT_BITS, "a slot is SYNC_SLOT_BITS wide");
-_Static_assert(BODY_SYNC_SEATS_MAX <= 4, "the authority group names a seat in 2 bits");
-_Static_assert(BODY_SYNC_FLAG_BITS == 4, "the flags group is 4 bits");
+_Static_assert(BODY_SYNC_SEATS_MAX <= 4, "the owner is a seat in 2 bits");
+_Static_assert(BODY_SYNC_FLAG_BITS == 4, "the flags are 4 bits");
 
 static bool limits_ok(const sync_limits_t *l) {
     for (int i = 0; i < 3; i++) {
@@ -101,10 +87,9 @@ bool sync_codec_init(sync_codec_t *c, const sync_limits_t *limits) {
     c->limits = *limits;
     const float *lo = limits->bounds_min, *hi = limits->bounds_max;
     const net_bits_range_t v = symmetric(limits->max_speed, SYNC_VELOCITY_STEP), w = symmetric(limits->max_spin, SYNC_SPIN_STEP);
-    const net_bits_field_t head[] = {NET_BITS_UINT(w_head_t, slot, SYNC_SLOT_BITS), NET_BITS_UINT(w_head_t, gen, SYNC_GEN_BITS),
-                                     NET_BITS_BOOL(w_head_t, moved), NET_BITS_BOOL(w_head_t, sim), NET_BITS_BOOL(w_head_t, rest), NET_BITS_BOOL(w_head_t, rare),
-                                     NET_BITS_BOOL(w_head_t, relayed)};
-    const net_bits_field_t origin[] = {NET_BITS_UINT(w_origin_t, seat, 2), NET_BITS_UINT(w_origin_t, age, SYNC_RELAY_AGE_BITS)};
+    const net_bits_field_t head[] = {NET_BITS_UINT(w_head_t, slot, SYNC_SLOT_BITS), NET_BITS_UINT(w_head_t, gen, SYNC_GEN_BITS), NET_BITS_BOOL(w_head_t, sim),
+                                     NET_BITS_BOOL(w_head_t, rest), NET_BITS_BOOL(w_head_t, data)};
+    const net_bits_field_t owner[] = {NET_BITS_UINT(w_owner_t, seat, 2), NET_BITS_UINT(w_owner_t, epoch, 16)};
     net_bits_range_t cp[3], sp[3];
     for (int i = 0; i < 3; i++) {
         cp[i] = inside(lo[i], hi[i], SYNC_COPY_POSITION_STEP);
@@ -119,41 +104,28 @@ bool sync_codec_init(sync_codec_t *c, const sync_limits_t *limits) {
     const net_bits_field_t motion[] = {NET_BITS_RANGED(w_motion_t, vx, v.min, v.max, v.step), NET_BITS_RANGED(w_motion_t, vy, v.min, v.max, v.step),
                                        NET_BITS_RANGED(w_motion_t, vz, v.min, v.max, v.step), NET_BITS_RANGED(w_motion_t, wx, w.min, w.max, w.step),
                                        NET_BITS_RANGED(w_motion_t, wy, w.min, w.max, w.step), NET_BITS_RANGED(w_motion_t, wz, w.min, w.max, w.step)};
-    const net_bits_field_t mask[] = {NET_BITS_UINT(w_mask_t, mask, SYNC_RARE_GROUPS)};
-    const net_bits_field_t rmotion[] = {NET_BITS_BOOL(w_rmotion_t, kinematic), NET_BITS_BOOL(w_rmotion_t, base), NET_BITS_UINT(w_rmotion_t, locks, 6)};
-    const net_bits_field_t rflags[] = {NET_BITS_UINT(w_rflags_t, flags, 4)};
-    const net_bits_field_t rauthority[] = {NET_BITS_UINT(w_rauthority_t, seat, 2), NET_BITS_UINT(w_rauthority_t, number, 16),
-                                           NET_BITS_UINT(w_rauthority_t, hold, 2)};
-    const net_bits_field_t rholder[] = {NET_BITS_BOOL(w_rholder_t, present), NET_BITS_UINT(w_rholder_t, slot, SYNC_SLOT_BITS),
-                                        NET_BITS_UINT(w_rholder_t, gen, SYNC_GEN_BITS)};
+    const net_bits_field_t block[] = {NET_BITS_BOOL(w_block_t, kinematic), NET_BITS_BOOL(w_block_t, base), NET_BITS_UINT(w_block_t, locks, 6),
+                                      NET_BITS_UINT(w_block_t, flags, BODY_SYNC_FLAG_BITS), NET_BITS_UINT(w_block_t, hold, 2), NET_BITS_BOOL(w_block_t, holder)};
+    const net_bits_field_t holder[] = {NET_BITS_UINT(w_holder_t, slot, SYNC_SLOT_BITS), NET_BITS_UINT(w_holder_t, gen, SYNC_GEN_BITS)};
     memcpy(c->head_fields, head, sizeof(head));
-    memcpy(c->origin_fields, origin, sizeof(origin));
+    memcpy(c->owner_fields, owner, sizeof(owner));
     memcpy(c->copy_fields, copy, sizeof(copy));
     memcpy(c->sim_fields, sim, sizeof(sim));
     memcpy(c->motion_fields, motion, sizeof(motion));
-    memcpy(c->mask_fields, mask, sizeof(mask));
-    memcpy(c->rmotion_fields, rmotion, sizeof(rmotion));
-    memcpy(c->rflags_fields, rflags, sizeof(rflags));
-    memcpy(c->rauthority_fields, rauthority, sizeof(rauthority));
-    memcpy(c->rholder_fields, rholder, sizeof(rholder));
+    memcpy(c->block_fields, block, sizeof(block));
+    memcpy(c->holder_fields, holder, sizeof(holder));
     uint64_t hash = net_bits_hash_mix(net_bits_hash_mix(SYNC_PROTOCOL, SYNC_GEN_BITS), SYNC_DATA_MAX);
-    if (!layout(&c->head, c->head_fields, 7, sizeof(w_head_t), &hash) || !layout(&c->origin, c->origin_fields, 2, sizeof(w_origin_t), &hash) || !layout(&c->copy_pose, c->copy_fields, 4, sizeof(w_pose_t), &hash) ||
-        !layout(&c->sim_pose, c->sim_fields, 4, sizeof(w_pose_t), &hash) || !layout(&c->motion, c->motion_fields, 6, sizeof(w_motion_t), &hash) ||
-        !layout(&c->rare_mask, c->mask_fields, 1, sizeof(w_mask_t), &hash) ||
-        !layout(&c->rare_motion, c->rmotion_fields, 3, sizeof(w_rmotion_t), &hash) ||
-        !layout(&c->rare_flags, c->rflags_fields, 1, sizeof(w_rflags_t), &hash) ||
-        !layout(&c->rare_authority, c->rauthority_fields, 3, sizeof(w_rauthority_t), &hash) ||
-        !layout(&c->rare_holder, c->rholder_fields, 3, sizeof(w_rholder_t), &hash)) {
+    if (!layout(&c->head, c->head_fields, 5, sizeof(w_head_t), &hash) || !layout(&c->owner, c->owner_fields, 2, sizeof(w_owner_t), &hash) ||
+        !layout(&c->copy_pose, c->copy_fields, 4, sizeof(w_pose_t), &hash) || !layout(&c->sim_pose, c->sim_fields, 4, sizeof(w_pose_t), &hash) ||
+        !layout(&c->motion, c->motion_fields, 6, sizeof(w_motion_t), &hash) || !layout(&c->block, c->block_fields, 6, sizeof(w_block_t), &hash) ||
+        !layout(&c->holder, c->holder_fields, 2, sizeof(w_holder_t), &hash)) {
         return false;
     }
-    hash = net_bits_hash_mix(hash, SYNC_STAMP_BITS);
     c->hash = hash;
-    c->record_bits_max = 1 + c->head.bits + SYNC_STAMP_BITS + c->origin.bits + c->sim_pose.bits + c->motion.bits + c->rare_mask.bits + c->rare_motion.bits +
-                         c->rare_flags.bits + c->rare_authority.bits + c->rare_holder.bits + 4u + 8u * SYNC_DATA_MAX;
-    c->record_bits_min = 1 + c->head.bits + c->copy_pose.bits;
+    c->record_bits_max = 1 + c->head.bits + c->owner.bits + c->sim_pose.bits + c->motion.bits + c->block.bits + c->holder.bits + 4u + 8u * SYNC_DATA_MAX;
+    c->record_bits_min = 1 + c->head.bits + c->owner.bits + c->copy_pose.bits + c->block.bits;
     return c->record_bits_max <= BODY_SYNC_RECORD_MAX * 8u;
 }
-
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 static bool finite3(const float v[3]) { return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]); }
@@ -199,84 +171,60 @@ bool sync_codec_limit(const sync_codec_t *c, sync_record_t *r) {
             v[k] = net_bits_quantize(range, v[k] > 0.0f ? v[k] - range.step : v[k] + range.step);
         }
     }
-    r->rare.groups &= SYNC_RARE_ALL;
     r->rare.data_size = r->rare.data_size > SYNC_DATA_MAX ? SYNC_DATA_MAX : r->rare.data_size;
-    r->origin.seat &= 3u;
-    r->origin.age = r->origin.age > SYNC_RELAY_AGE_MAX ? (uint8_t)SYNC_RELAY_AGE_MAX : r->origin.age;
+    r->owner &= 3u;
     r->rare.flags &= (uint8_t)((1u << BODY_SYNC_FLAG_BITS) - 1u);
     r->rare.locks &= 0x3Fu;
-    r->rare.seat &= 3u;
+    if (r->rare.holder_slot > BODY_SYNC_BODIES_MAX) {
+        r->rare.holder_slot = BODY_SYNC_BODIES_MAX;
+    }
+    r->rare.holder_generation_low &= SYNC_GEN_MASK;
     r->rare.hold = r->rare.hold > BODY_SYNC_HOLD_UNTIL_SETTLED ? (uint8_t)BODY_SYNC_HOLD_UNTIL_RELEASE : r->rare.hold;
     r->slot &= (uint16_t)(BODY_SYNC_BODIES_MAX - 1);
     r->generation_low &= SYNC_GEN_MASK;
+    if (r->rare.holder_slot == r->slot && r->rare.holder_generation_low == r->generation_low) {
+        r->rare.holder_slot = BODY_SYNC_BODIES_MAX; /* the reader refuses a body holding itself */
+    }
     return true;
 }
 
 static bool has_motion(const sync_record_t *r) { return r->sim && !r->at_rest; }
 
+static bool has_holder(const sync_rare_t *rare) { return rare->holder_slot < BODY_SYNC_BODIES_MAX; }
+
 uint32_t sync_codec_rare_bits(const sync_codec_t *c, const sync_rare_t *rare) {
-    uint8_t g = rare->groups & SYNC_RARE_ALL;
-    if (!g) {
-        return 0;
-    }
-    uint32_t bits = c->rare_mask.bits;
-    bits += (g & SYNC_RARE_MOTION) ? c->rare_motion.bits : 0;
-    bits += (g & SYNC_RARE_FLAGS) ? c->rare_flags.bits : 0;
-    bits += (g & SYNC_RARE_AUTHORITY) ? c->rare_authority.bits : 0;
-    bits += (g & SYNC_RARE_HOLDER) ? c->rare_holder.bits : 0;
-    bits += (g & SYNC_RARE_DATA) ? 4u + 8u * (rare->data_size > SYNC_DATA_MAX ? SYNC_DATA_MAX : rare->data_size) : 0;
-    return bits;
+    return c->block.bits + (has_holder(rare) ? c->holder.bits : 0u) +
+           (rare->has_data ? 4u + 8u * (rare->data_size > SYNC_DATA_MAX ? SYNC_DATA_MAX : rare->data_size) : 0u);
 }
 
 uint32_t sync_codec_record_bits(const sync_codec_t *c, const sync_record_t *r) {
-    return 1 + c->head.bits + (r->origin.number != 0 ? SYNC_STAMP_BITS : 0u) + (r->origin.relayed ? c->origin.bits : 0) + (r->sim ? c->sim_pose.bits : c->copy_pose.bits) +
-           (has_motion(r) ? c->motion.bits : 0) + sync_codec_rare_bits(c, &r->rare);
+    return 1 + c->head.bits + c->owner.bits + (r->sim ? c->sim_pose.bits : c->copy_pose.bits) + (has_motion(r) ? c->motion.bits : 0) +
+           sync_codec_rare_bits(c, &r->rare);
 }
 
 static void write_body(net_bits_writer_t *wr, const sync_codec_t *c, const sync_record_t *r) {
-    uint8_t g = r->rare.groups & SYNC_RARE_ALL;
-    w_head_t head = {.slot = r->slot, .gen = r->generation_low, .moved = r->origin.number != 0, .sim = r->sim, .rest = r->at_rest, .rare = g != 0, .relayed = r->origin.relayed};
+    const sync_rare_t *b = &r->rare;
+    w_head_t head = {.slot = r->slot, .gen = r->generation_low, .sim = r->sim, .rest = r->at_rest, .data = b->has_data};
     net_bits_write_record(wr, &c->head, &head);
-    if (head.moved) {
-        net_bits_write(wr, r->origin.number, SYNC_STAMP_BITS);
-    }
-    if (r->origin.relayed) {
-        w_origin_t o = {r->origin.seat, r->origin.age};
-        net_bits_write_record(wr, &c->origin, &o);
-    }
+    w_owner_t owner = {r->owner, r->epoch};
+    net_bits_write_record(wr, &c->owner, &owner);
     w_pose_t pose = {r->position[0], r->position[1], r->position[2], {r->rotation[0], r->rotation[1], r->rotation[2], r->rotation[3]}};
     net_bits_write_record(wr, r->sim ? &c->sim_pose : &c->copy_pose, &pose);
     if (has_motion(r)) {
         w_motion_t m = {r->velocity[0], r->velocity[1], r->velocity[2], r->angular[0], r->angular[1], r->angular[2]};
         net_bits_write_record(wr, &c->motion, &m);
     }
-    if (!g) {
-        return;
+    w_block_t block = {b->kinematic, b->base_kinematic, b->locks, b->flags, b->hold, has_holder(b)};
+    net_bits_write_record(wr, &c->block, &block);
+    if (block.holder) {
+        w_holder_t h = {b->holder_slot, (uint32_t)(b->holder_generation_low & SYNC_GEN_MASK)};
+        net_bits_write_record(wr, &c->holder, &h);
     }
-    w_mask_t mask = {g};
-    net_bits_write_record(wr, &c->rare_mask, &mask);
-    if (g & SYNC_RARE_MOTION) {
-        w_rmotion_t m = {r->rare.kinematic, r->rare.base_kinematic, r->rare.locks};
-        net_bits_write_record(wr, &c->rare_motion, &m);
-    }
-    if (g & SYNC_RARE_FLAGS) {
-        w_rflags_t f = {r->rare.flags};
-        net_bits_write_record(wr, &c->rare_flags, &f);
-    }
-    if (g & SYNC_RARE_AUTHORITY) {
-        w_rauthority_t a = {r->rare.seat, r->rare.number, r->rare.hold};
-        net_bits_write_record(wr, &c->rare_authority, &a);
-    }
-    if (g & SYNC_RARE_HOLDER) {
-        bool present = r->rare.holder_slot < BODY_SYNC_BODIES_MAX;
-        w_rholder_t h = {present, present ? r->rare.holder_slot : 0u, present ? (uint32_t)(r->rare.holder_generation_low & SYNC_GEN_MASK) : 0u};
-        net_bits_write_record(wr, &c->rare_holder, &h);
-    }
-    if (g & SYNC_RARE_DATA) {
-        uint8_t size = r->rare.data_size > SYNC_DATA_MAX ? (uint8_t)SYNC_DATA_MAX : r->rare.data_size;
+    if (b->has_data) {
+        uint8_t size = b->data_size > SYNC_DATA_MAX ? (uint8_t)SYNC_DATA_MAX : b->data_size;
         net_bits_write(wr, size, 4);
         for (uint8_t i = 0; i < size; i++) {
-            net_bits_write(wr, r->rare.data[i], 8);
+            net_bits_write(wr, b->data[i], 8);
         }
     }
 }
@@ -365,24 +313,15 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
         }
         r->sim = head.sim;
         r->at_rest = head.rest;
-        if (head.moved) {
-            r->origin.number = (uint16_t)net_bits_read(&rd, SYNC_STAMP_BITS);
-            if (!rd.ok || r->origin.number == 0) {
-                return fail(error, error_size, "ownership stamp cut short or zero in its long form");
-            }
+        w_owner_t owner;
+        if (!net_bits_read_record(&rd, &c->owner, &owner)) {
+            return fail(error, error_size, "ownership cut short");
         }
-        if (head.relayed) {
-            w_origin_t o;
-            if (!net_bits_read_record(&rd, &c->origin, &o)) {
-                return fail(error, error_size, "origin cut short");
-            }
-            if (o.seat >= seats) {
-                return fail(error, error_size, "origin names a seat out of range");
-            }
-            r->origin.relayed = true;
-            r->origin.seat = (uint8_t)o.seat;
-            r->origin.age = (uint8_t)o.age;
+        if (owner.seat >= seats) {
+            return fail(error, error_size, "owner names a seat out of range");
         }
+        r->owner = (uint8_t)owner.seat;
+        r->epoch = (uint16_t)owner.epoch;
         if (!net_bits_read_record(&rd, r->sim ? &c->sim_pose : &c->copy_pose, &pose)) {
             return fail(error, error_size, "pose cut short or off its grid");
         }
@@ -405,65 +344,43 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
                 return fail(error, error_size, "velocity out of range");
             }
         }
-        if (head.rare) {
-            w_mask_t mask;
-            if (!net_bits_read_record(&rd, &c->rare_mask, &mask) || mask.mask == 0) {
-                return fail(error, error_size, "rare fields with no group");
+        w_block_t block;
+        if (!net_bits_read_record(&rd, &c->block, &block)) {
+            return fail(error, error_size, "block cut short");
+        }
+        if (block.hold > BODY_SYNC_HOLD_UNTIL_SETTLED) {
+            return fail(error, error_size, "block names a hold out of range");
+        }
+        sync_rare_t *b = &r->rare;
+        b->kinematic = block.kinematic;
+        b->base_kinematic = block.base;
+        b->locks = (uint8_t)block.locks;
+        b->flags = (uint8_t)block.flags;
+        b->hold = (uint8_t)block.hold;
+        b->holder_slot = BODY_SYNC_BODIES_MAX;
+        if (block.holder) {
+            w_holder_t h;
+            if (!net_bits_read_record(&rd, &c->holder, &h)) {
+                return fail(error, error_size, "holder cut short");
             }
-            r->rare.groups = (uint8_t)mask.mask;
-            r->rare.holder_slot = BODY_SYNC_BODIES_MAX;
-            if (mask.mask & SYNC_RARE_MOTION) {
-                w_rmotion_t m;
-                if (!net_bits_read_record(&rd, &c->rare_motion, &m)) {
-                    return fail(error, error_size, "motion group cut short");
-                }
-                r->rare.kinematic = m.kinematic;
-                r->rare.base_kinematic = m.base;
-                r->rare.locks = (uint8_t)m.locks;
+            if (h.slot == r->slot && h.gen == r->generation_low) {
+                return fail(error, error_size, "a body named its own holder");
             }
-            if (mask.mask & SYNC_RARE_FLAGS) {
-                w_rflags_t f;
-                if (!net_bits_read_record(&rd, &c->rare_flags, &f)) {
-                    return fail(error, error_size, "flags group cut short");
-                }
-                r->rare.flags = (uint8_t)f.flags;
+            b->holder_slot = (uint16_t)h.slot;
+            b->holder_generation_low = (uint8_t)h.gen;
+        }
+        if (head.data) {
+            uint32_t bytes = net_bits_read(&rd, 4);
+            if (!rd.ok || bytes > SYNC_DATA_MAX) {
+                return fail(error, error_size, "data cut short or too long");
             }
-            if (mask.mask & SYNC_RARE_AUTHORITY) {
-                w_rauthority_t a;
-                if (!net_bits_read_record(&rd, &c->rare_authority, &a)) {
-                    return fail(error, error_size, "authority group cut short");
-                }
-                if (a.seat >= seats || a.hold > BODY_SYNC_HOLD_UNTIL_SETTLED) {
-                    return fail(error, error_size, "authority names a seat or a hold out of range");
-                }
-                r->rare.seat = (uint8_t)a.seat;
-                r->rare.number = (uint16_t)a.number;
-                r->rare.hold = (uint8_t)a.hold;
+            b->has_data = true;
+            b->data_size = (uint8_t)bytes;
+            for (uint32_t i = 0; i < bytes; i++) {
+                b->data[i] = (uint8_t)net_bits_read(&rd, 8);
             }
-            if (mask.mask & SYNC_RARE_HOLDER) {
-                w_rholder_t h;
-                if (!net_bits_read_record(&rd, &c->rare_holder, &h)) {
-                    return fail(error, error_size, "holder group cut short");
-                }
-                if (h.present) {
-                    r->rare.holder_slot = (uint16_t)h.slot;
-                    r->rare.holder_generation_low = (uint8_t)h.gen;
-                } else if (h.slot || h.gen) {
-                    return fail(error, error_size, "holder group names no holder but carries one");
-                }
-            }
-            if (mask.mask & SYNC_RARE_DATA) {
-                uint32_t bytes = net_bits_read(&rd, 4);
-                if (!rd.ok || bytes > SYNC_DATA_MAX) {
-                    return fail(error, error_size, "data group cut short or too long");
-                }
-                r->rare.data_size = (uint8_t)bytes;
-                for (uint32_t i = 0; i < bytes; i++) {
-                    r->rare.data[i] = (uint8_t)net_bits_read(&rd, 8);
-                }
-                if (!rd.ok) {
-                    return fail(error, error_size, "data group cut short");
-                }
+            if (!rd.ok) {
+                return fail(error, error_size, "data cut short");
             }
         }
         n++;

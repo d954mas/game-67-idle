@@ -6,7 +6,7 @@
 #include "unity.h"
 
 /* The playback receiver alone: the clock under loss, duplicates, reordering and silence, the
-   buffer's interpolation and rare groups, the drive limits and the render offset. No Box3D. */
+   buffer's interpolation and block, the drive limits and the render offset. No Box3D. */
 
 /* Unity's float asserts are compiled out in this build: plain comparisons instead. */
 #define NEAR(tolerance, want, got) TEST_ASSERT_TRUE(fabs((double)(want) - (double)(got)) <= (double)(tolerance))
@@ -298,13 +298,10 @@ static void test_an_underrun_lets_the_next_sample_set_the_offset(void) {
     deliver(0, sample, local, 5);
     TEST_ASSERT_TRUE(t->timed);
     SAME(before - 20.0, t->offset);
-    uint32_t line = 0;
-    TEST_ASSERT_TRUE(sync_playback_line_tick(&pb, 0, sample, &line));
-    TEST_ASSERT_EQUAL_UINT32(local, line);
 }
 
-/* A jump that lands short of a quiet timeline's newest sample still plays it: its rare groups
-   and its rest pose apply though nothing more comes. */
+/* A jump that lands short of a quiet timeline's newest sample still plays it: its block and
+   its rest pose apply though nothing more comes. */
 static void test_a_jump_then_quiet_plays_the_newest(void) {
     sync_playback_init(&pb, 60, 100.0f);
     uint32_t local = 0;
@@ -317,7 +314,6 @@ static void test_a_jump_then_quiet_plays_the_newest(void) {
     }
     sync_record_t r = moving(4, local);
     r.at_rest = true;
-    r.rare.groups = SYNC_RARE_FLAGS;
     r.rare.flags = 0x5u;
     sync_playback_arrival(&pb, 0, local, local);
     sync_playback_file(&pb, 0, local, &r);
@@ -326,9 +322,9 @@ static void test_a_jump_then_quiet_plays_the_newest(void) {
         sync_playback_advance(&pb, local);
     }
     TEST_ASSERT_EQUAL_UINT32(1, pb.timelines[0].jumps);
-    uint8_t known = 0;
-    const sync_rare_t *rare = sync_playback_rare(&pb, 4, &known);
-    TEST_ASSERT_TRUE(known & SYNC_RARE_FLAGS);
+    uint8_t owner = 0;
+    const sync_rare_t *rare = sync_playback_rare(&pb, 4, &owner);
+    TEST_ASSERT_NOT_NULL(rare);
     TEST_ASSERT_EQUAL_UINT32(0x5u, rare->flags);
     sync_play_t play;
     sync_playback_sample(&pb, 4, &play);
@@ -438,64 +434,61 @@ static void test_a_rest_pose_is_exact(void) {
     TEST_ASSERT_TRUE(play.frozen);
 }
 
-/* Rare groups play at their snapshot's time and stay; a late record keeps only groups newer
-   than those played. */
-static void test_rare_groups_play_on_time_and_stay(void) {
+/* The block plays at its snapshot's time and the data stays while later snapshots carry none;
+   a late record plays only when newer than what played. */
+static void test_the_block_plays_on_time_and_the_data_stays(void) {
     sync_playback_init(&pb, 60, 100.0f);
     sync_record_t r = moving(6, 0);
-    r.rare.groups = SYNC_RARE_FLAGS | SYNC_RARE_DATA;
     r.rare.flags = 3;
+    r.rare.has_data = true;
     r.rare.data_size = 2;
     r.rare.data[0] = 'a';
     r.rare.data[1] = 'b';
     file_at(6, 10, &r);
     sync_record_t plain = moving(6, 12);
+    plain.rare.flags = 4;
     file_at(6, 12, &plain);
-    uint8_t known = 0;
+    uint8_t owner = 0;
     set_playback(9.0);
     sync_playback_advance(&pb, 0);
-    sync_playback_rare(&pb, 6, &known);
-    TEST_ASSERT_EQUAL_UINT8(0, known);
-    set_playback(12.0);
+    TEST_ASSERT_NULL(sync_playback_rare(&pb, 6, &owner));
+    set_playback(10.5);
     sync_playback_advance(&pb, 1);
-    const sync_rare_t *rare = sync_playback_rare(&pb, 6, &known);
-    TEST_ASSERT_EQUAL_UINT8(SYNC_RARE_FLAGS | SYNC_RARE_DATA, known);
+    const sync_rare_t *rare = sync_playback_rare(&pb, 6, &owner);
+    TEST_ASSERT_NOT_NULL(rare);
     TEST_ASSERT_EQUAL_UINT8(3, rare->flags);
-    TEST_ASSERT_EQUAL_UINT8(2, rare->data_size);
+    TEST_ASSERT_TRUE(rare->has_data && rare->data_size == 2);
     TEST_ASSERT_EQUAL_MEMORY("ab", rare->data, 2);
+    set_playback(12.0);
+    sync_playback_advance(&pb, 2);
+    rare = sync_playback_rare(&pb, 6, &owner);
+    TEST_ASSERT_EQUAL_UINT8(4, rare->flags);
+    TEST_ASSERT_TRUE_MESSAGE(rare->has_data && rare->data[0] == 'a', "a record without data dropped the data");
     sync_record_t late = moving(6, 11);
-    late.rare.groups = SYNC_RARE_FLAGS;
     late.rare.flags = 5;
     TEST_ASSERT_EQUAL(SYNC_FILE_LATE, sync_playback_file(&pb, 0, 11, &late));
-    TEST_ASSERT_EQUAL_UINT8(5, sync_playback_rare(&pb, 6, &known)->flags);
-    late.rare.flags = 7;
-    TEST_ASSERT_EQUAL(SYNC_FILE_LATE, sync_playback_file(&pb, 0, 8, &late));
-    TEST_ASSERT_EQUAL_UINT8(5, sync_playback_rare(&pb, 6, &known)->flags);
+    TEST_ASSERT_EQUAL_UINT8(4, sync_playback_rare(&pb, 6, &owner)->flags);
+    sync_record_t newer = moving(6, 13);
+    newer.rare.flags = 6;
+    file_at(6, 13, &newer);
+    set_playback(15.0);
+    sync_playback_advance(&pb, 3);
+    TEST_ASSERT_EQUAL_UINT8(6, sync_playback_rare(&pb, 6, &owner)->flags);
     TEST_ASSERT_EQUAL(SYNC_FILE_DUPLICATE, sync_playback_file(&pb, 0, 12, &plain));
 }
 
-/* A full buffer keeps its span when everything is still to play, and a dropped snapshot's
-   rare groups are not lost. */
+/* A full buffer keeps its span when everything is still to play. */
 static void test_a_full_buffer_thins_and_keeps_its_span(void) {
     sync_playback_init(&pb, 60, 100.0f);
     set_playback(0.5);
     for (uint32_t k = 1; k <= 30; k++) {
         sync_record_t r = moving(8, k);
-        if (k == 2) { /* the densest stretch's first inner snapshot: the first one thinned */
-            r.rare.groups = SYNC_RARE_FLAGS;
-            r.rare.flags = 9;
-        }
         file_at(8, k, &r);
     }
     const sync_buffered_t *b = &pb.bodies[8];
     TEST_ASSERT_EQUAL_UINT8(SYNC_PLAYBACK_SNAPSHOTS, b->count);
     TEST_ASSERT_EQUAL_UINT32(1, b->snapshots[0].tick);
     TEST_ASSERT_EQUAL_UINT32(30, b->snapshots[b->count - 1].tick);
-    set_playback(30.0);
-    sync_playback_advance(&pb, 0);
-    uint8_t known = 0;
-    TEST_ASSERT_EQUAL_UINT8(9, sync_playback_rare(&pb, 8, &known)->flags);
-    TEST_ASSERT_TRUE(known & SYNC_RARE_FLAGS);
     sync_play_t play;
     set_playback(17.5);
     sync_playback_sample(&pb, 8, &play);
@@ -644,33 +637,6 @@ static void test_render_offset(void) {
     o.position[0] = NAN;
     sync_offset_decay(&o, 1.0f / 60.0f);
     SAME(0.0f, o.position[0]);
-}
-
-/* The line a relay ages by: the earliest arrival, not the late one. */
-static void test_the_line_is_the_earliest_arrival(void) {
-    sync_playback_init(&pb, 60, 100.0f);
-    for (uint32_t local = 0; local < 200; local++) {
-        uint32_t late = local % 3 == 0 ? 2u : 0u; /* a third of the packets two ticks late */
-        sync_playback_arrival(&pb, 1, 500u + local, local + late);
-    }
-    uint32_t at = 0;
-    TEST_ASSERT_TRUE(sync_playback_line_tick(&pb, 1, 650, &at));
-    TEST_ASSERT_EQUAL_UINT32(150, at);
-    TEST_ASSERT_FALSE(sync_playback_line_tick(&pb, 2, 650, &at));
-}
-
-/* The line tick of a sample half the circle from the line, or of a timeline with no sample yet, is
-   unknown rather than a step past int32. */
-static void test_a_line_tick_off_the_line_is_unknown(void) {
-    sync_playback_init(&pb, 60, 100.0f);
-    uint32_t at = 0;
-    TEST_ASSERT_FALSE(sync_playback_line_tick(&pb, 1, 510, &at));
-    sync_playback_arrival(&pb, 1, 500, 0);
-    sync_playback_arrival(&pb, 1, 503, 1); /* the line runs 2 ticks above the first sample */
-    TEST_ASSERT_TRUE(sync_playback_line_tick(&pb, 1, 510, &at));
-    TEST_ASSERT_EQUAL_UINT32(8, at);
-    TEST_ASSERT_FALSE(sync_playback_line_tick(&pb, 1, 500u + 0x80000000u, &at));
-    TEST_ASSERT_FALSE(sync_playback_line_tick(&pb, 1, 500u + 0x80000001u, &at));
 }
 
 /* A stream that starts 600 ticks before the owner's 32-bit tick wraps plays on through the wrap:
@@ -877,13 +843,11 @@ int main(void) {
     RUN_TEST(test_a_still_owner_is_not_corrected_for_a_hair);
     RUN_TEST(test_rotation_takes_the_shorter_arc);
     RUN_TEST(test_a_rest_pose_is_exact);
-    RUN_TEST(test_rare_groups_play_on_time_and_stay);
+    RUN_TEST(test_the_block_plays_on_time_and_the_data_stays);
     RUN_TEST(test_a_full_buffer_thins_and_keeps_its_span);
     RUN_TEST(test_drive_limits);
     RUN_TEST(test_render_offset);
     RUN_TEST(test_offset_cap_holds);
-    RUN_TEST(test_the_line_is_the_earliest_arrival);
-    RUN_TEST(test_a_line_tick_off_the_line_is_unknown);
     RUN_TEST(test_time_runs_through_the_wrap);
     RUN_TEST(test_leave_keeps_and_a_sample_at_playback_is_taken);
     RUN_TEST(test_hermite_stays_between_its_snapshots);

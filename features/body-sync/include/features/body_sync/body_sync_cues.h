@@ -9,9 +9,8 @@
    - The endpoint where the event happens makes its id (body_sync_cues_make) and plays it at
      once, a guest's own included: a prediction the host's copy never repeats.
    - The id goes with the intent to the host and, when the host accepts it, the host plays it and
-     sends the same id to every guest, the origin among them, with the tick moved onto the host's
-     clock line for that origin (body_sync_cues_relay_tick), the count every guest's picture of
-     the origin runs on. A receiver asks body_sync_cues_take and plays only on PLAY: its own cue
+     sends the same id to every guest, the origin among them, at its own tick then: a guest sees
+     every other seat in the host's world, on the host's clock (body_sync_seat_playback). A receiver asks body_sync_cues_take and plays only on PLAY: its own cue
      coming back is OWN, a copy or one older than the newest played from that origin is SEEN,
      bytes no honest peer sends are REFUSED, and a tick no open session delivers is FAR.
    - A receiver other than the origin holds a cue it plays (body_sync_cues_hold) until its
@@ -60,9 +59,9 @@ enum {
 /* The far rule. A receiver's picture of an origin (body_sync_seat_playback) plays that origin's
    states a playback delay behind them and never ahead of the newest. A relayed cue crosses two
    legs, origin to host and host to guest, each held at most BODY_SYNC_CUE_LAG_MAX_S before the
-   session closes, and so do the states behind the picture. Its tick T, the origin's tick moved
-   onto the host's line, is the host tick at which that tick's state arrived at the earliest, and
-   the picture counts on the same line. Against the picture P, an honest cue arriving at A: T - P <= 2 x LAG_MAX x tick_hz + DELAY_MAX (P stalled
+   session closes, and so do the states behind the picture. Its tick T is the host's tick at which
+   it relayed the cue, and the picture counts on the host's clock. Against the picture P, an
+   honest cue arriving at A: T - P <= 2 x LAG_MAX x tick_hz + DELAY_MAX (P stalled
    two legs and a delay behind A) and P - T <= 2 x LAG_MAX x tick_hz (P never past A, T at most
    two legs before A). The bound is the larger: 20060 ticks at 1000 Hz, far below 2^31, so the
    distance folds onto the 32-bit circle without ambiguity. A cue the host takes straight from
@@ -109,8 +108,6 @@ typedef struct body_sync_cue_origin {
     uint32_t tick;
     uint32_t count;   /* made at `tick` (own), or taken in the host's tick `counted` (a guest's) */
     uint32_t counted; /* the host's tick `count` belongs to */
-    bool relayed_any; /* host: a cue of it relayed since the seat was last reset */
-    uint32_t relayed; /* host: the newest tick relayed for it, on the host's line */
 } body_sync_cue_origin_t;
 
 typedef struct body_sync_cues {
@@ -144,11 +141,11 @@ bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id
    tick lies further than far_ticks from a known picture, either way on the circle; CAPPED on the
    host for a guest's cue past per_tick taken in one `now`. An own cue, a copy and an older cue
    change nothing whatever their tick, so the far rule judges only a cue that would move its
-   origin's newest; an own cue comes back on the host's line, not in this endpoint's count, and is
+   origin's newest; an own cue comes back on the host's clock, not in this endpoint's count, and is
    judged by its sequence alone. PLAY and CAPPED move the newest, its tick included.
 
    `tick` is in the count `picture` runs on: on the host a guest's own tick (its claim), on a
-   guest the tick the host relayed, on the host's line for that origin.
+   guest the host's tick it relayed the cue at.
 
    An unknown picture (a seat that joined a moment ago and has sent no state yet) judges no
    distance: an honest first cue may come before its origin's first state. A tick taken then
@@ -157,19 +154,6 @@ bool body_sync_cues_make(body_sync_cues_t *cues, uint32_t tick, body_sync_cue_id
    cues. */
 body_sync_cue_verdict_t body_sync_cues_take(body_sync_cues_t *cues, uint8_t from, body_sync_cue_id_t id, uint32_t tick, uint32_t now,
                                             body_sync_cue_picture_t picture);
-
-/* Host: the tick a cue of `origin` is relayed with, `now` the host's tick it is relayed in.
-   `line_tick` is the cue's tick moved onto the host's clock line for that origin
-   (body_sync_seat_line_tick, `line_known` its result); with no line yet the cue goes at `now`.
-   The line gives the earliest arrival of that tick, and the cue has arrived, so a tick past
-   `now` (on the circle) is cut to `now`: a line that has not yet followed a jump of the origin's
-   clock, or a forged stamp, would otherwise hold that cue and, by the order rule below, every
-   later one of its origin on every guest. A tick more than far_ticks before `now` is raised to
-   that bound, so a forged first stamp cannot become the order floor. Then a tick before the last
-   relayed of that origin is
-   raised to it, so a guest's order rule holds while the line moves. A seat outside the seats or
-   this endpoint's own: the first two rules alone (the host's own seat is its own line). */
-uint32_t body_sync_cues_relay_tick(body_sync_cues_t *cues, uint8_t origin, bool line_known, uint32_t line_tick, uint32_t now);
 
 /* A cue at `tick` is due against `picture`, this endpoint's picture of its origin, once the
    picture has reached it on the 32-bit circle. An unknown picture (no state of that origin

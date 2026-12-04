@@ -86,47 +86,30 @@ void sync_playback_arrival(sync_playback_t *p, uint8_t timeline, uint32_t sample
     }
 }
 
-static void play_group(sync_buffered_t *b, const sync_rare_t *rare, uint8_t bit) {
-    switch (bit) {
-    case SYNC_RARE_MOTION:
-        b->rare.kinematic = rare->kinematic;
-        b->rare.base_kinematic = rare->base_kinematic;
-        b->rare.locks = rare->locks;
-        break;
-    case SYNC_RARE_FLAGS:
-        b->rare.flags = rare->flags;
-        break;
-    case SYNC_RARE_AUTHORITY:
-        b->rare.seat = rare->seat;
-        b->rare.number = rare->number;
-        b->rare.hold = rare->hold;
-        break;
-    case SYNC_RARE_HOLDER:
-        b->rare.holder_slot = rare->holder_slot;
-        b->rare.holder_generation_low = rare->holder_generation_low;
-        break;
-    default:
-        b->rare.data_size = rare->data_size;
-        memcpy(b->rare.data, rare->data, sizeof(b->rare.data));
-        break;
-    }
-    b->known |= bit;
-    b->rare.groups = b->known;
-}
+static bool tick_newer(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
 
-static void play_groups(sync_buffered_t *b, const sync_rare_t *rare, uint32_t tick) {
-    for (int g = 0; g < SYNC_RARE_GROUPS; g++) {
-        uint8_t bit = (uint8_t)(1u << g);
-        if (!(rare->groups & bit) || ((b->known & bit) && (int32_t)(tick - b->rare_tick[g]) <= 0)) {
-            continue;
-        }
-        play_group(b, rare, bit);
-        b->rare_tick[g] = tick;
+/* A snapshot's block, and its data, become the body's when newer than what played. */
+static void play(sync_buffered_t *b, const sync_snapshot_t *s) {
+    if (!b->played || tick_newer(s->tick, b->block_tick)) {
+        sync_rare_t data = b->rare;
+        b->rare = s->rare;
+        b->rare.has_data = data.has_data;
+        b->rare.data_size = data.data_size;
+        memcpy(b->rare.data, data.data, sizeof(data.data));
+        b->owner = s->owner;
+        b->block_tick = s->tick;
+        b->played = true;
+    }
+    if (s->rare.has_data && (!b->rare.has_data || tick_newer(s->tick, b->data_tick))) {
+        b->rare.has_data = true;
+        b->rare.data_size = s->rare.data_size;
+        memcpy(b->rare.data, s->rare.data, sizeof(b->rare.data));
+        b->data_tick = s->tick;
     }
 }
 
 /* A jump passed every snapshot at or before playback: each body keeps only its newest of them
-   when nothing newer is buffered, so no path from before the jump plays. Their groups played. */
+   when nothing newer is buffered, so no path from before the jump plays. They have played. */
 static void drop_passed(sync_buffered_t *b, const sync_timeline_t *t) {
     uint8_t keep = 0;
     for (uint8_t k = 0; k < b->count; k++) {
@@ -196,7 +179,7 @@ void sync_playback_advance(sync_playback_t *p, uint32_t local) {
         for (uint8_t k = 0; k < b->count; k++) {
             sync_snapshot_t *s = &b->snapshots[k];
             if (!s->played && at(t, s->tick) <= t->playback) {
-                play_groups(b, &s->rare, s->tick);
+                play(b, s);
                 s->played = true;
             }
         }
@@ -204,33 +187,6 @@ void sync_playback_advance(sync_playback_t *p, uint32_t local) {
             drop_passed(b, t);
         }
     }
-}
-
-/* Rare groups `from` carried that `to` did not: what a dropped snapshot hands on. */
-static void merge_rare(sync_rare_t *to, const sync_rare_t *from) {
-    uint8_t missing = (uint8_t)(from->groups & ~to->groups);
-    if (missing & SYNC_RARE_MOTION) {
-        to->kinematic = from->kinematic;
-        to->base_kinematic = from->base_kinematic;
-        to->locks = from->locks;
-    }
-    if (missing & SYNC_RARE_FLAGS) {
-        to->flags = from->flags;
-    }
-    if (missing & SYNC_RARE_AUTHORITY) {
-        to->seat = from->seat;
-        to->number = from->number;
-        to->hold = from->hold;
-    }
-    if (missing & SYNC_RARE_HOLDER) {
-        to->holder_slot = from->holder_slot;
-        to->holder_generation_low = from->holder_generation_low;
-    }
-    if (missing & SYNC_RARE_DATA) {
-        to->data_size = from->data_size;
-        memcpy(to->data, from->data, sizeof(to->data));
-    }
-    to->groups |= missing;
 }
 
 /* Room for one more snapshot in a full buffer. */
@@ -246,11 +202,8 @@ static void evict(sync_buffered_t *b, const sync_timeline_t *t) {
                 drop = k;
             }
         }
-        if (!b->snapshots[drop].played) {
-            merge_rare(&b->snapshots[drop + 1].rare, &b->snapshots[drop].rare);
-        }
     } else if (!b->snapshots[0].played) {
-        play_groups(b, &b->snapshots[0].rare, b->snapshots[0].tick);
+        play(b, &b->snapshots[0]);
     }
     memmove(&b->snapshots[drop], &b->snapshots[drop + 1], sizeof(b->snapshots[0]) * (size_t)(b->count - 1u - drop));
     b->count--;
@@ -270,18 +223,29 @@ void sync_playback_end(sync_playback_t *p, uint16_t slot) {
     b->ended = true;
 }
 
+static void snapshot_of(sync_snapshot_t *s, uint32_t sample, const sync_record_t *r) {
+    memset(s, 0, sizeof(*s));
+    s->tick = sample;
+    s->sim = r->sim;
+    s->at_rest = r->at_rest;
+    s->owner = r->owner;
+    memcpy(s->position, r->position, sizeof(s->position));
+    memcpy(s->rotation, r->rotation, sizeof(s->rotation));
+    memcpy(s->velocity, r->velocity, sizeof(s->velocity));
+    memcpy(s->angular, r->angular, sizeof(s->angular));
+    s->rare = r->rare;
+}
+
 sync_file_t sync_playback_file(sync_playback_t *p, uint8_t timeline, uint32_t sample, const sync_record_t *r) {
     if (timeline >= BODY_SYNC_SEATS_MAX || r->slot >= BODY_SYNC_BODIES_MAX) {
         return SYNC_FILE_LATE;
     }
     sync_buffered_t *b = &p->bodies[r->slot];
-    /* A new owner: its timeline is another clock, and the groups played so far are another
-       ownership's, which the reader takes from authority until this owner's play. */
+    /* Another timeline is another clock, and what played of the old one is no order for it. */
     if (b->has && b->timeline != timeline) {
         b->count = 0;
-        b->known = 0;
+        b->played = false;
         memset(&b->rare, 0, sizeof(b->rare));
-        memset(b->rare_tick, 0, sizeof(b->rare_tick));
     }
     b->has = true;
     b->timeline = timeline;
@@ -292,7 +256,9 @@ sync_file_t sync_playback_file(sync_playback_t *p, uint8_t timeline, uint32_t sa
     }
     const sync_timeline_t *t = &p->timelines[timeline];
     if ((t->started && at(t, sample) < t->playback) || (b->count == SYNC_PLAYBACK_SNAPSHOTS && (int32_t)(sample - b->snapshots[0].tick) < 0)) {
-        play_groups(b, &r->rare, sample);
+        sync_snapshot_t late;
+        snapshot_of(&late, sample, r);
+        play(b, &late);
         return SYNC_FILE_LATE;
     }
     if (b->count == SYNC_PLAYBACK_SNAPSHOTS) {
@@ -303,16 +269,7 @@ sync_file_t sync_playback_file(sync_playback_t *p, uint8_t timeline, uint32_t sa
         b->snapshots[at] = b->snapshots[at - 1];
         at--;
     }
-    sync_snapshot_t *s = &b->snapshots[at];
-    memset(s, 0, sizeof(*s));
-    s->tick = sample;
-    s->sim = r->sim;
-    s->at_rest = r->at_rest;
-    memcpy(s->position, r->position, sizeof(s->position));
-    memcpy(s->rotation, r->rotation, sizeof(s->rotation));
-    memcpy(s->velocity, r->velocity, sizeof(s->velocity));
-    memcpy(s->angular, r->angular, sizeof(s->angular));
-    s->rare = r->rare;
+    snapshot_of(&b->snapshots[at], sample, r);
     b->count++;
     b->ended = false;
     return SYNC_FILE_TAKEN;
@@ -433,10 +390,12 @@ void sync_playback_sample(const sync_playback_t *p, uint16_t slot, sync_play_t *
     }
 }
 
-const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t *known) {
-    const sync_buffered_t *b = &p->bodies[slot < BODY_SYNC_BODIES_MAX ? slot : 0];
-    *known = slot < BODY_SYNC_BODIES_MAX && b->has ? b->known : 0u;
-    return &b->rare;
+const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t *owner) {
+    if (slot >= BODY_SYNC_BODIES_MAX || !p->bodies[slot].has || !p->bodies[slot].played) {
+        return NULL;
+    }
+    *owner = p->bodies[slot].owner;
+    return &p->bodies[slot].rare;
 }
 
 bool sync_playback_tick(const sync_playback_t *p, uint16_t slot, double *owner_tick) {
@@ -459,22 +418,6 @@ bool sync_playback_seat_tick(const sync_playback_t *p, uint8_t seat, double *own
     const sync_timeline_t *t = &p->timelines[seat];
     double tick = (double)t->base + t->playback; /* in the owner's count, which wraps at 2^32 */
     *owner_tick = tick < 0.0 ? tick + 4294967296.0 : tick >= 4294967296.0 ? tick - 4294967296.0 : tick;
-    return true;
-}
-
-bool sync_playback_line_tick(const sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t *local) {
-    if (timeline >= BODY_SYNC_SEATS_MAX || !p->timelines[timeline].active) {
-        return false;
-    }
-    /* A forgotten offset still names the line until the next sample sets it again. */
-    const sync_timeline_t *t = &p->timelines[timeline];
-    double l = at(t, sample) - t->offset;
-    /* A sample half the circle from the line (a forged stamp) puts the step past int32; NaN
-       fails too. Inside, l + 0.5 rounds within int32. */
-    if (!(l >= -2147483648.0 && l < 2147483647.0)) {
-        return false;
-    }
-    *local = t->local_base + (uint32_t)(int32_t)floor(l + 0.5);
     return true;
 }
 
