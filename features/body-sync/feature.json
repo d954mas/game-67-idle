@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "body-sync",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "title": "Body sync",
   "status": "opt-in",
   "kind": "network-foundation",
@@ -15,7 +15,7 @@
     "body_sync_create / bind / unbind / body / seat_joined / seat_left: the seam on one endpoint's world",
     "body_sync_config_key: the seam's byte layouts, tick rate, authority mode, box and speed limits as one value a game folds into coop's build_key",
     "body_sync_claim / release / poll_claim / answer / assign / authority / is_local / set_holder / set_flags / set_base_motion: ownership by epoch (owner, epoch and a claim or release intent in every record), the motion type kinematic while held or with a kinematic base",
-    "body_sync_claim_touched: authority by touch, a guest taking the LIGHT copies of the host's that her moving bodies are about to meet before her step, a pile in contact at once, back to the host at rest",
+    "body_sync_claim_touched / set_touchable: authority by touch, a guest taking the copies of the host's she marked touchable that her moving character is about to meet before her step, a pile in contact at once, back to the host at rest",
     "body_sync_table_write / table_apply and body_sync_table_encode / check / entry: a late joiner's table, written as the check takes it, checked whole and applied all or nothing (body_sync_table.h)",
     "body_sync_check_contact / contact_epoch: the host's gate on a guest's contact report, by the reporter's epoch and a grace after its ownership ended",
     "body_sync_receive_state / apply / collect / write_state / state_sent / unresolved / resolve: the tick",

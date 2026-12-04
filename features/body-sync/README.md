@@ -44,7 +44,7 @@ one process or in two.
 
 | Header | What it gives |
 |---|---|
-| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `claim_touched`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact reports (`check_contact`, with the reporter's `contact_epoch`), the tick (`receive_state`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`), `render_offset`, `traffic` by kind, `meets_characters` and `round_trip`. Includes Box3D. |
+| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `claim_touched`, `set_touchable`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact reports (`check_contact`, with the reporter's `contact_epoch`), the tick (`receive_state`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`), `render_offset`, `traffic` by kind, `meets_characters` and `round_trip`. Includes Box3D. |
 | `features/body_sync/body_sync_coop.h` | The adapter (target `body_sync_coop`): `create` from a config holding the link, the seam's config and the world callbacks; `poll` for WELCOME, READY, SEAT_JOINED, SEAT_LEFT, CLOSED, RECORD, CHARACTER, SPAWNED, UNBOUND; `apply`, `claim`/`release`, `poll_claim`/`answer`, `spawn`, `unbind`, `bind_character`, `send_record` (FIFO per seat, `SHEDDABLE`), `end_tick`; `seam`, `session`, `ready`, `tick`, `stats`, `session_stats`, `refuse`, `leave`, `config_key`. The envelope is a family byte on every record: SEAM (spawn as a one-entry table, unbind, character) or GAME (the game's bytes). |
 | `features/body_sync/body_sync_types.h` | The seam's plain numbers and types without Box3D. |
 | `features/body_sync/body_sync_table.h` | A late joiner's table as bytes with no Box3D: its entry (id, owner, number, hold, holder, flags, base type, source, pose and velocities), `encode`, the joiner's limits, and `check`, which refuses the whole table on any field out of place before any of it is applied. |
@@ -524,11 +524,13 @@ go, its flight (`BODY_SYNC_HOLD_UNTIL_SETTLED`), and what her bodies push
 Everything else she shows through playback. There is no other hold: a claim
 with a hold past `UNTIL_SETTLED` is FORMAT, never asserted.
 
-- **Authority by touch.** A LIGHT copy passes through her character, so on her
-  screen a pile of the host's would answer her push a round trip and a playback
-  delay late (170 to 370 ms measured in a game). `body_sync_claim_touched`,
-  called before her step, claims every LIGHT copy of the host's that nobody
-  holds, not in flight and with a dynamic base, which her character, or a body
+- **Authority by touch.** A LIGHT copy passes through her character and a
+  HEAVY one stops her like a wall, so on her screen a pile of the host's would
+  answer her push a round trip and a playback delay late (170 to 370 ms
+  measured in a game). `body_sync_claim_touched`,
+  called before her step, claims every copy of the host's she marked
+  touchable (`body_sync_set_touchable`: a loose thing, light or heavy, not a
+  person or a pane) that nobody holds, not in flight and with a dynamic base, which her character, or a body
   she took by touch, moving at 0.5 m/s or 2 rad/s (`SYNC_POLICY_TOUCH_SPEED`),
   is about to meet: within its shapes' bounds grown by one step of its motion and a
   margin, the filters colliding once the copy is local. What it claims is
@@ -1391,8 +1393,10 @@ host's world plays it on the host's own timeline (a guest keeps one timeline)
 and cues at the host's tick, removing `body_sync_seat_line_tick`,
 `body_sync_cues_relay_tick` and `body_sync_cue_origin_t.relayed_any` and
 `.relayed`, and adds `body_sync_traffic_t.state_records_sent` and the metric
-`records_to_guest` (fields inserted: a layout change); 0.25.0 adds
-`body_sync_claim_touched` (authority by touch), ends a flight only on a
+`records_to_guest` (fields inserted: a layout change); 0.26.0 makes touch an
+endpoint's choice per body (`body_sync_set_touchable`, false at bind) in place
+of the LIGHT class, so a heavy chair a guest walks into is hers too; 0.25.0 adds
+`body_sync_claim_touched` and `body_sync_set_touchable` (authority by touch), ends a flight only on a
 body its owner does not simulate and at stillness as at sleep, and adds the
 metrics `touch_claims.min` and `guest_owned.end` (fields `touch_claims` and
 `owned_end` appended to `body_sync_guest_metrics_t`) and the scenarios

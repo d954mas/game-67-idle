@@ -15,7 +15,7 @@
 #define SYNC_POLICY_QUIET_RAD 0.004f
 /* No throw owns a body for ever: ticks of flight before it goes back. */
 #define SYNC_POLICY_AGE_TICKS 600u
-/* A guest's body takes the LIGHT copies it is about to meet (body_sync_claim_touched) only from
+/* A guest's body takes the touchable copies it is about to meet (body_sync_claim_touched) only from
    this speed (m/s) or spin (rad/s): a walk or a throw, not a settling pile, which would take back
    each neighbour that went back to the host at rest a moment before it. */
 #define SYNC_POLICY_TOUCH_SPEED 0.5f

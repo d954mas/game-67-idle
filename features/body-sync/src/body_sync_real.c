@@ -59,6 +59,7 @@ typedef struct entry {
     uint32_t flight_ticks; /* collects in a row this side has flown it (a hold until settled) */
     uint32_t still_ticks;  /* of them, the last in a row it was still (SYNC_POLICY_STILL_SPEED) */
     bool by_touch;         /* local since body_sync_claim_touched took it, no other claim since */
+    bool touchable;        /* body_sync_set_touchable: a loose thing a touch may take */
     /* A guest's claim goes on from the pose this side shows. */
     bool keep_own;
     uint16_t place_wait; /* ticks a placement has waited on a body this side simulates, from its first */
@@ -497,6 +498,13 @@ body_sync_result_t body_sync_set_holder(body_sync_t *s, body_sync_id_t id, body_
         let_go(s, body_sync_id_slot(id), false);
     }
     return r;
+}
+body_sync_result_t body_sync_set_touchable(body_sync_t *s, body_sync_id_t id, bool may) {
+    if (!sync_authority_body_const(&s->authority, id)) {
+        return BODY_SYNC_UNKNOWN;
+    }
+    s->entries[body_sync_id_slot(id)].touchable = may;
+    return BODY_SYNC_OK;
 }
 body_sync_result_t body_sync_set_flags(body_sync_t *s, body_sync_id_t id, uint8_t flags) { return sync_authority_set_flags(&s->authority, id, flags); }
 body_sync_result_t body_sync_set_base_motion(body_sync_t *s, body_sync_id_t id, bool kinematic) {
@@ -1550,11 +1558,12 @@ typedef struct touch_query {
     uint16_t found[BODY_SYNC_BODIES_MAX]; /* one query's finds: claimed after it, the tree unchanged under it */
 } touch_query_t;
 
-/* A LIGHT copy a guest may take by touch: the host's, free, not in flight, falling when free. */
+/* A copy a guest may take by touch: marked touchable, the host's, free, not in flight, falling
+   when free. */
 static bool touchable(const body_sync_t *s, uint32_t slot) {
     const sync_authority_body_t *a = &s->authority.bodies[slot];
     const entry_t *e = &s->entries[slot];
-    if (!a->bound || !e->copy_mode || e->body_class != BODY_SYNC_CLASS_LIGHT || sync_authority_local(&s->authority, a) ||
+    if (!a->bound || !e->copy_mode || !e->touchable || sync_authority_local(&s->authority, a) ||
         !b3Body_IsValid(e->body)) {
         return false;
     }

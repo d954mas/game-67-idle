@@ -260,8 +260,8 @@ bool body_sync_is_local(const body_sync_t *sync, body_sync_id_t id);
    still holding the grab claims once more. */
 body_sync_result_t body_sync_claim(body_sync_t *sync, body_sync_id_t id, body_sync_hold_t hold);
 
-/* Guest: authority by touch. Every LIGHT copy the host owns, nobody holds, not in flight (a hold
-   until settled) and with a dynamic base, that a body this endpoint simulates is about to meet, is
+/* Guest: authority by touch. Every copy marked touchable (body_sync_set_touchable) that the host
+   owns, nobody holds, not in flight (a hold until settled) and with a dynamic base, that a body this endpoint simulates is about to meet, is
    claimed with BODY_SYNC_HOLD_UNTIL_SETTLED: it takes over at once, as body_sync_claim, so this
    endpoint's next step pushes it as a solo world would, with no round trip. "About to meet": a
    shape of the copy lies within the bounds of a shape of this endpoint's own character, or of a
@@ -274,6 +274,11 @@ body_sync_result_t body_sync_claim(body_sync_t *sync, body_sync_id_t id, body_sy
    these claims as any (its default: granted while it owns the body and nobody holds it, so the
    first claimant wins); the body comes back to it at rest (BODY_SYNC_HOLD_UNTIL_SETTLED). */
 uint32_t body_sync_claim_touched(body_sync_t *sync, float margin, body_sync_id_t *claimed, uint32_t max);
+
+/* Whether body_sync_claim_touched may take the body: a loose thing her push moves (a chair, a box,
+   heavy or light), never a person, a pane or another body whose touch the host judges. False at
+   bind; this endpoint's own choice, never sent. UNKNOWN when nothing is bound under `id`. */
+body_sync_result_t body_sync_set_touchable(body_sync_t *sync, body_sync_id_t id, bool touchable);
 
 /* The local endpoint gives the body back to the host with no holder; on the host it only clears
    the hold and the holder. INVALID when the body is not local here or no host is joined. A guest
