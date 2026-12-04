@@ -1399,7 +1399,9 @@ host's world plays it on the host's own timeline (a guest keeps one timeline)
 and cues at the host's tick, removing `body_sync_seat_line_tick`,
 `body_sync_cues_relay_tick` and `body_sync_cue_origin_t.relayed_any` and
 `.relayed`, and adds `body_sync_traffic_t.state_records_sent` and the metric
-`records_to_guest` (fields inserted: a layout change); 0.27.0 lets a body taken
+`records_to_guest` (fields inserted: a layout change); 0.27.1 starts every claim
+with a fresh flight (no touch, age or stillness of the last one ends it) and makes
+`touch_heavy` prove a push from a standstill by pace; 0.27.0 lets a body taken
 by touch pass another player's character and touchable things, latches a touch
 made while its claim waits, sends a release at stillness as rest, and adds the
 scenario word `touch heavy` (`body_sync_scenario_t.touch_heavy` inserted: a

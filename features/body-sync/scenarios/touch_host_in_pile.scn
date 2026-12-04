@@ -1,6 +1,6 @@
 # The host's heroine and a guest walk into one pile from either side at once. Boxes the guest
-# took that meet the host's heroine go back to the host, and are not taken back by her push for a
-# moment (no ping-pong); every box ends with one owner, back with the host at rest.
+# took keep her authority where they meet the host's heroine, so her push does not hand them back
+# and take them again; every box ends with one owner, back with the host at rest.
 scenario touch_host_in_pile
 scene pile60
 seed 47

@@ -376,8 +376,14 @@ static void place(body_sync_t *s, entry_t *e, const float position[3], const flo
 body_sync_result_t body_sync_claim(body_sync_t *s, body_sync_id_t id, body_sync_hold_t hold) {
     body_sync_result_t r = sync_authority_claim(&s->authority, id, hold);
     if (r == BODY_SYNC_OK) {
-        s->entries[body_sync_id_slot(id)].by_touch = false;
-        s->entries[body_sync_id_slot(id)].still_release = false;
+        /* A new hold: nothing of the last flight (its touch, age, stillness) ends this one; the
+           confirmation of this claim keeps them. */
+        entry_t *e = &s->entries[body_sync_id_slot(id)];
+        e->by_touch = false;
+        e->still_release = false;
+        e->met = false;
+        e->flight_ticks = 0u;
+        e->still_ticks = 0u;
     }
     /* The claim makes the body the caller's at once, and the caller may move it before the next
        apply (a grab carries it to the hand): it takes over now, from the pose the claimant shows,

@@ -1,20 +1,24 @@
-# A guest stands against the heavy cabinet and pushes from a standstill. Her walk sets her
-# velocity before the step, so the touch takes the cabinet in that tick and her push moves it on
-# her screen as in a solo world, with no first-contact wall; it goes back to the host at rest.
+# A guest creeps up to the heavy cabinet, too slowly for a touch to take it, and stands against
+# it; then she pushes from that standstill. Her walk sets her velocity before the step, so the
+# touch takes the cabinet in that tick, and her push keeps the pace of the same push in one world:
+# no first-contact wall while the host's answer travels. The host only watches.
 scenario touch_heavy
 scene cabinet_mug
 seed 43
 guests 1
 touch heavy
-end 9s
+end 12s
 
 net g1 rtt 100ms jitter 10ms loss 1%
 
-p1 walk 1.15 0 speed 2 as reach
+p1 walk 0.6 0 speed 2 as near
+p1 walk 1.15 0 speed 0.3 as reach
 p1 wait 500ms
 p1 walk 3.2 0 speed 1.5 as push
 
 expect result reach done
+expect result push done
+expect pace push
 expect touch_claims.min >= 1
 expect moved cabinet >= 0.2m
 expect guest_owned.end <= 0
