@@ -1,0 +1,18 @@
+# The host's heroine and a guest walk into one pile from either side at once. Boxes the guest
+# took that meet the host's heroine go back to the host, and are not taken back by her push for a
+# moment (no ping-pong); every box ends with one owner, back with the host at rest.
+scenario touch_host_in_pile
+scene pile60
+seed 47
+guests 1
+end 12s
+
+net g1 rtt 100ms jitter 10ms loss 1%
+
+p0 walk 2.0 1.5 as host_to
+p0 walk 2.0 -1.0 speed 1 as host_walk
+at 3s p1 walk 3.4 0 speed 2 as push
+
+expect result push done
+expect touch_claims.min >= 2
+expect guest_owned.end <= 0

@@ -1316,7 +1316,8 @@ static void answer_claims(body_sync_stand_t *st) {
            stays hers. */
         bool touch = claim.hold == BODY_SYNC_HOLD_UNTIL_SETTLED && !claim.release && now.seat != claim.seat;
         bool caught = !touch && now.seat != BODY_SYNC_SEAT_HOST && now.seat != claim.seat;
-        bool granted = touch    ? now.seat == BODY_SYNC_SEAT_HOST && now.holder == BODY_SYNC_ID_NONE && t.live && !t.character && !t.held
+        bool granted = touch    ? now.seat == BODY_SYNC_SEAT_HOST && now.holder == BODY_SYNC_ID_NONE && now.hold != BODY_SYNC_HOLD_UNTIL_SETTLED &&
+                                   t.live && !t.character && !t.held
                        : caught ? catch_in_reach(st, host, &claim, &t, &now)
                                 : stand_rules_grab(&t, claimant, st->scene.character.reach);
         int32_t grab = -1;
@@ -1834,10 +1835,11 @@ static void world_taken(body_sync_stand_t *st, endpoint_t *ep) {
     for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
         body_sync_id_t id = stand_world_id(ep->world, slot);
         /* A light prop her walk may take by touch; a mannequin or a breakable is the host's to
-           judge, and a heavy prop stays the host's: the stand's friction bounds assume the host pushes it. */
+           judge, and a heavy prop stays the host's unless the scenario says "touch heavy": the
+           stand's friction bounds assume the host pushes it. */
         const stand_slot_t *body = &ep->world->slots[slot];
         if (id && body->live && !body->character && body->desc.role == BODY_SYNC_ROLE_PROP && body->desc.motion != BODY_SYNC_MOTION_STATIC &&
-            !(body->desc.flags & BODY_SYNC_BODY_HEAVY)) {
+            (st->scenario.touch_heavy || !(body->desc.flags & BODY_SYNC_BODY_HEAVY))) {
             body_sync_set_touchable(ep->sync, id, true);
         }
         body_sync_authority_t a;

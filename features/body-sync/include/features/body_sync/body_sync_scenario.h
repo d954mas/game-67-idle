@@ -30,6 +30,8 @@ extern "C" {
                                 player idle, every cut, stall and deaf over) the run may wait
                                 for every endpoint's world to come to rest before it ends
      end <time>                 a hard end instead; the run stops there, rest or not
+     touch heavy                a guest's walk may take heavy props by touch too
+                                (body_sync_set_touchable); by default light props only
      rate <host|gN> <x>hz       that endpoint steps x times a second of virtual time, 20..240
                                 (59.5hz); its seam keeps BODY_SYNC_TICK_HZ; once per endpoint
 
@@ -300,6 +302,7 @@ typedef struct body_sync_scenario {
     char scene[BODY_SYNC_NAME_MAX];
     uint64_t seed;
     uint8_t guests;
+    bool touch_heavy; /* "touch heavy": guests mark heavy props touchable too */
     uint32_t settle_ticks;
     /* Steps per second of virtual time each endpoint runs, in millihertz; 0 is BODY_SYNC_TICK_HZ.
        Its seam keeps tick_hz: the case of a fixed-step game that cannot keep up, or runs ahead. */

@@ -19,7 +19,7 @@ typedef struct parser {
     body_sync_scenario_t *out;
     body_sync_error_t *error;
     uint32_t line;
-    bool seen_scenario, seen_scene, seen_seed, seen_guests, seen_settle, seen_end;
+    bool seen_scenario, seen_scene, seen_seed, seen_guests, seen_settle, seen_end, seen_touch;
     uint32_t guests_line;
     uint32_t rate_line[1 + BODY_SYNC_GUESTS_MAX];
     uint32_t settle_line;
@@ -918,6 +918,16 @@ static bool statement(parser_t *p, const line_words_t *w) {
         }
         s->guests = (uint8_t)(w->word[1][0] - '0');
         p->guests_line = p->line;
+        return true;
+    }
+    if (strcmp(head, "touch") == 0) {
+        if (!header_once(p, &p->seen_touch, head)) {
+            return false;
+        }
+        if (w->count != 2 || strcmp(w->word[1], "heavy") != 0) {
+            return refuse(p, "touch reads: touch heavy%s", "");
+        }
+        s->touch_heavy = true;
         return true;
     }
     if (strcmp(head, "settle") == 0 || strcmp(head, "end") == 0) {

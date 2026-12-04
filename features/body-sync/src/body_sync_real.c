@@ -60,6 +60,8 @@ typedef struct entry {
     uint32_t still_ticks;  /* of them, the last in a row it was still (SYNC_POLICY_STILL_SPEED) */
     bool by_touch;         /* local since body_sync_claim_touched took it, no other claim since */
     bool touchable;        /* body_sync_set_touchable: a loose thing a touch may take */
+    bool met;              /* this flight began touching a body its owner does not simulate */
+    bool still_release;    /* its flight ended at stillness, awake: its final states say rest */
     /* A guest's claim goes on from the pose this side shows. */
     bool keep_own;
     uint16_t place_wait; /* ticks a placement has waited on a body this side simulates, from its first */
@@ -375,6 +377,7 @@ body_sync_result_t body_sync_claim(body_sync_t *s, body_sync_id_t id, body_sync_
     body_sync_result_t r = sync_authority_claim(&s->authority, id, hold);
     if (r == BODY_SYNC_OK) {
         s->entries[body_sync_id_slot(id)].by_touch = false;
+        s->entries[body_sync_id_slot(id)].still_release = false;
     }
     /* The claim makes the body the caller's at once, and the caller may move it before the next
        apply (a grab carries it to the hand): it takes over now, from the pose the claimant shows,
@@ -1685,8 +1688,11 @@ uint32_t body_sync_claim_touched(body_sync_t *s, float margin, body_sync_id_t *c
 
 /* A begin-touch of `body` with a body that is neither static, `ignore`, nor one this side
    simulates: a flight meeting what its owner simulates goes on, so a body taken by touch keeps
-   its owner while it pushes her pile or meets her character. */
-static bool touched_moving(const body_sync_t *s, const b3ContactEvents *events, b3BodyId body, b3BodyId ignore) {
+   its owner while it pushes her pile or meets her character. A body taken by touch also goes on
+   past another player's character and the loose things she may take: the host's heroine pressing
+   from the other side would hand it back and her push take it again, tick after tick, and a pile
+   it shoves into is hers by the next touch. */
+static bool touched_moving(const body_sync_t *s, const b3ContactEvents *events, b3BodyId body, b3BodyId ignore, bool by_touch) {
     for (int i = 0; i < events->beginCount; i++) {
         b3ShapeId a = events->beginEvents[i].shapeIdA, b = events->beginEvents[i].shapeIdB;
         if (!b3Shape_IsValid(a) || !b3Shape_IsValid(b)) {
@@ -1705,7 +1711,11 @@ static bool touched_moving(const body_sync_t *s, const b3ContactEvents *events, 
             continue;
         }
         uint32_t slot = hash_get(s, other);
-        if (slot >= BODY_SYNC_BODIES_MAX || !sync_authority_local(&s->authority, &s->authority.bodies[slot])) {
+        if (slot >= BODY_SYNC_BODIES_MAX) {
+            return true;
+        }
+        const entry_t *o = &s->entries[slot];
+        if (!sync_authority_local(&s->authority, &s->authority.bodies[slot]) && !(by_touch && (o->body_class == BODY_SYNC_CLASS_CHARACTER || o->touchable))) {
             return true;
         }
     }
@@ -1779,7 +1789,9 @@ static void read_local(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
     sync_authority_stamp(&s->authority, a, &r->owner, &r->epoch, &r->intent);
     in->present = true;
     in->urgent = sync_authority_urgent(&s->authority, a);
-    in->asleep = body_rests(s, e, r->position, r->rotation);
+    /* A flight that ended still but awake (leaning on a character that never sleeps) sends its
+       final states as rest, so the host goes on from her pose. */
+    in->asleep = body_rests(s, e, r->position, r->rotation) || e->still_release;
     in->held = a->holder != BODY_SYNC_ID_NONE;
     in->flying = a->hold == BODY_SYNC_HOLD_UNTIL_SETTLED;
     in->character = e->body_class == BODY_SYNC_CLASS_CHARACTER;
@@ -1841,15 +1853,22 @@ void body_sync_collect(body_sync_t *s, uint32_t tick) {
         bool flying = sync_authority_local(&s->authority, a) && a->hold == BODY_SYNC_HOLD_UNTIL_SETTLED;
         e->flight_ticks = flying ? e->flight_ticks + 1u : 0u;
         e->still_ticks = flying ? e->still_ticks : 0u;
+        e->met = flying && e->met;
+        e->still_release = e->still_release && sync_authority_local(&s->authority, a) &&
+                           b3Length(b3Body_GetLinearVelocity(e->body)) < SYNC_POLICY_STILL_SPEED &&
+                           b3Length(b3Body_GetAngularVelocity(e->body)) < SYNC_POLICY_STILL_SPIN;
         if (flying) {
             const sync_authority_body_t *h = sync_authority_body_const(&s->authority, a->last_holder);
             b3BodyId ignore = h ? s->entries[body_sync_id_slot(a->last_holder)].body : b3_nullBodyId;
-            bool touched = touched_moving(s, &events, e->body, ignore);
+            /* Latched: a touch while the claim still waits ends the flight once it is confirmed. */
+            e->met = e->met || touched_moving(s, &events, e->body, ignore, e->by_touch);
             b3Vec3 v = b3Body_GetLinearVelocity(e->body), w = b3Body_GetAngularVelocity(e->body);
             bool still = b3Length(v) < SYNC_POLICY_STILL_SPEED && b3Length(w) < SYNC_POLICY_STILL_SPIN;
             e->still_ticks = still ? e->still_ticks + 1u : 0u;
             bool rests = !b3Body_IsAwake(e->body) || (float)e->still_ticks * s->dt >= SYNC_POLICY_STILL_S;
-            sync_authority_settle(&s->authority, body_sync_id_make(slot, a->generation), rests, touched, e->flight_ticks);
+            if (sync_authority_settle(&s->authority, body_sync_id_make(slot, a->generation), rests, e->met, e->flight_ticks)) {
+                e->still_release = !is_host(s) && b3Body_IsAwake(e->body) && rests;
+            }
         }
         if (sync_authority_local(&s->authority, a)) {
             sync_playback_forget_played(&s->playback, (uint16_t)slot);

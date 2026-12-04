@@ -61,7 +61,8 @@ typedef enum body_sync_hold {
     BODY_SYNC_HOLD_UNTIL_RELEASE = 0, /* carried: authority stays until body_sync_release */
     /* Thrown, punched or taken by touch (body_sync_claim_touched): the seam itself returns it to
        the host on its first contact with a non-static body that is neither its last holder nor
-       one its owner simulates (a copy there, or a body the seam does not know), when it falls
+       one its owner simulates (a copy there, or a body the seam does not know; one taken by touch
+       also passes another player's character and touchable things), when it falls
        asleep or has been still (below 0.05 m/s and 0.1 rad/s) for 0.5 s, or after 600 ticks of flight (10 s at 60 Hz: one rolling for ever). So a pile her
        character pushes stays hers until it rests, and a flight into another's body is judged by
        one side. Contacts are seen only on shapes with contact events on. */

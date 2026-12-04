@@ -64,7 +64,7 @@ set(BODY_SYNC_SLOW_SCENARIOS stack_punch pile_throw cabinet_carry mannequin_hits
     char_push mug_table_100 mug_table_250 mug_table_jitter seat_join_held seat_rejoin_pile
     rate_host_limited stall_short stall_long deaf_stalled flood_guest
     authority_two_guests authority_three_cross authority_leave
-    touch_pile touch_race touch_return)
+    touch_pile touch_race touch_return touch_heavy touch_host_in_pile)
 # One seed, two processes, byte-equal metrics: the core case and the playback's edges.
 set(BODY_SYNC_TWICE_SCENARIOS two_walk bounce_wall cut_short cut_long hitch_guest hitch_host two_ping)
 

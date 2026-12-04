@@ -549,7 +549,13 @@ with a hold past `UNTIL_SETTLED` is FORMAT, never asserted.
   `SYNC_POLICY_AGE_TICKS`): one rolling on a floor for ever goes back too. A
   pile she took keeps her authority while it meets her character and her other
   bodies, and comes back as each box rests; stillness counts as rest because a
-  box leaning on a character that never sleeps never sleeps either.
+  box leaning on a character that never sleeps never sleeps either, and such a
+  release sends its final states as rest, so the host goes on from her pose. A
+  body taken by touch also goes on past another player's character and the
+  touchable things it shoves into: the host's heroine pressing from the other
+  side would otherwise hand it back and her push take it again, tick after tick.
+  A touch counted while the claim still waits ends the flight once it is
+  confirmed.
   Ending a flight only at rest instead keeps the thrower judging contacts with
   the host's bodies, which the host meets through a copy a delay late, so one
   side no longer judges a contact (measured on the stand's random sweep: a third
@@ -1393,7 +1399,11 @@ host's world plays it on the host's own timeline (a guest keeps one timeline)
 and cues at the host's tick, removing `body_sync_seat_line_tick`,
 `body_sync_cues_relay_tick` and `body_sync_cue_origin_t.relayed_any` and
 `.relayed`, and adds `body_sync_traffic_t.state_records_sent` and the metric
-`records_to_guest` (fields inserted: a layout change); 0.26.0 makes touch an
+`records_to_guest` (fields inserted: a layout change); 0.27.0 lets a body taken
+by touch pass another player's character and touchable things, latches a touch
+made while its claim waits, sends a release at stillness as rest, and adds the
+scenario word `touch heavy` (`body_sync_scenario_t.touch_heavy` inserted: a
+layout change) with the scenarios `touch_heavy` and `touch_host_in_pile`; 0.26.0 makes touch an
 endpoint's choice per body (`body_sync_set_touchable`, false at bind) in place
 of the LIGHT class, so a heavy chair a guest walks into is hers too; 0.25.0 adds
 `body_sync_claim_touched` and `body_sync_set_touchable` (authority by touch), ends a flight only on a
