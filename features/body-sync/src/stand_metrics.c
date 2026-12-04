@@ -375,6 +375,7 @@ static const struct {
     {"claims.count", STAND_UNIT_COUNT},          {"claims_rejected.count", STAND_UNIT_COUNT}, {"claims_format.count", STAND_UNIT_COUNT},
     {"claims_repeat.count", STAND_UNIT_COUNT},   {"claim_effects.count", STAND_UNIT_COUNT},   {"claims_overflow.count", STAND_UNIT_COUNT},
     {"claims_idle.count", STAND_UNIT_COUNT},     {"carry_gap.max", STAND_UNIT_LENGTH},       {"join_drift.max", STAND_UNIT_LENGTH},       {"claims_ended.count", STAND_UNIT_COUNT},
+    {"touch_claims.min", STAND_UNIT_COUNT},    {"guest_owned.end", STAND_UNIT_COUNT},
     {"own_ticks.max", STAND_UNIT_TICKS},
     {"cues_played.count", STAND_UNIT_COUNT},     {"cues_expected.count", STAND_UNIT_COUNT},   {"cue_echoes.count", STAND_UNIT_COUNT},
     {"cue_seen.count", STAND_UNIT_COUNT},        {"cue_refused.count", STAND_UNIT_COUNT},
@@ -624,6 +625,10 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = (double)m->claims_idle;
         } else if (strcmp(name, "claims_ended.count") == 0) {
             v = (double)m->claims_ended;
+        } else if (strcmp(name, "touch_claims.min") == 0) {
+            v = (double)m->touch_claims;
+        } else if (strcmp(name, "guest_owned.end") == 0) {
+            v = (double)m->owned_end;
         } else if (strcmp(name, "cues_played.count") == 0) {
             v = (double)m->cues_played;
         } else if (strcmp(name, "cues_expected.count") == 0) {
@@ -1004,6 +1009,12 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         put(&j, ",");
         key(&j, "claims_ended");
         putf(&j, "%u", gm->claims_ended);
+        put(&j, ",");
+        key(&j, "touch_claims");
+        putf(&j, "%u", gm->touch_claims);
+        put(&j, ",");
+        key(&j, "guest_owned_end");
+        putf(&j, "%u", gm->owned_end);
         put(&j, ",");
         key(&j, "claims_overflow");
         putf(&j, "%u", gm->claims_overflow);

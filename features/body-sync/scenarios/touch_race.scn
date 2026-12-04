@@ -1,0 +1,19 @@
+# Two guests walk into one pile from its south and north sides at the same moment. Each takes the
+# boxes she meets first; a box both reach goes to the claim the host hears first and the other's
+# copy turns back, so every box ends with one owner and, at rest, back with the host.
+scenario touch_race
+scene pile60_four
+seed 37
+guests 2
+end 12s
+
+net g1 rtt 100ms jitter 10ms loss 1%
+net g2 rtt 160ms jitter 10ms loss 1%
+
+p1 walk 2.0 1.2 speed 2.5 as south
+p2 walk 2.0 -1.2 speed 2.5 as north
+
+expect result south done
+expect result north done
+expect touch_claims.min >= 2
+expect guest_owned.end <= 0

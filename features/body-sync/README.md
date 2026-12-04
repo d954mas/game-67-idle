@@ -44,7 +44,7 @@ one process or in two.
 
 | Header | What it gives |
 |---|---|
-| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact reports (`check_contact`, with the reporter's `contact_epoch`), the tick (`receive_state`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`), `render_offset`, `traffic` by kind, `meets_characters` and `round_trip`. Includes Box3D. |
+| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `claim_touched`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact reports (`check_contact`, with the reporter's `contact_epoch`), the tick (`receive_state`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`), `render_offset`, `traffic` by kind, `meets_characters` and `round_trip`. Includes Box3D. |
 | `features/body_sync/body_sync_coop.h` | The adapter (target `body_sync_coop`): `create` from a config holding the link, the seam's config and the world callbacks; `poll` for WELCOME, READY, SEAT_JOINED, SEAT_LEFT, CLOSED, RECORD, CHARACTER, SPAWNED, UNBOUND; `apply`, `claim`/`release`, `poll_claim`/`answer`, `spawn`, `unbind`, `bind_character`, `send_record` (FIFO per seat, `SHEDDABLE`), `end_tick`; `seam`, `session`, `ready`, `tick`, `stats`, `session_stats`, `refuse`, `leave`, `config_key`. The envelope is a family byte on every record: SEAM (spawn as a one-entry table, unbind, character) or GAME (the game's bytes). |
 | `features/body_sync/body_sync_types.h` | The seam's plain numbers and types without Box3D. |
 | `features/body_sync/body_sync_table.h` | A late joiner's table as bytes with no Box3D: its entry (id, owner, number, hold, holder, flags, base type, source, pose and velocities), `encode`, the joiner's limits, and `check`, which refuses the whole table on any field out of place before any of it is applied. |
@@ -519,13 +519,35 @@ claimant's state at that tick), not on the host's late copy.
 
 The host owns every free body. A guest owns what she claims and the host
 grants: a body in her hand (`BODY_SYNC_HOLD_UNTIL_RELEASE`) and, once she lets it
-go, its flight (`BODY_SYNC_HOLD_UNTIL_SETTLED`). Everything else she shows
-through playback. There is no other hold: a claim with a hold past
-`UNTIL_SETTLED` is FORMAT, never asserted.
+go, its flight (`BODY_SYNC_HOLD_UNTIL_SETTLED`), and what her bodies push
+(authority by interaction, Fiedler's "Networking for Physics Programmers").
+Everything else she shows through playback. There is no other hold: a claim
+with a hold past `UNTIL_SETTLED` is FORMAT, never asserted.
 
-- **When a flight ends.** At its first contact with a body that is not
-  static, when it sleeps, or after 600 ticks of flight (10 s at 60 Hz,
-  `SYNC_POLICY_AGE_TICKS`): one rolling on a floor for ever goes back too.
+- **Authority by touch.** A LIGHT copy passes through her character, so on her
+  screen a pile of the host's would answer her push a round trip and a playback
+  delay late (170 to 370 ms measured in a game). `body_sync_claim_touched`,
+  called before her step, claims every LIGHT copy of the host's that nobody
+  holds, not in flight and with a dynamic base, which her character, or a body
+  she took by touch, moving at 0.5 m/s or 2 rad/s (`SYNC_POLICY_TOUCH_SPEED`),
+  is about to meet: within its shapes' bounds grown by one step of its motion and a
+  margin, the filters colliding once the copy is local. What it claims is
+  searched from in turn, so a pile in contact goes over within the call and her
+  step pushes it as a solo world would. The host answers these claims as any:
+  first claim wins, and a body another guest has stays hers (no ping-pong). A
+  settling pile does not start a touch, or each box that went back at rest
+  would be taken again by a neighbour still moving. A throw takes nothing by
+  touch: its flight still goes back at its first touch of the host's bodies,
+  which keeps a throw's push as solo on the host (the margins of `mug_table_*`)
+  and its target's effect the host's to judge.
+- **When a flight ends.** At its first contact with a body that is neither
+  static nor one its owner simulates (a copy there, or a body the seam does not
+  know), when it sleeps or has been still (below 0.05 m/s and 0.1 rad/s,
+  `SYNC_POLICY_STILL_*`) for 0.5 s, or after 600 ticks of flight (10 s at 60 Hz,
+  `SYNC_POLICY_AGE_TICKS`): one rolling on a floor for ever goes back too. A
+  pile she took keeps her authority while it meets her character and her other
+  bodies, and comes back as each box rests; stillness counts as rest because a
+  box leaning on a character that never sleeps never sleeps either.
   Ending a flight only at rest instead keeps the thrower judging contacts with
   the host's bodies, which the host meets through a copy a delay late, so one
   side no longer judges a contact (measured on the stand's random sweep: a third
@@ -1369,7 +1391,12 @@ host's world plays it on the host's own timeline (a guest keeps one timeline)
 and cues at the host's tick, removing `body_sync_seat_line_tick`,
 `body_sync_cues_relay_tick` and `body_sync_cue_origin_t.relayed_any` and
 `.relayed`, and adds `body_sync_traffic_t.state_records_sent` and the metric
-`records_to_guest` (fields inserted: a layout change); 0.22.0 moves ownership
+`records_to_guest` (fields inserted: a layout change); 0.25.0 adds
+`body_sync_claim_touched` (authority by touch), ends a flight only on a
+body its owner does not simulate and at stillness as at sleep, and adds the
+metrics `touch_claims.min` and `guest_owned.end` (fields `touch_claims` and
+`owned_end` appended to `body_sync_guest_metrics_t`) and the scenarios
+`touch_pile`, `touch_race` and `touch_return`; 0.22.0 moves ownership
 into the state stream by epoch (owner, epoch and an intent NONE, CLAIM,
 RELEASE or CANCEL in every record, `SYNC_PROTOCOL` 10) and judges contact reports by epoch
 and grace, removing the seam's reliable records (their receive, peek and pop

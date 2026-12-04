@@ -96,6 +96,9 @@ extern "C" {
      aligned_gap.max aligned_gap.p95 local_correction.max [m]   local_turn.max [deg]
      claims.count claims_overflow.count claims_repeat.count claims_rejected.count claims_idle.count
      claim_effects.count claims_format.count claims_ended.count [claims]
+     touch_claims.min [claims]: bodies a guest took by touch (body_sync_claim_touched), the fewest of the guests
+     guest_owned.end [bodies]: bodies the host has under this guest's authority when the run ends,
+       her character left out (0: everything she took came back)
      cues_played.count cues_expected.count cue_echoes.count cue_seen.count cue_refused.count [cues]:
        on this guest's world, the cues (body_sync_cues.h) it played and should have played once
        each (its own, and the host's copies of the accepted ones), its own cues that came back
@@ -243,6 +246,8 @@ typedef struct body_sync_guest_metrics {
     /* Of the claims the seam's gate let through, those it judged after the agent's ownership had
        ended (the release before the claim of a flight a heavy body ends). */
     uint32_t claims_ended;
+    uint32_t touch_claims; /* bodies this guest took by touch */
+    uint32_t owned_end;    /* bodies the host has under this guest when the run ends, her character left out */
     /* Cues on this guest's world (see "cues" above). */
     uint32_t cues_played, cues_expected, cue_echoes, cue_seen, cue_refused;
     uint32_t cues_heard, cue_early, cue_shed;

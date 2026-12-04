@@ -40,6 +40,10 @@ stand_limits_t stand_limits_of(const body_sync_scene_t *scene);
 /* Slack the host grants a claim measured on its own, older, world: it shows a guest's
    character one way plus the playback delay late, and 1 m is 280 ms at walking speed. */
 #define STAND_CLAIM_SLACK_M 1.0f
+/* A guest takes by touch what lies within this of a moving body of hers, at most this many a tick
+   (body_sync_claim_touched): a pile in contact, not the room. */
+#define STAND_TOUCH_MARGIN_M 0.03f
+#define STAND_TOUCH_MAX 32u
 
 /* ---- random draws (splitmix64: tiny, seedable, the same on every platform) ---- */
 

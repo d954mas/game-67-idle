@@ -3,9 +3,9 @@
 
 /* The authority policy: every handover the caller does not ask for. Pure C, no Box3D: the shell
    gathers a body's contacts and motion, sync_authority asks these calls and moves the body as they
-   say. The host owns every free body. A body a guest threw or dropped (a hold until settled) goes
-   back to the host at its first touch of a body that is not static, when it sleeps, or after
-   SYNC_POLICY_AGE_TICKS of flight. */
+   say. The host owns every free body. A body a guest threw, dropped or took by touch (a hold until
+   settled) goes back to the host at its first touch of a body that is neither static nor one its
+   owner simulates, when it sleeps, or after SYNC_POLICY_AGE_TICKS of flight. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -15,12 +15,22 @@
 #define SYNC_POLICY_QUIET_RAD 0.004f
 /* No throw owns a body for ever: ticks of flight before it goes back. */
 #define SYNC_POLICY_AGE_TICKS 600u
+/* A guest's body takes the LIGHT copies it is about to meet (body_sync_claim_touched) only from
+   this speed (m/s) or spin (rad/s): a walk or a throw, not a settling pile, which would take back
+   each neighbour that went back to the host at rest a moment before it. */
+#define SYNC_POLICY_TOUCH_SPEED 0.5f
+#define SYNC_POLICY_TOUCH_SPIN 2.0f
+/* A body slower than both (m/s, rad/s) is still; a flight still for SYNC_POLICY_STILL_S rests,
+   asleep or not (a pile leaning on a character that never sleeps keeps its island awake). */
+#define SYNC_POLICY_STILL_SPEED 0.05f
+#define SYNC_POLICY_STILL_SPIN 0.1f
+#define SYNC_POLICY_STILL_S 0.5f
 /* A thrown or dropped body's flight (a hold until settled), after a step: true when it goes back
    to the host (on the host: the hold ends). One that never sleeps and meets nothing but static
    bodies (rolling on a floor) goes back after SYNC_POLICY_AGE_TICKS of flight. */
 typedef struct sync_policy_flight_in {
-    bool asleep;
-    bool touched_body; /* began touching a body that is neither static nor its last holder */
+    bool asleep; /* or still for SYNC_POLICY_STILL_S */
+    bool touched_body; /* began touching a body that is neither static, its last holder, nor simulated by its owner */
     uint32_t age;      /* ticks in a row this side has flown it */
 } sync_policy_flight_in_t;
 bool sync_policy_flight_returns(const sync_policy_flight_in_t *in);

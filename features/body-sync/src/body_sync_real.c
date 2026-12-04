@@ -57,6 +57,8 @@ typedef struct entry {
     bool waited;        /* playback waited at its newest snapshot last tick... */
     uint32_t waited_at; /* ...this one, by its tick */
     uint32_t flight_ticks; /* collects in a row this side has flown it (a hold until settled) */
+    uint32_t still_ticks;  /* of them, the last in a row it was still (SYNC_POLICY_STILL_SPEED) */
+    bool by_touch;         /* local since body_sync_claim_touched took it, no other claim since */
     /* A guest's claim goes on from the pose this side shows. */
     bool keep_own;
     uint16_t place_wait; /* ticks a placement has waited on a body this side simulates, from its first */
@@ -370,6 +372,9 @@ static void place(body_sync_t *s, entry_t *e, const float position[3], const flo
 
 body_sync_result_t body_sync_claim(body_sync_t *s, body_sync_id_t id, body_sync_hold_t hold) {
     body_sync_result_t r = sync_authority_claim(&s->authority, id, hold);
+    if (r == BODY_SYNC_OK) {
+        s->entries[body_sync_id_slot(id)].by_touch = false;
+    }
     /* The claim makes the body the caller's at once, and the caller may move it before the next
        apply (a grab carries it to the hand): it takes over now, from the pose the claimant shows,
        as a take does. A placement at the newest state would leave its jump in the render offset,
@@ -1310,6 +1315,7 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
         if (!e->copy_mode) {
             e->placed = false;
             e->took = false;
+            e->by_touch = false;
             if (e->body_class == BODY_SYNC_CLASS_LIGHT && !e->meets_characters) {
                 sync_masks_clear(&e->masks, e->body, s->config.character_category);
             }
@@ -1531,8 +1537,147 @@ void body_sync_apply(body_sync_t *s, uint32_t tick) {
     release_filters(s);
 }
 
-/* A begin-touch of `body` with a body that is neither static nor `ignore`. */
-static bool touched_moving(const b3ContactEvents *events, b3BodyId body, b3BodyId ignore) {
+/* ---- claims by touch ---- */
+
+typedef struct touch_query {
+    body_sync_t *s;
+    b3Filter source; /* the searching shape's filter */
+    b3AABB box;      /* its bounds grown by its step */
+    body_sync_id_t *claimed;
+    uint32_t max, count;
+    uint16_t queue[BODY_SYNC_BODIES_MAX]; /* claimed slots, searched from in turn */
+    uint32_t found_count;
+    uint16_t found[BODY_SYNC_BODIES_MAX]; /* one query's finds: claimed after it, the tree unchanged under it */
+} touch_query_t;
+
+/* A LIGHT copy a guest may take by touch: the host's, free, not in flight, falling when free. */
+static bool touchable(const body_sync_t *s, uint32_t slot) {
+    const sync_authority_body_t *a = &s->authority.bodies[slot];
+    const entry_t *e = &s->entries[slot];
+    if (!a->bound || !e->copy_mode || e->body_class != BODY_SYNC_CLASS_LIGHT || sync_authority_local(&s->authority, a) ||
+        !b3Body_IsValid(e->body)) {
+        return false;
+    }
+    body_sync_authority_t now;
+    sync_authority_describe(&s->authority, a, &now);
+    return now.seat == BODY_SYNC_SEAT_HOST && now.holder == BODY_SYNC_ID_NONE && now.hold != BODY_SYNC_HOLD_UNTIL_SETTLED && !now.base_kinematic;
+}
+
+/* A copy's shape filter as it will be once local: the character bits the seam took put back. */
+static b3Filter filter_as_local(const entry_t *e, b3ShapeId shape) {
+    b3Filter f = b3Shape_GetFilter(shape);
+    for (int i = 0; e->masks.saved && i < e->masks.count; i++) {
+        if (B3_ID_EQUALS(e->masks.shapes[i], shape)) {
+            f.maskBits |= e->masks.taken[i];
+        }
+    }
+    return f;
+}
+
+static bool filters_collide(b3Filter a, b3Filter b) {
+    if (a.groupIndex == b.groupIndex && a.groupIndex != 0) {
+        return a.groupIndex > 0;
+    }
+    return (a.maskBits & b.categoryBits) != 0 && (a.categoryBits & b.maskBits) != 0;
+}
+
+static bool aabb_overlap(b3AABB a, b3AABB b) {
+    return a.lowerBound.x <= b.upperBound.x && b.lowerBound.x <= a.upperBound.x && a.lowerBound.y <= b.upperBound.y &&
+           b.lowerBound.y <= a.upperBound.y && a.lowerBound.z <= b.upperBound.z && b.lowerBound.z <= a.upperBound.z;
+}
+
+static bool touch_found(b3ShapeId shape, void *context) {
+    touch_query_t *t = context;
+    if (b3Shape_IsSensor(shape) || !aabb_overlap(b3Shape_GetAABB(shape), t->box)) {
+        return true;
+    }
+    uint32_t slot = hash_get(t->s, b3Shape_GetBody(shape));
+    if (slot >= BODY_SYNC_BODIES_MAX || !touchable(t->s, slot) || !filters_collide(t->source, filter_as_local(&t->s->entries[slot], shape))) {
+        return true;
+    }
+    for (uint32_t k = 0; k < t->found_count; k++) {
+        if (t->found[k] == slot) {
+            return true;
+        }
+    }
+    t->found[t->found_count++] = (uint16_t)slot;
+    return t->found_count < BODY_SYNC_BODIES_MAX;
+}
+
+static void touch_claim(touch_query_t *t) {
+    for (uint32_t k = 0; k < t->found_count && t->count < t->max; k++) {
+        uint32_t slot = t->found[k];
+        body_sync_id_t id = body_sync_id_make(slot, t->s->authority.bodies[slot].generation);
+        /* A claim takes the copy over at once: its type and filters change, so never inside a query. */
+        if (!touchable(t->s, slot) || body_sync_claim(t->s, id, BODY_SYNC_HOLD_UNTIL_SETTLED) != BODY_SYNC_OK || !body_sync_is_local(t->s, id)) {
+            continue;
+        }
+        t->s->entries[slot].by_touch = true;
+        if (t->claimed) {
+            t->claimed[t->count] = id;
+        }
+        t->queue[t->count++] = (uint16_t)slot;
+    }
+    t->found_count = 0;
+}
+
+/* Searches around every collidable shape of `body`, its bounds grown by its motion over one step
+   and `margin`. */
+static void touch_search(touch_query_t *t, b3BodyId body, float margin) {
+    b3ShapeId shapes[BODY_SYNC_SHAPES_MAX];
+    int n = b3Body_GetShapes(body, shapes, BODY_SYNC_SHAPES_MAX);
+    b3Vec3 v = b3Body_GetLinearVelocity(body);
+    float step[3] = {v.x * t->s->dt, v.y * t->s->dt, v.z * t->s->dt};
+    const b3QueryFilter all = {.categoryBits = UINT64_MAX, .maskBits = UINT64_MAX};
+    for (int i = 0; i < n && t->count < t->max; i++) {
+        if (b3Shape_IsSensor(shapes[i])) {
+            continue;
+        }
+        b3AABB box = b3Shape_GetAABB(shapes[i]);
+        box.lowerBound = (b3Vec3){box.lowerBound.x + fminf(step[0], 0.0f) - margin, box.lowerBound.y + fminf(step[1], 0.0f) - margin,
+                                  box.lowerBound.z + fminf(step[2], 0.0f) - margin};
+        box.upperBound = (b3Vec3){box.upperBound.x + fmaxf(step[0], 0.0f) + margin, box.upperBound.y + fmaxf(step[1], 0.0f) + margin,
+                                  box.upperBound.z + fmaxf(step[2], 0.0f) + margin};
+        t->source = b3Shape_GetFilter(shapes[i]);
+        t->box = box;
+        b3World_OverlapAABB(t->s->config.world, box, all, touch_found, t);
+        touch_claim(t);
+    }
+}
+
+uint32_t body_sync_claim_touched(body_sync_t *s, float margin, body_sync_id_t *claimed, uint32_t max) {
+    if (!s || is_host(s) || max == 0 || !(margin >= 0.0f)) {
+        return 0;
+    }
+    touch_query_t t = {.s = s, .claimed = claimed, .max = max < BODY_SYNC_BODIES_MAX ? max : BODY_SYNC_BODIES_MAX};
+    /* A touch starts from her character, or a body it took, in real motion
+       (SYNC_POLICY_TOUCH_SPEED). A throw is no source: its flight goes back at its first touch of
+       the host's bodies, which then meet it in the host's world as solo. */
+    for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX && t.count < t.max; slot++) {
+        const sync_authority_body_t *a = &s->authority.bodies[slot];
+        const entry_t *e = &s->entries[slot];
+        if (!a->bound || e->copy_mode || !sync_authority_local(&s->authority, a) || !b3Body_IsValid(e->body) ||
+            b3Body_GetType(e->body) != b3_dynamicBody || !b3Body_IsAwake(e->body) ||
+            (e->body_class != BODY_SYNC_CLASS_CHARACTER && !e->by_touch)) {
+            continue;
+        }
+        b3Vec3 v = b3Body_GetLinearVelocity(e->body), w = b3Body_GetAngularVelocity(e->body);
+        if (b3Length(v) < SYNC_POLICY_TOUCH_SPEED && b3Length(w) < SYNC_POLICY_TOUCH_SPIN) {
+            continue;
+        }
+        touch_search(&t, e->body, margin);
+    }
+    /* What it took is about to be pushed: what touches that goes over in the same call. */
+    for (uint32_t k = 0; k < t.count; k++) {
+        touch_search(&t, s->entries[t.queue[k]].body, margin);
+    }
+    return t.count;
+}
+
+/* A begin-touch of `body` with a body that is neither static, `ignore`, nor one this side
+   simulates: a flight meeting what its owner simulates goes on, so a body taken by touch keeps
+   its owner while it pushes her pile or meets her character. */
+static bool touched_moving(const body_sync_t *s, const b3ContactEvents *events, b3BodyId body, b3BodyId ignore) {
     for (int i = 0; i < events->beginCount; i++) {
         b3ShapeId a = events->beginEvents[i].shapeIdA, b = events->beginEvents[i].shapeIdB;
         if (!b3Shape_IsValid(a) || !b3Shape_IsValid(b)) {
@@ -1547,7 +1692,11 @@ static bool touched_moving(const b3ContactEvents *events, b3BodyId body, b3BodyI
         } else {
             continue;
         }
-        if (b3Body_GetType(other) != b3_staticBody && !B3_ID_EQUALS(other, ignore)) {
+        if (b3Body_GetType(other) == b3_staticBody || B3_ID_EQUALS(other, ignore)) {
+            continue;
+        }
+        uint32_t slot = hash_get(s, other);
+        if (slot >= BODY_SYNC_BODIES_MAX || !sync_authority_local(&s->authority, &s->authority.bodies[slot])) {
             return true;
         }
     }
@@ -1682,12 +1831,16 @@ void body_sync_collect(body_sync_t *s, uint32_t tick) {
         }
         bool flying = sync_authority_local(&s->authority, a) && a->hold == BODY_SYNC_HOLD_UNTIL_SETTLED;
         e->flight_ticks = flying ? e->flight_ticks + 1u : 0u;
+        e->still_ticks = flying ? e->still_ticks : 0u;
         if (flying) {
             const sync_authority_body_t *h = sync_authority_body_const(&s->authority, a->last_holder);
             b3BodyId ignore = h ? s->entries[body_sync_id_slot(a->last_holder)].body : b3_nullBodyId;
-            bool touched = touched_moving(&events, e->body, ignore);
-            sync_authority_settle(&s->authority, body_sync_id_make(slot, a->generation), !b3Body_IsAwake(e->body), touched,
-                                  e->flight_ticks);
+            bool touched = touched_moving(s, &events, e->body, ignore);
+            b3Vec3 v = b3Body_GetLinearVelocity(e->body), w = b3Body_GetAngularVelocity(e->body);
+            bool still = b3Length(v) < SYNC_POLICY_STILL_SPEED && b3Length(w) < SYNC_POLICY_STILL_SPIN;
+            e->still_ticks = still ? e->still_ticks + 1u : 0u;
+            bool rests = !b3Body_IsAwake(e->body) || (float)e->still_ticks * s->dt >= SYNC_POLICY_STILL_S;
+            sync_authority_settle(&s->authority, body_sync_id_make(slot, a->generation), rests, touched, e->flight_ticks);
         }
         if (sync_authority_local(&s->authority, a)) {
             sync_playback_forget_played(&s->playback, (uint16_t)slot);

@@ -343,6 +343,7 @@ struct body_sync_stand {
     uint32_t cue_capped[BODY_SYNC_ENDPOINTS_MAX]; /* claims whose cue the host's cap dropped, judged without it */
     uint32_t cue_implausible[BODY_SYNC_ENDPOINTS_MAX]; /* claims the host refused for a cue tick far from its picture */
     uint32_t claims_ended[BODY_SYNC_ENDPOINTS_MAX];
+    uint32_t touch_claims[BODY_SYNC_ENDPOINTS_MAX]; /* per guest: bodies it took by touch */
     stand_hand_t hands[STAND_BODIES_MAX]; /* host: per body, its last grab granted (stand_rules_in_throw_flight) */
     effect_t effects[EFFECTS_MAX];
     uint32_t effect_count;
@@ -1310,8 +1311,14 @@ static void answer_claims(body_sync_stand_t *st) {
         /* Only a throw of another guest's is caught (stand_rules_in_throw_flight): one she carries,
            pushes or was granted stays hers, so two catchers of one throw get it once and a caught
            body is not caught back until it is thrown again. */
-        bool caught = now.seat != BODY_SYNC_SEAT_HOST && now.seat != claim.seat;
-        bool granted = caught ? catch_in_reach(st, host, &claim, &t, &now) : stand_rules_grab(&t, claimant, st->scene.character.reach);
+        /* A settled hold claimed of a body that is not hers is a touch (body_sync_claim_touched):
+           the first toucher of a free body of the host's gets it, and a body another guest has
+           stays hers. */
+        bool touch = claim.hold == BODY_SYNC_HOLD_UNTIL_SETTLED && !claim.release && now.seat != claim.seat;
+        bool caught = !touch && now.seat != BODY_SYNC_SEAT_HOST && now.seat != claim.seat;
+        bool granted = touch    ? now.seat == BODY_SYNC_SEAT_HOST && now.holder == BODY_SYNC_ID_NONE && t.live && !t.character && !t.held
+                       : caught ? catch_in_reach(st, host, &claim, &t, &now)
+                                : stand_rules_grab(&t, claimant, st->scene.character.reach);
         int32_t grab = -1;
         for (uint32_t i = 0; i < st->scenario.action_count && grab < 0; i++) {
             const action_track_t *a = &st->actions[i];
@@ -2257,6 +2264,9 @@ static void endpoint_tick(body_sync_stand_t *st, endpoint_t *ep) {
     }
     character_tick(st, ep);
     own_before_step(st, ep);
+    if (!is_host_ep(ep)) {
+        st->touch_claims[ep->index] += body_sync_claim_touched(ep->sync, STAND_TOUCH_MARGIN_M, NULL, STAND_TOUCH_MAX);
+    }
     stand_world_step(ep->world);
     fire_contacts(st, ep);
     record_owner(ep, coop_session_tick(ep->session)); /* the tick its state packets carry */
@@ -4277,6 +4287,15 @@ static void evaluate(body_sync_stand_t *st) {
         gm->claim_effects = st->claim_effects[g];
         gm->claims_format = st->claims_format[g];
         gm->claims_ended = st->claims_ended[g];
+        gm->touch_claims = st->touch_claims[g];
+        gm->owned_end = 0;
+        for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
+            const stand_slot_t *body = &host->world->slots[slot];
+            body_sync_authority_t owner;
+            if (body->live && !body->character && body_sync_authority(host->sync, stand_world_id(host->world, slot), &owner) && owner.seat == g) {
+                gm->owned_end++;
+            }
+        }
     }
     r->action_count = st->scenario.action_count;
     for (uint32_t i = 0; i < st->scenario.action_count; i++) {

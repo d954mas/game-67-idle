@@ -260,6 +260,21 @@ bool body_sync_is_local(const body_sync_t *sync, body_sync_id_t id);
    still holding the grab claims once more. */
 body_sync_result_t body_sync_claim(body_sync_t *sync, body_sync_id_t id, body_sync_hold_t hold);
 
+/* Guest: authority by touch. Every LIGHT copy the host owns, nobody holds, not in flight (a hold
+   until settled) and with a dynamic base, that a body this endpoint simulates is about to meet, is
+   claimed with BODY_SYNC_HOLD_UNTIL_SETTLED: it takes over at once, as body_sync_claim, so this
+   endpoint's next step pushes it as a solo world would, with no round trip. "About to meet": a
+   shape of the copy lies within the bounds of a shape of this endpoint's own character, or of a
+   body this call took earlier, moving at 0.5 m/s or 2 rad/s, grown by its velocity over one step and `margin` metres, and the two shapes'
+   filters collide once the copy is local (the character bits put back). A body so taken is
+   searched from in turn, at rest or not, so a pile in contact goes over within the call. A throw
+   takes nothing: its flight goes back at its first touch of a copy, and the host meets it as solo. At most
+   `max` claims; their ids go to `claimed` when not NULL. Returns how many; 0 on the host.
+   Call it after body_sync_apply and the caller's own actions, before the step. The host answers
+   these claims as any (its default: granted while it owns the body and nobody holds it, so the
+   first claimant wins); the body comes back to it at rest (BODY_SYNC_HOLD_UNTIL_SETTLED). */
+uint32_t body_sync_claim_touched(body_sync_t *sync, float margin, body_sync_id_t *claimed, uint32_t max);
+
 /* The local endpoint gives the body back to the host with no holder; on the host it only clears
    the hold and the holder. INVALID when the body is not local here or no host is joined. A guest
    goes on simulating the body, its records carrying it as the final state, until the host's state
