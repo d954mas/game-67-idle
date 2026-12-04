@@ -1,4 +1,4 @@
-#include "features/steam_coop_lobby/steam_coop_lobby.h"
+#include "steam_coop_lobby_internal.h"
 
 #include "features/steam_platform/steam_platform.h"
 
@@ -30,6 +30,10 @@ static void steam_leave(void *user) {
     (void)user;
     steam_lobby_leave();
 }
+static void steam_forget(void *user) {
+    (void)user;
+    steam_lobby_forget();
+}
 static bool steam_set_data(void *user, const char *key, const char *value) {
     (void)user;
     return steam_lobby_set_data(key, value);
@@ -55,19 +59,18 @@ static uint64_t steam_self(void *user) {
     return steam_platform_user();
 }
 
-static const steam_coop_lobby_service_t STEAM_SERVICE = {NULL, steam_create, steam_join, steam_leave, steam_set_data, steam_data, steam_members, steam_presence, steam_next, steam_self};
+static const steam_coop_lobby_service_t STEAM_SERVICE = {NULL, steam_create, steam_join, steam_leave, steam_forget, steam_set_data, steam_data, steam_members, steam_presence, steam_next, steam_self};
 
 static bool service_complete(const steam_coop_lobby_service_t *s) {
-    return s->create != NULL && s->join != NULL && s->leave != NULL && s->set_data != NULL && s->data != NULL && s->members != NULL && s->set_join_presence != NULL &&
+    return s->create != NULL && s->join != NULL && s->leave != NULL && s->forget != NULL && s->set_data != NULL && s->data != NULL && s->members != NULL && s->set_join_presence != NULL &&
            s->next_event != NULL && s->self != NULL;
 }
 
-steam_coop_lobby_t *steam_coop_lobby_create(const steam_coop_lobby_config_t *config) {
+steam_coop_lobby_t *steam_coop_lobby_create_with_service(const steam_coop_lobby_config_t *config, const steam_coop_lobby_service_t *service) {
     if (config == NULL || config->max_members > STEAM_LOBBY_MEMBERS_MAX || config->virtual_port < 0 || config->virtual_port > STEAM_NET_LINK_VIRTUAL_PORT_MAX) {
         return NULL;
     }
-    const steam_coop_lobby_service_t *service = config->service != NULL ? config->service : &STEAM_SERVICE;
-    if (!service_complete(service)) {
+    if (service == NULL || !service_complete(service)) {
         return NULL;
     }
     coop_lobby_flow_config_t flow = config->flow;
@@ -82,17 +85,30 @@ steam_coop_lobby_t *steam_coop_lobby_create(const steam_coop_lobby_config_t *con
     }
     b->config = *config;
     b->config.max_members = config->max_members != 0 ? config->max_members : 4u;
-    b->config.service = NULL;
     b->service = *service;
     return b;
 }
 
+steam_coop_lobby_t *steam_coop_lobby_create(const steam_coop_lobby_config_t *config) { return steam_coop_lobby_create_with_service(config, &STEAM_SERVICE); }
+
+/* A dial-local guest in a lobby its own account owns: the host's window of this account. */
+static bool own_account_guest(const steam_coop_lobby_t *b) {
+    if (b->config.dial_local_port == 0 || coop_lobby_flow_is_host(&b->flow)) {
+        return false;
+    }
+    const uint64_t owner = coop_lobby_flow_host_id(&b->flow);
+    return owner == 0 || owner == b->service.self(b->service.user);
+}
+
 /* Steam counts an account once in a lobby, however many of its processes entered, and any one
    leaving takes the account out for all of them without telling the others; the empty lobby is
-   then gone (README, "One PC"). So a dial-local guest, the second window of the
-   host's account, never leaves: its leave would close the host's lobby. */
+   then gone (README, "One PC"). So the host's second window forgets the lobby: it frees itself
+   for the next lobby and leaves the host's membership standing. An owner not yet known (an enter
+   in flight) is taken as this account: the flag is for one-PC runs. */
 static void leave_lobby(steam_coop_lobby_t *b) {
-    if (b->config.dial_local_port == 0 || coop_lobby_flow_is_host(&b->flow)) {
+    if (own_account_guest(b)) {
+        b->service.forget(b->service.user);
+    } else {
         b->service.leave(b->service.user);
     }
 }
@@ -155,8 +171,9 @@ static void act(steam_coop_lobby_t *b, coop_lobby_action_t action) {
     case COOP_LOBBY_ACT_LEAVE:
         b->dial_waiting = false;
         leave_lobby(b);
-        push(b, STEAM_COOP_LOBBY_EVENT_ENDED, coop_lobby_flow_lobby(flow), coop_lobby_flow_reason(flow));
+        push(b, coop_lobby_flow_is_host(flow) ? STEAM_COOP_LOBBY_EVENT_LOBBY_LOST : STEAM_COOP_LOBBY_EVENT_ENDED, coop_lobby_flow_lobby(flow), coop_lobby_flow_reason(flow));
         return;
+    case COOP_LOBBY_ACT_LEAVE_LOBBY: leave_lobby(b); return;
     }
 }
 
@@ -236,14 +253,6 @@ void steam_coop_lobby_update(steam_coop_lobby_t *b, double now) {
     while (b->service.next_event(b->service.user, &event)) {
         take(b, &event, now);
     }
-    /* One account in two processes: the other one's leave took this host out of its lobby with
-       no event, and the empty lobby is gone. It reads as the kick it is. */
-    if (b->flow.config.dial_own_lobby && coop_lobby_flow_state(&b->flow) == COOP_LOBBY_HOSTING) {
-        uint64_t members[STEAM_LOBBY_MEMBERS_MAX];
-        if (b->service.members(b->service.user, members, STEAM_LOBBY_MEMBERS_MAX) == 0) {
-            act(b, coop_lobby_flow_kicked(&b->flow, coop_lobby_flow_lobby(&b->flow)));
-        }
-    }
     const coop_lobby_action_t action = coop_lobby_flow_update(&b->flow, now);
     act(b, action);
 }
@@ -280,7 +289,7 @@ bool steam_coop_lobby_dial_target(const steam_coop_lobby_t *b, steam_coop_lobby_
     if (b == NULL || out == NULL || !b->dial_waiting) {
         return false;
     }
-    if (b->config.dial_local_port != 0) {
+    if (own_account_guest(b)) {
         out->local_port = b->config.dial_local_port;
     } else {
         out->steam_id = coop_lobby_flow_host_id(&b->flow);

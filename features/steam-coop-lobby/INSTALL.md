@@ -29,11 +29,13 @@ publicly. Record its source and version from `feature.json` in the game's
    start, or the lobby of a `JOIN_REQUESTED` event. On `DIAL`,
    `steam_coop_lobby_open_guest_link` and a session on it; report the session's
    WELCOME (`steam_coop_lobby_seated`) and its close (`steam_coop_lobby_closed`,
-   then destroy session and link).
+   then destroy session and link). A session that fails to open is a close:
+   destroy the link and report `steam_coop_lobby_closed`.
 4. Each frame: `steam_platform_run_frame`, `steam_coop_lobby_update`,
    `steam_coop_lobby_next_event` until false.
-5. On `ENDED` a guest destroys its session and link if it has them; a host
-   keeps its run and may host again.
+5. On `ENDED` a guest destroys its session and link if it has them. On
+   `LOBBY_LOST` a host keeps its run and may host again.
+6. Teardown: the host link, then the binding, then `steam_platform_stop`.
 
 ## Verify
 

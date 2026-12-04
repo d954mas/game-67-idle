@@ -25,10 +25,14 @@ as it is, not wrapped).
 **Rules.**
 - A lobby event never ends a run a player sits in. A seated guest ignores
   `KICKED`, an owner change and a member's leave; only its session's close or
-  its own leave ends it. A host's session is never touched: `ENDED` on a host
-  means its lobby is gone, the run goes on with its seated guests (their seats
-  are the session's, `coop_lobby_admit`), and `steam_coop_lobby_host` opens a
-  new lobby for anyone new.
+  its own leave ends it. When its host is no longer in the lobby, a seated
+  guest leaves the lobby too and plays on: Steam would make it the owner, and
+  an invite or "Join Game" would then dial a player who hosts nothing; a joiner
+  reads `GONE` instead. A host's session is never touched: a host gets
+  `LOBBY_LOST`, never `ENDED`. Its run goes on with its seated guests (their
+  seats are the session's, `coop_lobby_admit`), and `steam_coop_lobby_host`
+  opens a new lobby for anyone new. `ENDED` is a guest's only: its join or run
+  is over.
 - Lobby data is untrusted and names no address. The binding reads only the
   card key; a guest dials the lobby's owner over P2P (`SetLobbyGameServer`'s
   owner SteamID, in Steam's terms), and the card and the session's handshake
@@ -36,6 +40,10 @@ as it is, not wrapped).
 - A Steam call refused at once ends the flow with the end its answer would have
   had (`CREATE_FAILED`, `ENTER_FAILED`); a guest link Steam will not open ends
   it with `TRANSPORT`.
+- Teardown order: the host link from `open_host_link`, then the binding, then
+  `steam_platform_stop`. The link calls `steam_coop_lobby_admit` with the
+  binding (steam_net_link has no way to change its admission once open), and
+  a stop leaves whatever lobby Steam still holds for the process.
 
 ## Public surface
 
@@ -43,12 +51,11 @@ as it is, not wrapped).
 
 | Call | What |
 |---|---|
-| `steam_coop_lobby_create(config)` / `destroy` | One binding: `build_key`, `max_members`, P2P `virtual_port`, the flow's timeouts, `dial_local_port`, an optional service double |
+| `steam_coop_lobby_create(config)` / `destroy` | One binding: `build_key`, `max_members`, P2P `virtual_port`, the flow's timeouts, `dial_local_port` |
 | `steam_coop_lobby_host` / `join(lobby)` / `leave` | Start or stop; a join takes a `JOIN_REQUESTED` lobby or `steam_lobby_launch_lobby` |
 | `steam_coop_lobby_update(now)` | Steam's lobby events and the flow's deadlines, once a frame after `steam_platform_run_frame` |
-| `steam_coop_lobby_next_event` | `HOSTING`, `DIAL`, `IN_ROOM`, `ENDED(reason)`, `JOIN_REQUESTED(lobby)` |
+| `steam_coop_lobby_next_event` | Host: `HOSTING`, `LOBBY_LOST(reason)`. Guest: `DIAL`, `IN_ROOM`, `ENDED(reason)`. Both: `JOIN_REQUESTED(lobby)` |
 | `steam_coop_lobby_open_host_link` / `open_guest_link` | The Steam link for this side, its admission set to the binding's |
-| `steam_coop_lobby_dial_target` | Where the waiting `DIAL` goes: the owner over P2P, or 127.0.0.1 |
 | `steam_coop_lobby_seated` / `closed(reason)` | The guest session's WELCOME and close |
 | `steam_coop_lobby_set_session` / `admit` | The host session whose held seats admission honours; the `admit` predicate |
 | `steam_coop_lobby_flow` | The flow, for state, reason and lobby |
@@ -62,11 +69,17 @@ steam_coop_lobby_update(lobby, now);
 while (steam_coop_lobby_next_event(lobby, &e)) {
     switch (e.type) {
     case STEAM_COOP_LOBBY_EVENT_HOSTING: /* enable "Invite" */ break;
+    case STEAM_COOP_LOBBY_EVENT_LOBBY_LOST: /* keep playing; host() again for a new lobby */ break;
     case STEAM_COOP_LOBBY_EVENT_DIAL:
         link = steam_coop_lobby_open_guest_link(lobby, &link_config);
-        if (link) coop = body_sync_coop_create(&(body_sync_coop_config_t){.link = link, ...}, why, sizeof why);
+        if (!link) break; /* the binding ended the flow: ENDED(TRANSPORT) is queued */
+        coop = body_sync_coop_create(&(body_sync_coop_config_t){.link = link, ...}, why, sizeof why);
+        if (!coop) {
+            net_link_destroy(link);
+            steam_coop_lobby_closed(lobby, NET_LINK_REASON_TRANSPORT, now);
+        }
         break;
-    case STEAM_COOP_LOBBY_EVENT_ENDED: /* guest: destroy coop and link if any; host: keep playing */ break;
+    case STEAM_COOP_LOBBY_EVENT_ENDED: /* destroy coop and link if any */ break;
     case STEAM_COOP_LOBBY_EVENT_JOIN_REQUESTED: /* idle: join; in a run: ask the player */ break;
     default: break;
     }
@@ -77,14 +90,22 @@ while (steam_coop_lobby_next_event(lobby, &e)) {
 A `DIAL` after a reported close is a redial inside coop-net's admission grace:
 the game destroyed the refused link and session when it reported the close.
 
+With body-sync, the card's `build_key` is the session's: `body_sync_coop_create`
+folds the seam into the handshake key, so the binding gets
+`build_key ^ body_sync_coop_config_key(&seam)` and a seam mismatch fails at the
+card, before any dial. The binding takes a key, not a seam: body-sync is
+another `L2` feature and the binding stays usable with a bare `coop_session`.
+
 ## One PC
 
 Two windows of one account meet through the full lobby flow with
 `--dial-local 127.0.0.1:<port>` on both: the host window opens its link on that
 port (`open_host_link`), the second, launched with `+connect_lobby <id>`,
 enters the lobby, checks the card and dials 127.0.0.1 instead of the owner.
-Only the explicit flag does this; it also sets `dial_own_lobby`, since the
-lobby's owner is the window's own account.
+Only the explicit flag does this, and only for a lobby the window's own account
+owns: a flagged window still dials a friend's lobby over P2P. It also sets
+`dial_own_lobby`. A flagged host listens on 127.0.0.1 only, so a friend on
+another PC cannot reach it.
 
 What Steam does with two processes of one account in one lobby (probe:
 `steam_coop_lobby_probe`, built with the SDK, never in CTest):
@@ -93,32 +114,37 @@ What Steam does with two processes of one account in one lobby (probe:
 - either process leaving (an explicit leave, or `steam_platform_stop`) takes
   the account out for both; the other process gets no event and the empty
   lobby is gone (a later enter reads GONE);
-- a killed process leaves nothing: the lobby and the membership stay.
+- a killed process leaves nothing: the lobby and the membership stay;
+- a process that drops the lobby with `steam_lobby_forget` and then stops
+  never calls `LeaveLobby`, and the membership stays as after a kill.
 
-So a dial-local guest never leaves the lobby itself (its end would close the
-host's), and a host of a one-account run reads its account gone from the
-member list as `KICKED`. A second window that quits normally still takes the
-lobby with it: the host reads `KICKED`, keeps the run and the seat, and hosts
-again for the next window.
+So the second window forgets the lobby instead of leaving it: it is free to
+enter the next lobby or host, a retry after a timed-out enter goes ahead, and
+the host keeps its lobby when the window quits. An enter still in flight is
+taken as one into the own account's lobby and forgotten too.
 
 ## Validation
 
 - `test_steam_coop_lobby` (`core`, no Steam, with and without the SDK): a
   service double feeds Steam's events. A host's create, card, presence,
-  `HOSTING` and close; each Steam call refused at once (create, card, enter,
-  guest link) ending with its reason; a card naming an address reading
+  `HOSTING` and `LOBBY_LOST`; each Steam call refused at once (create, card,
+  enter, guest link) ending with its reason; `FULL`, `GONE` and `DENIED`
+  answers ending a guest with theirs; a card naming an address reading
   `FORMAT`, only the card key read, the owner dialed over P2P, 127.0.0.1 only
-  with `dial_local_port`, the card still checked then, an own lobby refused
-  without it; the flag's parser on one loopback port and every refusal; a
+  with `dial_local_port` and an own-account lobby, a friend's lobby over P2P
+  with the flag, the card still checked, an own lobby refused without it; the flag's parser on one loopback port and every refusal; a
   redial handing out one `DIAL` after the wait and final past the grace; an
   invite during a run handed over and not followed; two coop sessions on
   net-link's simulator where `KICKED`, an owner change and a member's leave
   reach both sides of a seated run and close nothing, the host's lobby ends
   and reopens while the run goes on, the held seat alone admits the guest and
-  nobody else, and the run ends by its session; an unseated guest ending on
-  each event; a late card read on `DATA`, a missing one `NO_CARD`, a refused
-  value `FORMAT`; one-account windows keeping the shared lobby; configs out of
-  range; the event queue keeping the newest.
+  nobody else, and the run ends by its session; the host leaving its lobby
+  mid-run and the seated guest leaving it too while both play on; an unseated
+  guest ending on each event; a late card read on `DATA`, a missing one
+  `NO_CARD`, a refused value `FORMAT`; one-account windows over a double that
+  keeps Steam's one-lobby state: the second window forgets, never leaves, then
+  joins the host's next lobby and retries after a timed-out enter; configs out
+  of range; the event queue keeping the newest.
 - `steam_coop_lobby_live` (SDK, `slow`, Spacewar 480, exit 77 without a
   client): the host's lobby and card, a guest of the same process from a
   `+connect_lobby` string to the room over an admitted P2P self-dial; a
@@ -127,8 +153,7 @@ again for the next window.
   refused with 1015 once it is freed; another build, a later protocol, a
   malformed and a control-byte card refused before any dial; and two windows,
   the second launched with `--dial-local` and `+connect_lobby`, reaching the
-  room over 127.0.0.1, the host reading `KICKED` when it quits while the seat
-  stays held. `steam_coop_lobby_live_no_client` and `_required` run its
+  room over 127.0.0.1, and the host keeping its lobby after the second quits. `steam_coop_lobby_live_no_client` and `_required` run its
   no-client path.
 - Not yet run: a second account (invites, another member's leave and an owner
   change from Steam itself, P2P between machines): T0044.
@@ -144,5 +169,7 @@ rules above.
 
 The game chooses the build key, the lobby size, the P2P port, the flow's
 timeouts, what it shows for each event and reason, and whether a join request
-in a run is offered to the player. Another service (a test, another platform)
-plugs in through `steam_coop_lobby_service_t`. Install: [INSTALL.md](INSTALL.md).
+in a run is offered to the player. Another lobby service is not a plug-in
+here: it writes its own binding against `coop_lobby.h`. The service table in
+`src/steam_coop_lobby_internal.h` is this feature's test seam. Install:
+[INSTALL.md](INSTALL.md).

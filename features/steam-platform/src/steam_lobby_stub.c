@@ -17,6 +17,7 @@ bool steam_lobby_join(uint64_t lobby) {
 }
 
 void steam_lobby_leave(void) {}
+void steam_lobby_forget(void) {}
 
 uint64_t steam_lobby_current(void) { return 0; }
 

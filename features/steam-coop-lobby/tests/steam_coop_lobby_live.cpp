@@ -1,12 +1,12 @@
 /* The binding live on the developer's Steam client as Spacewar (480), on one account: a host's
    lobby and card, a guest of the same process reaching the room over an admitted P2P self-dial,
-   a KICKED at the seated run that ends the host's lobby and neither session, the seat held after
+   a KICKED at the seated run that loses the host's lobby and ends neither session, the seat held after
    the lobby is gone and a stranger refused once it is freed, other builds refused before any
    dial; then two windows of the account, the second launched with `+connect_lobby` and
-   `--dial-local`, reaching the room over 127.0.0.1 through the lobby flow, and the host reading
-   its lobby lost when that window quits. SteamIDs are never printed. */
+   `--dial-local`, reaching the room over 127.0.0.1 through the lobby flow, and the host keeping
+   its lobby when that window quits. SteamIDs are never printed. */
 
-#include "features/steam_coop_lobby/steam_coop_lobby.h"
+#include "steam_coop_lobby_internal.h"
 #include "steam_live.hpp"
 #include "steam_live_p2p.hpp"
 #include "steam_net_link_harness.hpp"
@@ -66,6 +66,7 @@ const steam_coop_lobby_service_t *tee_service(int i, bool leaves) {
     t.service.create = [](void *, uint32_t n) { return steam_lobby_create(n); };
     t.service.join = [](void *, uint64_t lobby) { return steam_lobby_join(lobby); };
     t.service.leave = leaves ? +[](void *) { steam_lobby_leave(); } : +[](void *) {};
+    t.service.forget = leaves ? +[](void *) { steam_lobby_forget(); } : +[](void *) {};
     t.service.set_data = [](void *, const char *key, const char *value) { return steam_lobby_set_data(key, value); };
     t.service.data = [](void *, const char *key, char *out, size_t size) { return steam_lobby_data(key, out, size); };
     t.service.members = [](void *, uint64_t *out, uint32_t capacity) { return steam_lobby_members(out, capacity); };
@@ -125,8 +126,7 @@ steam_coop_lobby_t *binding_of(int tee_index, int virtual_port, bool own_lobby, 
     config.virtual_port = virtual_port;
     config.flow.dial_own_lobby = own_lobby;
     config.dial_local_port = dial_local_port;
-    config.service = tee_index >= 0 ? tee_service(tee_index, leaves) : nullptr;
-    steam_coop_lobby_t *b = steam_coop_lobby_create(&config);
+    steam_coop_lobby_t *b = tee_index >= 0 ? steam_coop_lobby_create_with_service(&config, tee_service(tee_index, leaves)) : steam_coop_lobby_create(&config);
     TEST_ASSERT_NOT_NULL(b);
     return b;
 }
@@ -193,6 +193,7 @@ void pump(duo &d) {
 const char *event_name(steam_coop_lobby_event_type_t type) {
     switch (type) {
     case STEAM_COOP_LOBBY_EVENT_HOSTING: return "HOSTING";
+    case STEAM_COOP_LOBBY_EVENT_LOBBY_LOST: return "LOBBY_LOST";
     case STEAM_COOP_LOBBY_EVENT_DIAL: return "DIAL";
     case STEAM_COOP_LOBBY_EVENT_IN_ROOM: return "IN_ROOM";
     case STEAM_COOP_LOBBY_EVENT_ENDED: return "ENDED";
@@ -220,7 +221,7 @@ void test_the_binding_reaches_the_room_and_a_kick_closes_no_seated_run(void) {
     TEST_ASSERT_TRUE(steam_coop_lobby_host(host.binding, steam_live::now_s()));
     TEST_ASSERT_TRUE(steam_live::pass_until(20.0, [&] {
         frame();
-        return host.has(STEAM_COOP_LOBBY_EVENT_HOSTING) || host.has(STEAM_COOP_LOBBY_EVENT_ENDED);
+        return host.has(STEAM_COOP_LOBBY_EVENT_HOSTING) || host.has(STEAM_COOP_LOBBY_EVENT_LOBBY_LOST);
     }));
     steam_coop_lobby_event_t hosting{};
     TEST_ASSERT_TRUE(host.take(STEAM_COOP_LOBBY_EVENT_HOSTING, &hosting));
@@ -268,8 +269,8 @@ void test_the_binding_reaches_the_room_and_a_kick_closes_no_seated_run(void) {
     frame();
     TEST_ASSERT_TRUE(guest.take(STEAM_COOP_LOBBY_EVENT_IN_ROOM));
 
-    /* Steam's KICKED and a member's leave, fed raw while the guest sits: the host's lobby ends,
-       the guest's flow and both sessions go on. */
+    /* Steam's KICKED and a member's leave, fed raw while the guest sits: the host loses its
+       lobby, the guest's flow and both sessions go on. */
     const uint64_t member = CSteamID(424242u, k_unSteamUserDefaultInstance, k_EUniversePublic, k_EAccountTypeIndividual).ConvertToUint64();
     auto feed = [](const auto &raw) { TEST_ASSERT_TRUE(steam_platform_internal_feed(std::decay_t<decltype(raw)>::k_iCallback, &raw, sizeof raw)); };
     feed(LobbyChatUpdate_t{lobby, member, member, k_EChatMemberStateChangeEntered});
@@ -281,7 +282,8 @@ void test_the_binding_reaches_the_room_and_a_kick_closes_no_seated_run(void) {
         return false;
     });
     steam_coop_lobby_event_t ended{};
-    TEST_ASSERT_TRUE(host.take(STEAM_COOP_LOBBY_EVENT_ENDED, &ended));
+    TEST_ASSERT_TRUE(host.take(STEAM_COOP_LOBBY_EVENT_LOBBY_LOST, &ended));
+    TEST_ASSERT_FALSE(host.has(STEAM_COOP_LOBBY_EVENT_ENDED));
     printf("a kick at the seated run: host %s, guest %s, sessions closed %u\n", coop_lobby_end_name(ended.reason),
            coop_lobby_state_name(coop_lobby_flow_state(steam_coop_lobby_flow(guest.binding))), d.closed);
     TEST_ASSERT_EQUAL_UINT32(COOP_LOBBY_END_KICKED, ended.reason);
@@ -519,9 +521,9 @@ int guest_window(int argc, char **argv) {
 }
 
 /* Done when, third item, live: the second window reaches the room over 127.0.0.1 only because
-   of its explicit flag, through the same lobby flow and card check the invite path takes. Its
-   quit takes the account out of the lobby (Steam counts the account once); the host reads KICKED
-   for its lobby and keeps the run. */
+   of its explicit flag, through the same lobby flow and card check the invite path takes. It
+   forgets the lobby as it quits, so the account stays in (Steam counts it once) and the host
+   keeps its lobby: a second window started after it enters the same lobby and sits again. */
 void test_two_windows_reach_the_room_over_dial_local(void) {
     const uint16_t port = local_port();
     side host;
@@ -543,32 +545,36 @@ void test_two_windows_reach_the_room_over_dial_local(void) {
 
     char arguments[128];
     snprintf(arguments, sizeof arguments, "--window-guest --dial-local 127.0.0.1:%u +connect_lobby %llu", static_cast<unsigned>(port), static_cast<unsigned long long>(hosting.lobby));
-    child c;
-    TEST_ASSERT_TRUE_MESSAGE(spawn(&c, arguments), "the second window did not start");
-    const double began = steam_live::now_s();
-    while (running(&c) && steam_live::now_s() - began < 60.0) {
-        steam_live::pass(0.01);
-        host.update();
-        pump(d);
+    for (int window = 0; window < 2; window++) {
+        d.left_kept = false;
+        child c;
+        TEST_ASSERT_TRUE_MESSAGE(spawn(&c, arguments), "the second window did not start");
+        const double began = steam_live::now_s();
+        while (running(&c) && steam_live::now_s() - began < 60.0) {
+            steam_live::pass(0.01);
+            host.update();
+            pump(d);
+        }
+        if (running(&c)) {
+            kill_child(&c);
+        }
+        const int code = code_of(&c);
+        steam_live::pass_until(10.0, [&] {
+            host.update();
+            pump(d);
+            return d.left_kept;
+        });
+        uint64_t members[4];
+        const uint32_t count = steam_lobby_members(members, 4);
+        const bool self_in = count > 0 && members[0] == self_id();
+        printf("window %d exited %d; host: seat joined %s, kept after the quit %s, lobby lost %s, account in it %s\n", window + 2, code, d.joined ? "yes" : "no",
+               d.left_kept ? "yes" : "no", host.has(STEAM_COOP_LOBBY_EVENT_LOBBY_LOST) ? "yes" : "no", self_in ? "yes" : "no");
+        TEST_ASSERT_EQUAL_INT(0, code);
+        TEST_ASSERT_TRUE(d.joined);
+        TEST_ASSERT_FALSE(host.has(STEAM_COOP_LOBBY_EVENT_LOBBY_LOST));
+        TEST_ASSERT_TRUE(steam_lobby_current() == hosting.lobby);
+        TEST_ASSERT_TRUE(self_in);
     }
-    if (running(&c)) {
-        kill_child(&c);
-    }
-    const int code = code_of(&c);
-    bool lost = false;
-    steam_live::pass_until(10.0, [&] {
-        host.update();
-        pump(d);
-        lost = lost || host.has(STEAM_COOP_LOBBY_EVENT_ENDED);
-        return lost && d.left_kept;
-    });
-    steam_coop_lobby_event_t ended{};
-    host.take(STEAM_COOP_LOBBY_EVENT_ENDED, &ended);
-    printf("window 2 exited %d; host: seat joined %s, kept after the quit %s, lobby %s\n", code, d.joined ? "yes" : "no", d.left_kept ? "yes" : "no",
-           ended.type != 0 ? coop_lobby_end_name(ended.reason) : "still open");
-    TEST_ASSERT_EQUAL_INT(0, code);
-    TEST_ASSERT_TRUE(d.joined);
-    TEST_ASSERT_EQUAL_UINT32(COOP_LOBBY_END_KICKED, ended.reason);
     TEST_ASSERT_TRUE(coop_session_holds(d.host, self_id()));
     steam_coop_lobby_set_session(host.binding, nullptr);
     coop_session_destroy(d.host);

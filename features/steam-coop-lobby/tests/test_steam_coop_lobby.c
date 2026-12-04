@@ -3,7 +3,7 @@
    no lobby event closes a seated run on either side. */
 
 #include "features/net_link/net_link_sim.h"
-#include "features/steam_coop_lobby/steam_coop_lobby.h"
+#include "steam_coop_lobby_internal.h"
 #include "unity.h"
 
 #include <stdio.h>
@@ -25,9 +25,14 @@ static const coop_lobby_flow_config_t FLOW = {.service_timeout_s = 8.0f, .card_t
 
 /* ---- a lobby service with no Steam behind it ---- */
 
+/* It keeps steam_lobby's one-lobby state: a create or an enter waits for its answer, and while
+   the process holds a lobby or a call is out, a create, or an enter of another lobby, is
+   refused. Leave and forget both free it; only leave counts as taking the account out. */
 typedef struct fake {
     bool refuse_create, refuse_join, refuse_set_data;
-    int creates, joins, leaves, set_datas, presence_on;
+    int creates, joins, leaves, forgets, set_datas, presence_on;
+    uint64_t current, entering;
+    bool creating;
     uint32_t created_size;
     char card[COOP_LOBBY_CARD_READ_MAX];
     steam_lobby_read_t card_read; /* NONE until the lobby is entered or made */
@@ -44,15 +49,34 @@ static bool f_create(void *user, uint32_t max_members) {
     fake_t *f = user;
     f->creates++;
     f->created_size = max_members;
-    return !f->refuse_create;
+    if (f->refuse_create || f->current != 0 || f->entering != 0 || f->creating) {
+        return false;
+    }
+    f->creating = true;
+    return true;
 }
 static bool f_join(void *user, uint64_t lobby) {
     fake_t *f = user;
-    (void)lobby;
     f->joins++;
-    return !f->refuse_join;
+    if (f->refuse_join || f->entering != 0 || f->creating || (f->current != 0 && f->current != lobby)) {
+        return false;
+    }
+    f->entering = lobby;
+    return true;
 }
-static void f_leave(void *user) { ((fake_t *)user)->leaves++; }
+static void f_free(fake_t *f) {
+    f->current = 0;
+    f->entering = 0;
+    f->creating = false;
+}
+static void f_leave(void *user) {
+    ((fake_t *)user)->leaves++;
+    f_free(user);
+}
+static void f_forget(void *user) {
+    ((fake_t *)user)->forgets++;
+    f_free(user);
+}
 static bool f_set_data(void *user, const char *key, const char *value) {
     fake_t *f = user;
     f->set_datas++;
@@ -93,11 +117,18 @@ static bool f_next(void *user, steam_lobby_event_t *out) {
     *out = f->events[f->event_head];
     f->event_head = (f->event_head + 1) % 64;
     f->event_count--;
+    if (out->type == STEAM_LOBBY_EVENT_CREATED && f->creating) {
+        f->creating = false;
+        f->current = out->ok ? out->lobby : 0;
+    } else if (out->type == STEAM_LOBBY_EVENT_ENTERED && out->lobby == f->entering) {
+        f->entering = 0;
+        f->current = out->enter == STEAM_LOBBY_ENTER_OK ? out->lobby : f->current;
+    }
     return true;
 }
 static uint64_t f_self(void *user) { return ((fake_t *)user)->self; }
 
-static void feed(fake_t *f, steam_lobby_event_type_t type, uint64_t lobby, uint64_t member) {
+static steam_lobby_event_t *feed(fake_t *f, steam_lobby_event_type_t type, uint64_t lobby, uint64_t member) {
     steam_lobby_event_t *e = &f->events[(f->event_head + f->event_count) % 64];
     memset(e, 0, sizeof(*e));
     e->type = type;
@@ -106,6 +137,7 @@ static void feed(fake_t *f, steam_lobby_event_type_t type, uint64_t lobby, uint6
     e->ok = true;
     e->enter = STEAM_LOBBY_ENTER_OK;
     f->event_count++;
+    return e;
 }
 
 typedef struct side {
@@ -117,9 +149,9 @@ typedef struct side {
 static void open_side(side_t *s, uint64_t self, uint16_t dial_local_port) {
     memset(s, 0, sizeof(*s));
     s->fake.self = self;
-    s->service = (steam_coop_lobby_service_t){&s->fake, f_create, f_join, f_leave, f_set_data, f_data, f_members, f_presence, f_next, f_self};
-    steam_coop_lobby_config_t config = {.build_key = KEY, .max_members = 2, .virtual_port = 7, .flow = FLOW, .dial_local_port = dial_local_port, .service = &s->service};
-    s->binding = steam_coop_lobby_create(&config);
+    s->service = (steam_coop_lobby_service_t){&s->fake, f_create, f_join, f_leave, f_forget, f_set_data, f_data, f_members, f_presence, f_next, f_self};
+    steam_coop_lobby_config_t config = {.build_key = KEY, .max_members = 2, .virtual_port = 7, .flow = FLOW, .dial_local_port = dial_local_port};
+    s->binding = steam_coop_lobby_create_with_service(&config, &s->service);
     TEST_ASSERT_NOT_NULL(s->binding);
 }
 
@@ -148,15 +180,17 @@ static void host_to_hosting(side_t *s, double now) {
     expect(s, STEAM_COOP_LOBBY_EVENT_HOSTING, 0);
 }
 
-static void guest_to_dial(side_t *s, const char *card, double now) {
-    TEST_ASSERT_TRUE(steam_coop_lobby_join(s->binding, LOBBY, now));
+static void guest_into(side_t *s, uint64_t lobby, uint64_t owner, const char *card, double now) {
+    TEST_ASSERT_TRUE(steam_coop_lobby_join(s->binding, lobby, now));
     if (card != NULL) {
         snprintf(s->fake.card, sizeof(s->fake.card), "%s", card);
         s->fake.card_read = STEAM_LOBBY_READ_OK;
     }
-    feed(&s->fake, STEAM_LOBBY_EVENT_ENTERED, LOBBY, HOST);
+    feed(&s->fake, STEAM_LOBBY_EVENT_ENTERED, lobby, owner);
     steam_coop_lobby_update(s->binding, now);
 }
+
+static void guest_to_dial(side_t *s, const char *card, double now) { guest_into(s, LOBBY, HOST, card, now); }
 
 static const char *own_card(void) {
     static char card[COOP_LOBBY_CARD_MAX];
@@ -178,7 +212,7 @@ static void test_a_host_makes_the_lobby_writes_its_card_and_closes_it(void) {
     TEST_ASSERT_FALSE(steam_coop_lobby_join(h.binding, OTHER_LOBBY, 1.0));
     expect_none(&h);
     steam_coop_lobby_leave(h.binding);
-    expect(&h, STEAM_COOP_LOBBY_EVENT_ENDED, COOP_CLOSE_HOST_LEFT);
+    expect(&h, STEAM_COOP_LOBBY_EVENT_LOBBY_LOST, COOP_CLOSE_HOST_LEFT);
     TEST_ASSERT_EQUAL_INT(1, h.fake.leaves);
     steam_coop_lobby_destroy(h.binding);
     TEST_ASSERT_EQUAL_INT(1, h.fake.leaves); /* nothing ran, nothing left again */
@@ -190,13 +224,13 @@ static void test_steam_refusing_a_call_at_once_ends_the_flow(void) {
     open_side(&s, HOST, 0);
     s.fake.refuse_create = true;
     TEST_ASSERT_TRUE(steam_coop_lobby_host(s.binding, 0.0));
-    expect(&s, STEAM_COOP_LOBBY_EVENT_ENDED, COOP_LOBBY_END_CREATE_FAILED);
+    expect(&s, STEAM_COOP_LOBBY_EVENT_LOBBY_LOST, COOP_LOBBY_END_CREATE_FAILED);
     s.fake.refuse_create = false;
     s.fake.refuse_set_data = true;
     TEST_ASSERT_TRUE(steam_coop_lobby_host(s.binding, 0.0));
     feed(&s.fake, STEAM_LOBBY_EVENT_CREATED, LOBBY, 0);
     steam_coop_lobby_update(s.binding, 0.0);
-    expect(&s, STEAM_COOP_LOBBY_EVENT_ENDED, COOP_LOBBY_END_CREATE_FAILED);
+    expect(&s, STEAM_COOP_LOBBY_EVENT_LOBBY_LOST, COOP_LOBBY_END_CREATE_FAILED);
     expect_none(&s);
     TEST_ASSERT_EQUAL_INT(0, s.fake.presence_on);
     TEST_ASSERT_EQUAL_INT(2, s.fake.leaves);
@@ -218,6 +252,26 @@ static void test_steam_refusing_a_call_at_once_ends_the_flow(void) {
     TEST_ASSERT_NULL(steam_coop_lobby_open_guest_link(g.binding, &link));
     expect(&g, STEAM_COOP_LOBBY_EVENT_ENDED, NET_LINK_REASON_TRANSPORT);
     steam_coop_lobby_destroy(g.binding);
+}
+
+/* Steam's answers to an enter end a guest with their own reason, and leave it free to enter
+   again: nothing of the refused lobby is held. */
+static void test_steam_refusing_an_enter_ends_the_guest_with_its_answer(void) {
+    const steam_lobby_enter_t answers[] = {STEAM_LOBBY_ENTER_FULL, STEAM_LOBBY_ENTER_GONE, STEAM_LOBBY_ENTER_DENIED};
+    const uint32_t reasons[] = {COOP_LOBBY_END_FULL, COOP_LOBBY_END_GONE, COOP_LOBBY_END_DENIED};
+    for (int i = 0; i < 3; i++) {
+        side_t g;
+        open_side(&g, GUEST, 0);
+        TEST_ASSERT_TRUE(steam_coop_lobby_join(g.binding, LOBBY, 0.0));
+        feed(&g.fake, STEAM_LOBBY_EVENT_ENTERED, LOBBY, 0)->enter = answers[i];
+        steam_coop_lobby_update(g.binding, 0.0);
+        expect(&g, STEAM_COOP_LOBBY_EVENT_ENDED, reasons[i]);
+        expect_none(&g);
+        TEST_ASSERT_EQUAL_INT(0, g.fake.key_reads);
+        guest_to_dial(&g, own_card(), 1.0);
+        expect(&g, STEAM_COOP_LOBBY_EVENT_DIAL, 0);
+        steam_coop_lobby_destroy(g.binding);
+    }
 }
 
 /* The card is read only under its key, before any dial, and gives no address: the guest dials
@@ -269,9 +323,10 @@ static void test_lobby_data_never_names_the_address(void) {
     steam_coop_lobby_destroy(plain.binding);
 }
 
-/* Two windows of one account share one membership: the guest window never leaves it, and the
-   host reads the membership its account lost with no event as KICKED. A host of its own account
-   alone ignores an empty member list. */
+/* Two windows of one account share one membership, and Steam takes the account out for both
+   when either leaves. The flagged second window therefore forgets every lobby its account owns
+   and never leaves it: it is free for the host's next lobby and for a retry after a timed-out
+   enter. A friend's lobby it leaves as anyone does, and dials over P2P. */
 static void test_one_account_windows_keep_the_shared_lobby(void) {
     side_t g;
     open_side(&g, HOST, 27015);
@@ -281,29 +336,52 @@ static void test_one_account_windows_keep_the_shared_lobby(void) {
     expect(&g, STEAM_COOP_LOBBY_EVENT_DIAL, 0);
     steam_coop_lobby_leave(g.binding);
     expect(&g, STEAM_COOP_LOBBY_EVENT_ENDED, COOP_CLOSE_LEFT);
-    guest_to_dial(&g, own_card(), 2.0);
+    /* Back at the menu; the host closed that lobby and made another. */
+    guest_into(&g, OTHER_LOBBY, HOST, own_card(), 2.0);
+    expect(&g, STEAM_COOP_LOBBY_EVENT_DIAL, 0);
+    steam_coop_lobby_target_t target;
+    TEST_ASSERT_TRUE(steam_coop_lobby_dial_target(g.binding, &target));
+    TEST_ASSERT_EQUAL_UINT16(27015, target.local_port);
     steam_coop_lobby_destroy(g.binding);
     TEST_ASSERT_EQUAL_INT(0, g.fake.leaves);
+    TEST_ASSERT_TRUE(g.fake.forgets >= 3);
 
+    /* An enter Steam never answers times out, and the retry goes ahead. */
+    side_t w;
+    open_side(&w, HOST, 27015);
+    TEST_ASSERT_TRUE(steam_coop_lobby_join(w.binding, LOBBY, 0.0));
+    steam_coop_lobby_update(w.binding, (double)FLOW.service_timeout_s + 1.0);
+    expect(&w, STEAM_COOP_LOBBY_EVENT_ENDED, COOP_LOBBY_END_TIMEOUT);
+    guest_to_dial(&w, own_card(), (double)FLOW.service_timeout_s + 2.0);
+    expect(&w, STEAM_COOP_LOBBY_EVENT_DIAL, 0);
+    steam_coop_lobby_destroy(w.binding);
+    TEST_ASSERT_EQUAL_INT(0, w.fake.leaves);
+
+    /* The flag on, a friend's lobby: dialed over P2P and left as usual. */
+    side_t f;
+    open_side(&f, GUEST, 27015);
+    guest_to_dial(&f, own_card(), 0.0);
+    expect(&f, STEAM_COOP_LOBBY_EVENT_DIAL, 0);
+    TEST_ASSERT_TRUE(steam_coop_lobby_dial_target(f.binding, &target));
+    TEST_ASSERT_TRUE(target.steam_id == HOST);
+    TEST_ASSERT_EQUAL_INT(7, target.virtual_port);
+    TEST_ASSERT_EQUAL_UINT16(0, target.local_port);
+    steam_coop_lobby_leave(f.binding);
+    expect(&f, STEAM_COOP_LOBBY_EVENT_ENDED, COOP_CLOSE_LEFT);
+    TEST_ASSERT_EQUAL_INT(1, f.fake.leaves);
+    TEST_ASSERT_EQUAL_INT(0, f.fake.forgets);
+    steam_coop_lobby_destroy(f.binding);
+
+    /* A flagged host whose member list reads empty keeps its lobby: only Steam's events end it. */
     side_t h;
     open_side(&h, HOST, 27015);
-    h.fake.members[0] = HOST;
-    h.fake.member_count = 1;
     host_to_hosting(&h, 0.0);
     steam_coop_lobby_update(h.binding, 1.0);
     expect_none(&h);
-    h.fake.member_count = 0;
-    steam_coop_lobby_update(h.binding, 2.0);
-    expect(&h, STEAM_COOP_LOBBY_EVENT_ENDED, COOP_LOBBY_END_KICKED);
+    steam_coop_lobby_leave(h.binding);
+    expect(&h, STEAM_COOP_LOBBY_EVENT_LOBBY_LOST, COOP_CLOSE_HOST_LEFT);
     TEST_ASSERT_EQUAL_INT(1, h.fake.leaves);
     steam_coop_lobby_destroy(h.binding);
-
-    side_t plain;
-    open_side(&plain, HOST, 0);
-    host_to_hosting(&plain, 0.0);
-    steam_coop_lobby_update(plain.binding, 1.0);
-    expect_none(&plain);
-    steam_coop_lobby_destroy(plain.binding);
 }
 
 static void test_the_flag_parses_one_loopback_port_and_refuses_the_rest(void) {
@@ -428,8 +506,9 @@ static void close_run(run_t *r) {
 }
 
 /* Done when, first item: KICKED, an owner change and a member's leave reach both bindings while
-   the guest is seated, and neither session closes. The host's ENDED is its lobby's: its session
-   runs on and it may open a new lobby; the guest's run ends only when its session closes. */
+   the guest is seated, and neither session closes. The host loses its lobby, not its run, and
+   may open a new lobby. When the host leaves its lobby mid-run, the seated guest leaves it too
+   and plays on; its run ends only when its session closes. */
 static void test_no_lobby_event_closes_a_seated_run(void) {
     run_t r;
     open_run(&r);
@@ -455,8 +534,8 @@ static void test_no_lobby_event_closes_a_seated_run(void) {
     expect(&g, STEAM_COOP_LOBBY_EVENT_IN_ROOM, 0);
     TEST_ASSERT_TRUE(coop_session_seated(r.host, 1));
 
-    feed(&g.fake, STEAM_LOBBY_EVENT_OWNER, LOBBY, OTHER);
-    feed(&g.fake, STEAM_LOBBY_EVENT_MEMBER_LEFT, LOBBY, HOST);
+    feed(&g.fake, STEAM_LOBBY_EVENT_OWNER, LOBBY, HOST);
+    feed(&g.fake, STEAM_LOBBY_EVENT_MEMBER_LEFT, LOBBY, OTHER);
     feed(&g.fake, STEAM_LOBBY_EVENT_KICKED, LOBBY, 0);
     feed(&h.fake, STEAM_LOBBY_EVENT_OWNER, LOBBY, OTHER);
     feed(&h.fake, STEAM_LOBBY_EVENT_MEMBER_LEFT, LOBBY, GUEST);
@@ -467,7 +546,8 @@ static void test_no_lobby_event_closes_a_seated_run(void) {
     feed(&h.fake, STEAM_LOBBY_EVENT_KICKED, LOBBY, 0);
     h.fake.member_count = 0;
     steam_coop_lobby_update(h.binding, r.t);
-    expect(&h, STEAM_COOP_LOBBY_EVENT_ENDED, COOP_LOBBY_END_KICKED);
+    expect(&h, STEAM_COOP_LOBBY_EVENT_LOBBY_LOST, COOP_LOBBY_END_KICKED);
+    expect_none(&h);
     TEST_ASSERT_EQUAL_INT(0, g.fake.leaves);
 
     step(&r, 3.0);
@@ -484,6 +564,21 @@ static void test_no_lobby_event_closes_a_seated_run(void) {
     host_to_hosting(&h, r.t);
     step(&r, 0.5);
     TEST_ASSERT_TRUE(coop_session_seated(r.host, 1));
+
+    /* The host closes its lobby mid-run; Steam tells the guest its host left and another member
+       owns the lobby now. The guest leaves the lobby too, quietly, and both play on. */
+    steam_coop_lobby_leave(h.binding);
+    expect(&h, STEAM_COOP_LOBBY_EVENT_LOBBY_LOST, COOP_CLOSE_HOST_LEFT);
+    feed(&g.fake, STEAM_LOBBY_EVENT_MEMBER_LEFT, LOBBY, HOST);
+    feed(&g.fake, STEAM_LOBBY_EVENT_OWNER, LOBBY, GUEST);
+    steam_coop_lobby_update(g.binding, r.t);
+    expect_none(&g);
+    TEST_ASSERT_TRUE(g.fake.leaves >= 1);
+    TEST_ASSERT_TRUE(g.fake.current == 0);
+    step(&r, 1.0);
+    TEST_ASSERT_EQUAL_UINT32(0, r.guest_closed);
+    TEST_ASSERT_TRUE(coop_session_seated(r.host, 1));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_IN_ROOM, coop_lobby_flow_state(steam_coop_lobby_flow(g.binding)));
 
     /* The run ends by the session: the host ends it, the guest reads HOST_LEFT. */
     steam_coop_lobby_set_session(h.binding, NULL);
@@ -502,7 +597,7 @@ static void test_no_lobby_event_closes_a_seated_run(void) {
     TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_HOST_LEFT, r.guest_closed);
     steam_coop_lobby_closed(g.binding, r.guest_closed, r.t);
     expect(&g, STEAM_COOP_LOBBY_EVENT_ENDED, COOP_CLOSE_HOST_LEFT);
-    TEST_ASSERT_EQUAL_INT(1, g.fake.leaves);
+    expect_none(&g);
     steam_coop_lobby_destroy(h.binding);
     steam_coop_lobby_destroy(g.binding);
     close_run(&r);
@@ -566,17 +661,18 @@ static void test_configs_out_of_range_are_refused_and_the_queue_keeps_the_newest
     side_t s;
     open_side(&s, GUEST, 0);
     steam_coop_lobby_config_t bad[] = {
-        {.max_members = STEAM_LOBBY_MEMBERS_MAX + 1, .service = &s.service},
-        {.virtual_port = -1, .service = &s.service},
-        {.virtual_port = STEAM_NET_LINK_VIRTUAL_PORT_MAX + 1, .service = &s.service},
-        {.flow = {.card_timeout_s = 0.1f}, .service = &s.service},
+        {.max_members = STEAM_LOBBY_MEMBERS_MAX + 1},
+        {.virtual_port = -1},
+        {.virtual_port = STEAM_NET_LINK_VIRTUAL_PORT_MAX + 1},
+        {.flow = {.card_timeout_s = 0.1f}},
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
-        TEST_ASSERT_NULL(steam_coop_lobby_create(&bad[i]));
+        TEST_ASSERT_NULL(steam_coop_lobby_create_with_service(&bad[i], &s.service));
     }
     steam_coop_lobby_service_t partial = s.service;
-    partial.next_event = NULL;
-    TEST_ASSERT_NULL(steam_coop_lobby_create(&(steam_coop_lobby_config_t){.service = &partial}));
+    partial.forget = NULL;
+    TEST_ASSERT_NULL(steam_coop_lobby_create_with_service(&(steam_coop_lobby_config_t){0}, &partial));
+    TEST_ASSERT_NULL(steam_coop_lobby_create_with_service(&(steam_coop_lobby_config_t){0}, NULL));
     TEST_ASSERT_NULL(steam_coop_lobby_create(NULL));
     TEST_ASSERT_NULL(steam_coop_lobby_flow(NULL));
     steam_coop_lobby_event_t none;
@@ -603,6 +699,7 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_host_makes_the_lobby_writes_its_card_and_closes_it);
     RUN_TEST(test_steam_refusing_a_call_at_once_ends_the_flow);
+    RUN_TEST(test_steam_refusing_an_enter_ends_the_guest_with_its_answer);
     RUN_TEST(test_lobby_data_never_names_the_address);
     RUN_TEST(test_one_account_windows_keep_the_shared_lobby);
     RUN_TEST(test_the_flag_parses_one_loopback_port_and_refuses_the_rest);

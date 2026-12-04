@@ -237,18 +237,25 @@ coop_lobby_action_t coop_lobby_flow_card(coop_lobby_flow_t *flow, uint64_t lobby
     return COOP_LOBBY_ACT_DIAL;
 }
 
+static coop_lobby_action_t host_left(coop_lobby_flow_t *flow) {
+    if (!flow->host && flow->state == COOP_LOBBY_IN_ROOM) {
+        return COOP_LOBBY_ACT_LEAVE_LOBBY;
+    }
+    return guest_unseated(flow) ? end(flow, COOP_CLOSE_HOST_LEFT) : COOP_LOBBY_ACT_NONE;
+}
+
 coop_lobby_action_t coop_lobby_flow_owner(coop_lobby_flow_t *flow, uint64_t lobby, uint64_t owner) {
-    if (flow == NULL || !guest_unseated(flow) || foreign(flow, lobby) || owner == flow->host_id) {
+    if (flow == NULL || foreign(flow, lobby) || owner == flow->host_id) {
         return COOP_LOBBY_ACT_NONE;
     }
-    return end(flow, COOP_CLOSE_HOST_LEFT);
+    return host_left(flow);
 }
 
 coop_lobby_action_t coop_lobby_flow_member_left(coop_lobby_flow_t *flow, uint64_t lobby, uint64_t member) {
-    if (flow == NULL || !guest_unseated(flow) || foreign(flow, lobby) || member == 0 || member != flow->host_id) {
+    if (flow == NULL || foreign(flow, lobby) || member == 0 || member != flow->host_id) {
         return COOP_LOBBY_ACT_NONE;
     }
-    return end(flow, COOP_CLOSE_HOST_LEFT);
+    return host_left(flow);
 }
 
 coop_lobby_action_t coop_lobby_flow_kicked(coop_lobby_flow_t *flow, uint64_t lobby) {

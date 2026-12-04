@@ -103,6 +103,12 @@ bool steam_lobby_join(uint64_t lobby);
    once. Every queued event but JOIN_REQUESTED is dropped: they were about the lobby left. Safe
    to call when in none. */
 void steam_lobby_leave(void);
+/* Drops this process's hold on the lobby as a leave does (state, calls in flight, queued events
+   but join requests) without asking Steam to leave it, now, on a late answer or at stop. Steam
+   counts an account once in a lobby, however many of its processes entered, and one leaving
+   takes the account out for all: a second process of the account forgets instead. Later
+   callbacks about the lobby are ignored. */
+void steam_lobby_forget(void);
 
 /* The lobby this player is in, 0 for none. */
 uint64_t steam_lobby_current(void);

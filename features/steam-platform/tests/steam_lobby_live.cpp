@@ -297,6 +297,32 @@ void test_the_lobbys_callbacks_turn_into_events(void) {
     SteamMatchmaking()->LeaveLobby(CSteamID(static_cast<uint64>(hosted)));
 }
 
+/* A forget drops the lobby here and leaves the account in it: Steam still counts it a member,
+   the lobby's callbacks reach nobody, and entering it again is a plain enter. */
+void test_a_forget_keeps_the_account_in_the_lobby(void) {
+    const uint64_t lobby = create_lobby();
+    steam_lobby_forget();
+    TEST_ASSERT_TRUE(steam_lobby_current() == 0);
+    const CSteamID raw(static_cast<uint64>(lobby));
+    TEST_ASSERT_EQUAL_INT(1, SteamMatchmaking()->GetNumLobbyMembers(raw));
+    const LobbyKicked_t kicked{lobby, 0, 1};
+    TEST_ASSERT_TRUE(steam_platform_internal_feed(LobbyKicked_t::k_iCallback, &kicked, sizeof kicked));
+    steam_lobby_event_t event;
+    TEST_ASSERT_FALSE(steam_lobby_next_event(&event));
+    TEST_ASSERT_TRUE(steam_lobby_join(lobby));
+    const steam_lobby_event_t *entered = wait_for(STEAM_LOBBY_EVENT_ENTERED, 20.0);
+    TEST_ASSERT_NOT_NULL(entered);
+    TEST_ASSERT_EQUAL(STEAM_LOBBY_ENTER_OK, entered->enter);
+    TEST_ASSERT_TRUE(steam_lobby_current() == lobby);
+    /* A forget while an enter is in flight: its answer, when it comes, is dropped. */
+    steam_lobby_forget();
+    TEST_ASSERT_TRUE(steam_lobby_join(lobby));
+    steam_lobby_forget();
+    TEST_ASSERT_NULL(wait_for(STEAM_LOBBY_EVENT_ENTERED, 3.0));
+    TEST_ASSERT_TRUE(steam_lobby_current() == 0);
+    SteamMatchmaking()->LeaveLobby(raw);
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -317,6 +343,7 @@ int main(int argc, char **argv) {
     RUN_CASE(test_a_leave_while_creating_lets_the_next_create_go);
     RUN_CASE(test_a_full_call_table_asks_steam_nothing);
     RUN_CASE(test_the_lobbys_callbacks_turn_into_events);
+    RUN_CASE(test_a_forget_keeps_the_account_in_the_lobby);
     const int failures = UNITY_END();
     steam_platform_stop();
     return failures;

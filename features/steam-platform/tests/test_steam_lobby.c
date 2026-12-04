@@ -151,6 +151,7 @@ static void test_calls_refuse_while_steam_is_not_started(void) {
     TEST_ASSERT_FALSE(steam_lobby_create(4));
     TEST_ASSERT_FALSE(steam_lobby_join(LOBBY));
     steam_lobby_leave();
+    steam_lobby_forget();
     TEST_ASSERT_TRUE(steam_lobby_current() == 0);
     TEST_ASSERT_TRUE(steam_lobby_owner() == 0);
     uint64_t members[2] = {1, 1};

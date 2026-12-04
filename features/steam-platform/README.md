@@ -198,6 +198,7 @@ and may be tried again):
 |---|---|---|
 | `steam_lobby_create(n)` | `CreateLobby(FriendsOnly, n)` -> `LobbyCreated_t` | `n` 1..16 (our cap). Event `CREATED` (`ok`, `result` = EResult). Refused, with nothing asked of Steam, when no call slot is free to hear the answer. |
 | `steam_lobby_join(id)` | `JoinLobby` -> `LobbyEnter_t` | Event `ENTERED` (`enter`, `member` = owner, `result` = the raw response). The lobby it is already in may be entered again. A refused enter leaves whatever Steam half-held. |
+| `steam_lobby_forget()` | nothing | Drops the lobby as a leave does (state, calls in flight, queued events but `JOIN_REQUESTED`) and never calls `LeaveLobby`, now, on a late answer or at stop. Steam counts an account once in a lobby and one process leaving takes it out for all: a second process of the account forgets. |
 | `steam_lobby_leave()` | `LeaveLobby` | A create or enter in flight is abandoned: its lobby is left when Steam answers, with no event, and new calls go at once. Steam takes one create at a time, so a create right after takes the abandoned one over (one `CREATED`, the size asked last); so does an enter of the same lobby. Queued events but `JOIN_REQUESTED` are dropped. |
 | `steam_lobby_current/owner/members` | `GetLobbyOwner`, `GetLobbyMemberByIndex` | Only valid individuals are returned. |
 | `steam_lobby_set_data/data` | `SetLobbyData`, `GetLobbyData` | Keys and values checked both ways. A read answers `OK` (unset reads ""), `REFUSED` (the value breaks the rule or does not fit) or `NONE` (no lobby, a bad key). |
@@ -242,7 +243,10 @@ Live on one account (`steam_lobby_live`, slow, 480):
   joined and dropped, another lobby's and an invalid member's ignored, an
   invite, a connect string, one that fills the buffer refused; a leave drops
   the queued events but a join request; `LobbyKicked_t` gives `KICKED` for the
-  lobby and the module is out of it.
+  lobby and the module is out of it;
+- a forget: the module is out of the lobby, Steam still counts the account in
+  it, a kick fed for it reaches nobody, entering it again is a plain enter, and
+  an enter forgotten in flight brings no event.
 
 coop-net's flow over a real lobby (card, admission, self-dial, a kick at a
 seated run, two windows over `--dial-local`) is `steam_coop_lobby_live` in
@@ -544,7 +548,7 @@ nothing of ours per message or event. Steam allocates its own messages.
 - `test_steam_lobby_sdk` (only with the SDK, `core`, no client): the id rules
   against `CSteamID`, the constants against the SDK's, every enter response
   and member change by the SDK's own names.
-- `steam_lobby_live` (only with the SDK, `slow`, 5 cases): see Lobbies.
+- `steam_lobby_live` (only with the SDK, `slow`, 6 cases): see Lobbies.
 - `steam_net_link_closes_live` (only with the SDK, `slow`, 10 cases; filters
   `STEAM_NET_LINK_CLOSES_ONLY` / `_SKIP`): a small close in either role is
   done well under a second; under 10 % loss and 80 ms lag a 160 KB burst,

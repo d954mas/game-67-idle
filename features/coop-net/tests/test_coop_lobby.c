@@ -432,7 +432,7 @@ static void test_a_not_invited_inside_the_grace_is_dialed_again(void) {
 }
 
 /* Before its seat a guest has nothing to lose, and its host leaving the lobby ends it; a seated
-   guest ends only when its session says the host left. */
+   guest leaves the lobby and plays on, and ends only when its session says the host left. */
 static void test_the_host_leaving_ends_an_unseated_guest_and_a_seated_one_by_its_session(void) {
     for (int way = 0; way < 4; way++) {
         for (int stage = 0; stage < 4; stage++) {
@@ -460,7 +460,7 @@ static void test_the_host_leaving_ends_an_unseated_guest_and_a_seated_one_by_its
                 continue;
             }
             if (way < 3 && stage == 3) {
-                TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, action);
+                TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE_LOBBY, action);
                 TEST_ASSERT_EQUAL(COOP_LOBBY_IN_ROOM, coop_lobby_flow_state(&flow));
                 continue;
             }
@@ -491,12 +491,15 @@ static void test_a_lobby_event_never_ends_a_seated_run(void) {
         if (event == 0 || event == 3) {
             TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_kicked(&flow, LOBBY));
         }
+        /* The host gone from the lobby: the seated guest leaves it too, and only it. */
+        TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_owner(&flow, LOBBY, HOST));
+        TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_member_left(&flow, LOBBY, OTHER));
         if (event == 1 || event == 3) {
-            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_owner(&flow, LOBBY, OTHER));
-            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_owner(&flow, LOBBY, 0));
+            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE_LOBBY, coop_lobby_flow_owner(&flow, LOBBY, OTHER));
+            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE_LOBBY, coop_lobby_flow_owner(&flow, LOBBY, 0));
         }
         if (event == 2 || event == 3) {
-            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_member_left(&flow, LOBBY, HOST));
+            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE_LOBBY, coop_lobby_flow_member_left(&flow, LOBBY, HOST));
         }
         TEST_ASSERT_EQUAL(COOP_LOBBY_IN_ROOM, coop_lobby_flow_state(&flow));
         TEST_ASSERT_EQUAL_UINT32(0, coop_lobby_flow_reason(&flow));

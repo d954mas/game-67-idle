@@ -95,8 +95,9 @@ bool enter(const char *what) {
     return entered->enter == STEAM_LOBBY_ENTER_OK;
 }
 
-/* The second process. `how`: leave (an explicit leave, then a stop), stop (a stop alone), hang
-   (killed by the first), watch (stays while the first leaves). */
+/* The second process. `how`: leave (an explicit leave, then a stop), stop (a stop alone, which
+   leaves), forget (a stop that never calls LeaveLobby), hang (killed by the first), watch (stays
+   while the first leaves). */
 int second(const char *how, double stay_s) {
     s_role = "second";
     if (!steam_lobby_start()) {
@@ -114,6 +115,9 @@ int second(const char *how, double stay_s) {
         steam_lobby_leave();
         report("left");
         watch(1.0);
+    } else if (strcmp(how, "forget") == 0) {
+        steam_lobby_forget();
+        report("forgot");
     } else if (strcmp(how, "hang") == 0) {
         for (;;) {
             steam_live::pass(0.05);
@@ -250,6 +254,12 @@ int first() {
     }
     printf("[first] second exited %d\n", alongside("stop", 4.0, 1e9, [](child *) {}));
     after("after the second stopped");
+
+    if (!fresh("2b. the second enters, forgets and shuts down without LeaveLobby")) {
+        return 1;
+    }
+    printf("[first] second exited %d\n", alongside("forget", 4.0, 1e9, [](child *) {}));
+    after("after the second shut down without leaving");
 
     if (!fresh("3. the second enters and is killed")) {
         return 1;

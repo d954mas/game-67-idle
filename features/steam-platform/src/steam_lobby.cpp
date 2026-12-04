@@ -20,7 +20,8 @@ constexpr int PENDING_MAX = 4;
 constexpr const char *CONNECT_KEY = "connect";
 
 /* A create or an enter Steam has not answered. A leave abandons it: the lobby it brings is left
-   on arrival and no event comes, while new calls go ahead. */
+   on arrival and no event comes, while new calls go ahead. A forget abandons it too, but leaves
+   nothing: the account's membership is another process's. */
 struct pending {
     bool used;
     bool create;
@@ -28,6 +29,7 @@ struct pending {
     uint64_t lobby;       /* an enter's lobby */
     uint32_t asked;       /* a create's size as Steam was asked */
     uint32_t max_members; /* and as wanted now */
+    bool forgotten;
 };
 
 struct module_state {
@@ -144,7 +146,7 @@ void on_created(void *user, int, const void *data, size_t size, bool io_failed) 
     const bool answered = !io_failed && created != nullptr && size >= sizeof(LobbyCreated_t);
     const uint64_t lobby = answered ? created->m_ulSteamIDLobby : 0;
     if (call.abandoned) {
-        if (lobby != 0) {
+        if (lobby != 0 && !call.forgotten) {
             SteamMatchmaking()->LeaveLobby(CSteamID(static_cast<uint64>(lobby)));
         }
         return;
@@ -172,7 +174,7 @@ void on_entered(void *user, int, const void *data, size_t size, bool io_failed) 
     const bool answered = !io_failed && entered != nullptr && size >= sizeof(LobbyEnter_t) && entered->m_ulSteamIDLobby == lobby;
     if (call.abandoned) {
         /* Unless the player is in it, or asked for it again since. */
-        if (lobby != s.lobby && !entering(lobby)) {
+        if (!call.forgotten && lobby != s.lobby && !entering(lobby)) {
             SteamMatchmaking()->LeaveLobby(CSteamID(static_cast<uint64>(lobby)));
         }
         return;
@@ -357,6 +359,7 @@ bool steam_lobby_create(uint32_t max_members) {
     }
     if (pending *taken_over = abandoned(true, 0)) {
         taken_over->abandoned = false;
+        taken_over->forgotten = false;
         taken_over->max_members = max_members;
         return true;
     }
@@ -368,7 +371,7 @@ bool steam_lobby_create(uint32_t max_members) {
     if (call == k_uAPICallInvalid || !steam_platform_internal_await_call(call, LobbyCreated_t::k_iCallback, on_created, slot)) {
         return false;
     }
-    *slot = pending{true, true, false, 0, max_members, max_members};
+    *slot = pending{true, true, false, 0, max_members, max_members, false};
     return true;
 }
 
@@ -378,6 +381,7 @@ bool steam_lobby_join(uint64_t lobby) {
     }
     if (pending *taken_over = abandoned(false, lobby)) {
         taken_over->abandoned = false;
+        taken_over->forgotten = false;
         return true;
     }
     pending *slot = call_room();
@@ -388,7 +392,7 @@ bool steam_lobby_join(uint64_t lobby) {
     if (call == k_uAPICallInvalid || !steam_platform_internal_await_call(call, LobbyEnter_t::k_iCallback, on_entered, slot)) {
         return false;
     }
-    *slot = pending{true, false, false, lobby, 0, 0};
+    *slot = pending{true, false, false, lobby, 0, 0, false};
     return true;
 }
 
@@ -401,6 +405,18 @@ void steam_lobby_leave(void) {
     }
     if (s.lobby != 0) {
         SteamMatchmaking()->LeaveLobby(CSteamID(static_cast<uint64>(s.lobby)));
+    }
+    forget_lobby();
+    drop_lobby_events();
+}
+
+void steam_lobby_forget(void) {
+    if (!s.started) {
+        return;
+    }
+    for (pending &p : s.calls) {
+        p.forgotten = p.forgotten || (p.used && !p.abandoned);
+        p.abandoned = p.abandoned || p.used;
     }
     forget_lobby();
     drop_lobby_events();

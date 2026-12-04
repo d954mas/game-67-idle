@@ -1,21 +1,20 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "steam-coop-lobby",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "title": "Steam coop lobby",
   "status": "opt-in",
   "kind": "platform-integration",
-  "summary": "coop-net's lobby flow on a Steam lobby: the binding makes every lobby call the flow asks for, feeds Steam's answers and events back and hands the game HOSTING, DIAL, IN_ROOM, ENDED and join requests; the game opens the link and the session. A lobby event never ends a seated run, lobby data never names an address (the owner over P2P, or 127.0.0.1 only behind an explicit --dial-local flag), and the transport's admission is lobby members or the session's held seats.",
+  "summary": "coop-net's lobby flow on a Steam lobby: the binding makes every lobby call the flow asks for, feeds Steam's answers and events back and hands the game HOSTING and LOBBY_LOST (host), DIAL, IN_ROOM and ENDED (guest) and join requests; the game opens the link and the session. A lobby event never ends a seated run (a seated guest whose host left only leaves the lobby), lobby data never names an address (the owner over P2P, or 127.0.0.1 only behind an explicit --dial-local flag and for the own account's lobby, which that window forgets instead of leaving), and the transport's admission is lobby members or the session's held seats.",
   "copy_model": "in-place",
   "layer": "L2",
   "owners": ["features/steam-coop-lobby"],
   "dependencies": ["features/steam-platform (its steam_net_link target, so features/net-link before it)", "features/coop-net"],
   "provides": [
-    "steam_coop_lobby_create / destroy / host / join / leave / update / next_event: the flow on a Steam lobby, events HOSTING, DIAL, IN_ROOM, ENDED, JOIN_REQUESTED",
+    "steam_coop_lobby_create / destroy / host / join / leave / update / next_event: the flow on a Steam lobby, events HOSTING, LOBBY_LOST, DIAL, IN_ROOM, ENDED, JOIN_REQUESTED",
     "steam_coop_lobby_open_host_link / open_guest_link / dial_target: the Steam link for each side, P2P to the lobby's owner or IP to 127.0.0.1 with dial_local_port, the host's admission set to the binding's",
     "steam_coop_lobby_seated / closed / set_session / admit: the guest session's WELCOME and close, the host session whose held seats admission honours",
-    "steam_coop_lobby_parse_dial_local: the development flag --dial-local 127.0.0.1:<port>",
-    "steam_coop_lobby_service_t: the lobby calls as a table, Steam's by default, a double in tests"
+    "steam_coop_lobby_parse_dial_local: the development flag --dial-local 127.0.0.1:<port>"
   ],
   "manuals": {"install": "features/steam-coop-lobby/INSTALL.md"},
   "commands": {

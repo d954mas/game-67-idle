@@ -266,7 +266,10 @@ second account on a VM) is T0044.
 - **A lobby event never ends a seated run.** A seated guest (`IN_ROOM`) ignores
   `KICKED`, an owner change and a member's leave: only its session's close or
   its own leave ends it, and a host that really left closes the session with
-  `HOST_LEFT` anyway. A host's session is never the flow's: `LEAVE` tells a
+  `HOST_LEFT` anyway. When its host is no longer in the lobby, a seated guest
+  gets `ACT_LEAVE_LOBBY`: it leaves the lobby and plays on. Steam would make a
+  guest the owner, and an invite or "Join Game" would then dial a player who
+  hosts nothing. A host's session is never the flow's: `LEAVE` tells a
   host to leave the lobby, not to end its run, so a host `KICKED` from its lobby
   keeps playing with its seated guests (their seats are the session's) and may
   host a new lobby for anyone new.
@@ -675,7 +678,7 @@ These suites run on `net_link_sim` in virtual time (`test_coop_lobby` is pure bu
   any dial, a missing card, a `NOT_INVITED` redialed inside the grace and final
   after it, the host leaving an unseated guest and a seated one only through its
   session, KICKED, an owner change and a member's leave each and together at a
-  seated guest and a host, a refused service call, ends passed through, configs
+  seated guest (which leaves the lobby only) and a host, a refused service call, ends passed through, configs
   out of range and defaults inside them, every name. Every flow test names its
   timeouts in one explicit config; none leans on a default.
 

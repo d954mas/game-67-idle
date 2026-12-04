@@ -93,6 +93,9 @@ typedef enum coop_lobby_action {
     /* leave the lobby; a guest also closes its session, if any. A host's session stays: the
        host's game ends its run when it chooses, not when its lobby ends */
     COOP_LOBBY_ACT_LEAVE,
+    /* a seated guest whose host left the lobby: leave it and nothing else. The run goes on;
+       the lobby, owned by a guest now, would send a joiner to a player nobody dials */
+    COOP_LOBBY_ACT_LEAVE_LOBBY,
 } coop_lobby_action_t;
 
 /* How the service answered an enter, as the caller's binding classifies it. */
@@ -157,10 +160,11 @@ coop_lobby_action_t coop_lobby_flow_entered(coop_lobby_flow_t *flow, uint64_t lo
 coop_lobby_action_t coop_lobby_flow_card(coop_lobby_flow_t *flow, uint64_t lobby, const char *text, uint64_t build_key);
 /* The owner as read now, after any lobby change; 0 when the lobby has none. An unseated guest
    whose host is no longer the owner ends with COOP_CLOSE_HOST_LEFT: there is no host migration.
-   A seated guest and a host ignore it. */
+   A seated guest leaves the lobby (ACT_LEAVE_LOBBY) and plays on; a host ignores it. */
 coop_lobby_action_t coop_lobby_flow_owner(coop_lobby_flow_t *flow, uint64_t lobby, uint64_t owner);
 /* A member left or dropped. An unseated guest whose host left ends with COOP_CLOSE_HOST_LEFT;
-   a seated guest and a host ignore it, as a seat is held by the session, not by the lobby. */
+   a seated one leaves the lobby and plays on, as a seat is held by the session, not by the
+   lobby. A host ignores it. */
 coop_lobby_action_t coop_lobby_flow_member_left(coop_lobby_flow_t *flow, uint64_t lobby, uint64_t member);
 /* The service removed this player from the lobby. A host ends with KICKED: its run goes on,
    but no one new can find the lobby, so it may host again. An unseated guest ends with KICKED;
