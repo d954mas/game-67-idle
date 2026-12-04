@@ -38,11 +38,11 @@ the source and version of each feature from its `feature.json` in the game's
    seat count (host), the game's own `build_key` (content and record tables; the
    adapter folds in the seam's key and its envelope's), the world key, the seam's
    config without seat and seats, the world callbacks (`body_sync_table_world_t`:
-   scene ids, spawn of a template, remove, bind), the host's `source` callback
-   (which template a spawned body came from), and for development the link's
-   `fake` network. A guest's `player_key` may stay zero: it takes
-   `coop_session_player_key()`, one per process, so two windows of one account
-   are two players and each reconnect finds its own seat.
+   scene ids, spawn of a template, remove, bind), and for development the link's
+   `fake` network. A guest's `player_key` is the same on every join of one
+   game instance, so a reconnect or a relaunch finds its seat: zero keys the
+   seat by the account alone; a launch of several windows of one account gives
+   each its window index.
 2. `body_sync_coop_create`. The host binds its world's bodies on
    `body_sync_coop_seam` at once. A guest's seam comes at the WELCOME event and
    is empty; at READY the host's world is in it (its baseline, applied through
@@ -55,13 +55,16 @@ the source and version of each feature from its `feature.json` in the game's
    `body_sync_coop_end_tick` every tick.
 4. The host: `body_sync_coop_spawn` for a body made at run time (bound and told
    to every guest), `body_sync_coop_unbind` before destroying one,
-   `body_sync_coop_bind_character(seat, id)` on each SEAT_JOINED. Game records
+   `body_sync_coop_bind_character(seat, id)` on each SEAT_JOINED (a joiner hears
+   every character as it stands at its baseline). Never call the seam's own
+   claim, release, poll_claim, answer or unbind beside the adapter. Game records
    go through `body_sync_coop_send_record` with `BODY_SYNC_COOP_SHEDDABLE` for
    what a full queue may drop; they arrive once, in order, as RECORD events.
 5. A claim the host's game leaves unanswered at `end_tick` gets the default
    (granted when the host owns the body and nobody holds it). A guest's grab
-   refused or crossed while unconfirmed is claimed once more; a game that lets go
-   of a grab calls `body_sync_coop_release`, also on a copy.
+   refused or crossed while unconfirmed is claimed once more, with the holder
+   and the kinematic type the game gave it; a game that lets go of a grab calls
+   `body_sync_coop_release`, also on a copy.
 6. A peer's game record the game refuses: `body_sync_coop_refuse(coop, seat,
    reason)`.
 

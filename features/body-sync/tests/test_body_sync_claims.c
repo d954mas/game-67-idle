@@ -454,9 +454,9 @@ static void test_state_and_verdicts_outrank_cues_in_a_full_queue(void) {
     TEST_ASSERT_EQUAL_UINT32(0, stand_testing_flood(stand, 1, STAND_REC_CUE, 1));
     send_hit(stand, 1, id_of("crate"), stand_testing_cue(stand, 1));
     const body_sync_report_t *report = body_sync_stand_run(stand);
-    TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, STAND_REC_REMOVE) >= 1, "the crate's removal never came");
-    TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, STAND_REC_SPAWN) >= 1, "the crate's contents never came");
-    TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, STAND_REC_VERDICT) >= 1, "the hit's verdict never came");
+    TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, BODY_SYNC_STAND_KIND_REMOVE) >= 1, "the crate's removal never came");
+    TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, BODY_SYNC_STAND_KIND_SPAWN) >= 1, "the crate's contents never came");
+    TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, BODY_SYNC_STAND_KIND_VERDICT) >= 1, "the hit's verdict never came");
     TEST_ASSERT_EQUAL_UINT32(0, stand_testing_records_lost(stand, 0));
     TEST_ASSERT_TRUE(report->guests[0].cue_shed >= 1);
     TEST_ASSERT_FALSE(stand_world_slot(stand_testing_world(stand, 1), id_of("crate")) != NULL);
@@ -499,7 +499,7 @@ static void host_caps_a_guests_cues(bool spread, uint16_t count) {
         send_hit_at(stand, 1, id_of("box"), (uint16_t)(first + k), spread ? now - (count - 1u) + k : now);
     }
     const body_sync_report_t *report = body_sync_stand_run(stand);
-    uint32_t relayed = stand_testing_records_in(stand, 2, STAND_REC_CUE);
+    uint32_t relayed = stand_testing_records_in(stand, 2, BODY_SYNC_STAND_KIND_CUE);
     TEST_ASSERT_TRUE_MESSAGE(relayed >= 1 && relayed <= cap, "the other guest got more cues than the cap");
     TEST_ASSERT_EQUAL_UINT32(0, report->guests[0].claims_format);
     TEST_ASSERT_EQUAL_UINT32(count, report->guests[0].claims);
@@ -664,7 +664,7 @@ static void test_a_cue_stamped_ahead_inside_the_bound_is_relayed_no_later_than_i
     for (int i = 0; i < 90; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     }
-    uint32_t relayed = stand_testing_records_in(stand, 2, STAND_REC_CUE);
+    uint32_t relayed = stand_testing_records_in(stand, 2, BODY_SYNC_STAND_KIND_CUE);
     uint32_t ahead = stand_testing_tick(stand, 1) + 1000u;
     send_hit_stamped(stand, 1, id_of("box"), stand_testing_cue(stand, 1), ahead);
     for (int i = 0; i < 5; i++) {
@@ -674,7 +674,7 @@ static void test_a_cue_stamped_ahead_inside_the_bound_is_relayed_no_later_than_i
     for (int i = 0; i < 90; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     }
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(relayed + 2u, stand_testing_records_in(stand, 2, STAND_REC_CUE), "a cue was not relayed");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(relayed + 2u, stand_testing_records_in(stand, 2, BODY_SYNC_STAND_KIND_CUE), "a cue was not relayed");
     TEST_ASSERT_EQUAL_UINT32(0, stand_testing_cue_implausible(stand, 2));
     TEST_ASSERT_EQUAL_UINT32(0, stand_testing_held(stand, 2, 1, 0));
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, stand_testing_cue_early(stand, 2, 1), "a cue stamped ahead was relayed past its arrival");
@@ -714,7 +714,7 @@ static void test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relaye
     for (int i = 0; i < 90; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     }
-    uint32_t relayed = stand_testing_records_in(stand, 2, STAND_REC_CUE);
+    uint32_t relayed = stand_testing_records_in(stand, 2, BODY_SYNC_STAND_KIND_CUE);
     uint16_t cue = stand_testing_cue(stand, 1);
     uint32_t far = stand_testing_tick(stand, 1) + 0x80000000u;
     const stand_slot_t *slot = stand_world_slot(stand_testing_world(stand, 0), id_of("box"));
@@ -733,7 +733,7 @@ static void test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relaye
     TEST_ASSERT_EQUAL_UINT32(1, report->guests[0].claims_format);
     TEST_ASSERT_EQUAL_UINT32(1, report->guests[0].claims);
     TEST_ASSERT_EQUAL_UINT32(0, report->guests[1].cue_implausible);
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(relayed + 1u, stand_testing_records_in(stand, 2, STAND_REC_CUE), "the far cue was relayed or the honest one lost");
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(relayed + 1u, stand_testing_records_in(stand, 2, BODY_SYNC_STAND_KIND_CUE), "the far cue was relayed or the honest one lost");
     body_sync_stand_destroy(stand);
 }
 

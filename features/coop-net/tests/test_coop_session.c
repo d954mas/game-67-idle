@@ -1056,13 +1056,6 @@ static void test_a_baseline_respects_the_guest_limit(void) {
 
 // #endregion
 
-/* One key per process, drawn once: a window's reconnect finds its seat by it. */
-static void test_a_process_keeps_one_nonzero_player_key(void) {
-    const uint64_t key = coop_session_player_key();
-    TEST_ASSERT_TRUE(key != 0);
-    TEST_ASSERT_TRUE(key == coop_session_player_key());
-}
-
 static void test_the_waiting_table_pushes_out_the_oldest(void) {
     static coop_pending_t table[COOP_PENDING_MAX];
     memset(table, 0, sizeof(table));
@@ -1244,7 +1237,6 @@ int main(void) {
     RUN_TEST(test_a_guest_that_cannot_connect_is_closed);
     RUN_TEST(test_time_never_goes_back);
     RUN_TEST(test_a_baseline_respects_the_guest_limit);
-    RUN_TEST(test_a_process_keeps_one_nonzero_player_key);
     RUN_TEST(test_the_waiting_table_pushes_out_the_oldest);
     RUN_TEST(test_two_nameless_guests_in_one_tick_both_take_a_seat);
     RUN_TEST(test_a_takeover_stall_cascade_and_a_kick);

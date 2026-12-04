@@ -46,22 +46,14 @@ static void test_default_steam_and_coop_configs_play_together(void) {
     steam_like(&host_link, &config, true);
     steam_like(&guest_link, &config, false);
     const coop_session_config_t host = {.link = &host_link, .seats = 4, .tick_hz = 60};
-    const coop_session_config_t guest = {.link = &guest_link, .player_key = coop_session_player_key()};
+    const coop_session_config_t guest = {.link = &guest_link, .player_key = 1};
     TEST_ASSERT_NULL(coop_session_config_error(&host, true));
     TEST_ASSERT_NULL(coop_session_config_error(&guest, false));
     TEST_ASSERT_TRUE(guest_link.timeout_s > COOP_SILENCE_TIMEOUT_DEFAULT_S);
 }
 
-/* Each window draws its own key once and keeps it, so a reconnect finds its seat. */
-static void test_a_window_keeps_one_nonzero_player_key(void) {
-    const uint64_t key = coop_session_player_key();
-    TEST_ASSERT_TRUE(key != 0);
-    TEST_ASSERT_TRUE(key == coop_session_player_key());
-}
-
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_default_steam_and_coop_configs_play_together);
-    RUN_TEST(test_a_window_keeps_one_nonzero_player_key);
     return UNITY_END();
 }

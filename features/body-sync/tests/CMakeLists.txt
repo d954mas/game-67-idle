@@ -38,7 +38,7 @@ body_sync_test(test_body_sync_config_key LIBS body_sync body_sync_parts coop_net
 target_sources(test_body_sync_config_key PRIVATE "${BODY_SYNC_DIR}/../coop-net/tests/coop_test_world.c")
 target_include_directories(test_body_sync_config_key PRIVATE "${BODY_SYNC_DIR}/../coop-net/tests")
 # The adapter end to end on the network simulator.
-body_sync_test(test_body_sync_coop LIBS body_sync_coop body_sync coop_net net_link)
+body_sync_test(test_body_sync_coop LIBS body_sync_coop body_sync body_sync_parts coop_net net_link)
 box3d_enable(test_body_sync_coop)
 body_sync_test(test_body_sync_policy LIBS body_sync_parts)
 body_sync_test(test_body_sync_real LIBS body_sync net_bits)

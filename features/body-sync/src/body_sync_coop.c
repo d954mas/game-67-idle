@@ -15,6 +15,9 @@ enum {
     /* Entries a seat's queue keeps beyond the game's for the adapter's own records: a burst of
        spawns (a break) never waits on the game's queue. */
     SEAM_ENTRIES = 1024,
+    /* Bytes beyond the game's for those entries, a wrap's gap included: a queue the game filled
+       still takes the world's changes, and only a seat that stopped reading is closed. */
+    SEAM_BYTES = (SEAM_ENTRIES + 2) * SYNC_COOP_SEAM_MAX,
     CLAIMS_MAX = 64,
     FATES_MAX = 64,
     WHY_MAX = 160,
@@ -40,6 +43,9 @@ typedef struct tracked_claim {
     body_sync_id_t id;
     body_sync_hold_t hold;
     bool retried;
+    /* As the game had it the last apply it was local: what a claim once more gives back. */
+    body_sync_id_t holder;
+    bool kinematic;
 } tracked_claim_t;
 
 struct body_sync_coop {
@@ -65,6 +71,9 @@ struct body_sync_coop {
     uint32_t claim_count;
     body_sync_claim_event_t polled[CLAIMS_MAX]; /* host: claims the game polled and has not answered */
     uint32_t polled_count;
+    /* host: the template of each slot's spawned body, by its id, for a joiner's baseline */
+    body_sync_id_t spawned[BODY_SYNC_BODIES_MAX];
+    uint8_t spawned_source[BODY_SYNC_BODIES_MAX];
     char why[WHY_MAX];
 };
 
@@ -84,9 +93,9 @@ uint64_t body_sync_coop_config_key(const body_sync_config_t *seam) {
 
 static bool queue_init(out_queue_t *q, uint32_t records, uint32_t bytes) {
     q->entry_cap = records + SEAM_ENTRIES;
-    q->byte_cap = bytes;
+    q->byte_cap = bytes + SEAM_BYTES;
     q->entries = calloc(q->entry_cap, sizeof(*q->entries));
-    q->bytes = malloc(bytes);
+    q->bytes = malloc(q->byte_cap);
     return q->entries && q->bytes;
 }
 
@@ -100,19 +109,24 @@ static void queue_clear(out_queue_t *q) { q->head = q->count = q->game_count = q
 static entry_t *queue_at(out_queue_t *q, uint32_t i) { return &q->entries[(q->head + i) % q->entry_cap]; }
 
 /* Where `size` bytes go, or UINT32_MAX: contiguous, after the last record or wrapped to the start
-   before the first. */
-static uint32_t queue_room(const out_queue_t *q, uint32_t size) {
+   before the first, with the queue's bytes from its first record to these, gaps included, at
+   most `limit`. */
+static uint32_t queue_room(const out_queue_t *q, uint32_t size, uint32_t limit) {
     if (q->count == 0) {
-        return size <= q->byte_cap ? 0u : UINT32_MAX;
+        return size <= limit ? 0u : UINT32_MAX;
     }
     const uint32_t first = q->entries[q->head].offset;
+    uint32_t at = UINT32_MAX;
     if (q->tail >= first) {
-        if (size <= q->byte_cap - q->tail) {
-            return q->tail;
-        }
-        return size < first ? 0u : UINT32_MAX;
+        at = size <= q->byte_cap - q->tail ? q->tail : size < first ? 0u : UINT32_MAX;
+    } else if (size < first - q->tail) {
+        at = q->tail;
     }
-    return size < first - q->tail ? q->tail : UINT32_MAX;
+    if (at == UINT32_MAX) {
+        return at;
+    }
+    const uint32_t span = at >= first ? at + size - first : q->byte_cap - first + at + size;
+    return span <= limit ? at : UINT32_MAX;
 }
 
 static void queue_remove(out_queue_t *q, uint32_t i) {
@@ -129,7 +143,7 @@ static void queue_remove(out_queue_t *q, uint32_t i) {
 }
 
 static bool queue_push(out_queue_t *q, const uint8_t *bytes, uint32_t size, uint8_t flags, bool seam) {
-    const uint32_t at = queue_room(q, size);
+    const uint32_t at = queue_room(q, size, q->byte_cap);
     if (at == UINT32_MAX || q->count >= q->entry_cap) {
         return false;
     }
@@ -156,9 +170,10 @@ static void queue_pop(out_queue_t *q) {
 
 // #region create
 
-static uint8_t scene_source(void *context, body_sync_id_t id) {
-    (void)context, (void)id;
-    return BODY_SYNC_TABLE_SCENE;
+static uint8_t spawn_source(void *context, body_sync_id_t id) {
+    const body_sync_coop_t *c = context;
+    const uint32_t slot = body_sync_id_slot(id);
+    return slot < BODY_SYNC_BODIES_MAX && c->spawned[slot] == id ? c->spawned_source[slot] : (uint8_t)BODY_SYNC_TABLE_SCENE;
 }
 
 static bool make_seam(body_sync_coop_t *c, uint8_t seat, uint32_t seats) {
@@ -201,7 +216,7 @@ body_sync_coop_t *body_sync_coop_create(const body_sync_coop_config_t *config, c
         .link = config->link,
         .seats = config->seats,
         .build_key = config->build_key ^ body_sync_coop_config_key(&config->seam),
-        .player_key = config->player_key ? config->player_key : coop_session_player_key(),
+        .player_key = config->player_key,
         .world_key = config->world_key,
         .world_key_size = config->world_key_size,
         .baseline_max = BODY_SYNC_TABLE_MAX,
@@ -228,9 +243,8 @@ body_sync_coop_t *body_sync_coop_create(const body_sync_coop_config_t *config, c
         note(c, "out of memory");
     } else {
         c->ready = config->host;
-        if (config->fake.lag_ms > 0.0F || config->fake.loss > 0.0F) {
-            (void)net_link_set_fake(config->link, &config->fake);
-        }
+        /* Always: a zero fake clears what an earlier session on this link set. */
+        (void)net_link_set_fake(config->link, &config->fake);
         return c;
     }
     if (why && why_size > 0) {
@@ -337,7 +351,8 @@ body_sync_coop_send_result_t body_sync_coop_send_record(body_sync_coop_t *c, uin
     const bool sheddable = (flags & BODY_SYNC_COOP_SHEDDABLE) != 0;
     body_sync_coop_send_result_t result = BODY_SYNC_COOP_QUEUED;
     const uint32_t whole = size + 1u;
-    if (q->game_count >= c->config.record_queue_max || queue_room(q, whole) == UINT32_MAX) {
+    const uint32_t limit = c->config.record_queue_bytes;
+    if (q->game_count >= c->config.record_queue_max || queue_room(q, whole, limit) == UINT32_MAX) {
         if (sheddable) {
             c->stats[seat].records_shed++;
             return BODY_SYNC_COOP_SHED;
@@ -355,7 +370,7 @@ body_sync_coop_send_result_t body_sync_coop_send_record(body_sync_coop_t *c, uin
         result = BODY_SYNC_COOP_QUEUED_SHED;
     }
     /* The family byte before the game's: one copy into the ring, contiguous. */
-    const uint32_t at = queue_room(q, whole);
+    const uint32_t at = queue_room(q, whole, limit);
     if (at == UINT32_MAX || q->count >= q->entry_cap) {
         c->stats[seat].records_full++;
         return BODY_SYNC_COOP_FULL;
@@ -381,6 +396,8 @@ body_sync_result_t body_sync_coop_spawn(body_sync_coop_t *c, body_sync_id_t id, 
     if (r != BODY_SYNC_OK) {
         return r;
     }
+    c->spawned[body_sync_id_slot(id)] = id;
+    c->spawned_source[body_sync_id_slot(id)] = source;
     b3WorldTransform t = b3Body_GetTransform(bind->body);
     b3Vec3 v = b3Body_GetLinearVelocity(bind->body), w = b3Body_GetAngularVelocity(bind->body);
     body_sync_authority_t a;
@@ -423,6 +440,9 @@ body_sync_result_t body_sync_coop_unbind(body_sync_coop_t *c, body_sync_id_t id)
     }
     body_sync_result_t r = body_sync_unbind(c->seam, id);
     if (r == BODY_SYNC_OK) {
+        if (c->spawned[body_sync_id_slot(id)] == id) {
+            c->spawned[body_sync_id_slot(id)] = BODY_SYNC_ID_NONE;
+        }
         uint8_t bytes[8];
         seam_to_all(c, bytes, sync_coop_write_unbind(id, bytes, sizeof(bytes)));
         for (uint32_t s = 0; s < BODY_SYNC_SEATS_MAX; s++) {
@@ -450,13 +470,7 @@ body_sync_result_t body_sync_coop_bind_character(body_sync_coop_t *c, uint8_t se
     }
     c->characters[seat] = id;
     uint8_t bytes[8];
-    const uint32_t size = sync_coop_write_character(seat, id, bytes, sizeof(bytes));
-    /* Not in the baseline: a seat still to be greeted gets it behind the cut. */
-    for (uint8_t to = 1; to < BODY_SYNC_SEATS_MAX; to++) {
-        if (seat_open(c, to)) {
-            seam_to(c, to, bytes, size);
-        }
-    }
+    seam_to_all(c, bytes, sync_coop_write_character(seat, id, bytes, sizeof(bytes)));
     return BODY_SYNC_OK;
 }
 
@@ -515,7 +529,21 @@ body_sync_result_t body_sync_coop_release(body_sync_coop_t *c, body_sync_id_t id
     return body_sync_release(c->seam, id);
 }
 
-/* The rule of body_sync_claim's contract: a caller still holding the grab claims once more. */
+static void note_holds(body_sync_coop_t *c) {
+    for (uint32_t i = 0; i < c->claim_count; i++) {
+        tracked_claim_t *t = &c->claims[i];
+        body_sync_authority_t a;
+        const b3BodyId body = body_sync_body(c->seam, t->id);
+        if (body_sync_is_local(c->seam, t->id) && body_sync_authority(c->seam, t->id, &a)) {
+            t->holder = a.holder;
+            t->kinematic = b3Body_GetType(body) == b3_kinematicBody;
+        }
+    }
+}
+
+/* The rule of body_sync_claim's contract: a caller still holding the grab claims once more. The
+   game set the holder and the type after its own claim; the loss took both, so they come back
+   here, or the hand would carry a free body nobody is named to hold. */
 static void reclaim(body_sync_coop_t *c) {
     for (uint32_t i = 0; i < c->claim_count;) {
         tracked_claim_t *t = &c->claims[i];
@@ -526,6 +554,12 @@ static void reclaim(body_sync_coop_t *c) {
             } else if (!t->retried && t->hold == BODY_SYNC_HOLD_UNTIL_RELEASE) {
                 t->retried = true;
                 keep = body_sync_claim(c->seam, t->id, t->hold) == BODY_SYNC_OK;
+                if (keep && t->holder != BODY_SYNC_ID_NONE) {
+                    (void)body_sync_set_holder(c->seam, t->id, t->holder);
+                }
+                if (keep && t->kinematic) {
+                    b3Body_SetType(body_sync_body(c->seam, t->id), b3_kinematicBody);
+                }
             }
         }
         if (keep) {
@@ -540,11 +574,23 @@ bool body_sync_coop_apply(body_sync_coop_t *c) {
     if (!body_sync_coop_ready(c)) {
         return false;
     }
+    if (!c->config.host) {
+        note_holds(c);
+    }
     body_sync_apply(c->seam, coop_session_tick(c->session));
     if (!c->config.host) {
         reclaim(c);
     }
     return true;
+}
+
+/* The answer the game did not give: granted when the host owns the body and nobody holds it. */
+static void answer_default(body_sync_coop_t *c, const body_sync_claim_event_t *claim) {
+    body_sync_authority_t a;
+    const bool grant = body_sync_authority(c->seam, claim->id, &a) && a.seat == BODY_SYNC_SEAT_HOST && a.holder == BODY_SYNC_ID_NONE;
+    if (body_sync_answer(c->seam, claim, grant) == BODY_SYNC_OK && claim->seat < BODY_SYNC_SEATS_MAX) {
+        c->stats[claim->seat].claims_defaulted++;
+    }
 }
 
 bool body_sync_coop_poll_claim(body_sync_coop_t *c, body_sync_claim_event_t *out) {
@@ -553,14 +599,9 @@ bool body_sync_coop_poll_claim(body_sync_coop_t *c, body_sync_claim_event_t *out
     }
     if (c->polled_count == CLAIMS_MAX) {
         /* The game holds more unanswered than a tick has: the oldest takes the default now. */
-        body_sync_claim_event_t oldest = c->polled[0];
+        answer_default(c, &c->polled[0]);
         memmove(c->polled, c->polled + 1, (CLAIMS_MAX - 1u) * sizeof(c->polled[0]));
         c->polled_count--;
-        body_sync_authority_t a;
-        bool grant = body_sync_authority(c->seam, oldest.id, &a) && a.seat == BODY_SYNC_SEAT_HOST && a.holder == BODY_SYNC_ID_NONE;
-        if (body_sync_answer(c->seam, &oldest, grant) == BODY_SYNC_OK && oldest.seat < BODY_SYNC_SEATS_MAX) {
-            c->stats[oldest.seat].claims_defaulted++;
-        }
     }
     c->polled[c->polled_count++] = *out;
     return true;
@@ -585,22 +626,16 @@ body_sync_result_t body_sync_coop_answer(body_sync_coop_t *c, const body_sync_cl
     return body_sync_answer(c->seam, claim, granted);
 }
 
+/* Every claim the game left: a polled claim is never polled again, so none waits past here. */
 static void answer_waiting(body_sync_coop_t *c) {
-    body_sync_claim_event_t claim;
-    while (body_sync_poll_claim(c->seam, &claim)) {
-        if (c->polled_count < CLAIMS_MAX) {
-            c->polled[c->polled_count++] = claim;
-        }
-    }
     for (uint32_t i = 0; i < c->polled_count; i++) {
-        const body_sync_claim_event_t *p = &c->polled[i];
-        body_sync_authority_t a;
-        bool grant = body_sync_authority(c->seam, p->id, &a) && a.seat == BODY_SYNC_SEAT_HOST && a.holder == BODY_SYNC_ID_NONE;
-        if (body_sync_answer(c->seam, p, grant) == BODY_SYNC_OK && p->seat < BODY_SYNC_SEATS_MAX) {
-            c->stats[p->seat].claims_defaulted++;
-        }
+        answer_default(c, &c->polled[i]);
     }
     c->polled_count = 0;
+    body_sync_claim_event_t claim;
+    while (body_sync_poll_claim(c->seam, &claim)) {
+        answer_default(c, &claim);
+    }
 }
 
 // #endregion
@@ -696,6 +731,7 @@ static bool seam_in(body_sync_coop_t *c, const uint8_t *data, uint32_t size, bod
             }
             return true;
         }
+        b3Body_SetType(body, e->base_kinematic ? b3_kinematicBody : b3_dynamicBody);
         body_sync_bind_t bind = {.body = body, .body_class = body_class, .authority = e->seat, .number = e->number, .hold = e->hold, .flags = e->flags};
         if (body_sync_bind(c->seam, e->id, &bind) != BODY_SYNC_OK) {
             note(c, "a spawn the seam would not bind");
@@ -750,12 +786,11 @@ static bool route(body_sync_coop_t *c, const coop_event_t *ev, body_sync_coop_ev
             seat_reset(c, ev->seat);
             body_sync_seat_joined(c->seam, ev->seat);
             c->greet[ev->seat] = true;
-            /* Who plays which character goes first behind the cut, before anything the game queues. */
-            for (uint8_t s = 0; s < BODY_SYNC_SEATS_MAX; s++) {
-                if (c->characters[s] != BODY_SYNC_ID_NONE) {
-                    uint8_t bytes[8];
-                    seam_to(c, ev->seat, bytes, sync_coop_write_character(s, c->characters[s], bytes, sizeof(bytes)));
-                }
+            /* Who plays which character goes first behind the cut, before anything the game queues:
+               a place per seat now, filled at the cut (greet) with the characters as they are then. */
+            for (uint8_t s = 0; s < c->config.seats; s++) {
+                uint8_t bytes[8];
+                seam_to(c, ev->seat, bytes, sync_coop_write_character(s, BODY_SYNC_ID_NONE, bytes, sizeof(bytes)));
             }
         }
         *out = (body_sync_coop_event_t){.type = BODY_SYNC_COOP_EVENT_SEAT_JOINED, .seat = ev->seat, .identity = ev->identity, .player_key = ev->player_key};
@@ -852,8 +887,7 @@ bool body_sync_coop_poll(body_sync_coop_t *c, body_sync_coop_event_t *out) {
 
 static void greet(body_sync_coop_t *c, uint8_t seat) {
     char why[WHY_MAX];
-    uint32_t size = body_sync_table_write(c->seam, c->config.source ? c->config.source : scene_source, c->config.world.context, c->table,
-                                          BODY_SYNC_TABLE_MAX, why, sizeof(why));
+    uint32_t size = body_sync_table_write(c->seam, spawn_source, c, c->table, BODY_SYNC_TABLE_MAX, why, sizeof(why));
     if (size == 0) {
         note(c, why);
         coop_session_kick(c->session, seat, COOP_CLOSE_WORLD);
@@ -864,6 +898,16 @@ static void greet(body_sync_coop_t *c, uint8_t seat) {
         return; /* the cut found no room: the next tick tries again, the queue waits */
     }
     c->greet[seat] = false;
+    /* The join's places, first in the queue: nothing else seam-made reaches a seat being greeted. */
+    out_queue_t *q = &c->queues[seat];
+    for (uint32_t s = c->config.seats < q->count ? c->config.seats : q->count; s-- > 0;) {
+        const entry_t *e = queue_at(q, s);
+        if (c->characters[s] == BODY_SYNC_ID_NONE) {
+            queue_remove(q, s);
+        } else {
+            (void)sync_coop_write_character((uint8_t)s, c->characters[s], q->bytes + e->offset, e->size);
+        }
+    }
 }
 
 static void send_state(body_sync_coop_t *c, uint8_t seat, uint32_t tick, uint32_t *flushed) {
@@ -940,9 +984,6 @@ void body_sync_coop_end_tick(body_sync_coop_t *c) {
         }
         if (c->greet[seat]) {
             greet(c, seat);
-        }
-        if (!c->session) {
-            return;
         }
         uint32_t flushed = 0;
         send_state(c, seat, tick, &flushed);

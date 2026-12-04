@@ -139,9 +139,9 @@ typedef struct coop_session_config {
        BUILD. */
     uint64_t build_key;
     /* What tells this player's game from another instance with the same link identity (two
-       windows of one account): non-zero, and the same on every join of this window, so a
-       reconnect finds its seat. coop_session_player_key gives one. The host reports it with the
-       seat. Guest only. */
+       windows of one account), the same on every join of this instance so a reconnect finds its
+       seat. Zero: the link identity alone keys the seat. The host reports it with the seat.
+       Guest only. */
     uint64_t player_key;
     /* The world this side holds, as the game's own bytes; the host's is sent to a guest with
        its welcome. A guest that passes none takes the host's; a guest that passes one is
@@ -194,10 +194,6 @@ typedef struct coop_session_config {
        COOP_STATE_PER_TICK_DEFAULT. */
     uint32_t state_per_tick_max;
 } coop_session_config_t;
-
-/* This process's player key: non-zero, drawn once from its id and the clock, the same on every
-   call. Two windows of one account get different ones. */
-uint64_t coop_session_player_key(void);
 
 /* NULL when the config is valid for that role, else a short English reason: what
    coop_session_host and coop_session_join refuse before they try for memory. Among them: a link

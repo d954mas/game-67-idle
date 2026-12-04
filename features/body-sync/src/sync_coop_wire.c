@@ -1,5 +1,6 @@
 #include "sync_coop_wire.h"
 
+#include <math.h>
 #include <stdio.h>
 
 static void put32(uint8_t *p, uint32_t v) {
@@ -74,6 +75,12 @@ bool sync_coop_read_seam(const uint8_t *data, uint32_t size, const body_sync_tab
         body_sync_table_entry(data + 2, 0, &out->entry);
         if (out->entry.source == BODY_SYNC_TABLE_SCENE) {
             return refuse(why, why_size, "a spawn names a template");
+        }
+        /* The check let the length be off by its tolerance, which keeps it far from zero. */
+        float *q = out->entry.rotation;
+        const float length = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+        for (int k = 0; k < 4; k++) {
+            q[k] /= length;
         }
         return true;
     }

@@ -3,11 +3,13 @@
    the record queue's limits, seats by player key for two windows of one account, the claim
    rules, and the fake network showing in the seam's stats. */
 
+#include <math.h>
 #include <string.h>
 
 #include "box3d/box3d.h"
 #include "features/body_sync/body_sync_coop.h"
 #include "features/net_link/net_link_sim.h"
+#include "sync_coop_wire.h"
 #include "unity.h"
 
 enum { SCENE = 4, SLOTS = 16, SPAWN_BASE = 8, LOG_MAX = 512, TICKS_MAX = 600 };
@@ -22,9 +24,10 @@ typedef struct side {
     body_sync_id_t log_id[LOG_MAX];
     uint32_t log_count;
     uint64_t received_at_ready; /* the seam's bytes in from the host when READY came */
-    uint32_t claims_polled;
+    uint32_t claims_polled; /* claims, not the releases of them */
     bool refuse_first_claim;
     bool answer_claims;
+    void (*joined)(uint8_t seat); /* called at a SEAT_JOINED, before this tick's end_tick */
 } side_t;
 
 static net_link_sim_t *sim;
@@ -89,11 +92,6 @@ static bool bind_body(void *context, body_sync_id_t id, b3BodyId *body, body_syn
     return true;
 }
 
-static uint8_t source_of(void *context, body_sync_id_t id) {
-    (void)context;
-    return body_sync_id_slot(id) >= SPAWN_BASE ? 0 : BODY_SYNC_TABLE_SCENE;
-}
-
 static body_sync_coop_config_t config_for(side_t *s, bool is_host) {
     body_sync_coop_config_t c = {
         .link = s->link,
@@ -116,7 +114,6 @@ static body_sync_coop_config_t config_for(side_t *s, bool is_host) {
                   .spawn = spawn,
                   .remove = remove_body,
                   .bind = bind_body},
-        .source = source_of,
     };
     return c;
 }
@@ -177,11 +174,14 @@ static void side_tick(side_t *s) {
     body_sync_coop_event_t ev;
     while (body_sync_coop_poll(s->coop, &ev)) {
         note(s, &ev);
+        if (ev.type == BODY_SYNC_COOP_EVENT_SEAT_JOINED && s->joined) {
+            s->joined(ev.seat);
+        }
     }
     if (body_sync_coop_apply(s->coop)) {
         body_sync_claim_event_t claim;
         while (s->answer_claims && body_sync_coop_poll_claim(s->coop, &claim)) {
-            s->claims_polled++;
+            s->claims_polled += claim.release ? 0u : 1u;
             body_sync_coop_answer(s->coop, &claim, !(s->refuse_first_claim && s->claims_polled == 1));
         }
         b3World_Step(s->world, 1.0f / 60.0f, 4);
@@ -276,22 +276,28 @@ static void test_nothing_reaches_a_guest_before_its_baseline(void) {
     TEST_ASSERT_EQUAL_HEX8(early, guest.log_byte[record]);
 }
 
+/* A body the host makes in slot `slot` from template 0, spawned through the adapter. */
+static body_sync_id_t spawn_on_host(uint32_t slot) {
+    body_sync_id_t made = body_sync_id_make(slot, 1);
+    b3BodyDef d = b3DefaultBodyDef();
+    d.type = b3_dynamicBody;
+    d.position = (b3Vec3){0.0f, 2.0f, 3.0f};
+    host.bodies[slot] = b3CreateBody(host.world, &d);
+    b3ShapeDef shape = b3DefaultShapeDef();
+    b3BoxHull cube = b3MakeBoxHull(0.1f, 0.1f, 0.1f);
+    b3CreateHullShape(host.bodies[slot], &shape, &cube.base);
+    body_sync_bind_t bind = {.body = host.bodies[slot], .body_class = BODY_SYNC_CLASS_LIGHT, .authority = BODY_SYNC_SEAT_HOST};
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_spawn(host.coop, made, &bind, 0));
+    return made;
+}
+
 /* The host's world changes and the game's records reach a guest once each, in the order made. */
 static void test_spawn_unbind_and_character_arrive_in_order(void) {
     start(12, false);
     open_guest(&guest, 101, 1, (net_link_fake_t){0});
     run_until_ready(&guest);
     uint32_t mark = guest.log_count;
-    body_sync_id_t made = body_sync_id_make(SPAWN_BASE, 1);
-    b3BodyDef d = b3DefaultBodyDef();
-    d.type = b3_dynamicBody;
-    d.position = (b3Vec3){0.0f, 2.0f, 3.0f};
-    host.bodies[SPAWN_BASE] = b3CreateBody(host.world, &d);
-    b3ShapeDef shape = b3DefaultShapeDef();
-    b3BoxHull cube = b3MakeBoxHull(0.1f, 0.1f, 0.1f);
-    b3CreateHullShape(host.bodies[SPAWN_BASE], &shape, &cube.base);
-    body_sync_bind_t bind = {.body = host.bodies[SPAWN_BASE], .body_class = BODY_SYNC_CLASS_LIGHT, .authority = BODY_SYNC_SEAT_HOST};
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_spawn(host.coop, made, &bind, 0));
+    body_sync_id_t made = spawn_on_host(SPAWN_BASE);
     const uint8_t first = 1, second = 2;
     TEST_ASSERT_EQUAL(BODY_SYNC_COOP_QUEUED, body_sync_coop_send_record(host.coop, 1, &first, 1, 0));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_unbind(host.coop, body_sync_id_make(3, 1)));
@@ -312,7 +318,8 @@ static void test_spawn_unbind_and_character_arrive_in_order(void) {
     body_sync_authority_t a;
     TEST_ASSERT_TRUE(body_sync_authority(body_sync_coop_seam(guest.coop), body_sync_id_make(2, 1), &a));
     TEST_ASSERT_EQUAL_UINT8(1, a.seat);
-    /* A later joiner hears the character too, behind its own baseline. */
+    /* A later joiner hears the character too, behind its own baseline, and has the spawned body
+       from the template the host spawned it from. */
     open_guest(&other, 102, 2, (net_link_fake_t){0});
     run_until_ready(&other);
     run(30);
@@ -362,8 +369,8 @@ static uint8_t seat_of(const side_t *s) { return coop_session_seat(body_sync_coo
    back in it after a reconnect, told apart by the player key alone. */
 static void test_two_windows_of_one_account_keep_their_seats(void) {
     start(14, true);
-    open_guest(&guest, 7, 0xAAAA, (net_link_fake_t){0});
-    open_guest(&other, 7, 0xBBBB, (net_link_fake_t){0});
+    open_guest(&guest, 7, 1, (net_link_fake_t){0});
+    open_guest(&other, 7, 2, (net_link_fake_t){0});
     run_until_ready(&guest);
     run_until_ready(&other);
     const uint8_t first = seat_of(&guest), second = seat_of(&other);
@@ -374,13 +381,194 @@ static void test_two_windows_of_one_account_keep_their_seats(void) {
     /* Back in the other order: the seats follow the keys, not the order of arrival. */
     memset(other.log, 0, sizeof(other.log));
     other.log_count = guest.log_count = 0;
-    open_guest(&other, 7, 0xBBBB, (net_link_fake_t){0});
+    open_guest(&other, 7, 2, (net_link_fake_t){0});
     run(5);
-    open_guest(&guest, 7, 0xAAAA, (net_link_fake_t){0});
+    open_guest(&guest, 7, 1, (net_link_fake_t){0});
     run_until_ready(&other);
     run_until_ready(&guest);
     TEST_ASSERT_EQUAL_UINT8(first, seat_of(&guest));
     TEST_ASSERT_EQUAL_UINT8(second, seat_of(&other));
+}
+
+/* With no key the link identity alone keys the seat: a window that crashed and started again
+   under its account finds its seat, at once or after the others came back first. */
+static void test_a_relaunch_with_no_player_key_gets_its_seat_back(void) {
+    start(21, true);
+    open_guest(&guest, 101, 0, (net_link_fake_t){0});
+    open_guest(&other, 102, 0, (net_link_fake_t){0});
+    run_until_ready(&guest);
+    run_until_ready(&other);
+    const uint8_t first = seat_of(&guest), second = seat_of(&other);
+    TEST_ASSERT_TRUE(first != second);
+    close_side(&guest); /* a crash: the new process connects before the host heard the old one go */
+    open_guest(&guest, 101, 0, (net_link_fake_t){0});
+    run_until_ready(&guest);
+    TEST_ASSERT_EQUAL_UINT8(first, seat_of(&guest));
+    close_side(&guest);
+    close_side(&other);
+    run(60);
+    open_guest(&other, 102, 0, (net_link_fake_t){0});
+    run(5);
+    open_guest(&guest, 101, 0, (net_link_fake_t){0});
+    run_until_ready(&other);
+    run_until_ready(&guest);
+    TEST_ASSERT_EQUAL_UINT8(first, seat_of(&guest));
+    TEST_ASSERT_EQUAL_UINT8(second, seat_of(&other));
+}
+
+/* Seats are the session's, not the order the windows opened in: each window plays its own seat's
+   character and takes the records sent to its seat alone. */
+static void test_seats_follow_the_session_not_the_window_order(void) {
+    start(22, false);
+    open_guest(&other, 102, 2, (net_link_fake_t){0});
+    run_until_ready(&other);
+    open_guest(&guest, 101, 1, (net_link_fake_t){0});
+    run_until_ready(&guest);
+    const uint8_t g = seat_of(&guest), o = seat_of(&other);
+    TEST_ASSERT_EQUAL_UINT8(2, g);
+    TEST_ASSERT_EQUAL_UINT8(1, o);
+    const body_sync_id_t mine = body_sync_id_make(1, 1), theirs = body_sync_id_make(2, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_bind_character(host.coop, g, mine));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_bind_character(host.coop, o, theirs));
+    const uint8_t to_g = 0xB1, to_o = 0xB2;
+    TEST_ASSERT_EQUAL(BODY_SYNC_COOP_QUEUED, body_sync_coop_send_record(host.coop, g, &to_g, 1, 0));
+    TEST_ASSERT_EQUAL(BODY_SYNC_COOP_QUEUED, body_sync_coop_send_record(host.coop, o, &to_o, 1, 0));
+    run(30);
+    const side_t *sides[] = {&guest, &other};
+    const uint8_t seats[] = {g, o}, wanted[] = {to_g, to_o};
+    const body_sync_id_t own[] = {mine, theirs};
+    for (int k = 0; k < 2; k++) {
+        TEST_ASSERT_EQUAL_UINT32(own[k], body_sync_coop_character(sides[k]->coop, seats[k]));
+        body_sync_authority_t a;
+        TEST_ASSERT_TRUE(body_sync_authority(body_sync_coop_seam(sides[k]->coop), own[k], &a));
+        TEST_ASSERT_EQUAL_UINT8(seats[k], a.seat);
+        TEST_ASSERT_TRUE(body_sync_is_local(body_sync_coop_seam(sides[k]->coop), own[k]));
+        int32_t records = 0;
+        for (int32_t i = find(sides[k], BODY_SYNC_COOP_EVENT_RECORD, 0); i >= 0; i = find(sides[k], BODY_SYNC_COOP_EVENT_RECORD, (uint32_t)i + 1u)) {
+            TEST_ASSERT_EQUAL_HEX8(wanted[k], sides[k]->log_byte[i]);
+            records++;
+        }
+        TEST_ASSERT_EQUAL_INT32(1, records);
+    }
+}
+
+static body_sync_id_t stale;
+static void unbind_stale(uint8_t seat) {
+    (void)seat;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_unbind(host.coop, stale));
+}
+static void kick_stale_owner(uint8_t seat) {
+    if (seat != 1) {
+        coop_session_kick(body_sync_coop_session(host.coop), 1, COOP_CLOSE_GAME_FIRST);
+    }
+}
+
+/* Seat 1's character goes in the tick another seat joins, before its baseline is cut: the
+   joiner hears the characters as they are at its cut, never the one gone. */
+static void joiner_after(uint64_t seed, void (*joined)(uint8_t seat)) {
+    start(seed, false);
+    open_guest(&guest, 101, 1, (net_link_fake_t){0});
+    run_until_ready(&guest);
+    const body_sync_id_t kept = body_sync_id_make(0, 1);
+    stale = body_sync_id_make(1, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_bind_character(host.coop, BODY_SYNC_SEAT_HOST, kept));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_bind_character(host.coop, 1, stale));
+    run(10);
+    host.joined = joined;
+    open_guest(&other, 102, 2, (net_link_fake_t){0});
+    run_until_ready(&other);
+    run(30);
+    TEST_ASSERT_EQUAL_UINT32(kept, body_sync_coop_character(other.coop, BODY_SYNC_SEAT_HOST));
+    TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, body_sync_coop_character(other.coop, 1));
+    int32_t ready = find(&other, BODY_SYNC_COOP_EVENT_READY, 0), named = find(&other, BODY_SYNC_COOP_EVENT_CHARACTER, 0);
+    TEST_ASSERT_TRUE(named > ready);
+    for (uint32_t i = 0; i < other.log_count; i++) {
+        TEST_ASSERT_FALSE_MESSAGE(other.log[i] == BODY_SYNC_COOP_EVENT_CHARACTER && other.log_id[i] == stale, "the joiner heard a character gone at its cut");
+    }
+}
+
+static void test_a_character_unbound_as_a_seat_joins_never_reaches_it(void) { joiner_after(23, unbind_stale); }
+static void test_a_character_whose_owner_left_as_a_seat_joins_never_reaches_it(void) { joiner_after(24, kick_stale_owner); }
+
+/* Records the session cannot take at once wait and leave over later ticks in the order made,
+   each once. */
+static void test_records_a_full_session_holds_leave_in_order_across_ticks(void) {
+    start(25, false);
+    open_guest(&guest, 101, 1, (net_link_fake_t){0});
+    run_until_ready(&guest);
+    /* A slow path: the link's queue to the guest fills, and the session refuses past it. */
+    const net_link_conditions_t slow = {.rate_bytes_per_s = 200000};
+    net_link_sim_set_conditions(sim, guest.link, NET_LINK_SIM_TO_GUEST, &slow);
+    static uint8_t big[COOP_RELIABLE_CAP];
+    const uint32_t max = body_sync_coop_record_max(host.coop);
+    TEST_ASSERT_TRUE(max <= sizeof(big));
+    uint32_t made = 0;
+    bool held = false;
+    for (uint32_t t = 0; t < 8; t++) {
+        for (int k = 0; k < 3; k++) {
+            memset(big, (int)made, max);
+            made += body_sync_coop_send_record(host.coop, 1, big, max, 0) == BODY_SYNC_COOP_QUEUED ? 1u : 0u;
+        }
+        run(1);
+        body_sync_coop_seat_stats_t stats;
+        TEST_ASSERT_TRUE(body_sync_coop_stats(host.coop, 1, &stats));
+        held = held || stats.records_queued > 0;
+    }
+    run(240);
+    TEST_ASSERT_TRUE_MESSAGE(held, "the session took every record at once: nothing waited");
+    uint32_t at = 0;
+    for (uint32_t k = 0; k < made; k++) {
+        int32_t i = find(&guest, BODY_SYNC_COOP_EVENT_RECORD, at);
+        TEST_ASSERT_TRUE_MESSAGE(i >= 0, "a record missing");
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)k, guest.log_byte[i]);
+        at = (uint32_t)i + 1u;
+    }
+    TEST_ASSERT_TRUE(find(&guest, BODY_SYNC_COOP_EVENT_RECORD, at) < 0);
+}
+
+/* The game filled the seat's queue with records it may not drop: the host's spawn and unbind
+   still go behind them, and the seat stays. */
+static void test_world_changes_pass_a_queue_the_game_filled(void) {
+    start(26, false);
+    open_guest(&guest, 101, 1, (net_link_fake_t){0});
+    run_until_ready(&guest);
+    static uint8_t big[COOP_RELIABLE_CAP];
+    const uint32_t max = body_sync_coop_record_max(host.coop);
+    uint32_t queued = 0;
+    while (queued < 64 && body_sync_coop_send_record(host.coop, 1, big, max, 0) == BODY_SYNC_COOP_QUEUED) {
+        queued++;
+    }
+    TEST_ASSERT_TRUE(queued > 0 && queued < 64);
+    const body_sync_id_t made = spawn_on_host(SPAWN_BASE);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_unbind(host.coop, body_sync_id_make(3, 1)));
+    run(240);
+    TEST_ASSERT_TRUE(body_sync_coop_ready(guest.coop));
+    TEST_ASSERT_TRUE(find(&guest, BODY_SYNC_COOP_EVENT_SPAWNED, 0) >= 0);
+    TEST_ASSERT_TRUE(find(&guest, BODY_SYNC_COOP_EVENT_UNBOUND, 0) >= 0);
+    TEST_ASSERT_TRUE(b3Body_IsValid(body_sync_body(body_sync_coop_seam(guest.coop), made)));
+}
+
+/* A spawn whose rotation the check lets be off unit reaches the world a unit: Box3D asserts on
+   less. */
+static void test_a_nearly_unit_spawn_rotation_lands_a_unit(void) {
+    body_sync_table_entry_t e = {.id = body_sync_id_make(SPAWN_BASE, 1), .position = {0.0f, 1.0f, 0.0f}, .rotation = {0.0f, 0.0f, 0.0f, 1.0005f}};
+    uint8_t bytes[SYNC_COOP_SEAM_MAX];
+    const uint32_t size = sync_coop_write_spawn(&e, bytes, sizeof(bytes));
+    TEST_ASSERT_TRUE(size > 0);
+    const body_sync_table_limits_t limits = {.seats = 3,
+                                             .bounds_min = {-60.0f, -20.0f, -60.0f},
+                                             .bounds_max = {60.0f, 40.0f, 60.0f},
+                                             .max_speed = 50.0f,
+                                             .max_spin = 100.0f,
+                                             .slots = SLOTS,
+                                             .spawn_base = SPAWN_BASE,
+                                             .template_count = 1,
+                                             .scene_id = scene_id};
+    sync_coop_seam_t r;
+    char why[96];
+    TEST_ASSERT_TRUE_MESSAGE(sync_coop_read_seam(bytes, size, &limits, &r, why, sizeof(why)), why);
+    const float *q = r.entry.rotation;
+    TEST_ASSERT_TRUE(fabsf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3] - 1.0f) <= 1e-6f);
 }
 
 /* A grab the host refuses once is claimed once more and holds; a claim the host's game leaves
@@ -399,6 +587,58 @@ static void test_a_lost_grab_is_claimed_once_more(void) {
     body_sync_authority_t a;
     TEST_ASSERT_TRUE(body_sync_authority(body_sync_coop_seam(host.coop), id, &a));
     TEST_ASSERT_EQUAL_UINT8(1, a.seat);
+}
+
+/* A held grab whose claim a host move crosses is claimed once more as it was held: the guest's
+   body kinematic in her hand, and everyone names her hand its holder once the claim stands. */
+static void test_a_held_grab_crossed_by_a_move_stays_held(void) {
+    start(27, false);
+    open_guest(&guest, 101, 1, (net_link_fake_t){0});
+    open_guest(&other, 102, 2, (net_link_fake_t){0});
+    run_until_ready(&guest);
+    run_until_ready(&other);
+    run(10);
+    body_sync_t *mine = body_sync_coop_seam(guest.coop);
+    const body_sync_id_t id = body_sync_id_make(1, 1), hand = body_sync_id_make(0, 1);
+    /* The grab as a game makes it: claim, then holder and type. */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_claim(guest.coop, id, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_holder(mine, id, hand));
+    b3Body_SetType(guest.bodies[1], b3_kinematicBody);
+    /* The host moves it in the same tick: its epoch reaches the claim's, which yields. */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(body_sync_coop_seam(host.coop), id, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    run(120);
+    /* One claim made, and the moves alone would leave it the host's: hers now is the claim made
+       once more. */
+    uint16_t epoch;
+    TEST_ASSERT_TRUE(body_sync_contact_epoch(mine, id, &epoch));
+    TEST_ASSERT_TRUE(body_sync_is_local(mine, id));
+    TEST_ASSERT_EQUAL(b3_kinematicBody, b3Body_GetType(guest.bodies[1]));
+    const side_t *sides[] = {&guest, &host, &other};
+    for (int k = 0; k < 3; k++) {
+        body_sync_authority_t a;
+        TEST_ASSERT_TRUE(body_sync_authority(body_sync_coop_seam(sides[k]->coop), id, &a));
+        TEST_ASSERT_EQUAL_UINT8(1, a.seat);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(hand, a.holder, "a side does not name the hand the holder");
+    }
+}
+
+/* A grab let go through the adapter before its answer is forgotten: refused, it is not claimed
+   again, and the body stays the host's. */
+static void test_a_released_grab_is_not_claimed_again(void) {
+    start(28, false);
+    host.refuse_first_claim = true;
+    open_guest(&guest, 101, 1, (net_link_fake_t){0});
+    run_until_ready(&guest);
+    const body_sync_id_t id = body_sync_id_make(1, 1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_claim(guest.coop, id, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    run(1);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_coop_release(guest.coop, id));
+    run(90);
+    TEST_ASSERT_EQUAL_UINT32(1, host.claims_polled);
+    TEST_ASSERT_FALSE(body_sync_is_local(body_sync_coop_seam(guest.coop), id));
+    body_sync_authority_t a;
+    TEST_ASSERT_TRUE(body_sync_authority(body_sync_coop_seam(host.coop), id, &a));
+    TEST_ASSERT_EQUAL_UINT8(BODY_SYNC_SEAT_HOST, a.seat);
 }
 
 static void test_an_unanswered_claim_gets_the_default(void) {
@@ -455,7 +695,16 @@ int main(void) {
     RUN_TEST(test_spawn_unbind_and_character_arrive_in_order);
     RUN_TEST(test_a_full_queue_sheds_only_what_may_be_shed);
     RUN_TEST(test_two_windows_of_one_account_keep_their_seats);
+    RUN_TEST(test_a_relaunch_with_no_player_key_gets_its_seat_back);
+    RUN_TEST(test_seats_follow_the_session_not_the_window_order);
+    RUN_TEST(test_a_character_unbound_as_a_seat_joins_never_reaches_it);
+    RUN_TEST(test_a_character_whose_owner_left_as_a_seat_joins_never_reaches_it);
+    RUN_TEST(test_records_a_full_session_holds_leave_in_order_across_ticks);
+    RUN_TEST(test_world_changes_pass_a_queue_the_game_filled);
+    RUN_TEST(test_a_nearly_unit_spawn_rotation_lands_a_unit);
     RUN_TEST(test_a_lost_grab_is_claimed_once_more);
+    RUN_TEST(test_a_held_grab_crossed_by_a_move_stays_held);
+    RUN_TEST(test_a_released_grab_is_not_claimed_again);
     RUN_TEST(test_an_unanswered_claim_gets_the_default);
     RUN_TEST(test_fake_lag_and_loss_show_in_the_seams_stats);
     return UNITY_END();

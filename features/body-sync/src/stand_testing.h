@@ -32,8 +32,9 @@ uint32_t stand_testing_held(const body_sync_stand_t *stand, uint32_t endpoint, u
 uint32_t stand_testing_cue_early(const body_sync_stand_t *stand, uint32_t endpoint, uint8_t origin);
 /* `endpoint` loses its copy of `player`'s character: unbound and destroyed there alone. */
 void stand_testing_drop_copy(body_sync_stand_t *stand, uint32_t endpoint, uint8_t player);
-/* Stand records of `type` `endpoint` took so far, and the records its full queues lost. */
-uint32_t stand_testing_records_in(const body_sync_stand_t *stand, uint32_t endpoint, stand_record_type_t type);
+/* Records of `kind` `endpoint` took so far, the adapter's spawns and unbinds among them, and the
+   records its full queues lost. */
+uint32_t stand_testing_records_in(const body_sync_stand_t *stand, uint32_t endpoint, body_sync_stand_kind_t kind);
 uint32_t stand_testing_records_lost(const body_sync_stand_t *stand, uint32_t endpoint);
 /* The tick `endpoint` stamps its states and records with now. */
 uint32_t stand_testing_tick(body_sync_stand_t *stand, uint32_t endpoint);

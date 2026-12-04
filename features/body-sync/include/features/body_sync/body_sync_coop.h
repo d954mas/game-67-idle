@@ -39,8 +39,8 @@ typedef struct body_sync_coop_config {
     uint32_t seats;
     /* The game's own content and record tables; the adapter folds in body_sync_coop_config_key. */
     uint64_t build_key;
-    /* Guest: this window's key (coop_session_config_t.player_key); zero takes
-       coop_session_player_key, which is this process's and survives a reconnect. */
+    /* Guest: coop_session_config_t.player_key, the same on every join of this instance; zero
+       keys the seat by the link identity alone. */
     uint64_t player_key;
     const void *world_key;
     uint32_t world_key_size;
@@ -52,11 +52,8 @@ typedef struct body_sync_coop_config {
     body_sync_config_t seam;
     /* Guest: where a baseline and a spawn land (body_sync_table_world_t). Host: `context` only. */
     body_sync_table_world_t world;
-    /* Host: the template each spawned body came from, for a joiner's baseline; NULL names every
-       body the scene's. Called with world.context. */
-    uint8_t (*source)(void *context, body_sync_id_t id);
-    /* Game records per seat waiting behind earlier ones; zero: 256. Bytes they may hold
-       together with the adapter's own; zero: 65536, never below two largest records. */
+    /* Game records per seat waiting behind earlier ones; zero: 256. Bytes they may hold; zero:
+       65536, never below two largest records. The adapter's own records have room beyond both. */
     uint32_t record_queue_max;
     uint32_t record_queue_bytes;
     /* Measurement, may be NULL: each record as it leaves for `seat`, the adapter's own (`seam`)
@@ -84,7 +81,8 @@ void body_sync_coop_leave(body_sync_coop_t *coop);
 
 /* The seam: NULL on a guest before its WELCOME. Read and drive it directly but for what this
    header wraps: never body_sync_receive_state, write_state, state_sent, resolve, seat_joined,
-   seat_left, poll_claim or answer. */
+   seat_left, claim, release, poll_claim, answer or unbind, and bind only the host's scene bodies
+   right after create. */
 body_sync_t *body_sync_coop_seam(const body_sync_coop_t *coop);
 /* The session, for what it tells (tick, seats, stats) and the host's seat rules (kick, set_open,
    free_seat): never poll or send through it. Readable after CLOSED; NULL after a leave or a close
@@ -152,8 +150,9 @@ void body_sync_coop_refuse(body_sync_coop_t *coop, uint8_t seat, uint32_t reason
 
 /* body_sync_apply at the session's tick, then the claim rule: a guest's grab (a claim held until
    release) made through body_sync_coop_claim that turned back into a copy while still
-   unconfirmed (refused, or crossed by another move of the body) is claimed once more, so a held
-   grab survives a crossing; a second loss stands. False on a guest before READY. */
+   unconfirmed (refused, or crossed by another move of the body) is claimed once more, with the
+   holder and the kinematic type it had before the loss, so a held grab survives a crossing; a
+   second loss stands. False on a guest before READY. */
 bool body_sync_coop_apply(body_sync_coop_t *coop);
 
 /* body_sync_claim and body_sync_release, tracking a guest's claim until the host confirms it,
@@ -164,18 +163,20 @@ body_sync_result_t body_sync_coop_release(body_sync_coop_t *coop, body_sync_id_t
 
 /* Host: body_sync_poll_claim and body_sync_answer. A claim the game has not answered by
    end_tick, polled or not, gets the default there: granted when the host owns the body and
-   nobody holds it, refused otherwise; counted in body_sync_coop_stats. */
+   nobody holds it, refused otherwise; counted in body_sync_coop_stats. Past 64 polled and
+   unanswered, the oldest takes the default at once. */
 bool body_sync_coop_poll_claim(body_sync_coop_t *coop, body_sync_claim_event_t *out);
 body_sync_result_t body_sync_coop_answer(body_sync_coop_t *coop, const body_sync_claim_event_t *claim, bool granted);
 
 /* Host: a body the game made in its world, bound (body_sync_bind) and told to every seated guest,
    who makes it from template `source` through world.spawn. A later joiner has it in its
-   baseline. */
+   baseline, from the same template. */
 body_sync_result_t body_sync_coop_spawn(body_sync_coop_t *coop, body_sync_id_t id, const body_sync_bind_t *bind, uint8_t source);
 /* Host: body_sync_unbind, told to every seated guest; the game destroys its body after. */
 body_sync_result_t body_sync_coop_unbind(body_sync_coop_t *coop, body_sync_id_t id);
 /* Host: `id` is `seat`'s character: it moves to that seat (body_sync_assign, held until
-   release) and every guest, a later one too, hears it. BODY_SYNC_ID_NONE clears it. */
+   release) and every guest hears it; a later one hears every character as it stands at its
+   baseline, first behind it. BODY_SYNC_ID_NONE clears it. */
 body_sync_result_t body_sync_coop_bind_character(body_sync_coop_t *coop, uint8_t seat, body_sync_id_t id);
 /* The character the host named for `seat`, BODY_SYNC_ID_NONE when none. */
 body_sync_id_t body_sync_coop_character(const body_sync_coop_t *coop, uint8_t seat);

@@ -143,7 +143,6 @@ typedef struct endpoint_kept {
     uint32_t stall_until, deaf_until, flood_until;
     uint32_t cues_shed[BODY_SYNC_ENDPOINTS_MAX]; /* host: cue records to each guest shed by a full queue */
     uint32_t records_lost; /* other records a full queue could not take: effects_once fails on them */
-    uint32_t claim_stale;
     uint32_t cue_echoes, cue_seen, cue_refused; /* body_sync_cues_take's OWN, SEEN and REFUSED */
     uint32_t cue_implausible;                   /* its FAR: a tick far from the picture of its origin */
     uint32_t cue_early; /* played before the picture reached them: pushed out of a full hold or its wait over */
@@ -151,7 +150,7 @@ typedef struct endpoint_kept {
        play), and the most it trailed it (a cue that came after its picture), ticks. */
     double cue_lead_max, cue_late_max;
     bool cue_lead_any;
-    uint32_t records_in[STAND_REC_CUE + 1]; /* stand records taken, by type */
+    uint32_t records_in[BODY_SYNC_STAND_KIND_COUNT]; /* stand records and the adapter's world changes taken, by kind */
     uint32_t cue_reset_drops; /* held cues of a seat that left or joined again, never played */
     double cue_late_from[BODY_SYNC_ENDPOINTS_MAX]; /* host: cue_late_max of each guest's cues it held */
     uint32_t cue_early_from[BODY_SYNC_ENDPOINTS_MAX]; /* cue_early by origin */
@@ -172,7 +171,6 @@ typedef struct endpoint {
     bool built;
     bool active; /* seated and its session alive */
     bool joining;        /* a join is due: it connects once the network has a place for it */
-    bool awaiting_table;
     uint32_t join_tick;
     uint8_t index; /* endpoint 0 is the host, g its seat */
     stand_world_t *world;
@@ -237,6 +235,9 @@ typedef struct endpoint {
 } endpoint_t;
 
 static void flood_unwrap(endpoint_t *ep);
+
+/* Seated, or on its way, with the host's world not yet in its own. */
+static bool awaiting_table(const endpoint_t *ep) { return ep->active && !body_sync_coop_ready(ep->coop); }
 
 /* A cue as the stand sees every endpoint at once: who must play it exactly once. */
 typedef struct cue_entry {
@@ -324,9 +325,6 @@ struct body_sync_stand {
     uint32_t orphan_ticks[BODY_SYNC_ENDPOINTS_MAX];
     bool orphan_slot[BODY_SYNC_ENDPOINTS_MAX][STAND_BODIES_MAX];
     uint32_t sessions[BODY_SYNC_ENDPOINTS_MAX];   /* sessions each endpoint has opened */
-    /* host: a spawned slot's id and template, for a late joiner's table */
-    uint32_t spawn_source_id[STAND_BODIES_MAX];
-    uint8_t spawn_source[STAND_BODIES_MAX];
     /* `send`: per action, the endpoints whose sessions took it and in which of their sessions,
        and how often each endpoint took it in */
     uint8_t blob_due[BODY_SYNC_SCENARIO_ACTIONS_MAX];
@@ -684,8 +682,6 @@ static void spawn_on_host(body_sync_stand_t *st, effect_t *effect, uint8_t sourc
         }
         return;
     }
-    st->spawn_source_id[slot] = id;
-    st->spawn_source[slot] = source;
     body_sync_bind_t bind = {.body = host->world->slots[slot].body, .body_class = BODY_SYNC_CLASS_LIGHT, .authority = BODY_SYNC_SEAT_HOST};
     body_sync_coop_spawn(host->coop, id, &bind, source);
     if (effect && effect->spawn_count < EFFECT_SPAWNS_MAX) {
@@ -1564,7 +1560,6 @@ static void guest_leave(body_sync_stand_t *st, uint8_t g) {
     }
     ep->active = false;
     ep->joining = false;
-    ep->awaiting_table = false;
     mark_left(st, g, COOP_CLOSE_LEFT);
     end_pending(st, g);
     if (was) {
@@ -1606,15 +1601,9 @@ static void drop_carried_of(body_sync_stand_t *st, uint8_t seat) {
     }
 }
 
-static void close_peer(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat) {
-    if (is_host_ep(ep)) {
-        coop_session_kick(ep->session, seat, COOP_CLOSE_GAME_FIRST);
-    } else {
-        ep->active = false;
-        mark_left(st, ep->index, COOP_CLOSE_FORMAT);
-        end_pending(st, ep->index);
-        stand_metrics_closed(&st->metrics, ep->index, st->now, COOP_CLOSE_FORMAT, coop_close_name(COOP_CLOSE_FORMAT));
-    }
+/* A guest's own close comes back as its CLOSED event, which marks it away. */
+static void close_peer(endpoint_t *ep, uint8_t seat) {
+    body_sync_coop_refuse(ep->coop, seat, is_host_ep(ep) ? (uint32_t)COOP_CLOSE_GAME_FIRST : (uint32_t)COOP_CLOSE_FORMAT);
 }
 
 static void stand_record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat, const stand_record_t *r) {
@@ -1711,7 +1700,7 @@ static bool stand_bytes_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat, 
         }
         return false;
     }
-    ep->kept.records_in[r.type]++;
+    ep->kept.records_in[stand_record_kind(r.type)]++;
     stand_record_in(st, ep, seat, &r);
     return true;
 }
@@ -1795,12 +1784,6 @@ static bool record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat, uint3
 
 /* ---- a late joiner's table: the seam's (body_sync_table_write, body_sync_table_apply) ---- */
 
-static uint8_t table_source(void *context, body_sync_id_t id) {
-    const body_sync_stand_t *st = ((table_join_t *)context)->st;
-    uint32_t slot = body_sync_id_slot(id);
-    return slot < STAND_BODIES_MAX && st->spawn_source_id[slot] == id ? st->spawn_source[slot] : (uint8_t)BODY_SYNC_TABLE_SCENE;
-}
-
 static body_sync_id_t join_scene_id(void *context, uint32_t slot) {
     const stand_world_t *w = ((table_join_t *)context)->ep->world;
     const stand_slot_t *s = &w->slots[slot];
@@ -1853,7 +1836,6 @@ static void world_taken(body_sync_stand_t *st, endpoint_t *ep) {
         }
     }
     stand_character_init(&ep->character, ep->world, ep->index);
-    ep->awaiting_table = false;
     ep->built = true;
     st->left[ep->index] = false;
 }
@@ -1944,10 +1926,6 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
     while (ep->active && body_sync_coop_poll(ep->coop, &ev)) {
         switch (ev.type) {
         case BODY_SYNC_COOP_EVENT_WELCOME:
-            if (ev.seat != ep->index) {
-                guest_leave(st, ep->index); /* the stand's players keep their seats */
-                break;
-            }
             ep->sync = body_sync_coop_seam(ep->coop);
             for (uint8_t seat = 0; seat < BODY_SYNC_ENDPOINTS_MAX; seat++) {
                 cue_seat_reset(st, ep, seat);
@@ -1979,7 +1957,6 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
             break;
         case BODY_SYNC_COOP_EVENT_CLOSED:
             ep->active = false;
-            ep->awaiting_table = false;
             mark_left(st, ep->index, ev.reason);
             end_pending(st, ep->index);
             stand_metrics_closed(&st->metrics, ep->index, st->now, ev.reason,
@@ -1987,14 +1964,14 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
             break;
         case BODY_SYNC_COOP_EVENT_RECORD:
             if (!record_in(st, ep, ev.seat, ev.tick, ev.data, ev.size)) {
-                close_peer(st, ep, ev.seat);
+                close_peer(ep, ev.seat);
             }
             break;
         case BODY_SYNC_COOP_EVENT_SPAWNED:
-            ep->kept.records_in[STAND_REC_SPAWN]++;
+            ep->kept.records_in[BODY_SYNC_STAND_KIND_SPAWN]++;
             break;
         case BODY_SYNC_COOP_EVENT_UNBOUND:
-            ep->kept.records_in[STAND_REC_REMOVE]++;
+            ep->kept.records_in[BODY_SYNC_STAND_KIND_REMOVE]++;
             drop_if_held(ep, ev.id);
             break;
         case BODY_SYNC_COOP_EVENT_CHARACTER:
@@ -2405,7 +2382,6 @@ static void try_join(body_sync_stand_t *st, uint8_t g) {
         return;
     }
     ep->active = true;
-    ep->awaiting_table = true;
     st->sessions[g]++;
 }
 
@@ -3202,7 +3178,7 @@ static void record_start(body_sync_stand_t *st) {
 static bool endpoint_impaired(const body_sync_stand_t *st, uint32_t e) {
     const endpoint_t *ep = &st->ep[e];
     return st->now < ep->kept.stall_until || st->now < ep->kept.deaf_until || st->now < ep->kept.flood_until || st->cut_until[e] != 0 ||
-           ep->joining || ep->awaiting_table;
+           ep->joining || awaiting_table(ep);
 }
 
 static bool path_impaired(const body_sync_stand_t *st, uint32_t g) { return endpoint_impaired(st, 0) || endpoint_impaired(st, g); }
@@ -3470,7 +3446,7 @@ static bool items_over(const body_sync_stand_t *st) {
     }
     for (uint32_t e = 0; e < st->endpoints; e++) {
         const endpoint_t *ep = &st->ep[e];
-        if (st->now < ep->kept.stall_until || st->now < ep->kept.deaf_until || st->cut_until[e] != 0 || ep->joining || ep->awaiting_table ||
+        if (st->now < ep->kept.stall_until || st->now < ep->kept.deaf_until || st->cut_until[e] != 0 || ep->joining || awaiting_table(ep) ||
             (ep->active && ep->ticks_run < due(ep, st->now))) {
             return false;
         }
@@ -3600,7 +3576,7 @@ bool body_sync_stand_tick(body_sync_stand_t *st) {
             try_join(st, (uint8_t)g);
         }
         /* A join that holds no table in time ends; the guest stays away and the checks say so. */
-        if ((ep->joining || ep->awaiting_table) && t - ep->join_tick > CONNECT_TICKS_MAX) {
+        if ((ep->joining || awaiting_table(ep)) && t - ep->join_tick > CONNECT_TICKS_MAX) {
             guest_leave(st, (uint8_t)g);
         }
     }
@@ -4704,7 +4680,6 @@ static body_sync_coop_config_t coop_config(body_sync_stand_t *st, endpoint_t *ep
                   .spawn = join_spawn,
                   .remove = join_remove,
                   .bind = join_bind},
-        .source = table_source,
         .record_queue_max = QUEUE_MAX,
         .record_sent = record_sent,
     };
@@ -5003,8 +4978,8 @@ uint32_t stand_testing_flood(body_sync_stand_t *st, uint8_t seat, stand_record_t
     return taken;
 }
 
-uint32_t stand_testing_records_in(const body_sync_stand_t *st, uint32_t endpoint, stand_record_type_t type) {
-    return endpoint < st->endpoints && (uint32_t)type <= STAND_REC_CUE ? st->ep[endpoint].kept.records_in[type] : 0u;
+uint32_t stand_testing_records_in(const body_sync_stand_t *st, uint32_t endpoint, body_sync_stand_kind_t kind) {
+    return endpoint < st->endpoints && (uint32_t)kind < BODY_SYNC_STAND_KIND_COUNT ? st->ep[endpoint].kept.records_in[kind] : 0u;
 }
 
 void stand_testing_cue_in(body_sync_stand_t *st, uint32_t endpoint, uint8_t origin, uint16_t sequence, uint32_t tick) {

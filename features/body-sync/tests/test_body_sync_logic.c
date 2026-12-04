@@ -439,8 +439,6 @@ static void test_records_round_trip_and_refuse(void) {
         {.type = STAND_REC_HIT, .target = ID(3, 1), .action = 7, .origin = {1.0f, 2.0f, 3.0f}, .tick = STAMP, .cue = 4},
         {.type = STAND_REC_IMPACT, .target = ID(4, 2), .body = ID(5, 1), .number = 513, .speed = 6.0f, .tick = STAMP - 1, .cue = 65535},
         {.type = STAND_REC_VERDICT, .target = ID(3, 1), .action = 7, .accepted = 1},
-        {.type = STAND_REC_SPAWN, .target = ID(40, 3), .source = 2, .position = {1, 2, 3}, .rotation = {0, 0, 0, 1}, .velocity = {1, 0, 0}},
-        {.type = STAND_REC_REMOVE, .target = ID(9, 1)},
         {.type = STAND_REC_CUE, .target = ID(9, 1), .cue_origin = 2, .cue = 77, .tick = 123456, .cue_kind = STAND_CUE_IMPACT},
     };
     uint8_t buffer[STAND_RECORD_MAX];

@@ -390,10 +390,6 @@ static uint32_t record_size(stand_record_type_t type) {
         return 2 + 4 + 4 + 2 + 4 + 4 + 2;
     case STAND_REC_VERDICT:
         return 2 + 4 + 2 + 1;
-    case STAND_REC_SPAWN:
-        return 2 + 4 + 1 + 52;
-    case STAND_REC_REMOVE:
-        return 2 + 4;
     case STAND_REC_CUE:
         return 2 + 4 + 1 + 2 + 4 + 1;
     }
@@ -437,30 +433,11 @@ uint32_t stand_record_encode(const stand_record_t *r, uint8_t *buffer, uint32_t 
         put_u16(p, r->action);
         p[2] = r->accepted;
         break;
-    case STAND_REC_SPAWN:
-        *p++ = r->source;
-        for (int i = 0; i < 3; i++, p += 4) {
-            put_f32(p, r->position[i]);
-        }
-        for (int i = 0; i < 4; i++, p += 4) {
-            put_f32(p, r->rotation[i]);
-        }
-        for (int i = 0; i < 3; i++, p += 4) {
-            put_f32(p, r->velocity[i]);
-        }
-        for (int i = 0; i < 3; i++, p += 4) {
-            put_f32(p, r->angular[i]);
-        }
-        break;
-    case STAND_REC_REMOVE:
-        break;
     }
     return size;
 }
 
 static bool id_ok(uint32_t id) { return (id & 0xFFFFu) < STAND_BODIES_MAX && (id >> 16) != 0; }
-
-static bool bounded(float v, float limit) { return isfinite(v) && fabsf(v) <= limit; }
 
 static bool inside(const stand_limits_t *limits, const float p[3]) {
     for (int i = 0; i < 3; i++) {
@@ -469,11 +446,6 @@ static bool inside(const stand_limits_t *limits, const float p[3]) {
         }
     }
     return true;
-}
-
-static bool length_within(const float v[3], float limit) {
-    float sum = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    return isfinite(sum) && sum <= limit * limit;
 }
 
 static bool bad(char *error, size_t size, const char *what) {
@@ -497,7 +469,7 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
     if (size + 1 != record_size(out->type)) {
         return bad(error, error_size, "wrong size");
     }
-    bool host_type = out->type == STAND_REC_VERDICT || out->type == STAND_REC_SPAWN || out->type == STAND_REC_REMOVE || out->type == STAND_REC_CUE;
+    bool host_type = out->type == STAND_REC_VERDICT || out->type == STAND_REC_CUE;
     if (host_type != from_host) {
         return bad(error, error_size, "a type this side may not send");
     }
@@ -552,45 +524,6 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
             return bad(error, error_size, "verdict out of range");
         }
         break;
-    case STAND_REC_SPAWN: {
-        out->source = *p++;
-        if (out->source >= BODY_SYNC_SCENE_TEMPLATES_MAX) {
-            return bad(error, error_size, "template out of range");
-        }
-        float norm = 0.0f;
-        for (int i = 0; i < 3; i++, p += 4) {
-            out->position[i] = get_f32(p);
-        }
-        for (int i = 0; i < 4; i++, p += 4) {
-            out->rotation[i] = get_f32(p);
-        }
-        for (int i = 0; i < 3; i++, p += 4) {
-            out->velocity[i] = get_f32(p);
-        }
-        for (int i = 0; i < 3; i++, p += 4) {
-            out->angular[i] = get_f32(p);
-        }
-        if (!inside(limits, out->position) || !length_within(out->velocity, limits->max_speed) || !length_within(out->angular, limits->max_spin)) {
-            return bad(error, error_size, "spawn pose out of range");
-        }
-        for (int i = 0; i < 4; i++) {
-            if (!bounded(out->rotation[i], 1.01f)) {
-                return bad(error, error_size, "spawn rotation out of range");
-            }
-            norm += out->rotation[i] * out->rotation[i];
-        }
-        if (!(fabsf(norm - 1.0f) <= 0.02f)) {
-            return bad(error, error_size, "spawn rotation is not a unit quaternion");
-        }
-        /* Box3D asserts on a rotation that is only nearly unit. */
-        float scale = 1.0f / sqrtf(norm);
-        for (int i = 0; i < 4; i++) {
-            out->rotation[i] *= scale;
-        }
-        break;
-    }
-    case STAND_REC_REMOVE:
-        break;
     case STAND_REC_CUE:
         out->cue_origin = p[0];
         out->cue = get_u16(p + 1);
@@ -611,10 +544,6 @@ body_sync_stand_kind_t stand_record_kind(stand_record_type_t type) {
         return BODY_SYNC_STAND_KIND_CLAIM;
     case STAND_REC_VERDICT:
         return BODY_SYNC_STAND_KIND_VERDICT;
-    case STAND_REC_SPAWN:
-        return BODY_SYNC_STAND_KIND_SPAWN;
-    case STAND_REC_REMOVE:
-        return BODY_SYNC_STAND_KIND_REMOVE;
     case STAND_REC_CUE:
         return BODY_SYNC_STAND_KIND_CUE;
     }

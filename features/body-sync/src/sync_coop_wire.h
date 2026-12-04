@@ -41,7 +41,8 @@ uint32_t sync_coop_write_character(uint8_t seat, body_sync_id_t id, uint8_t *out
 /* Parses a SEAM record's untrusted bytes, its family byte first. False with `why` on anything out
    of place: a size, a kind, a spawn the table check refuses against `limits` or that is not one
    entry of a template, an id with a slot past the world or generation zero, a seat past the
-   session's. Never reads outside the bytes and never asserts. */
+   session's. A spawn's rotation comes out a unit, as Box3D takes it. Never reads outside the
+   bytes and never asserts. */
 bool sync_coop_read_seam(const uint8_t *data, uint32_t size, const body_sync_table_limits_t *limits, sync_coop_seam_t *out, char *why,
                          size_t why_size);
 

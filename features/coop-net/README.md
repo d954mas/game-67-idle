@@ -29,7 +29,7 @@ directly.
 
 | Group | Calls |
 |---|---|
-| Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy`; `coop_session_stall_rate_min` (the slowest path a paced sender's stall guarantee holds on); `coop_session_player_key` (this process's key for `config.player_key`) |
+| Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy`; `coop_session_stall_rate_min` (the slowest path a paced sender's stall guarantee holds on) |
 | Measurements | `coop_session_seat_stats`, `coop_session_stats`, `coop_session_stats_format`, `coop_session_peer`; `coop_capture_report_read` and `_format` in `coop_capture_report.h` |
 | Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_holds`, `_set_world_key` (host) |
 | Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks` |
@@ -449,10 +449,11 @@ free seat once its player left. A kept seat trusts the link identity like a
 takeover.
 
 Two windows of one account have one link identity (Steam's SteamID over the IP
-link with `local_without_proof`); the player key tells them apart. It must be
-non-zero and the same on every join of one window: `coop_session_player_key()`
-draws one per process from its id and the clock and keeps it, so each window
-gets its own seat and a reconnect finds it.
+link with `local_without_proof`); the player key tells them apart. The game
+passes the same key on every join of one instance, so a reconnect, a relaunch
+after a crash included, finds its seat: the dev launch of several windows passes
+each its window index. Zero keys the seat by the link identity alone, the right
+choice for one window per account.
 
 ## Acknowledgements and packet fates
 
