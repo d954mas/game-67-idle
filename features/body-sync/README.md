@@ -33,7 +33,7 @@ one process or in two.
 
 | Header | What it gives |
 |---|---|
-| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact reports (`check_contact`, with the reporter's `contact_epoch`), the tick (`receive_state`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`), `render_offset`, `traffic` by kind, `meets_characters`, `lost_take` and `round_trip`. Includes Box3D. |
+| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact reports (`check_contact`, with the reporter's `contact_epoch`), the tick (`receive_state`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`), `render_offset`, `traffic` by kind, `meets_characters` and `round_trip`. Includes Box3D. |
 | `features/body_sync/body_sync_types.h` | The seam's plain numbers and types without Box3D. |
 | `features/body_sync/body_sync_table.h` | A late joiner's table as bytes with no Box3D: its entry (id, owner, number, hold, holder, flags, base type, source, pose and velocities), `encode`, the joiner's limits, and `check`, which refuses the whole table on any field out of place before any of it is applied. |
 | `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN, REFUSED, CAPPED or FAR for a cue from the wire), `hold`, `release`, `due` and `held` (a cue waiting for its picture), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
@@ -213,7 +213,7 @@ matches modulo 16 reads as current; records are newest-wins per sender, so
 only a pose sent before a respawn and read after it could pass. The host
 closes that gap with a quarantine: `body_sync_bind` refuses (TAKEN) a
 generation equal modulo 16 to one it unbound from the slot less than
-`SYNC_POLICY_GRACE_MAX_S` and the longest playback delay ago (75 ticks
+`SYNC_POLICY_GRACE_S` and the longest playback delay ago (75 ticks
 at 60 Hz), on both implementations; another generation binds at once, and
 guests bind as the host tells them. On TAKEN a game binds the slot's next
 generation (a projectile or debris pool that raises the generation on every
@@ -521,8 +521,8 @@ through playback. There is no other hold: a claim with a hold past
   record lane of the seam's. The host keeps per body its owner, its epoch
   (16 bits, compared on the circle) and `granted`, the epoch the owner's
   ownership began. Every record names an owner, an epoch and an intent:
-  `NONE` (the state of an ownership the sender holds), `CLAIM` or `RELEASE`
-  (a fourth value is FORMAT). Every verdict moves the epoch, so a late record
+  `NONE` (the state of an ownership the sender holds), `CLAIM`, `RELEASE` or
+  `CANCEL`. Every verdict moves the epoch, so a late record
   of an older ownership is older than the host's and dropped.
   - **Claim.** A guest stamps every record of the body `(self, e+1, CLAIM)`,
     `e` the newest epoch she heard, and simulates it at once. The host takes a
@@ -530,14 +530,21 @@ through playback. There is no other hold: a claim with a hold past
     has overtaken (another verdict, an assign) is dropped, and
     `body_sync_answer` on it returns UNKNOWN. A grant moves the body to
     `(claimant, e+1)`; a refusal renumbers it `(owner, e+1)`, so her claim is
-    older than every state that follows.
+    older than every state that follows. A claim that crosses another move
+    (a release, a refusal to another guest, an assign) is lost the same way:
+    a caller still holding the grab claims once more.
   - **Release.** A guest stamps `(self, e', RELEASE)` with her final pose and
     velocity, `e'` one past the newest epoch she sent (`e+2` while her claim
     at `e+1` is unconfirmed), and repeats it every tick. From the owner the
     host commits that final state and moves the body to `(HOST, e')`; a
     release from a claimant waits as a claim with `release` set, and its grant
     does the same. A release the host renumbered past goes again one past the
-    new epoch, so a release is never lost to a renumber.
+    new epoch, so a release is never lost to a renumber. A confirmed owner's
+    release carries her block, which the host commits. A claimant that lets go
+    before she heard her claim confirmed stamps `CANCEL` instead: her pose ends
+    the ownership, the host keeps its own block and locks. A guest's flight
+    ends (`sync_policy_flight_returns`) only once her claim is confirmed, so a
+    contact report of it always has an epoch to name.
   - **Guest order.** For a host state `(o, h)`: while a claim or release of
     hers waits, a state older than her stamp is late, another owner at
     `h >= stamp` makes her a copy, and her own name confirms a claim (her block
@@ -572,9 +579,9 @@ through playback. There is no other hold: a claim with a hold past
   reporter read from `body_sync_contact_epoch`. The verdicts:
   - OK while the seat owns the body at that epoch (from `granted` to the
     current epoch);
-  - OK within the grace after that ownership ended: a round trip, a playback
-    delay and a tick, at most `SYNC_POLICY_GRACE_MAX_S` (1 s). The guest
-    simulates on as owner until she hears of the end, so her honest reports of
+  - OK within the grace after that ownership ended, `SYNC_POLICY_GRACE_S`
+    (1 s): the guest simulates on as owner until she hears of the end, and
+    the reliable lane may resend her report twice, so her honest reports of
     that time land inside it;
   - STALE otherwise: an epoch the seat never held, an older ownership than its
     newest ended one, any ownership from before a seat joined again.
@@ -595,9 +602,9 @@ waits is held (`STAND_HELD_IMPACTS`, 16) until the claim is confirmed and
 dropped when the body is no longer hers or the report is older than
 `STAND_CONTACT_AGE_MAX_TICKS` (120). The guest sends each key (agent, epoch,
 target) once. The host refuses a record its parser refuses (counted, dropped,
-the seat stays), a key it judged before and a verdict other than OK. The
-target's state dedupes across seats: a broken body is gone, a felled one
-carries the knock flag. The host holds each seat's reports of a tick in that
+the seat stays), a cue it took before (a repeat) and a verdict other than OK.
+The target's state is the dedupe, across seats, owners and epochs: a broken
+body is gone, a felled one carries the knock flag. The host holds each seat's reports of a tick in that
 seat's own queue (64), so one seat's flood costs only its own. Every report the
 host parses lands in one of `claims_overflow`, `claims_repeat`,
 `claims_rejected`, `claims_idle` (accepted, nothing left to do) and
@@ -1347,8 +1354,8 @@ and cues at the host's tick, removing `body_sync_seat_line_tick`,
 `body_sync_cues_relay_tick` and `body_sync_cue_origin_t.relayed_any` and
 `.relayed`, and adds `body_sync_traffic_t.state_records_sent` and the metric
 `records_to_guest` (fields inserted: a layout change); 0.22.0 moves ownership
-into the state stream by epoch (owner, epoch and an intent NONE, CLAIM or
-RELEASE in every record, `SYNC_PROTOCOL` 9) and judges contact reports by epoch
+into the state stream by epoch (owner, epoch and an intent NONE, CLAIM,
+RELEASE or CANCEL in every record, `SYNC_PROTOCOL` 10) and judges contact reports by epoch
 and grace, removing the seam's reliable records (their receive, peek and pop
 calls, `body_sync_answer_as`,
 `STUB_RECORD_FORMAT`), claim sequences and timeouts
@@ -1357,7 +1364,7 @@ calls, `body_sync_answer_as`,
 change), the contact geometry
 (`body_sync_contact_number`, `body_sync_contact_t`, the pose rings and the
 evidence constants) and the stand's impact speed limits; it adds
-`body_sync_contact_epoch` and `STAND_HELD_IMPACTS`; 0.3.0 changed what the seam promises (writes
+`body_sync_contact_epoch` and `STAND_HELD_IMPACTS`; it also removes `body_sync_lost_take` (the stand measures lost takes itself); 0.3.0 changed what the seam promises (writes
 clamped to the limits, no inherited holder, stale releases); 0.4.0 added a
 body's damping, a character's facing and activity, motion locks that travel
 with the state, the report printer and the viewer's drawer hook; 0.6.0 the

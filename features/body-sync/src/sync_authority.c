@@ -271,7 +271,7 @@ body_sync_result_t sync_authority_claim(sync_authority_t *a, body_sync_id_t id, 
         b->intent = SYNC_INTENT_CLAIM;
         b->stamp = (uint16_t)(b->number + 1u);
         take_local(b, false);
-    } else if (b->intent == SYNC_INTENT_RELEASE) {
+    } else if (b->intent == SYNC_INTENT_RELEASE || b->intent == SYNC_INTENT_CANCEL) {
         /* Its release may have counted already: the claim takes the epoch after it. */
         b->intent = SYNC_INTENT_CLAIM;
         b->stamp++;
@@ -288,16 +288,23 @@ body_sync_result_t sync_authority_release(sync_authority_t *a, body_sync_id_t id
     if (!sync_authority_local(a, b)) {
         return invalid(a, "release: the body is not simulated here");
     }
-    if (!sync_authority_is_host(a) && b->intent != SYNC_INTENT_RELEASE) {
+    if (!sync_authority_is_host(a) && b->intent != SYNC_INTENT_RELEASE && b->intent != SYNC_INTENT_CANCEL) {
         if (!a->joined[BODY_SYNC_SEAT_HOST]) {
             return invalid(a, "release: no host");
         }
         /* One past the newest epoch it sent: past its claim's while that waits. */
-        b->stamp = (uint16_t)((b->intent == SYNC_INTENT_CLAIM ? b->stamp : b->number) + 1u);
-        b->intent = SYNC_INTENT_RELEASE;
-        if (b->seat == a->self) {
+        bool confirmed = b->intent == SYNC_INTENT_NONE;
+        b->stamp = (uint16_t)((confirmed ? b->number : b->stamp) + 1u);
+        b->intent = confirmed ? (uint8_t)SYNC_INTENT_RELEASE : (uint8_t)SYNC_INTENT_CANCEL;
+        if (confirmed) {
             b->in_base_kinematic = b->base_kinematic;
         }
+        /* What it changed counted with the release, or never: a claim again starts clean. */
+        b->flags_mine = 0;
+        b->data_mine = false;
+        b->holder_mine = false;
+        b->locks_mine = false;
+        b->base_mine = false;
     }
     b->hold = BODY_SYNC_HOLD_UNTIL_RELEASE;
     b->holder = BODY_SYNC_ID_NONE;
@@ -356,7 +363,11 @@ body_sync_result_t sync_authority_answer(sync_authority_t *a, const body_sync_cl
     if (!granted) {
         host_renumber(b, p->epoch);
     } else if (p->release) {
+        /* A claimant's: her pose ends it, the host keeps its own block and locks. */
         host_move(a, b, BODY_SYNC_SEAT_HOST, p->epoch, BODY_SYNC_HOLD_UNTIL_RELEASE, false);
+        b->take_motion = true;
+        b->take_locks = b->locks;
+        sync_authority_block(a, b, &p->final.rare);
         *commit = &p->final;
     } else {
         host_move(a, b, claim->seat, p->epoch, p->hold, false);
@@ -519,7 +530,7 @@ sync_state_order_t sync_authority_guest_order(sync_authority_t *a, sync_authorit
             yield(a, b, owner, epoch);
             return SYNC_ORDER_COPY;
         }
-        if (b->intent == SYNC_INTENT_RELEASE) {
+        if (b->intent == SYNC_INTENT_RELEASE || b->intent == SYNC_INTENT_CANCEL) {
             /* The host's move for a release never names this seat: this is the ownership it ends,
                renumbered by a verdict on another seat's claim. The release goes again past it. */
             b->seat = me;
@@ -627,36 +638,39 @@ sync_intake_t sync_authority_intake(sync_authority_t *a, sync_authority_body_t *
         }
         pend(a, seat, slot, tick, r, false);
         return SYNC_INTAKE_CLAIM;
-    default:
+    default: {
+        bool confirmed = r->intent == SYNC_INTENT_RELEASE;
         if (owner && newer16(r->epoch, b->granted)) {
-            /* Her block counts once she was heard on this ownership; before, it is a claimant's. */
-            bool heard = b->has_in;
             drop_pending(a, seat, slot);
             host_move(a, b, BODY_SYNC_SEAT_HOST, newer16(r->epoch, b->number) ? r->epoch : (uint16_t)(b->number + 1u),
                       BODY_SYNC_HOLD_UNTIL_RELEASE, false);
-            if (heard) {
+            b->take_motion = true;
+            /* A confirmed owner's block is the body's; a claimant's is not. */
+            if (confirmed) {
                 b->flags = r->rare.flags;
                 b->base_kinematic = r->rare.base_kinematic;
-                b->take_motion = true;
                 b->take_locks = r->rare.locks;
                 if (r->rare.has_data) {
                     b->data_size = r->rare.data_size;
                     memcpy(b->data, r->rare.data, sizeof(b->data));
                 }
+            } else {
+                b->take_locks = b->locks;
             }
             return SYNC_INTAKE_RELEASED;
         }
-        if (owner || !newer16(r->epoch, b->number)) {
+        /* Only a claimant lets go of what the host never gave her. */
+        if (owner || confirmed || !newer16(r->epoch, b->number)) {
             return SYNC_INTAKE_REJECT;
         }
         pend(a, seat, slot, tick, r, true);
         return SYNC_INTAKE_CLAIM;
     }
+    }
 }
 
 void sync_authority_received_motion(sync_authority_body_t *b, bool known, bool kinematic, uint8_t locks) {
     if (known) {
-        b->motion_known = true;
         b->kinematic = kinematic;
         b->locks = locks;
     }
@@ -671,7 +685,6 @@ void sync_authority_note_motion(sync_authority_t *a, sync_authority_body_t *b, b
     if (b->applied_valid) {
         b->locks_mine |= b->applied_locks != locks;
     }
-    b->motion_known = true;
     b->kinematic = kinematic;
     b->locks = locks;
 }
@@ -708,10 +721,8 @@ uint8_t sync_authority_resume_locks(const sync_authority_body_t *b, bool receive
 void sync_authority_applied(sync_authority_body_t *b, bool kinematic, uint8_t locks) {
     b->take_motion = false;
     b->applied_valid = true;
-    b->applied_kinematic = kinematic;
     b->applied_locks = locks;
     b->locks_mine = false;
-    b->motion_known = true;
     b->kinematic = kinematic;
     b->locks = locks;
 }
@@ -743,7 +754,9 @@ sync_hold_kind_t sync_authority_hold_kind(const sync_authority_t *a, const sync_
 
 bool sync_authority_settle(sync_authority_t *a, body_sync_id_t id, bool asleep, bool touched_moving, uint32_t age) {
     sync_authority_body_t *b = sync_authority_body(a, id);
-    if (!b || !sync_authority_local(a, b) || b->hold != BODY_SYNC_HOLD_UNTIL_SETTLED) {
+    /* A guest's flight ends only once its claim is confirmed: a contact report of it waits for that
+       epoch, and a release before would turn it into a cancellation with no epoch to report under. */
+    if (!b || !sync_authority_local(a, b) || b->hold != BODY_SYNC_HOLD_UNTIL_SETTLED || b->intent == SYNC_INTENT_CLAIM) {
         return false;
     }
     sync_policy_flight_in_t in = {.asleep = asleep, .touched_body = touched_moving, .age = age};
@@ -767,15 +780,15 @@ body_sync_contact_verdict_t sync_authority_check_contact(const sync_authority_t 
     if (b->seat == seat && within16(epoch, b->granted, b->number)) {
         return BODY_SYNC_CONTACT_OK;
     }
-    /* A report of an ended ownership was sent before its owner heard of the end: within a round
-       trip and a delay of it. Later, it would credit a body somebody else moves. */
+    /* A report of an ended ownership was sent before its owner heard of the end. Much later, it
+       would credit a body somebody else moves. */
     const sync_authority_ended_t *e = &a->ended[seat][slot_of(a, b)];
     return e->valid && within16(epoch, e->from, e->to) && a->now - e->tick <= grace_ticks ? BODY_SYNC_CONTACT_OK : BODY_SYNC_CONTACT_STALE;
 }
 
 bool sync_authority_contact_epoch(const sync_authority_t *a, const sync_authority_body_t *b, uint16_t *epoch) {
     /* A claim's epoch is the host's to give: until a state names this side there is none. */
-    if (!sync_authority_local(a, b) || b->seat != a->self) {
+    if (!sync_authority_local(a, b) || b->seat != a->self || b->intent == SYNC_INTENT_CLAIM) {
         return false;
     }
     *epoch = b->number;

@@ -26,24 +26,9 @@ static void test_a_flight_returns_asleep_touched_or_aged(void) {
     TEST_ASSERT_TRUE(sync_policy_flight_returns(&in));
 }
 
-/* A contact report's grace after its ownership ended grows with the round trip and the playback
-   delay, never below a tick, and stops at the cap. */
-static void test_the_contact_grace_grows_and_is_capped(void) {
-    const uint32_t hz = 60;
-    const float cap = SYNC_POLICY_GRACE_MAX_S * (float)hz;
-    float prior = 0.0f;
-    for (float rtt = 0.0f; rtt <= 200.0f; rtt += 10.0f) {
-        float g = sync_policy_grace_ticks(rtt, 6.0f, hz);
-        TEST_ASSERT_TRUE(g >= 1.0f && g <= cap && g >= prior);
-        prior = g;
-    }
-    TEST_ASSERT_TRUE(sync_policy_grace_ticks(1000.0f, 6.0f, hz) <= cap);
-    TEST_ASSERT_TRUE(sync_policy_grace_ticks(6.0f, 12.0f, hz) > sync_policy_grace_ticks(6.0f, 6.0f, hz));
-}
-
 /* A late rebind waits out the grace and the longest playback delay. */
 static void test_a_rebind_outlasts_the_grace(void) {
-    TEST_ASSERT_TRUE((float)sync_policy_rebind_ticks(60) > SYNC_POLICY_GRACE_MAX_S * 60.0f);
+    TEST_ASSERT_TRUE((float)sync_policy_rebind_ticks(60) > SYNC_POLICY_GRACE_S * 60.0f);
 }
 
 /* A caller cannot claim with a hold past the claimable ones. */
@@ -64,7 +49,6 @@ static void test_a_claim_with_an_unknown_hold_is_invalid(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_a_flight_returns_asleep_touched_or_aged);
-    RUN_TEST(test_the_contact_grace_grows_and_is_capped);
     RUN_TEST(test_a_rebind_outlasts_the_grace);
     RUN_TEST(test_a_claim_with_an_unknown_hold_is_invalid);
     return UNITY_END();

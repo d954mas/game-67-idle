@@ -21,7 +21,7 @@
     "body_sync_render_offset / playback / traffic: what is drawn and measured",
     "body_sync_set_data / data: up to 8 opaque bytes a body, read at a copy's playback time",
     "body_sync_cues_init / make / take / reset: cue ids for one-shot events and intents, each played once per endpoint in its origin's order (body_sync_cues.h)",
-    "body_sync_round_trip / lost_take / meets_characters: the measured round trip to a seat, a claim that lost while it waited, and a LIGHT copy that still meets this side's characters",
+    "body_sync_round_trip / meets_characters: the measured round trip to a seat and a LIGHT copy that still meets this side's characters",
     "body_sync_scene_* and body_sync_scene_catalog: scenes as data and the 9-scene catalog",
     "body_sync_scenario_parse / load: the scenario text format",
     "body_sync_stand_create / tick / run / report / world_hash / body_count / body / write_json / save_json / main: the stand"

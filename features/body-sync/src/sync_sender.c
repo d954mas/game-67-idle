@@ -214,7 +214,8 @@ uint32_t sync_sender_write(sync_sender_t *s, uint8_t seat, bool sim, uint8_t *bu
             continue;
         }
         uint32_t age = s->tick - b->last_sent_tick;
-        bool resting = in->asleep && b->rest_acked && !data_pending(b);
+        /* An urgent body (a claim, a release, a notice) goes every tick, asleep or not. */
+        bool resting = in->asleep && b->rest_acked && !data_pending(b) && !in->urgent;
         if (in->character) {
             candidates[n++] = (sync_candidate_t){(uint16_t)slot, 0, 0.0f};
         } else if (resting) {

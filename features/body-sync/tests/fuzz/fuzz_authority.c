@@ -12,7 +12,7 @@
    Input: one byte of setup (reserved, ignored), then steps of an operation byte, a size byte
    and that many bytes:
      0 host takes a record from a guest seat     1 guest takes a host state
-     2 guest claims                              3 guest releases
+     2 guest claims                              3 guest releases (or cancels)
      4 host answers every polled claim           5 host assigns or sets a holder
      6 an honest tick, `now` first moved on by the payload's first byte
      7 a guest seat leaves or joins the host
@@ -201,7 +201,7 @@ static void forge(uint8_t op, const uint8_t *bytes, uint32_t n) {
     }
     sync_record_t r = record_of(to, b, slot);
     r.owner = (uint8_t)(bytes[1] % SEATS);
-    r.intent = (uint8_t)(bytes[2] % SYNC_INTENT_COUNT); /* the codec refuses the fourth */
+    r.intent = (uint8_t)(bytes[2] % SYNC_INTENT_COUNT);
     r.epoch = (bytes[2] & 0x80u) && n >= 5 ? (uint16_t)(bytes[3] | bytes[4] << 8) : (uint16_t)(b->number + (int8_t)bytes[3]);
     if (op == 0) {
         host_takes((uint8_t)(1 + (bytes[0] >> 7)), &r);

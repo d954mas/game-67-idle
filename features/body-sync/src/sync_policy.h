@@ -25,17 +25,14 @@ typedef struct sync_policy_flight_in {
 } sync_policy_flight_in_t;
 bool sync_policy_flight_returns(const sync_policy_flight_in_t *in);
 
-/* The longest a contact report may trail the ownership it names, seconds: past an ownership's end
-   the host still takes its owner's reports for a round trip, a playback delay and a tick (what was
-   in flight before she heard), capped here. Above the slowest honest path (a 300 ms round trip, the
-   0.1 s delay and a tick: 0.42 s). */
-#define SYNC_POLICY_GRACE_MAX_S 1.0f
-/* Ticks of that grace: a round trip, a playback delay and a tick, at most SYNC_POLICY_GRACE_MAX_S. */
-float sync_policy_grace_ticks(float round_trip_ticks, float delay_ticks, uint32_t tick_hz);
+/* How long past an ownership's end the host takes its owner's contact reports, seconds: what she
+   sent before she heard of the end, on a reliable lane that may resend it twice at a 300 ms round
+   trip. A guest stops reporting once she yields, so only honest late reports gain from it. */
+#define SYNC_POLICY_GRACE_S 1.0f
 /* Ticks the host keeps a slot it unbound from a generation equal modulo 16 to the one it held
-   (sync_authority_bind): the grace cap and the longest playback delay. A record the old owner
+   (sync_authority_bind): the grace and the longest playback delay. A record the old owner
    sent before it heard of the unbind arrives within that on a path whose round trip is inside the
-   cap, so the real seam's 4 generation bits never read it as the new body's. */
+   grace, so the real seam's 4 generation bits never read it as the new body's. */
 uint32_t sync_policy_rebind_ticks(uint32_t tick_hz);
 
 #endif

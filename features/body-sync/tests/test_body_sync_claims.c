@@ -196,10 +196,9 @@ static void recall_counts_the_contact_in_grace(int mode) {
     all_pass(report);
     body_sync_stand_destroy(stand);
 }
-/* catch_guest_throw_100 as shipped: g2 grabs g1's throw in flight, and the host grants it on her
-   evidence, the flight put back along its velocity to her grab's tick. A host that judged the
-   flight where it shows it now, a round trip and a delay on, refuses the honest catch: the box is
-   never in her hand on every endpoint. */
+/* catch_guest_throw_100 as shipped: g2 grabs g1's throw in flight, and the host grants it when the
+   flight's path over her round trip and a playback delay passes within her reach. A host that
+   judged the flight only where it shows it now refuses the honest catch. */
 static void guest_catches_a_guest_throw(int mode) {
     static char text[BODY_SYNC_SCENARIO_TEXT_MAX + 1];
     FILE *f = fopen(BODY_SYNC_SCENARIOS_DIR "/catch_guest_throw_100.scn", "rb");
@@ -234,9 +233,8 @@ static const char *scenario_text(const char *name) {
     return text;
 }
 
-/* catch_guest_throw_250_resend: the record lane resends the catch, which reaches the host 27 ticks
-   after the grab, past the 12 states the ring keeps of a character moving every tick: only the
-   agent's older ring holds the evidence. */
+/* catch_guest_throw_250_resend: a lost packet delays the catch's claim, which reaches the host
+   well after the grab; the flight's path over her lag still passes her reach. */
 static void test_a_resent_catch_is_granted(void) {
     body_sync_stand_t *stand = make(scenario_text("catch_guest_throw_250_resend"), MODE_HOST);
     all_pass(body_sync_stand_run(stand));
@@ -308,6 +306,34 @@ static void far_catch_is_refused(int mode) {
     body_sync_stand_destroy(stand);
 }
 static void test_a_far_catch_is_refused_host(void) { far_catch_is_refused(MODE_HOST); }
+
+/* A refused claim of a carried box renumbers its carrier's ownership; her throw is still a throw
+   in flight to the host, so another guest's catch of it is granted. */
+static void test_a_throw_after_a_refused_claim_is_caught(void) {
+    body_sync_stand_t *stand = make("scenario claims\nscene four_chars_item\nseed 1\nguests 3\nsettle 6s\n"
+                                    "net g1 rtt 100ms jitter 10ms\nnet g2 rtt 100ms jitter 10ms\nnet g3 rtt 100ms jitter 10ms\n"
+                                    "p1 grab box as lift\np1 wait 600ms\np1 throw 4 0.2 0 speed 9 as throw\n"
+                                    "p3 walk box speed 1 on throw as reach3\np3 grab box as c3\np3 wait 1500ms\np3 drop as put3\n"
+                                    "expect result lift granted\nexpect result c3 granted\n",
+                                    MODE_HOST);
+    body_sync_id_t box = id_of("box");
+    body_sync_authority_t a;
+    /* Guest 2 has heard the grant, so her claim is past it, not crossed by it. */
+    while (body_sync_stand_tick(stand) && !(body_sync_authority(stand_testing_sync(stand, 2), box, &a) && a.seat == 1)) {
+    }
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(1, a.seat, "the lift was never granted");
+    TEST_ASSERT_TRUE(body_sync_authority(stand_testing_sync(stand, 0), box, &a));
+    uint16_t carried = a.number;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(stand_testing_sync(stand, 2), box, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    for (int i = 0; i < 30 && body_sync_stand_tick(stand); i++) {
+    }
+    TEST_ASSERT_TRUE(body_sync_authority(stand_testing_sync(stand, 0), box, &a));
+    { char why[96]; snprintf(why, sizeof(why), "the claim of the carried box was not refused (seat %u epoch %u, was %u): the case is not met", a.seat, a.number, carried);
+    TEST_ASSERT_TRUE_MESSAGE(a.seat == 1 && a.number != carried, why); }
+    const body_sync_report_t *report = body_sync_stand_run(stand);
+    all_pass(report);
+    body_sync_stand_destroy(stand);
+}
 
 static void test_a_recall_counts_the_contact_in_grace_host(void) { recall_counts_the_contact_in_grace(MODE_HOST); }
 
@@ -776,11 +802,8 @@ static void carried_rock_follows_its_carrier(int mode) {
 }
 static void test_a_carried_rock_follows_its_carrier_host(void) { carried_rock_follows_its_carrier(MODE_HOST); }
 
-/* Honest throws under loss and jitter: the host accepts their claims except where its states of
-   the agent leave a gap at the contact (a missed effect, README "Contact claims"): of each mode's
-   and walk's throws over `seeds` seeds at least `sent_min` claim, and at most 1/`miss_den` of
-   those claims miss. The misses are states lost for more than a chord's spacing before the
-   contact, and a claimed speed above the steps at the contact the host still holds. */
+/* Honest throws under loss and jitter: of each walk's throws over `seeds` seeds at least
+   `sent_min` report a contact, and at most 1/`miss_den` of those reports miss (0: none). */
 static void loss_sweep(const char *net, int seeds, uint32_t sent_min, uint32_t miss_den) {
     for (int mode = MODE_HOST; mode <= MODE_HOST; mode++) {
         for (int walk = 0; walk < 2; walk++) {
@@ -801,18 +824,20 @@ static void loss_sweep(const char *net, int seeds, uint32_t sent_min, uint32_t m
             char why[128];
             snprintf(why, sizeof(why), "%s %s walk %d: %u of %u claims applied", net, "host", walk, effects, claims);
             printf("%s\n", why);
-            TEST_ASSERT_TRUE_MESSAGE(claims >= sent_min && effects <= claims && (claims - effects) * miss_den <= claims, why);
+            uint32_t missed = claims - effects;
+            TEST_ASSERT_TRUE_MESSAGE(claims >= sent_min && effects <= claims && (miss_den == 0 ? missed == 0 : missed * miss_den <= claims), why);
         }
     }
 }
-/* Binomial bounds: claims miss 0/384, 9/384 and 116/1023 at 2, 10 and 25 % loss, so P(misses > 1/8
-   of 36..48 claims) < 0.2 % at 2.3 % and P(> 1/4 of 55..96) < 0.3 % at 11.3 %; floors sit far
-   below the 0.8..1 claims a seed sends. */
-static void test_loss_sweep_100ms(void) { loss_sweep("rtt 100ms jitter 20ms loss 2%", 48, 40, 8); }
-static void test_loss_sweep_150ms(void) { loss_sweep("rtt 150ms jitter 60ms loss 10%", 48, 40, 8); }
-static void test_loss_sweep_200ms(void) { loss_sweep("rtt 200ms jitter 80ms loss 25%", 96, 60, 4); }
+/* The gate judges the epoch alone and its grace outlasts two resends of a report, so every honest
+   report applies at 2 % and 10 % loss. At 25 % a report lost three times or more (1.6 %) can land
+   past the 1 s grace: P(misses > 1/16 of 60..96) < 0.5 %. Floors sit far below the 0.8..1 claims a
+   seed sends. */
+static void test_loss_sweep_100ms(void) { loss_sweep("rtt 100ms jitter 20ms loss 2%", 48, 40, 0); }
+static void test_loss_sweep_150ms(void) { loss_sweep("rtt 150ms jitter 60ms loss 10%", 48, 40, 0); }
+static void test_loss_sweep_200ms(void) { loss_sweep("rtt 200ms jitter 80ms loss 25%", 96, 60, 16); }
 
-/* The honest claim, sent twice more under its key once it applied: counted as repeats, applied
+/* The honest claim, sent twice more once it applied: the glass it broke is gone, so it applies
    once. A claim the parser refuses is counted and costs the seat nothing. */
 static void test_resent_claim_applies_once(void) {
     body_sync_stand_t *stand = make(glass_text, MODE_HOST);
@@ -832,7 +857,7 @@ static void test_resent_claim_applies_once(void) {
     TEST_ASSERT_TRUE(stand_testing_record(stand, 1, bytes, size));
     TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     const body_sync_guest_metrics_t *m = guest(stand);
-    TEST_ASSERT_EQUAL_UINT32(2, m->claims_repeat);
+    TEST_ASSERT_EQUAL_UINT32(2, m->claims_repeat + m->claims_rejected + m->claims_idle);
     TEST_ASSERT_EQUAL_UINT32(1, m->claim_effects);
     TEST_ASSERT_EQUAL_UINT32(1, m->claims_format);
     const body_sync_report_t *report = body_sync_stand_run(stand);
@@ -879,6 +904,7 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_recall_counts_the_contact_in_grace_host);
     RUN_TEST(test_a_guest_catches_a_guest_throw_host);
     RUN_TEST(test_a_far_catch_is_refused_host);
+    RUN_TEST(test_a_throw_after_a_refused_claim_is_caught);
     RUN_TEST(test_a_resent_catch_is_granted);
     RUN_TEST(test_a_catch_race_is_won_once_host);
     RUN_TEST(test_a_host_claim_after_a_catch_holds_host);

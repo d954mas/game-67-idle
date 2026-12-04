@@ -11,6 +11,8 @@
    a host state answers; it releases by stamping (self, one past its newest epoch, RELEASE) with
    its final state until the host's state reaches that epoch. The host's verdict on a claim at an
    epoch past its own moves to that epoch: granted to the claimant, refused to the owner it has.
+   A claimant that lets go before her claim was confirmed stamps CANCEL instead: her pose ends the
+   ownership, her block, a claimant's, does not.
    A guest yields to any host state at or past the epoch it stamps that names another owner; one
    that names it confirms its claim, or renumbers the ownership its release ends, which then goes
    again past it; an older one is late. Epochs compare on the 16-bit circle.
@@ -53,7 +55,6 @@ typedef struct sync_authority_body {
     uint8_t in_flags;
     /* Motion type and locks: a local body's as the shell read them at collect, a copy's as
        received; what a record of this side carries. */
-    bool motion_known;
     bool kinematic;
     uint8_t locks;
     /* The type the body takes while nobody holds it, apart as flags are: this endpoint's own
@@ -67,7 +68,6 @@ typedef struct sync_authority_body {
     uint8_t take_locks;
     /* What the shell set at the last resume, to tell the owner's own changes since. */
     bool applied_valid;
-    bool applied_kinematic;
     uint8_t applied_locks;
     uint8_t flags_mine; /* the flag bits set_flags changed since this endpoint became local */
     uint8_t data_size;

@@ -49,7 +49,7 @@ enum {
        read after it could pass. */
     SYNC_GEN_BITS = 4,
     SYNC_GEN_MASK = (1 << SYNC_GEN_BITS) - 1,
-    SYNC_PROTOCOL = 9,
+    SYNC_PROTOCOL = 10,
     SYNC_DATA_MAX = BODY_SYNC_DATA_MAX,
 };
 /* Macros, not enum members: gcc warns when one anonymous enum is compared with net-bits' own. */
@@ -86,7 +86,9 @@ typedef struct sync_rare {
 typedef enum sync_intent {
     SYNC_INTENT_NONE = 0, /* the state of an ownership the sender holds */
     SYNC_INTENT_CLAIM,    /* the sender takes the body at `epoch`, one past the host's it knew */
-    SYNC_INTENT_RELEASE,  /* the sender's final state; the body goes to the host at `epoch` */
+    SYNC_INTENT_RELEASE,  /* a confirmed owner's final state and block; the body goes to the host at `epoch` */
+    SYNC_INTENT_CANCEL,   /* a claimant lets go before she heard her claim confirmed: her final pose,
+                             the host's block */
     SYNC_INTENT_COUNT,
 } sync_intent_t;
 

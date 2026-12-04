@@ -211,7 +211,7 @@ typedef struct body_sync_guest_metrics {
     double local_turn_max_deg; /* its turn: the same correction of the body's rotation */
     uint32_t local_samples;    /* body-ticks those two measured: none, for a guest that threw, fails a check of them */
     /* Its takes that lost while their claim waited, and the farthest drawn pose handed back to the
-       winner's (body_sync_lost_take); the glide off it is left out of the lag-aligned gap. */
+       winner's (its render offset as the copy took over); the glide off it is left out of the lag-aligned gap. */
     uint32_t lost_takes;
     double lost_take_max_m;
     double behind_max_ticks, behind_p95_ticks;

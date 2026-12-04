@@ -255,17 +255,22 @@ bool body_sync_is_local(const body_sync_t *sync, body_sync_id_t id);
    motion as body_sync_is_local says), so what the caller does to the body from then on (a grab
    carries it to the hand) is never undone unless the claim is refused. On the host a claim takes
    effect at once and moves the epoch. A claim of a body already local only changes its hold; one
-   made while its release waits claims again past the release. */
+   made while its release waits claims again past the release. A claim that crosses another move
+   of the body (a release, a verdict on another seat's claim, an assign) reads as refused: a caller
+   still holding the grab claims once more. */
 body_sync_result_t body_sync_claim(body_sync_t *sync, body_sync_id_t id, body_sync_hold_t hold);
 
 /* The local endpoint gives the body back to the host with no holder; on the host it only clears
    the hold and the holder. INVALID when the body is not local here or no host is joined. A guest
    goes on simulating the body, its records carrying it as the final state, until the host's state
-   reaches the release's epoch; then it is a copy. Released while its claim still waits, the body
-   is the host's from her final state if the host grants that claim, and stays with its owner if
-   not. */
+   reaches the release's epoch; then it is a copy. A confirmed owner's release carries her block
+   (flags, data, base type, locks), which the host keeps. Released while its claim still waits (a
+   cancellation), the body is the host's from her final pose but with the host's own block if the
+   host grants that claim, and stays with its owner if not. */
 body_sync_result_t body_sync_release(body_sync_t *sync, body_sync_id_t id);
 
+/* Host only: the next claim waiting for an answer, each polled once. Answer every polled claim:
+   there is no answer limit, so an unanswered one keeps its claimant waiting for ever. */
 bool body_sync_poll_claim(body_sync_t *sync, body_sync_claim_event_t *out);
 
 /* Host only: the answer to a polled claim, which moves the epoch to the claim's. Granted: the
@@ -316,8 +321,8 @@ bool body_sync_contact_epoch(const body_sync_t *sync, body_sync_id_t id, uint16_
    anything out of range, unbound, of an old generation, the host's own seat, a seat not joined,
    or a guest calling is STALE; the call never asserts.
    - OK while the seat owns the agent under that epoch.
-   - OK within the grace after that ownership ended, however it ended: a round trip, a playback
-     delay and a tick, capped at 1 s (what she sent before she heard of the end).
+   - OK within 1 s after that ownership ended, however it ended: what she sent before she heard of
+     the end, a report the reliable lane resent twice included.
    - STALE otherwise: an epoch the seat never held, an older ownership than its newest ended one,
      any ownership from before a seat joined again.
    The seam judges no geometry and no effect. Effects are idempotent by the game's own dedupe per
@@ -397,12 +402,6 @@ bool body_sync_playback(const body_sync_t *sync, body_sync_id_t id, double *owne
    endpoint's own seat reads its last apply tick. False while unknown. A game holds a relayed cue
    (body_sync_cues.h) until this reaches the cue's tick. */
 bool body_sync_seat_playback(const body_sync_t *sync, uint8_t seat, double *owner_tick);
-
-/* Measurement: a take of this side's that lost while its claim waited turns back into a copy, its
-   drawn pose handed back to the winner's (README "Conflicts"). Sets how many this body had here
-   and the latest one's distance from the drawn pose to the winner's playback pose; true while the
-   drawn pose still glides off it (its render offset outside the 1 cm dead zone). */
-bool body_sync_lost_take(const body_sync_t *sync, body_sync_id_t id, uint32_t *count, float *hand_back_m);
 
 /* A LIGHT copy whose shapes still meet this endpoint's characters (character_category): the
    host's dynamic copy of a guest's throw. Every other LIGHT copy lets them through. */

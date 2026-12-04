@@ -215,16 +215,19 @@ static const host_row_t HOST_ROWS[] = {
     {"the owner: a release inside its ownership", ME, 5, 7, ME, ME, 6, SYNC_INTENT_RELEASE, SYNC_INTAKE_RELEASED, 0, 8},
     {"the owner: a release past the host's epoch", ME, 5, 7, ME, ME, 8, SYNC_INTENT_RELEASE, SYNC_INTAKE_RELEASED, 0, 8},
     {"the owner: a release further past", ME, 5, 7, ME, ME, 9, SYNC_INTENT_RELEASE, SYNC_INTAKE_RELEASED, 0, 9},
+    {"the owner: a cancel of its unheard grant", ME, 7, 7, ME, ME, 8, SYNC_INTENT_CANCEL, SYNC_INTAKE_RELEASED, 0, 8},
+    {"the owner: a cancel at its grant is an older one", ME, 7, 7, ME, ME, 7, SYNC_INTENT_CANCEL, SYNC_INTAKE_REJECT, ME, 7},
     {"another guest: a state", ME, 5, 7, OTHER, OTHER, 7, SYNC_INTENT_NONE, SYNC_INTAKE_REJECT, ME, 7},
     {"another guest: a claim at the epoch now", ME, 5, 7, OTHER, OTHER, 7, SYNC_INTENT_CLAIM, SYNC_INTAKE_REJECT, ME, 7},
     {"another guest: a claim past it", ME, 5, 7, OTHER, OTHER, 8, SYNC_INTENT_CLAIM, SYNC_INTAKE_CLAIM, ME, 7},
-    {"another guest: a release of a claim past it", ME, 5, 7, OTHER, OTHER, 8, SYNC_INTENT_RELEASE, SYNC_INTAKE_CLAIM, ME, 7},
-    {"another guest: a release of an older claim", ME, 5, 7, OTHER, OTHER, 7, SYNC_INTENT_RELEASE, SYNC_INTAKE_REJECT, ME, 7},
+    {"another guest: a cancel of a claim past it", ME, 5, 7, OTHER, OTHER, 8, SYNC_INTENT_CANCEL, SYNC_INTAKE_CLAIM, ME, 7},
+    {"another guest: a cancel of an older claim", ME, 5, 7, OTHER, OTHER, 7, SYNC_INTENT_CANCEL, SYNC_INTAKE_REJECT, ME, 7},
+    {"another guest: a release of what it never owned", ME, 5, 7, OTHER, OTHER, 8, SYNC_INTENT_RELEASE, SYNC_INTAKE_REJECT, ME, 7},
     {"a record naming another seat than its sender", ME, 5, 7, OTHER, ME, 7, SYNC_INTENT_NONE, SYNC_INTAKE_REJECT, ME, 7},
     {"the host's own: a guest's state", 0, 7, 7, ME, ME, 7, SYNC_INTENT_NONE, SYNC_INTAKE_REJECT, 0, 7},
     {"the host's own: a claim at its epoch", 0, 7, 7, ME, ME, 7, SYNC_INTENT_CLAIM, SYNC_INTAKE_REJECT, 0, 7},
     {"the host's own: a claim past it", 0, 7, 7, ME, ME, 8, SYNC_INTENT_CLAIM, SYNC_INTAKE_CLAIM, 0, 7},
-    {"the host's own: a claim and release past it", 0, 7, 7, ME, ME, 9, SYNC_INTENT_RELEASE, SYNC_INTAKE_CLAIM, 0, 7},
+    {"the host's own: a claim and cancel past it", 0, 7, 7, ME, ME, 9, SYNC_INTENT_CANCEL, SYNC_INTAKE_CLAIM, 0, 7},
     {"wrapped: the owner's state across 0", ME, 65534, 1, ME, ME, 0, SYNC_INTENT_NONE, SYNC_INTAKE_STATE, ME, 1},
 };
 
@@ -247,7 +250,7 @@ static void test_the_host_table(void) {
         TEST_ASSERT_EQUAL_MESSAGE(row->intake == SYNC_INTAKE_CLAIM, poll_one(&c), row->what);
         if (row->intake == SYNC_INTAKE_CLAIM) {
             TEST_ASSERT_EQUAL_UINT16_MESSAGE(row->epoch, c.epoch, row->what);
-            TEST_ASSERT_EQUAL_MESSAGE(row->intent == SYNC_INTENT_RELEASE, c.release, row->what);
+            TEST_ASSERT_EQUAL_MESSAGE(row->intent == SYNC_INTENT_CANCEL, c.release, row->what);
         }
     }
 }
@@ -336,7 +339,7 @@ static void test_a_claim_and_a_release_before_the_verdict(void) {
         sync_record_t release = said(g[ME], A);
         TEST_ASSERT_EQUAL_UINT16(1, claim.epoch);
         TEST_ASSERT_EQUAL_UINT16(2, release.epoch);
-        TEST_ASSERT_EQUAL(SYNC_INTENT_RELEASE, release.intent);
+        TEST_ASSERT_EQUAL(SYNC_INTENT_CANCEL, release.intent);
         if (heard_claim) {
             TEST_ASSERT_EQUAL(SYNC_INTAKE_CLAIM, host_takes(ME, &claim));
             answer(true);
@@ -584,9 +587,10 @@ static void test_a_confirmation_keeps_the_claimants_own(void) {
     TEST_ASSERT_TRUE_MESSAGE(sync_authority_resume_kinematic(gb), "the claimant's carry was not kept kinematic");
 }
 
-/* A guest released before the host heard her on her epoch: her final block is a claimant's, the
-   host keeps its own; heard first, her final block is the body's. */
-static void test_a_release_takes_the_final_block_only_once_heard(void) {
+/* A confirmed owner's release carries her block, heard on her epoch before or not: a quick grab,
+   edit and release keeps the edit. A claimant that lets go before she heard her grant cancels:
+   the host keeps its own block and locks. */
+static void test_a_release_commits_a_confirmed_owners_block(void) {
     for (int heard = 0; heard < 2; heard++) {
         start();
         TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_set_flags(host, A, 1));
@@ -599,9 +603,77 @@ static void test_a_release_takes_the_final_block_only_once_heard(void) {
             TEST_ASSERT_EQUAL(SYNC_INTAKE_STATE, host_hears(ME, A));
         }
         TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(g[ME], A));
+        TEST_ASSERT_EQUAL(SYNC_INTENT_RELEASE, said(g[ME], A).intent);
         TEST_ASSERT_EQUAL(SYNC_INTAKE_RELEASED, host_hears(ME, A));
-        TEST_ASSERT_EQUAL_UINT8(heard ? 6 : 1, sync_authority_flags(host, A));
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(6, sync_authority_flags(host, A), "a confirmed owner's edit was lost");
     }
+    start();
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_set_flags(host, A, 1));
+    sync_authority_note_motion(host, on(host, A), false, 0x5);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(g[ME], A, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL(SYNC_INTAKE_CLAIM, host_hears(ME, A));
+    answer(true);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_set_flags(g[ME], A, 6));
+    sync_authority_note_motion(g[ME], on(g[ME], A), false, 0x3);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(g[ME], A));
+    TEST_ASSERT_EQUAL(SYNC_INTENT_CANCEL, said(g[ME], A).intent);
+    TEST_ASSERT_EQUAL(SYNC_INTAKE_RELEASED, host_hears(ME, A));
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(1, sync_authority_flags(host, A), "a claimant's block counted");
+    TEST_ASSERT_TRUE(on(host, A)->take_motion);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(0x5, on(host, A)->take_locks, "a claimant's locks counted");
+}
+
+/* A claim that crosses another move (her release reached the host first) reads as refused: a
+   claimant still holding the grab claims once more and is granted. */
+static void test_a_claim_again_after_a_crossed_move_is_granted(void) {
+    start();
+    owned_by(ME);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(g[ME], A));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(g[OTHER], A, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL(SYNC_INTAKE_RELEASED, host_hears(ME, A));
+    TEST_ASSERT_EQUAL_MESSAGE(SYNC_INTAKE_REJECT, host_hears(OTHER, A), "a claim at the release's epoch was taken");
+    TEST_ASSERT_EQUAL(SYNC_ORDER_COPY, guest_hears(OTHER, A));
+    TEST_ASSERT_FALSE(sync_authority_local(g[OTHER], on(g[OTHER], A)));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(g[OTHER], A, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    TEST_ASSERT_EQUAL(SYNC_INTAKE_CLAIM, host_hears(OTHER, A));
+    answer(true);
+    expect_host(OTHER, 3, "the claim again");
+    TEST_ASSERT_EQUAL(SYNC_ORDER_GRANTED, guest_hears(OTHER, A));
+}
+
+/* A flight on a claim not yet confirmed does not end, so its contact report has an epoch to wait
+   for: confirmed, the report names it, and the flight ends with a release. */
+static void test_a_flight_ends_only_once_its_claim_is_confirmed(void) {
+    start();
+    uint16_t epoch = 0;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(g[ME], A, BODY_SYNC_HOLD_UNTIL_SETTLED));
+    TEST_ASSERT_FALSE(sync_authority_contact_epoch(g[ME], on(g[ME], A), &epoch));
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_settle(g[ME], A, false, true, 0), "an unconfirmed flight ended at its hit");
+    TEST_ASSERT_EQUAL(SYNC_INTENT_CLAIM, said(g[ME], A).intent);
+    TEST_ASSERT_EQUAL(SYNC_INTAKE_CLAIM, host_hears(ME, A));
+    answer(true);
+    TEST_ASSERT_EQUAL(SYNC_ORDER_GRANTED, guest_hears(ME, A));
+    TEST_ASSERT_TRUE(sync_authority_contact_epoch(g[ME], on(g[ME], A), &epoch));
+    TEST_ASSERT_EQUAL_UINT16(1, epoch);
+    TEST_ASSERT_TRUE(sync_authority_settle(g[ME], A, false, true, 0));
+    TEST_ASSERT_EQUAL(SYNC_INTENT_RELEASE, said(g[ME], A).intent);
+    TEST_ASSERT_TRUE_MESSAGE(sync_authority_contact_epoch(g[ME], on(g[ME], A), &epoch) && epoch == 1, "the release hid the flight's epoch");
+    TEST_ASSERT_EQUAL(SYNC_INTAKE_RELEASED, host_hears(ME, A));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, sync_authority_check_contact(host, ME, A, 1, 60));
+}
+
+/* A claim again while a release waits names no epoch until the new claim is confirmed, and starts
+   with nothing of its own: what it set before the release went with the release. */
+static void test_a_claim_during_a_release_names_no_epoch(void) {
+    start();
+    owned_by(ME);
+    uint16_t epoch = 0;
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_set_flags(g[ME], A, 6));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_release(g[ME], A));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(g[ME], A, BODY_SYNC_HOLD_UNTIL_SETTLED));
+    TEST_ASSERT_FALSE_MESSAGE(sync_authority_contact_epoch(g[ME], on(g[ME], A), &epoch), "a claim named the ended ownership's epoch");
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, on(g[ME], A)->flags_mine, "a claim again kept what went with the release");
+    TEST_ASSERT_EQUAL(SYNC_INTENT_CLAIM, said(g[ME], A).intent);
 }
 
 /* ---- holders, routes, settling ---- */
@@ -633,8 +705,12 @@ static void test_a_settled_hold_ends_where_it_should(void) {
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_HOLD_UNTIL_RELEASE, on(host, A)->hold, "the host did not end its settled hold");
     TEST_ASSERT_FALSE(sync_authority_settle(host, A, true, true, 0)); /* no settled hold any more */
     TEST_ASSERT_FALSE(sync_authority_settle(g[ME], A, true, true, 0)); /* not local */
-    /* A guest's settled hold ends with a release to the host. */
+    /* A guest's settled hold ends with a release to the host, once her claim is confirmed. */
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, sync_authority_claim(g[ME], D, BODY_SYNC_HOLD_UNTIL_SETTLED));
+    TEST_ASSERT_FALSE(sync_authority_settle(g[ME], D, false, true, 0));
+    TEST_ASSERT_EQUAL(SYNC_INTAKE_CLAIM, host_hears(ME, D));
+    answer(true);
+    TEST_ASSERT_EQUAL(SYNC_ORDER_GRANTED, guest_hears(ME, D));
     TEST_ASSERT_TRUE(sync_authority_settle(g[ME], D, false, true, 0));
     sync_record_t r = said(g[ME], D);
     TEST_ASSERT_EQUAL(SYNC_INTENT_RELEASE, r.intent);
@@ -699,7 +775,10 @@ int main(void) {
     RUN_TEST(test_a_report_after_a_lost_claim_is_judged_ok);
     RUN_TEST(test_contact_arguments_from_bytes_are_stale);
     RUN_TEST(test_a_confirmation_keeps_the_claimants_own);
-    RUN_TEST(test_a_release_takes_the_final_block_only_once_heard);
+    RUN_TEST(test_a_release_commits_a_confirmed_owners_block);
+    RUN_TEST(test_a_flight_ends_only_once_its_claim_is_confirmed);
+    RUN_TEST(test_a_claim_again_after_a_crossed_move_is_granted);
+    RUN_TEST(test_a_claim_during_a_release_names_no_epoch);
     RUN_TEST(test_routes);
     RUN_TEST(test_a_settled_hold_ends_where_it_should);
     RUN_TEST(test_a_holder_is_named_by_its_low_generation_bits);

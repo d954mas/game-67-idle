@@ -208,7 +208,10 @@ typedef struct endpoint {
        their copies play their owners' first state. */
     bool join_watch[STAND_BODIES_MAX];
     float join_from[STAND_BODIES_MAX][3];
-    uint32_t lost_seen[STAND_BODIES_MAX]; /* body_sync_lost_take's count already measured */
+    /* A lost take: a body this guest simulated on a claim not yet confirmed turned back into a copy;
+       its drawn pose then glides from her picture to the winner's until its offset is under 1 cm. */
+    bool unconfirmed[STAND_BODIES_MAX];
+    bool lost_glide[STAND_BODIES_MAX];
     stand_drive_t drives[STAND_BODIES_MAX]; /* every body's last speeds: a driven body's rest */
     float drive_at[STAND_BODIES_MAX][7];   /* a driven body's pose as last noted: its moves are placements */
     bool drive_seen[STAND_BODIES_MAX];
@@ -318,10 +321,9 @@ struct body_sync_stand {
     pending_claim_t claims[BODY_SYNC_ENDPOINTS_MAX][SEAT_CLAIMS_MAX];
     uint32_t claim_count[BODY_SYNC_ENDPOINTS_MAX];
     /* The host's guest claims (hits and impacts), per seat: every one that parsed lands in exactly
-       one of overflow (its seat's tick queue full), repeat (an impact key judged before), rejected
+       one of overflow (its seat's tick queue full), repeat (a cue id taken before), rejected
        (the seam's gate or the stand's limits or rules), idle (accepted, nothing to do) and
        effects; format counts the seat's stand records the parser refused. */
-    stand_claim_keys_t judged[BODY_SYNC_ENDPOINTS_MAX];
     uint32_t claims_in[BODY_SYNC_ENDPOINTS_MAX], claims_overflow[BODY_SYNC_ENDPOINTS_MAX], claims_repeat[BODY_SYNC_ENDPOINTS_MAX];
     uint32_t claims_rejected[BODY_SYNC_ENDPOINTS_MAX], claims_idle[BODY_SYNC_ENDPOINTS_MAX], claim_effects[BODY_SYNC_ENDPOINTS_MAX];
     uint32_t claims_format[BODY_SYNC_ENDPOINTS_MAX];
@@ -1305,8 +1307,25 @@ static bool catch_in_reach(const body_sync_stand_t *st, endpoint_t *host, const 
     return false;
 }
 
+/* A hand's grant stays the hand's while its seat keeps the body: a refusal to another seat
+   renumbers the ownership, which a later catch names. Any other owner ends it. */
+static void follow_hands(body_sync_stand_t *st) {
+    endpoint_t *host = &st->ep[0];
+    for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
+        stand_hand_t *h = &st->hands[slot];
+        body_sync_authority_t now;
+        body_sync_id_t id = h->known && host->world->slots[slot].live ? stand_world_id(host->world, slot) : BODY_SYNC_ID_NONE;
+        if (!id || !body_sync_authority(host->sync, id, &now) || now.seat != h->seat) {
+            h->known = false;
+            continue;
+        }
+        h->number = now.number;
+    }
+}
+
 static void answer_claims(body_sync_stand_t *st) {
     endpoint_t *host = &st->ep[0];
+    follow_hands(st);
     body_sync_claim_event_t claim;
     while (body_sync_poll_claim(host->sync, &claim)) {
         stand_target_t t = target_of(st, host, claim.id);
@@ -1367,18 +1386,11 @@ static bool apply_impact(body_sync_stand_t *st, stand_effect_t effect, body_sync
     return apply_effect(st, effect, target, origin) == APPLIED_DONE;
 }
 
-/* A guest's impact claim: once per key, through the seam's gate and the stand's limits, then the
-   rule on the host's own target. The target's state dedupes across seats: a broken body is gone,
-   a knocked one carries the flag, so a second seat's OK for the same contact applies nothing.
-   A key enters its seat's ring before its verdict, so a refused claim is not judged again while
-   the ring holds it; once the ring forgets it, a retry meets the same gate on what the host itself
-   took of that body, which by then has aged past the claim's grace. */
+/* A guest's impact report: through the seam's gate, then the rule on the host's own target. The
+   target's state is the dedupe, across seats, owners and epochs: a broken body is gone, a knocked
+   one carries the flag, so a second report of the same contact applies nothing. */
 static void judge_impact(body_sync_stand_t *st, uint8_t seat, const stand_record_t *r, const stand_target_t *t) {
     endpoint_t *host = &st->ep[0];
-    if (!stand_claim_keys_add(&st->judged[seat], (stand_claim_key_t){.agent = r->body, .target = r->target, .number = r->number, .seat = seat})) {
-        st->claims_repeat[seat]++;
-        return;
-    }
     body_sync_authority_t now;
     if (body_sync_check_contact(host->sync, seat, r->body, r->number) != BODY_SYNC_CONTACT_OK || r->target == r->body ||
         !body_sync_authority(host->sync, r->target, &now)) {
@@ -2855,16 +2867,20 @@ static void note_lost_takes(body_sync_stand_t *st) {
             continue;
         }
         for (uint32_t slot = 0; slot < STAND_BODIES_MAX; slot++) {
-            uint32_t count = 0;
-            float hand_back = 0.0f;
             body_sync_id_t id = ep->world->slots[slot].live ? stand_world_id(ep->world, slot) : BODY_SYNC_ID_NONE;
+            uint16_t epoch = 0;
+            bool local = id && body_sync_is_local(ep->sync, id);
+            float offset[3] = {0.0f, 0.0f, 0.0f}, turn[4];
             if (id) {
-                (void)body_sync_lost_take(ep->sync, id, &count, &hand_back);
+                body_sync_render_offset(ep->sync, id, offset, turn);
             }
-            for (uint32_t k = ep->lost_seen[slot]; k < count; k++) {
+            float hand_back = sqrtf(offset[0] * offset[0] + offset[1] * offset[1] + offset[2] * offset[2]);
+            if (id && ep->unconfirmed[slot] && !local) {
                 stand_metrics_lost_take(&st->metrics, g - 1u, (double)hand_back);
+                ep->lost_glide[slot] = true;
             }
-            ep->lost_seen[slot] = count;
+            ep->lost_glide[slot] = ep->lost_glide[slot] && id && !local && hand_back >= 0.01f;
+            ep->unconfirmed[slot] = local && !body_sync_contact_epoch(ep->sync, id, &epoch);
         }
     }
 }
@@ -2957,9 +2973,7 @@ static void sample_aligned(body_sync_stand_t *st) {
                 }
                 /* A lost take's glide is the loser's picture handed back to the winner's, measured
                    at the hand-back (lost_takes); the copy itself is what is compared meanwhile. */
-                uint32_t lost_count;
-                float hand_back;
-                if (body_sync_lost_take(e->sync, id, &lost_count, &hand_back)) {
+                if (e->lost_glide[slot]) {
                     pose_of(e, slot, drawn, rot);
                 } else {
                     drawn_pose(e, slot, drawn, rot);

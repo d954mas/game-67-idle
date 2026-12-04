@@ -184,7 +184,7 @@ void stand_rules_content(const body_sync_body_desc_t *content, const float posit
 
 /* First byte of every reliable record the stand sends: whose record it is. */
 /* BLOB: a scenario's `send`, opaque game data the receiver checks byte by byte (stand_runner.c). */
-enum { STAND_FAMILY_SEAM = 1, STAND_FAMILY_STAND = 2, STAND_FAMILY_BLOB = 3 };
+enum { STAND_FAMILY_STAND = 2, STAND_FAMILY_BLOB = 3 };
 enum { STAND_RECORD_MAX = 96 };
 
 typedef enum stand_record_type {

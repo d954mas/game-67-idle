@@ -59,14 +59,7 @@ typedef struct entry {
     uint32_t flight_ticks; /* collects in a row this side has flown it (a hold until settled) */
     /* A guest's claim goes on from the pose this side shows. */
     bool keep_own;
-    /* Host: its owner's flight ended moving; the host goes on from her last state of it. */
-    bool released_moving;
     uint16_t place_wait; /* ticks a placement has waited on a body this side simulates, from its first */
-    /* A lost take's hand-back (body_sync_lost_take): how many, the latest one's drawn distance to
-       the winner's pose, and whether the drawn pose still glides off it. */
-    uint32_t lost_count;
-    float lost_hand_back;
-    bool lost_glide;
     /* Host: it moved from one guest to another while a copy here; its new owner's first pose is a
        placement the render offset glides (host_handover). */
     bool handover;
@@ -89,7 +82,6 @@ struct body_sync {
     body_sync_config_t config;
     float dt;
     uint32_t now; /* the last apply's or collect's tick */
-    uint32_t applies; /* body_sync_apply calls so far: the rest hold's steps are dated by it */
     sync_codec_t codec;
     sync_authority_t authority;
     sync_sender_t sender;
@@ -129,9 +121,7 @@ static bool seat_ok(const body_sync_t *s, uint8_t seat) { return seat < s->confi
 
 /* A contact report's grace after its ownership ended: a round trip to `seat`, a playback delay
    and a tick, capped. */
-static uint32_t grace_ticks(const body_sync_t *s, uint8_t seat) {
-    return (uint32_t)ceilf(sync_policy_grace_ticks(sync_sender_round_trip(&s->sender, seat), (float)s->playback.delay, s->config.tick_hz));
-}
+static uint32_t grace_ticks(const body_sync_t *s) { return (uint32_t)ceilf(SYNC_POLICY_GRACE_S * (float)s->config.tick_hz); }
 
 body_sync_t *body_sync_create(const body_sync_config_t *config) {
     if (!config || !b3World_IsValid(config->world) || config->seats < 1 || config->seats > BODY_SYNC_SEATS_MAX ||
@@ -355,7 +345,7 @@ body_sync_contact_verdict_t body_sync_check_contact(const body_sync_t *s, uint8_
     if (!s || seat >= s->config.seats) {
         return BODY_SYNC_CONTACT_STALE;
     }
-    return sync_authority_check_contact(&s->authority, seat, agent, epoch, grace_ticks(s, seat));
+    return sync_authority_check_contact(&s->authority, seat, agent, epoch, grace_ticks(s));
 }
 
 bool body_sync_is_local(const body_sync_t *s, body_sync_id_t id) {
@@ -494,7 +484,6 @@ body_sync_result_t body_sync_teleported(body_sync_t *s, body_sync_id_t id) {
     }
     entry_t *e = &s->entries[body_sync_id_slot(id)];
     sync_offset_clear(&e->offset);
-    e->lost_glide = false;
     return BODY_SYNC_OK;
 }
 body_sync_result_t body_sync_set_holder(body_sync_t *s, body_sync_id_t id, body_sync_id_t holder) {
@@ -632,18 +621,23 @@ static void host_record(body_sync_t *s, uint8_t seat, uint32_t tick, sync_author
            other release goes on from the state it carries. The next apply takes it over. */
         const sync_received_t *in = &s->receiver.bodies[r->slot];
         bool flight = in->has && in->block && in->owner == seat && in->newest.rare.hold == BODY_SYNC_HOLD_UNTIL_SETTLED;
+        sync_record_t final = *r;
+        if (r->intent == SYNC_INTENT_CANCEL) {
+            sync_authority_block(&s->authority, a, &final.rare); /* a claimant's block is not the body's */
+        }
         if (r->at_rest || !flight) {
-            sync_receiver_store(&s->receiver, seat, tick, r);
+            sync_receiver_store(&s->receiver, seat, tick, &final);
         } else {
-            sync_receiver_store_block(&s->receiver, seat, tick, r);
-            s->entries[r->slot].released_moving = true;
+            sync_receiver_store_block(&s->receiver, seat, tick, &final);
         }
         return;
     }
     if (intake == SYNC_INTAKE_POSE) {
-        /* A claimant's block is her copy's: the host plays her pose under its own block. */
+        /* A claimant's block is her copy's: the host plays her pose under its own block, but with
+           her motion type, which is how she simulates it now (a carry is kinematic in her hand). */
         sync_record_t own = *r;
         sync_authority_block(&s->authority, a, &own.rare);
+        own.rare.kinematic = r->rare.kinematic;
         take_state(s, seat, tick, &own);
         return;
     }
@@ -1066,17 +1060,11 @@ static void resume(body_sync_t *s, uint32_t slot, bool was_copy) {
         e->took_pending = a->intent == SYNC_INTENT_CLAIM;
         e->took_any = sync_playback_newest(&s->playback, (uint16_t)slot, &e->took_tick);
     }
-    /* A flight's end, with the copy already past her last state of it (it came late, or the
-       release did): the copy has gone on its own motion and met here what it meets, and that state would
-       fly it into it again. It goes on as it moves. */
-    sync_play_t play;
-    sync_playback_sample(&s->playback, (uint16_t)slot, &play);
+    /* A copy that already played past the state it would go on from (it came late, or its owner's
+       link went quiet) has gone on its own motion and met here what it meets: that state would fly
+       it into that again. It goes on as it moves. */
     double played = 0.0;
-    uint32_t newest = 0;
-    bool behind = sync_playback_tick(&s->playback, (uint16_t)slot, &played) && sync_playback_newest(&s->playback, (uint16_t)slot, &newest) &&
-                  played < (double)newest;
-    bool unheard_end = e->released_moving && in->has && play.known && (play.past || play.frozen) && !behind;
-    e->released_moving = false;
+    bool unheard_end = in->has && !in->newest.at_rest && sync_playback_tick(&s->playback, (uint16_t)slot, &played) && played >= (double)in->pose_tick;
     bool was_simulated = b3Body_GetType(e->body) == b3_dynamicBody;
     e->rest_set = false;
     uint8_t locks = sync_authority_resume_locks(a, in->has && in->block, in->newest.rare.locks, locks_bits(e->bound_locks));
@@ -1315,20 +1303,6 @@ static void drive_copy(body_sync_t *s, uint32_t slot) {
     } else if (e->body_class == BODY_SYNC_CLASS_LIGHT && e->copy_mode) {
         sync_masks_clear(&e->masks, e->body, s->config.character_category);
     }
-    /* A take that turns back into a copy while its claim still waited lost to the owner: what
-       this side simulated since is the loser's picture, and the owner's is the playback pose. It
-       is corrected at once; its placement glides as any other, up to SYNC_OFFSET_SNAP_M. */
-    bool lost = !e->copy_mode && e->took && e->took_pending;
-    if (lost) {
-        float home_p[3], home_q[4], d[3];
-        pose_now(e->body, home_p, home_q);
-        for (int i = 0; i < 3; i++) {
-            d[i] = play.known ? home_p[i] + e->offset.position[i] - play.position[i] : 0.0f;
-        }
-        e->lost_count++;
-        e->lost_hand_back = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        e->lost_glide = true;
-    }
     b3MotionLocks locks = dynamic && in->block ? locks_of(in->newest.rare.locks) : (b3MotionLocks){0};
     if (!e->copy_mode || (b3Body_GetType(e->body) == b3_dynamicBody) != dynamic) {
         /* A copy starts with a placement at its playback pose; a body that was local has a
@@ -1530,7 +1504,6 @@ static void release_filters(body_sync_t *s) {
 void body_sync_apply(body_sync_t *s, uint32_t tick) {
     s->now = tick;
     s->authority.now = tick;
-    s->applies++;
     sync_playback_advance(&s->playback, tick);
     for (uint32_t slot = 0; slot < BODY_SYNC_BODIES_MAX; slot++) {
         sync_authority_body_t *a = &s->authority.bodies[slot];
@@ -1539,11 +1512,6 @@ void body_sync_apply(body_sync_t *s, uint32_t tick) {
             continue;
         }
         sync_offset_decay(&e->offset, s->dt);
-        /* The glide is over once what is left of the hand-back is inside the dead zone. */
-        const float *o = e->offset.position;
-        if (e->lost_glide && (sync_authority_local(&s->authority, a) || sqrtf(o[0] * o[0] + o[1] * o[1] + o[2] * o[2]) < SYNC_COPY_DEAD_M)) {
-            e->lost_glide = false;
-        }
         if (sync_authority_local(&s->authority, a)) {
             if (e->copy_mode || a->resume) {
                 resume(s, slot, e->copy_mode);
@@ -1804,18 +1772,6 @@ bool body_sync_seat_playback(const body_sync_t *s, uint8_t seat, double *owner_t
     }
     /* A guest sees every other seat in the host's world, on the host's clock. */
     return sync_playback_seat_tick(&s->playback, is_host(s) ? seat : (uint8_t)BODY_SYNC_SEAT_HOST, owner_tick);
-}
-
-bool body_sync_lost_take(const body_sync_t *s, body_sync_id_t id, uint32_t *count, float *hand_back_m) {
-    if (!sync_authority_body_const(&s->authority, id)) {
-        *count = 0;
-        *hand_back_m = 0.0f;
-        return false;
-    }
-    const entry_t *e = &s->entries[body_sync_id_slot(id)];
-    *count = e->lost_count;
-    *hand_back_m = e->lost_hand_back;
-    return e->lost_glide;
 }
 
 bool body_sync_meets_characters(const body_sync_t *s, body_sync_id_t id) {
