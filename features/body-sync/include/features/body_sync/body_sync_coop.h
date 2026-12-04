@@ -98,7 +98,9 @@ const char *body_sync_coop_last_error(const body_sync_coop_t *coop);
 /* ---- events ---- */
 
 typedef enum body_sync_coop_event_type {
-    /* Guest: seated in `seat`; the seam exists now, empty. Its world arrives with READY. */
+    /* Guest: seated in `seat`; the seam exists now, empty. Its world arrives with READY. `data`,
+       `size`: the host's world key, so a guest that joined without one builds that world into
+       config.seam.world before READY. */
     BODY_SYNC_COOP_EVENT_WELCOME = 1,
     /* Guest: the host's baseline is in the world (world callbacks done, every body bound). Until
        now no state, record or spawn reached the seam or the game: what came before is inside it. */

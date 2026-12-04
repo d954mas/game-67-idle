@@ -45,7 +45,8 @@ the source and version of each feature from its `feature.json` in the game's
    each its window index.
 2. `body_sync_coop_create`. The host binds its world's bodies on
    `body_sync_coop_seam` at once. A guest's seam comes at the WELCOME event and
-   is empty; at READY the host's world is in it (its baseline, applied through
+   is empty; the event's `data` is the host's world key, so a guest that joined
+   without one builds that world into the seam's `world` before READY; at READY the host's world is in it (its baseline, applied through
    the world callbacks), and only then do states, records and spawns reach it.
 3. Each tick: `body_sync_coop_set_time`, `body_sync_coop_poll` until false;
    while `body_sync_coop_ready`: `body_sync_coop_apply`, the game's actions

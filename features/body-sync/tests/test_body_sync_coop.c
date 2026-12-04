@@ -23,6 +23,7 @@ typedef struct side {
     uint8_t log_byte[LOG_MAX]; /* RECORD: its first byte; CHARACTER: the seat */
     body_sync_id_t log_id[LOG_MAX];
     uint32_t log_count;
+    char welcome_key[16]; /* the world key the WELCOME carried */
     uint64_t received_at_ready; /* the seam's bytes in from the host when READY came */
     uint32_t claims_polled; /* claims, not the releases of them */
     bool refuse_first_claim;
@@ -156,6 +157,10 @@ static void note(side_t *s, const body_sync_coop_event_t *ev) {
         s->log_id[s->log_count] = ev->id;
         s->log_count++;
     }
+    if (ev->type == BODY_SYNC_COOP_EVENT_WELCOME && ev->data && ev->size < sizeof(s->welcome_key)) {
+        memcpy(s->welcome_key, ev->data, ev->size);
+        s->welcome_key[ev->size] = '\0';
+    }
     if (ev->type == BODY_SYNC_COOP_EVENT_READY) {
         body_sync_traffic_t t;
         TEST_ASSERT_TRUE(body_sync_traffic(body_sync_coop_seam(s->coop), BODY_SYNC_SEAT_HOST, &t));
@@ -263,6 +268,7 @@ static void test_nothing_reaches_a_guest_before_its_baseline(void) {
     int32_t ready = find(&guest, BODY_SYNC_COOP_EVENT_READY, 0);
     int32_t welcome = find(&guest, BODY_SYNC_COOP_EVENT_WELCOME, 0);
     TEST_ASSERT_TRUE(welcome >= 0 && welcome < ready);
+    TEST_ASSERT_EQUAL_STRING("cubes", guest.welcome_key); /* the host's world key, for a guest that brought none */
     for (int32_t i = 0; i < ready; i++) {
         TEST_ASSERT_TRUE(guest.log[i] != BODY_SYNC_COOP_EVENT_RECORD && guest.log[i] != BODY_SYNC_COOP_EVENT_SPAWNED);
     }

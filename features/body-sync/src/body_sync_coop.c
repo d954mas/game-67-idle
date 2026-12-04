@@ -776,7 +776,8 @@ static bool route(body_sync_coop_t *c, const coop_event_t *ev, body_sync_coop_ev
             return false;
         }
         body_sync_seat_joined(c->seam, BODY_SYNC_SEAT_HOST);
-        *out = (body_sync_coop_event_t){.type = BODY_SYNC_COOP_EVENT_WELCOME, .seat = coop_session_seat(c->session), .tick = ev->tick};
+        *out = (body_sync_coop_event_t){.type = BODY_SYNC_COOP_EVENT_WELCOME, .seat = coop_session_seat(c->session), .tick = ev->tick,
+                                        .data = ev->data, .size = ev->size};
         return true;
     case COOP_EVENT_SEAT_JOINED:
         if (host) {
