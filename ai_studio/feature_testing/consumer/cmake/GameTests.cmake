@@ -138,6 +138,11 @@ if(NOT EMSCRIPTEN)
     add_subdirectory("${STEAM_PLATFORM_DIR}/tests" "${CMAKE_BINARY_DIR}/_steam_platform_tests")
     add_subdirectory("${STEAM_PLATFORM_DIR}/example" "${CMAKE_BINARY_DIR}/_steam_platform_example")
 
+    # The Steam lobby binding of coop-net's flow, after both it composes.
+    set(STEAM_COOP_LOBBY_DIR "${GAME_REPO_ROOT}/features/steam-coop-lobby")
+    add_subdirectory("${STEAM_COOP_LOBBY_DIR}" "${CMAKE_BINARY_DIR}/_steam_coop_lobby")
+    add_subdirectory("${STEAM_COOP_LOBBY_DIR}/tests" "${CMAKE_BINARY_DIR}/_steam_coop_lobby_tests")
+
     set(TEST_GOLDENS_DIR "${GAME_REPO_ROOT}/features/test-goldens")
     set(TEST_GOLDENS_INC "${TEST_GOLDENS_DIR}/include")
     set(TEST_GOLDENS_SRC "${TEST_GOLDENS_DIR}/src")

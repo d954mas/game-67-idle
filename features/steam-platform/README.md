@@ -14,7 +14,8 @@ P2P mode a guest names the host by its SteamID and Steam picks a direct path
 or its relays. The game uses the link through `net_link.h` like any other.
 
 Lobbies and invitations are `steam_lobby.h` (below); who plays and the way in
-through a lobby are coop-net's (`coop_lobby.h`). Achievements are not here.
+through a lobby are coop-net's (`coop_lobby.h`), and the binding of the two is
+its own feature, `features/steam-coop-lobby`. Achievements are not here.
 
 ### Ways to end up solo
 
@@ -222,8 +223,7 @@ list then offers "Join Game" under 480 is not yet seen: it needs a second
 account. `steam_display` is not set: it names a localization token, and
 under 480 only Spacewar's tokens exist.
 
-Live on one account (`steam_lobby_live`, slow, 480; it links coop-net when the
-consumer has it, as the contract runs link net-link's contract):
+Live on one account (`steam_lobby_live`, slow, 480):
 
 - with the listener table full, `steam_lobby_start` is refused and then
   starts once there is room;
@@ -242,17 +242,11 @@ consumer has it, as the contract runs link net-link's contract):
   joined and dropped, another lobby's and an invalid member's ignored, an
   invite, a connect string, one that fills the buffer refused; a leave drops
   the queued events but a join request; `LobbyKicked_t` gives `KICKED` for the
-  lobby, and a host's flow ends `lobby kicked`;
-- coop-net's flow from a `+connect_lobby` string to the room: enter, card
-  checked, a P2P self-dial admitted by membership (`coop_lobby_admit` as the
-  link's `admit`), the session's WELCOME and SEAT_JOINED; with the host's
-  session running, the player drops (its seat kept) and the host leaves the
-  lobby, and the same dial is admitted and seated again (the session holds the
-  seat); once the game frees the seat it is refused and the flow ends
-  `not invited` (1015);
-- another build's card, a later protocol's 200 bytes longer, a malformed one
-  and one with a control byte end the flow with BUILD, VERSION, FORMAT and
-  FORMAT before any link is opened.
+  lobby and the module is out of it.
+
+coop-net's flow over a real lobby (card, admission, self-dial, a kick at a
+seated run, two windows over `--dial-local`) is `steam_coop_lobby_live` in
+`features/steam-coop-lobby`.
 
 Only the two-account run (one PC with a VM, at the end of the epic) shows: an
 invite received and accepted while running (`JOIN_REQUESTED`) and from a cold
@@ -300,6 +294,9 @@ in hand, keepalives, ledger and certificate wait. What differs:
   network by itself, so while it reads failed (or lost) the waiting guest calls
   `InitRelayNetworkAccess` again, at most once a second
   (`steam_net_link_relay_retry_due`); only "cannot try" ends the wait early.
+  A P2P host does the same for as long as it listens: a friend may come at any
+  time, and a host whose relay network failed once would otherwise never be
+  reachable through a relay again.
 - One deadline holds from the open to CONNECTED, in both modes
   (`steam_net_link_guest_deadline`): Steam's own connect timer starts again with
   each state, and a P2P connect passes through Connecting and FindingRoute, so
@@ -547,8 +544,7 @@ nothing of ours per message or event. Steam allocates its own messages.
 - `test_steam_lobby_sdk` (only with the SDK, `core`, no client): the id rules
   against `CSteamID`, the constants against the SDK's, every enter response
   and member change by the SDK's own names.
-- `steam_lobby_live` (only with the SDK and coop-net, `slow`, 7 cases): see
-  Lobbies.
+- `steam_lobby_live` (only with the SDK, `slow`, 5 cases): see Lobbies.
 - `steam_net_link_closes_live` (only with the SDK, `slow`, 10 cases; filters
   `STEAM_NET_LINK_CLOSES_ONLY` / `_SKIP`): a small close in either role is
   done well under a second; under 10 % loss and 80 ms lag a 160 KB burst,

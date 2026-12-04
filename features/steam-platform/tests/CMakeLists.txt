@@ -123,11 +123,9 @@ if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK)
     set_tests_properties(steam_net_link_two_windows PROPERTIES LABELS "slow" SKIP_RETURN_CODE 77 TIMEOUT 240)
 endif()
 
-# Coop-net's way in over a real lobby, where the consumer has coop-net: a test of this feature
-# that composes with the layer above it, as the contract runs compose with net-link's.
-if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK AND TARGET coop_net)
+# Lobbies alone; coop-net's flow over them is features/steam-coop-lobby's live run.
+if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK)
     _steam_net_link_live(steam_lobby_live steam_lobby_live.cpp)
-    target_link_libraries(steam_lobby_live PRIVATE coop_net)
     add_test(NAME steam_lobby_live COMMAND steam_lobby_live)
     set_tests_properties(steam_lobby_live PROPERTIES LABELS "slow" SKIP_RETURN_CODE 77 TIMEOUT 300)
 endif()

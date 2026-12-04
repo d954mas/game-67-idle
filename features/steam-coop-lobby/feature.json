@@ -1,0 +1,27 @@
+{
+  "schema": "ai_studio.feature.v1",
+  "id": "steam-coop-lobby",
+  "version": "0.1.0",
+  "title": "Steam coop lobby",
+  "status": "opt-in",
+  "kind": "platform-integration",
+  "summary": "coop-net's lobby flow on a Steam lobby: the binding makes every lobby call the flow asks for, feeds Steam's answers and events back and hands the game HOSTING, DIAL, IN_ROOM, ENDED and join requests; the game opens the link and the session. A lobby event never ends a seated run, lobby data never names an address (the owner over P2P, or 127.0.0.1 only behind an explicit --dial-local flag), and the transport's admission is lobby members or the session's held seats.",
+  "copy_model": "in-place",
+  "layer": "L2",
+  "owners": ["features/steam-coop-lobby"],
+  "dependencies": ["features/steam-platform (its steam_net_link target, so features/net-link before it)", "features/coop-net"],
+  "provides": [
+    "steam_coop_lobby_create / destroy / host / join / leave / update / next_event: the flow on a Steam lobby, events HOSTING, DIAL, IN_ROOM, ENDED, JOIN_REQUESTED",
+    "steam_coop_lobby_open_host_link / open_guest_link / dial_target: the Steam link for each side, P2P to the lobby's owner or IP to 127.0.0.1 with dial_local_port, the host's admission set to the binding's",
+    "steam_coop_lobby_seated / closed / set_session / admit: the guest session's WELCOME and close, the host session whose held seats admission honours",
+    "steam_coop_lobby_parse_dial_local: the development flag --dial-local 127.0.0.1:<port>",
+    "steam_coop_lobby_service_t: the lobby calls as a table, Steam's by default, a double in tests"
+  ],
+  "manuals": {"install": "features/steam-coop-lobby/INSTALL.md"},
+  "commands": {
+    "owner": "node ai_studio/feature_testing/run.mjs",
+    "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_steam_coop_lobby$\" --output-on-failure",
+    "test_with_sdk": "cmake -E env STEAM_PLATFORM_REQUIRE_CLIENT=1 ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify-steam -R \"steam_coop_lobby\" -L \"core|slow\" --output-on-failure"
+  },
+  "registers": {"cmake_targets": ["steam_coop_lobby"], "ctest_targets": ["test_steam_coop_lobby", "steam_coop_lobby_live", "steam_coop_lobby_live_no_client", "steam_coop_lobby_live_no_client_required"]}
+}

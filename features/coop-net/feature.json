@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "coop-net",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "title": "Coop net",
   "status": "opt-in",
   "kind": "network-foundation",
@@ -18,7 +18,7 @@
     "coop_session_send_state / send_record / send_baseline / baseline_progress / packet_fate / state_max / record_max",
     "coop_session_seat_stats / coop_session_stats / coop_session_stats_format / coop_session_stats_format_compact / coop_session_peer / coop_close_name: per-path measurements and their overlay text",
     "coop_capture_report_read / coop_capture_report_format and the coop_capture_report tool: traffic per endpoint from a net-link capture",
-    "coop_lobby_card_write / coop_lobby_card_check / coop_lobby_admit / coop_lobby_flow_*: the way in through any lobby service, with COOP_CLOSE_NOT_INVITED and COOP_LOBBY_END_* reasons"
+    "coop_lobby_card_write / coop_lobby_card_check / coop_lobby_admit / coop_lobby_flow_*: the way in through any lobby service, with COOP_CLOSE_NOT_INVITED and COOP_LOBBY_END_* reasons; a lobby event never ends a seated run, and a refused service call ends the flow with its reason"
   ],
   "manuals": {"install": "features/coop-net/INSTALL.md"},
   "commands": {

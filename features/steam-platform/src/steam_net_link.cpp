@@ -607,19 +607,25 @@ void link_status(link *l, net_link_peer_t handle, HSteamNetConnection conn, cons
     }
 }
 
+/* Steam never retries a failed relay network by itself. A P2P host asks again for as long as it
+   listens, as a friend may come at any time; a guest while it waits to dial. */
+static ESteamNetworkingAvailability relay_status(link *l, SteamNetworkingMicroseconds now) {
+    const ESteamNetworkingAvailability status = utils()->GetRelayNetworkStatus(nullptr);
+    if (steam_net_link_relay_retry_due(status, now, l->relay_asked_us)) {
+        utils()->InitRelayNetworkAccess();
+        l->relay_asked_us = now;
+    }
+    return status;
+}
+
 void link_frame(link *l, SteamNetworkingMicroseconds now) {
     peer *guest = &l->peers[0];
+    if (l->host && l->p2p) {
+        relay_status(l, now);
+    }
     if (!l->host && guest->state == peer_state::waiting_auth) {
         const steam_net_link_access_t certificate = steam_net_link_certificate_access(sockets()->GetAuthenticationStatus(nullptr));
-        steam_net_link_access_t relay = STEAM_NET_LINK_ACCESS_CURRENT;
-        if (l->p2p) {
-            const ESteamNetworkingAvailability status = utils()->GetRelayNetworkStatus(nullptr);
-            if (steam_net_link_relay_retry_due(status, now, l->relay_asked_us)) {
-                utils()->InitRelayNetworkAccess();
-                l->relay_asked_us = now;
-            }
-            relay = steam_net_link_relay_access(status);
-        }
+        const steam_net_link_access_t relay = l->p2p ? steam_net_link_relay_access(relay_status(l, now)) : STEAM_NET_LINK_ACCESS_CURRENT;
         switch (steam_net_link_dial_decision(now, l->connect_deadline_us, certificate, relay)) {
         case STEAM_NET_LINK_DIAL_NOW:
             dial(l);

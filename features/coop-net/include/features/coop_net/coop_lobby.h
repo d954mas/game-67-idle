@@ -18,7 +18,12 @@ extern "C" {
 
    Lobby data, member lists and join requests are untrusted. A card that does not parse ends the
    flow with COOP_CLOSE_FORMAT; nothing here asserts on what a peer or the service wrote. The
-   card only spares a doomed dial: the session's handshake checks the same keys and decides. */
+   card only spares a doomed dial: the session's handshake checks the same keys and decides.
+
+   A lobby event never ends a run a player sits in. A seated guest (IN_ROOM) ends only by its
+   session's close or its own leave, whatever the lobby does; a seat is the session's
+   (coop_lobby_admit), not the lobby's. A host's session is never the flow's: an ENDED host has
+   lost its lobby, not its run, and may host a new lobby while the run goes on. */
 
 enum {
     /* Buffer for a card this build writes, terminator included: at most 29 characters. */
@@ -85,7 +90,9 @@ typedef enum coop_lobby_action {
     /* open a guest link to coop_lobby_flow_host_id and a session on it; after a refused dial
        inside the admission grace, the old link and session are the caller's to destroy first */
     COOP_LOBBY_ACT_DIAL,
-    COOP_LOBBY_ACT_LEAVE, /* close the session, if any, and leave the lobby */
+    /* leave the lobby; a guest also closes its session, if any. A host's session stays: the
+       host's game ends its run when it chooses, not when its lobby ends */
+    COOP_LOBBY_ACT_LEAVE,
 } coop_lobby_action_t;
 
 /* How the service answered an enter, as the caller's binding classifies it. */
@@ -106,9 +113,9 @@ typedef struct coop_lobby_flow_config {
        it with NOT_INVITED: for this long after entering, such a refusal is dialed again every
        COOP_LOBBY_REDIAL_S instead of ending the flow. Seconds, 0.5..30; zero: 5. */
     float admit_grace_s;
-    /* One-account tests and debug builds only: a guest may enter a lobby it owns and dial
-       itself. Otherwise an owner that is this player (the host left as it entered, and the
-       service handed the lobby over) ends the guest with HOST_LEFT. */
+    /* Development only (one-account tests, two windows on one PC): a guest may enter a lobby
+       its own account owns and dial it. Otherwise an owner that is this player (the host left
+       as it entered, and the service handed the lobby over) ends the guest with HOST_LEFT. */
     bool dial_own_lobby;
 } coop_lobby_flow_config_t;
 
@@ -148,15 +155,20 @@ coop_lobby_action_t coop_lobby_flow_entered(coop_lobby_flow_t *flow, uint64_t lo
 /* The card text as the lobby holds it now: "" while the host has written none, NULL when the
    binding read a value it refused (it ends with FORMAT at once). */
 coop_lobby_action_t coop_lobby_flow_card(coop_lobby_flow_t *flow, uint64_t lobby, const char *text, uint64_t build_key);
-/* The owner as read now, after any lobby change; 0 when the lobby has none. A guest whose host
-   is no longer the owner ends with COOP_CLOSE_HOST_LEFT: there is no host migration. */
+/* The owner as read now, after any lobby change; 0 when the lobby has none. An unseated guest
+   whose host is no longer the owner ends with COOP_CLOSE_HOST_LEFT: there is no host migration.
+   A seated guest and a host ignore it. */
 coop_lobby_action_t coop_lobby_flow_owner(coop_lobby_flow_t *flow, uint64_t lobby, uint64_t owner);
-/* A member left or dropped. A guest whose host left ends with COOP_CLOSE_HOST_LEFT; a host
-   ignores it, as a seat is held by the session, not by the lobby. */
+/* A member left or dropped. An unseated guest whose host left ends with COOP_CLOSE_HOST_LEFT;
+   a seated guest and a host ignore it, as a seat is held by the session, not by the lobby. */
 coop_lobby_action_t coop_lobby_flow_member_left(coop_lobby_flow_t *flow, uint64_t lobby, uint64_t member);
-/* The service removed this player from the lobby: either side ends with KICKED. A host's run
-   need not end with it, but its lobby is gone: no one new can find or join it. */
+/* The service removed this player from the lobby. A host ends with KICKED: its run goes on,
+   but no one new can find the lobby, so it may host again. An unseated guest ends with KICKED;
+   a seated one ignores it. */
 coop_lobby_action_t coop_lobby_flow_kicked(coop_lobby_flow_t *flow, uint64_t lobby);
+/* The service refused, at once, the call the last action asked for: a create or the card's
+   write ends with CREATE_FAILED, an enter with ENTER_FAILED. Ignored in any other state. */
+coop_lobby_action_t coop_lobby_flow_refused(coop_lobby_flow_t *flow);
 
 /* The link and session, guest side. `connected` is optional: a session hides its link's
    CONNECTED, and its WELCOME (`seated`) moves DIALING or SEATING to IN_ROOM. */

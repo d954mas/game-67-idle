@@ -244,6 +244,13 @@ possibility, not a feature.
   with the host's records kept on their side of its cut,
   RTT and per-peer tick estimates. The game owns the loop; peer bytes are
   untrusted. [Install](coop-net/INSTALL.md).
+- [Steam coop lobby](steam-coop-lobby/README.md) (`L2`, `0.1.0`, opt-in,
+  depends on `steam-platform` and `coop-net`): coop-net's lobby flow on a Steam
+  lobby. The binding makes the lobby calls and hands the game `HOSTING`,
+  `DIAL`, `IN_ROOM`, `ENDED` and join requests; the game opens the link and the
+  session. A lobby event never ends a seated run; lobby data names no address,
+  and two windows on one PC meet over 127.0.0.1 only behind `--dial-local`.
+  [Install](steam-coop-lobby/INSTALL.md).
 - [Body sync](body-sync/README.md) (`L2`, `0.14.0`, opt-in, depends on `box3d`,
   `net-bits` and `coop-net`): the seam through which one endpoint's Box3D bodies become
   bytes and back (ids with generations, optimistic claims answered by the

@@ -194,13 +194,18 @@ static void test_without_keep_seats_a_departed_player_is_not_held(void) {
 
 #define SELF 0x0110000100000009ull
 
+/* Every flow test names its timeouts: none leans on the defaults, which may move. */
+static const coop_lobby_flow_config_t CONFIG = {.service_timeout_s = 8.0f, .card_timeout_s = 3.0f, .admit_grace_s = 4.0f};
+#define SERVICE_S ((double)CONFIG.service_timeout_s)
+#define GRACE_S ((double)CONFIG.admit_grace_s)
+
 static void enter(coop_lobby_flow_t *flow, double now) {
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_entered(flow, LOBBY, COOP_LOBBY_ENTERED_OK, HOST, SELF, now));
 }
 
 static coop_lobby_flow_t guest_dialing(void) {
     coop_lobby_flow_t flow;
-    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, NULL));
+    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &CONFIG));
     char card[COOP_LOBBY_CARD_MAX];
     card_of(card, KEY);
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_ENTER, coop_lobby_flow_join(&flow, LOBBY, 0.0));
@@ -229,7 +234,7 @@ static void test_a_welcome_seats_a_guest_straight_from_dialing(void) {
 
 static void test_a_host_creates_writes_its_card_and_ends_with_host_left(void) {
     coop_lobby_flow_t flow;
-    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, NULL));
+    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &CONFIG));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_CREATE, coop_lobby_flow_host(&flow, 0.0));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_entered(&flow, LOBBY, COOP_LOBBY_ENTERED_OK, HOST, SELF, 0.0));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_kicked(&flow, 0)); /* no lobby yet */
@@ -254,16 +259,16 @@ static void test_a_host_creates_writes_its_card_and_ends_with_host_left(void) {
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_CREATE, coop_lobby_flow_host(&flow, 0.0));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_created(&flow, true, 0));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_CREATE, coop_lobby_flow_host(&flow, 0.0));
-    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_update(&flow, 19.9));
-    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_update(&flow, 20.0));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_update(&flow, SERVICE_S - 0.1));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_update(&flow, SERVICE_S));
     TEST_ASSERT_EQUAL_UINT32(COOP_LOBBY_END_TIMEOUT, coop_lobby_flow_reason(&flow));
 }
 
-/* Steam drops a host's lobby when it loses its connection: the host's flow ends and can start
-   again instead of hosting a lobby nobody can find. */
+/* Steam drops a host's lobby when it loses its connection: the host's flow ends (its run is not
+   the flow's) and can start again instead of hosting a lobby nobody can find. */
 static void test_a_host_whose_lobby_the_service_dropped_ends_and_starts_again(void) {
     coop_lobby_flow_t flow;
-    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, NULL));
+    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &CONFIG));
     coop_lobby_flow_host(&flow, 0.0);
     coop_lobby_flow_created(&flow, true, LOBBY);
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_kicked(&flow, LOBBY + 1));
@@ -290,7 +295,7 @@ static void test_a_guest_reaches_the_room_and_a_join_request_mid_run_is_refused(
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_join(&flow, 0, 6.0));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ENDED, coop_lobby_flow_state(&flow));
     coop_lobby_flow_t fresh;
-    TEST_ASSERT_TRUE(coop_lobby_flow_init(&fresh, NULL));
+    TEST_ASSERT_TRUE(coop_lobby_flow_init(&fresh, &CONFIG));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_join(&fresh, 0, 0.0));
     TEST_ASSERT_EQUAL(COOP_LOBBY_IDLE, coop_lobby_flow_state(&fresh));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_ENTER, coop_lobby_flow_join(&flow, LOBBY + 1, 6.0));
@@ -302,7 +307,7 @@ static void test_a_guest_reaches_the_room_and_a_join_request_mid_run_is_refused(
 static void test_events_of_another_lobby_never_reach_the_flow(void) {
     const uint64_t old = LOBBY + 7;
     coop_lobby_flow_t flow;
-    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, NULL));
+    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &CONFIG));
     coop_lobby_flow_join(&flow, LOBBY, 0.0);
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_kicked(&flow, old));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_entered(&flow, old, COOP_LOBBY_ENTERED_GONE, 0, SELF, 0.0));
@@ -322,7 +327,7 @@ static void test_events_of_another_lobby_never_reach_the_flow(void) {
    dial itself. One-account tests opt in. */
 static void test_an_owner_that_is_this_player_reads_host_left(void) {
     coop_lobby_flow_t flow;
-    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, NULL));
+    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &CONFIG));
     coop_lobby_flow_join(&flow, LOBBY, 0.0);
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_entered(&flow, LOBBY, COOP_LOBBY_ENTERED_OK, SELF, SELF, 0.0));
     TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_HOST_LEFT, coop_lobby_flow_reason(&flow));
@@ -349,21 +354,21 @@ static void test_each_enter_answer_ends_with_its_own_reason(void) {
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         coop_lobby_flow_t flow;
-        TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, NULL));
+        TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &CONFIG));
         coop_lobby_flow_join(&flow, LOBBY, 0.0);
         TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_entered(&flow, LOBBY, cases[i].answer, cases[i].owner, SELF, 0.0));
         TEST_ASSERT_EQUAL(COOP_LOBBY_ENDED, coop_lobby_flow_state(&flow));
         TEST_ASSERT_EQUAL_UINT32(cases[i].reason, coop_lobby_flow_reason(&flow));
     }
     coop_lobby_flow_t flow;
-    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, NULL));
+    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &CONFIG));
     coop_lobby_flow_join(&flow, LOBBY, 0.0);
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_created(&flow, true, LOBBY));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_card(&flow, LOBBY, "p4.b0", KEY));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_connected(&flow));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_closed(&flow, COOP_CLOSE_FULL, 0.0));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ENTERING, coop_lobby_flow_state(&flow));
-    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_update(&flow, 20.0));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_update(&flow, SERVICE_S));
     TEST_ASSERT_EQUAL_UINT32(COOP_LOBBY_END_TIMEOUT, coop_lobby_flow_reason(&flow));
 }
 
@@ -378,7 +383,7 @@ static void test_a_card_is_checked_before_any_dial(void) {
     } cases[] = {{other, COOP_CLOSE_BUILD}, {later, COOP_CLOSE_VERSION}, {"junk", COOP_CLOSE_FORMAT}, {NULL, COOP_CLOSE_FORMAT}};
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         coop_lobby_flow_t flow;
-        TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, NULL));
+        TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &CONFIG));
         coop_lobby_flow_join(&flow, LOBBY, 0.0);
         enter(&flow, 0.0);
         TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_card(&flow, LOBBY, cases[i].card, KEY));
@@ -404,7 +409,7 @@ static void test_a_missing_card_is_waited_for_then_ends_the_flow(void) {
 /* The host's service may not know a new member yet when its dial arrives: inside the grace a
    NOT_INVITED is dialed again; after it, it ends the flow. */
 static void test_a_not_invited_inside_the_grace_is_dialed_again(void) {
-    coop_lobby_flow_t flow = guest_dialing(); /* entered at 1.0, grace 5 s */
+    coop_lobby_flow_t flow = guest_dialing(); /* entered at 1.0 */
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_closed(&flow, COOP_CLOSE_NOT_INVITED, 1.2));
     TEST_ASSERT_EQUAL(COOP_LOBBY_DIALING, coop_lobby_flow_state(&flow));
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_connected(&flow)); /* nothing is dialing now */
@@ -417,18 +422,22 @@ static void test_a_not_invited_inside_the_grace_is_dialed_again(void) {
     coop_lobby_flow_t other = guest_dialing();
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_closed(&other, NET_LINK_REASON_UNREACHABLE, 1.2));
     /* Past the grace, NOT_INVITED is final. */
-    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_closed(&flow, COOP_CLOSE_NOT_INVITED, 6.0));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_closed(&flow, COOP_CLOSE_NOT_INVITED, 1.0 + GRACE_S - 0.01));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_DIAL, coop_lobby_flow_update(&flow, 1.0 + GRACE_S + COOP_LOBBY_REDIAL_S));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_closed(&flow, COOP_CLOSE_NOT_INVITED, 1.0 + GRACE_S));
     TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_NOT_INVITED, coop_lobby_flow_reason(&flow));
     /* Seated guests are never redialed. */
     coop_lobby_flow_t seated = guest_in_room();
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_closed(&seated, COOP_CLOSE_NOT_INVITED, 1.2));
 }
 
-static void test_the_host_leaving_ends_a_guest_in_every_state_past_entering(void) {
+/* Before its seat a guest has nothing to lose, and its host leaving the lobby ends it; a seated
+   guest ends only when its session says the host left. */
+static void test_the_host_leaving_ends_an_unseated_guest_and_a_seated_one_by_its_session(void) {
     for (int way = 0; way < 4; way++) {
         for (int stage = 0; stage < 4; stage++) {
             coop_lobby_flow_t flow;
-            TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, NULL));
+            TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &CONFIG));
             char card[COOP_LOBBY_CARD_MAX];
             card_of(card, KEY);
             coop_lobby_flow_join(&flow, LOBBY, 0.0);
@@ -450,6 +459,11 @@ static void test_the_host_leaving_ends_a_guest_in_every_state_past_entering(void
                 TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, action); /* no link yet */
                 continue;
             }
+            if (way < 3 && stage == 3) {
+                TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, action);
+                TEST_ASSERT_EQUAL(COOP_LOBBY_IN_ROOM, coop_lobby_flow_state(&flow));
+                continue;
+            }
             TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, action);
             TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_HOST_LEFT, coop_lobby_flow_reason(&flow));
         }
@@ -466,9 +480,68 @@ static void test_link_and_session_ends_pass_through(void) {
     coop_lobby_flow_t flow = guest_in_room();
     TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_closed(&flow, 0, 2.0));
     TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_REMOTE_CLOSE, coop_lobby_flow_reason(&flow));
-    flow = guest_in_room();
-    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_kicked(&flow, LOBBY));
-    TEST_ASSERT_EQUAL_UINT32(COOP_LOBBY_END_KICKED, coop_lobby_flow_reason(&flow));
+}
+
+/* KICKED, an owner change and a member's leave, each alone and all together: a seated guest
+   stays seated and a host keeps hosting (or, kicked, ends only its lobby); an unseated guest
+   ends. The run itself ends by its session or this player's leave. */
+static void test_a_lobby_event_never_ends_a_seated_run(void) {
+    for (int event = 0; event < 4; event++) {
+        coop_lobby_flow_t flow = guest_in_room();
+        if (event == 0 || event == 3) {
+            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_kicked(&flow, LOBBY));
+        }
+        if (event == 1 || event == 3) {
+            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_owner(&flow, LOBBY, OTHER));
+            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_owner(&flow, LOBBY, 0));
+        }
+        if (event == 2 || event == 3) {
+            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_member_left(&flow, LOBBY, HOST));
+        }
+        TEST_ASSERT_EQUAL(COOP_LOBBY_IN_ROOM, coop_lobby_flow_state(&flow));
+        TEST_ASSERT_EQUAL_UINT32(0, coop_lobby_flow_reason(&flow));
+        TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_closed(&flow, COOP_CLOSE_HOST_LEFT, 9.0));
+        TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_HOST_LEFT, coop_lobby_flow_reason(&flow));
+
+        coop_lobby_flow_t host;
+        TEST_ASSERT_TRUE(coop_lobby_flow_init(&host, &CONFIG));
+        coop_lobby_flow_host(&host, 0.0);
+        coop_lobby_flow_created(&host, true, LOBBY);
+        TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_owner(&host, LOBBY, OTHER));
+        TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_member_left(&host, LOBBY, OTHER));
+        TEST_ASSERT_EQUAL(COOP_LOBBY_HOSTING, coop_lobby_flow_state(&host));
+        if (event == 0 || event == 3) {
+            TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_kicked(&host, LOBBY));
+            TEST_ASSERT_EQUAL_UINT32(COOP_LOBBY_END_KICKED, coop_lobby_flow_reason(&host));
+        }
+    }
+    coop_lobby_flow_t seating = guest_dialing();
+    coop_lobby_flow_connected(&seating);
+    TEST_ASSERT_EQUAL(COOP_LOBBY_SEATING, coop_lobby_flow_state(&seating));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_kicked(&seating, LOBBY));
+    TEST_ASSERT_EQUAL_UINT32(COOP_LOBBY_END_KICKED, coop_lobby_flow_reason(&seating));
+}
+
+/* A lobby call the service refuses at once ends the flow with the end its answer would have. */
+static void test_a_refused_service_call_ends_the_flow(void) {
+    coop_lobby_flow_t flow;
+    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &CONFIG));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_refused(&flow));
+    coop_lobby_flow_host(&flow, 0.0);
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_refused(&flow));
+    TEST_ASSERT_EQUAL_UINT32(COOP_LOBBY_END_CREATE_FAILED, coop_lobby_flow_reason(&flow));
+    coop_lobby_flow_host(&flow, 0.0);
+    coop_lobby_flow_created(&flow, true, LOBBY);
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_refused(&flow)); /* the card's write */
+    TEST_ASSERT_EQUAL_UINT32(COOP_LOBBY_END_CREATE_FAILED, coop_lobby_flow_reason(&flow));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_refused(&flow));
+    coop_lobby_flow_join(&flow, LOBBY, 0.0);
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_LEAVE, coop_lobby_flow_refused(&flow));
+    TEST_ASSERT_EQUAL_UINT32(COOP_LOBBY_END_ENTER_FAILED, coop_lobby_flow_reason(&flow));
+    coop_lobby_flow_t room = guest_in_room();
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_refused(&room));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_IN_ROOM, coop_lobby_flow_state(&room));
+    TEST_ASSERT_EQUAL(COOP_LOBBY_ACT_NONE, coop_lobby_flow_refused(NULL));
 }
 
 // #endregion
@@ -480,6 +553,11 @@ static void test_configs_out_of_range_are_refused(void) {
         TEST_ASSERT_FALSE(coop_lobby_flow_init(&flow, &bad[i]));
     }
     TEST_ASSERT_FALSE(coop_lobby_flow_init(NULL, NULL));
+    /* Zero picks a default inside each range. */
+    TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, NULL));
+    TEST_ASSERT_TRUE(flow.config.service_timeout_s >= 1.0f && flow.config.service_timeout_s <= 120.0f);
+    TEST_ASSERT_TRUE(flow.config.card_timeout_s >= 0.5f && flow.config.card_timeout_s <= 60.0f);
+    TEST_ASSERT_TRUE(flow.config.admit_grace_s >= 0.5f && flow.config.admit_grace_s <= 30.0f);
     TEST_ASSERT_TRUE(coop_lobby_flow_init(&flow, &(coop_lobby_flow_config_t){.service_timeout_s = 1.0f, .card_timeout_s = 60.0f}));
 }
 
@@ -520,7 +598,9 @@ int main(void) {
     RUN_TEST(test_a_card_is_checked_before_any_dial);
     RUN_TEST(test_a_missing_card_is_waited_for_then_ends_the_flow);
     RUN_TEST(test_a_not_invited_inside_the_grace_is_dialed_again);
-    RUN_TEST(test_the_host_leaving_ends_a_guest_in_every_state_past_entering);
+    RUN_TEST(test_the_host_leaving_ends_an_unseated_guest_and_a_seated_one_by_its_session);
+    RUN_TEST(test_a_lobby_event_never_ends_a_seated_run);
+    RUN_TEST(test_a_refused_service_call_ends_the_flow);
     RUN_TEST(test_link_and_session_ends_pass_through);
     RUN_TEST(test_configs_out_of_range_are_refused);
     RUN_TEST(test_every_end_and_state_has_its_own_name);

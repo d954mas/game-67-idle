@@ -224,12 +224,12 @@ protocol fails and names the constant to bump; after the bump, re-record with
 `coop_lobby.h` is the way into a session through a lobby service. It names no
 service and no transport: the caller makes every lobby call and every dial,
 feeds the answers in, and does the one action each call returns (`CREATE`,
-`WRITE_CARD`, `ENTER`, `DIAL`, `LEAVE`). On Steam the lobby calls are
-`steam_lobby.h` and the dial is `steam_net_link_join_p2p` to the lobby's owner,
-both in `features/steam-platform`, whose `steam_lobby_live` runs this flow end
-to end on one account. No game drives the flow yet: love-on-4090 lands an
-invite in its game loop in T0035, and the friend check (a second account on a
-VM) is T0044.
+`WRITE_CARD`, `ENTER`, `DIAL`, `LEAVE`). On Steam the binding is its own
+feature, `features/steam-coop-lobby`: it makes the `steam_lobby.h` calls and
+hands the game `DIAL` to the lobby's owner over P2P; its `steam_coop_lobby_live`
+runs this flow end to end on one account. No game drives the flow yet:
+love-on-4090 lands an invite in its game loop in T0035, and the friend check (a
+second account on a VM) is T0044.
 
 - **Card.** The host writes `p<COOP_SESSION_PROTOCOL>.b<build_key in 16
   lowercase hex>` under the lobby key `coop`. A guest checks it before it dials:
@@ -253,15 +253,23 @@ VM) is T0044.
   session never sees a stranger; the refused guest reads 1015 as its link's
   close reason.
 - **Flow.** Host: `IDLE -> CREATING -> HOSTING`, ended by its own leave
-  (`HOST_LEFT`) or by the service dropping its lobby (`KICKED`; the session may
-  run on, but nobody new can find the lobby). Guest: `IDLE -> ENTERING ->
-  CHECKING -> DIALING -> SEATING -> IN_ROOM`; the session's WELCOME seats it
-  from `DIALING` or `SEATING`. A start while a flow runs is ignored: a join
-  request in the middle of a run is the game's to show. No host migration: a
-  guest whose host is no longer the lobby's owner, or left the lobby, ends with
-  `HOST_LEFT`, and so does one that finds itself the owner on entering (the
-  host left as it came in) unless `dial_own_lobby` is set, which only
-  one-account tests do.
+  (`HOST_LEFT`) or by the service dropping its lobby (`KICKED`). Guest: `IDLE ->
+  ENTERING -> CHECKING -> DIALING -> SEATING -> IN_ROOM`; the session's WELCOME
+  seats it from `DIALING` or `SEATING`. A start while a flow runs is ignored: a
+  join request in the middle of a run is the game's to show. No host migration:
+  an unseated guest whose host is no longer the lobby's owner, or left the
+  lobby, ends with `HOST_LEFT`, and so does one that finds itself the owner on
+  entering (the host left as it came in) unless `dial_own_lobby` is set, which
+  only development runs of one account do. A lobby call the service refuses at
+  once goes back in as `coop_lobby_flow_refused` and ends the flow with the end
+  its answer would have had.
+- **A lobby event never ends a seated run.** A seated guest (`IN_ROOM`) ignores
+  `KICKED`, an owner change and a member's leave: only its session's close or
+  its own leave ends it, and a host that really left closes the session with
+  `HOST_LEFT` anyway. A host's session is never the flow's: `LEAVE` tells a
+  host to leave the lobby, not to end its run, so a host `KICKED` from its lobby
+  keeps playing with its seated guests (their seats are the session's) and may
+  host a new lobby for anyone new.
 - **Lobby ids.** Every service answer and event fed in names its lobby
   (`created` brings it), and one about another lobby, or before the flow has
   one, is ignored: what a left lobby queued never reaches the next flow.
@@ -282,9 +290,9 @@ VM) is T0044.
 | `COOP_LOBBY_END_ENTER_FAILED` | 3005 | the service failed for a reason of its own |
 | `COOP_LOBBY_END_NO_CARD` | 3006 | no card within `card_timeout_s` (5 s) |
 | `COOP_LOBBY_END_TIMEOUT` | 3007 | no create or enter answer within `service_timeout_s` (20 s) |
-| `COOP_LOBBY_END_KICKED` | 3008 | the service removed this player, host or guest, from the lobby (on Steam, `LobbyKicked_t` names a lost connection) |
+| `COOP_LOBBY_END_KICKED` | 3008 | the service removed this player from the lobby: a host (its run goes on) or an unseated guest (on Steam, `LobbyKicked_t` names a lost connection) |
 | `VERSION`, `BUILD`, `FORMAT` | 1003, 1004, 1008 | the card, before any dial |
-| `HOST_LEFT` | 1002 | the host ended the run, left the lobby or lost its ownership, or this player entered as the owner |
+| `HOST_LEFT` | 1002 | the host ended the run; before the seat, the host left the lobby or lost its ownership, or this player entered as the owner |
 | `NOT_INVITED` | 1015 | the host's admission refused this player (after the admission grace, while dialing) |
 | link and session reasons | as they came | `UNREACHABLE`, `TIMEOUT`, `FULL`, ... after the dial |
 
@@ -665,8 +673,11 @@ These suites run on `net_link_sim` in virtual time (`test_coop_lobby` is pure bu
   guest paths, a host whose lobby the service dropped, events of another lobby
   ignored, an owner that is this player, every enter answer, the card before
   any dial, a missing card, a `NOT_INVITED` redialed inside the grace and final
-  after it, the host leaving in every guest state past entering, ends passed
-  through, configs out of range, every name.
+  after it, the host leaving an unseated guest and a seated one only through its
+  session, KICKED, an owner change and a member's leave each and together at a
+  seated guest and a host, a refused service call, ends passed through, configs
+  out of range and defaults inside them, every name. Every flow test names its
+  timeouts in one explicit config; none leans on a default.
 
 `node features/validate_contracts.mjs` checks this contract.
 

@@ -152,8 +152,10 @@ static coop_lobby_action_t end(coop_lobby_flow_t *flow, uint32_t reason) {
 
 static bool running(const coop_lobby_flow_t *flow) { return flow->state != COOP_LOBBY_IDLE && flow->state != COOP_LOBBY_ENDED; }
 
-static bool guest_past_entering(const coop_lobby_flow_t *flow) {
-    return !flow->host && flow->state >= COOP_LOBBY_CHECKING && flow->state <= COOP_LOBBY_IN_ROOM;
+/* A guest between entering the lobby and its seat: the only one a lobby event can still end.
+   A seated guest's run ends by its session, and a host's run is never the flow's. */
+static bool guest_unseated(const coop_lobby_flow_t *flow) {
+    return !flow->host && flow->state >= COOP_LOBBY_CHECKING && flow->state <= COOP_LOBBY_SEATING;
 }
 
 /* An answer about another lobby than the flow's, or one before the flow has a lobby. */
@@ -236,24 +238,36 @@ coop_lobby_action_t coop_lobby_flow_card(coop_lobby_flow_t *flow, uint64_t lobby
 }
 
 coop_lobby_action_t coop_lobby_flow_owner(coop_lobby_flow_t *flow, uint64_t lobby, uint64_t owner) {
-    if (flow == NULL || !guest_past_entering(flow) || foreign(flow, lobby) || owner == flow->host_id) {
+    if (flow == NULL || !guest_unseated(flow) || foreign(flow, lobby) || owner == flow->host_id) {
         return COOP_LOBBY_ACT_NONE;
     }
     return end(flow, COOP_CLOSE_HOST_LEFT);
 }
 
 coop_lobby_action_t coop_lobby_flow_member_left(coop_lobby_flow_t *flow, uint64_t lobby, uint64_t member) {
-    if (flow == NULL || !guest_past_entering(flow) || foreign(flow, lobby) || member == 0 || member != flow->host_id) {
+    if (flow == NULL || !guest_unseated(flow) || foreign(flow, lobby) || member == 0 || member != flow->host_id) {
         return COOP_LOBBY_ACT_NONE;
     }
     return end(flow, COOP_CLOSE_HOST_LEFT);
 }
 
 coop_lobby_action_t coop_lobby_flow_kicked(coop_lobby_flow_t *flow, uint64_t lobby) {
-    if (flow == NULL || !running(flow) || foreign(flow, lobby)) {
+    if (flow == NULL || !running(flow) || foreign(flow, lobby) || (!flow->host && flow->state == COOP_LOBBY_IN_ROOM)) {
         return COOP_LOBBY_ACT_NONE;
     }
     return end(flow, COOP_LOBBY_END_KICKED);
+}
+
+coop_lobby_action_t coop_lobby_flow_refused(coop_lobby_flow_t *flow) {
+    if (flow == NULL) {
+        return COOP_LOBBY_ACT_NONE;
+    }
+    switch (flow->state) {
+    case COOP_LOBBY_CREATING:
+    case COOP_LOBBY_HOSTING: return end(flow, COOP_LOBBY_END_CREATE_FAILED);
+    case COOP_LOBBY_ENTERING: return end(flow, COOP_LOBBY_END_ENTER_FAILED);
+    default: return COOP_LOBBY_ACT_NONE;
+    }
 }
 
 coop_lobby_action_t coop_lobby_flow_connected(coop_lobby_flow_t *flow) {

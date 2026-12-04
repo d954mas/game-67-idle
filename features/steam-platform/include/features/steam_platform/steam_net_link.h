@@ -162,7 +162,8 @@ net_link_t *steam_net_link_join_ip(const steam_net_link_config_t *config, const 
 
    The first P2P open of a start asks Steam for the relay network, which takes a few seconds; a
    guest waits for it and for its certificate before it dials, asking Steam again once a second
-   while the relay network has failed, all within connect_timeout_s. A deadline that passes
+   while the relay network has failed, all within connect_timeout_s. A P2P host asks again too,
+   once a second while it has failed, for as long as it listens. A deadline that passes
    during that wait, or a relay network Steam cannot try, reads TRANSPORT, as this side could not
    even try. Once dialled, a host that is offline, not listening on that port or silent until
    the deadline reads UNREACHABLE; a refusing host is named by its SteamID.
