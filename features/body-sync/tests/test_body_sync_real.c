@@ -18,7 +18,7 @@
 #define FREEZE ((int)sync_ticks_of(SYNC_FREEZE_S, 60u))
 
 /* The real seam with Box3D on three endpoints, every state packet's fate answered at once:
-   records with rare groups, take-overs from the receiver, and untrusted bytes through apply,
+   records with their blocks, take-overs from the receiver, and untrusted bytes through apply,
    step and collect. */
 
 enum { BODIES = 40, SEATS = 3, GUEST = 1, OTHER = 2 };
@@ -1058,6 +1058,74 @@ static uint32_t forge(uint16_t slot, float x, uint8_t owner) {
     sync_packet_begin(&w, packet, sizeof(packet));
     TEST_ASSERT_TRUE(sync_packet_add(&w, &codec, &r));
     return sync_packet_finish(&w);
+}
+
+/* A burst that overfills the copy's buffer before playback reaches it is thinned; the one
+   record that carried a data change may be among those dropped, yet the data plays: the seam
+   files every record with the data received so far. */
+static void test_thinning_keeps_a_data_change(void) {
+    for (int i = 0; i < 4; i++) {
+        tick_all();
+    }
+    static sync_codec_t codec;
+    TEST_ASSERT_TRUE(sync_codec_init(&codec, &LIMITS));
+    const body_sync_id_t id = body_sync_id_make(5, 1);
+    b3Vec3 at = b3Body_GetPosition(guest.bodies[5]);
+    const uint32_t base = tick_no + 2u;
+    for (uint32_t k = 1; k <= 3u * SYNC_PLAYBACK_SNAPSHOTS; k++) {
+        sync_record_t r;
+        memset(&r, 0, sizeof(r));
+        r.slot = 5;
+        r.generation_low = 1;
+        r.sim = true;
+        r.position[0] = at.x + 0.01f * (float)k;
+        r.position[1] = at.y;
+        r.position[2] = at.z;
+        r.rotation[3] = 1.0f;
+        r.velocity[0] = 0.6f;
+        r.rare.holder_slot = BODY_SYNC_BODIES_MAX;
+        r.rare.has_data = k == 3u;
+        r.rare.data_size = 2;
+        r.rare.data[0] = r.rare.data[1] = 7;
+        TEST_ASSERT_TRUE(sync_codec_limit(&codec, &r));
+        sync_packet_writer_t w;
+        sync_packet_begin(&w, packet, sizeof(packet));
+        TEST_ASSERT_TRUE(sync_packet_add(&w, &codec, &r));
+        uint32_t size = sync_packet_finish(&w);
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, base + k, packet, size));
+    }
+    uint8_t got[BODY_SYNC_DATA_MAX] = {0};
+    for (int i = 0; i < 3 * SYNC_PLAYBACK_SNAPSHOTS + DELAY + 4; i++) {
+        tick_all();
+    }
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, body_sync_data(guest.sync, id, got, sizeof(got)), "thinning dropped the data change");
+    TEST_ASSERT_EQUAL_UINT8(7, got[0]);
+}
+
+/* What a copy shows of its flags never steps back, on a guest and through the host's relay,
+   from the session's start and across a handover: one source, the block played at its time. */
+static void test_a_copys_flags_never_step_back(void) {
+    uint8_t seen_guest = 0, seen_other = 0, seen_host = 0, flags = 0;
+    for (int i = 0; i < 160; i++) {
+        if (i < 40 && i % 4 == 0) {
+            TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_flags(host.sync, ID0, ++flags));
+        }
+        if (i == 50) {
+            grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+        }
+        if (i >= 60 && i < 80 && i % 4 == 0) {
+            TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_flags(guest.sync, ID0, ++flags));
+        }
+        tick_all();
+        uint8_t g = body_sync_flags(guest.sync, ID0), o = body_sync_flags(other.sync, ID0), h = body_sync_flags(host.sync, ID0);
+        TEST_ASSERT_TRUE_MESSAGE(g >= seen_guest && o >= seen_other, "a copy's flags stepped back");
+        TEST_ASSERT_TRUE_MESSAGE(i <= 50 || h >= seen_host, "the host's copy's flags stepped back");
+        seen_guest = g;
+        seen_other = o;
+        seen_host = i > 50 ? h : 0;
+    }
+    TEST_ASSERT_EQUAL_UINT8(flags, body_sync_flags(other.sync, ID0));
+    TEST_ASSERT_EQUAL_UINT8(flags, body_sync_flags(host.sync, ID0));
 }
 
 /* A record of a newer ownership is taken whatever its tick: a new owner's ticks are not ordered
@@ -2108,6 +2176,8 @@ int main(void) {
     RUN_TEST(test_a_copy_again_plays_what_came_while_it_was_local);
     RUN_TEST(test_a_copy_again_does_not_replay_old_snapshots);
     RUN_TEST(test_a_newer_ownership_is_taken_whatever_its_tick);
+    RUN_TEST(test_thinning_keeps_a_data_change);
+    RUN_TEST(test_a_copys_flags_never_step_back);
     RUN_TEST(test_the_host_relays_no_old_owners_state_under_a_new_owner);
     RUN_TEST(test_a_claim_waiting_takes_the_new_owners_groups_from_its_first_relay);
     RUN_TEST(test_a_late_state_of_the_old_owner_keeps_the_new_owners_groups);

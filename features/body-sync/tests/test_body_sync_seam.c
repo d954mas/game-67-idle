@@ -718,8 +718,9 @@ static void test_flags_and_holder_move_with_authority_and_the_hold_sets_the_type
     tick_all();
     b3Body_SetType(host.bodies[0], b3_kinematicBody);
     body_sync_set_flags(host.sync, ID0, 5);
-    tick_all();
-    tick_all();
+    for (int i = 0; i < DELAY + 2; i++) { /* a copy's flags are its playback time's */
+        tick_all();
+    }
     TEST_ASSERT_EQUAL_UINT8(5, body_sync_flags(guest.sync, ID0));
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
     body_sync_apply(guest.sync, tick_no);
@@ -1900,7 +1901,7 @@ static void test_data_travels_and_a_light_copy_lets_the_own_character_pass(void)
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_data(host.sync, id, bytes, 3));
     TEST_ASSERT_EQUAL(BODY_SYNC_INVALID, body_sync_set_data(guest.sync, id, bytes, 3));
     TEST_ASSERT_EQUAL(BODY_SYNC_INVALID, body_sync_set_data(host.sync, id, bytes, BODY_SYNC_DATA_MAX + 1));
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < DELAY + 4; i++) { /* a copy's data is its playback time's */
         b3Body_SetLinearVelocity(host.bodies[5], (b3Vec3){0.5f, 0.0f, 0.0f});
         tick_all();
     }
@@ -1930,7 +1931,7 @@ static void test_data_travels_and_a_light_copy_lets_the_own_character_pass(void)
     TEST_ASSERT_TRUE_MESSAGE(mask_of(guest.bodies[5]) == own.maskBits, "the mask did not come back exactly");
     TEST_ASSERT_EQUAL_UINT32(3, body_sync_data(guest.sync, id, got, sizeof(got))); /* the owner's bytes carry on */
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_data(guest.sync, id, bytes + 4, 2));
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < DELAY + 3; i++) { /* the host's copy shows it at playback time */
         tick_all();
     }
     TEST_ASSERT_EQUAL_UINT32(2, body_sync_data(host.sync, id, got, sizeof(got)));

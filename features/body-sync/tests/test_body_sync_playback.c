@@ -322,8 +322,7 @@ static void test_a_jump_then_quiet_plays_the_newest(void) {
         sync_playback_advance(&pb, local);
     }
     TEST_ASSERT_EQUAL_UINT32(1, pb.timelines[0].jumps);
-    uint8_t owner = 0;
-    const sync_rare_t *rare = sync_playback_rare(&pb, 4, &owner);
+    const sync_rare_t *rare = sync_playback_rare(&pb, 4, 0, 0);
     TEST_ASSERT_NOT_NULL(rare);
     TEST_ASSERT_EQUAL_UINT32(0x5u, rare->flags);
     sync_play_t play;
@@ -448,33 +447,62 @@ static void test_the_block_plays_on_time_and_the_data_stays(void) {
     sync_record_t plain = moving(6, 12);
     plain.rare.flags = 4;
     file_at(6, 12, &plain);
-    uint8_t owner = 0;
     set_playback(9.0);
     sync_playback_advance(&pb, 0);
-    TEST_ASSERT_NULL(sync_playback_rare(&pb, 6, &owner));
+    TEST_ASSERT_NULL(sync_playback_rare(&pb, 6, 0, 0));
     set_playback(10.5);
     sync_playback_advance(&pb, 1);
-    const sync_rare_t *rare = sync_playback_rare(&pb, 6, &owner);
+    const sync_rare_t *rare = sync_playback_rare(&pb, 6, 0, 0);
     TEST_ASSERT_NOT_NULL(rare);
     TEST_ASSERT_EQUAL_UINT8(3, rare->flags);
     TEST_ASSERT_TRUE(rare->has_data && rare->data_size == 2);
     TEST_ASSERT_EQUAL_MEMORY("ab", rare->data, 2);
     set_playback(12.0);
     sync_playback_advance(&pb, 2);
-    rare = sync_playback_rare(&pb, 6, &owner);
+    rare = sync_playback_rare(&pb, 6, 0, 0);
     TEST_ASSERT_EQUAL_UINT8(4, rare->flags);
     TEST_ASSERT_TRUE_MESSAGE(rare->has_data && rare->data[0] == 'a', "a record without data dropped the data");
     sync_record_t late = moving(6, 11);
     late.rare.flags = 5;
     TEST_ASSERT_EQUAL(SYNC_FILE_LATE, sync_playback_file(&pb, 0, 11, &late));
-    TEST_ASSERT_EQUAL_UINT8(4, sync_playback_rare(&pb, 6, &owner)->flags);
+    TEST_ASSERT_EQUAL_UINT8(4, sync_playback_rare(&pb, 6, 0, 0)->flags);
     sync_record_t newer = moving(6, 13);
     newer.rare.flags = 6;
     file_at(6, 13, &newer);
     set_playback(15.0);
     sync_playback_advance(&pb, 3);
-    TEST_ASSERT_EQUAL_UINT8(6, sync_playback_rare(&pb, 6, &owner)->flags);
+    TEST_ASSERT_EQUAL_UINT8(6, sync_playback_rare(&pb, 6, 0, 0)->flags);
     TEST_ASSERT_EQUAL(SYNC_FILE_DUPLICATE, sync_playback_file(&pb, 0, 12, &plain));
+    TEST_ASSERT_NULL_MESSAGE(sync_playback_rare(&pb, 6, 0, 1), "another epoch's block answered");
+    TEST_ASSERT_NULL_MESSAGE(sync_playback_rare(&pb, 6, 1, 0), "another owner's block answered");
+}
+
+/* A body's newest snapshot behind playback is buffered and played at once, not dropped: a new
+   owner's first state that came after her character moved the timeline on. An older one behind
+   playback is only played. */
+static void test_a_late_newest_snapshot_is_kept_and_played(void) {
+    sync_playback_init(&pb, 60, 100.0f);
+    sync_record_t other = moving(7, 0);
+    file_at(7, 20, &other);
+    set_playback(20.0);
+    sync_playback_advance(&pb, 0);
+    sync_record_t r = moving(6, 0);
+    r.position[0] = 3.0f;
+    r.owner = 1;
+    r.epoch = 4;
+    r.rare.flags = 9;
+    TEST_ASSERT_EQUAL(SYNC_FILE_TAKEN, sync_playback_file(&pb, 0, 15, &r));
+    const sync_rare_t *rare = sync_playback_rare(&pb, 6, 1, 4);
+    TEST_ASSERT_NOT_NULL_MESSAGE(rare, "a late first snapshot did not play");
+    TEST_ASSERT_EQUAL_UINT8(9, rare->flags);
+    sync_play_t play;
+    sync_playback_sample(&pb, 6, &play);
+    TEST_ASSERT_TRUE(play.known);
+    SAME(3.0f, play.position[0]);
+    sync_record_t older = r;
+    older.rare.flags = 2;
+    TEST_ASSERT_EQUAL(SYNC_FILE_LATE, sync_playback_file(&pb, 0, 14, &older));
+    TEST_ASSERT_EQUAL_UINT8(9, sync_playback_rare(&pb, 6, 1, 4)->flags);
 }
 
 /* A full buffer keeps its span when everything is still to play. */
@@ -844,6 +872,7 @@ int main(void) {
     RUN_TEST(test_rotation_takes_the_shorter_arc);
     RUN_TEST(test_a_rest_pose_is_exact);
     RUN_TEST(test_the_block_plays_on_time_and_the_data_stays);
+    RUN_TEST(test_a_late_newest_snapshot_is_kept_and_played);
     RUN_TEST(test_a_full_buffer_thins_and_keeps_its_span);
     RUN_TEST(test_drive_limits);
     RUN_TEST(test_render_offset);

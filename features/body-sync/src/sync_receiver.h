@@ -23,6 +23,7 @@ typedef struct sync_received {
     uint8_t owner;
     uint16_t epoch;
     uint32_t tick; /* the sender's, of the packet */
+    uint32_t pose_tick; /* the sender's, of the newest pose */
     /* The newest record: its pose and block; its data the newest that came, kept while later
        records carry none (newest.rare.has_data: any came). */
     sync_record_t newest;
@@ -53,7 +54,8 @@ bool sync_receiver_accept(const sync_receiver_t *r, uint16_t slot, uint8_t owner
    and its data when it carries some. */
 void sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record);
 /* Keeps only the order, the block and the data of an accepted record, for a body this side
-   simulates while its claim waits: the pose stays, or none while none came. */
+   simulates while its claim waits: the pose stays, or none while none came; its velocities
+   are zero, there being no pose at that tick to estimate them from. */
 void sync_receiver_store_block(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record);
 
 #endif

@@ -560,24 +560,28 @@ body_sync_result_t body_sync_set_base_motion(body_sync_t *s, body_sync_id_t id, 
     }
     return BODY_SYNC_OK;
 }
-/* A copy's block as of its playback time, only while it is its owner's: one played of an earlier
-   owner (the old owner's before the new one's first state) is another ownership's, and
-   authority's own values answer instead. NULL then. */
+/* A copy's one source of its block: the one played at its playback time. The host relays only
+   one of the ownership authority holds now (played_block); a copy shows the last played
+   (shown_block), which after a handover between two other seats is the old ownership's last
+   word until the new one's first state plays, so nothing shown steps back. NULL while nothing
+   played since this side last simulated the body: authority's own values show (the bind's, the
+   table's, or this side's last). */
 static const sync_rare_t *played_block(const body_sync_t *s, uint32_t slot, const sync_authority_body_t *a) {
-    uint8_t owner = 0;
-    const sync_rare_t *rare = sync_playback_rare(&s->playback, (uint16_t)slot, &owner);
-    return rare && owner == a->seat ? rare : NULL;
+    return sync_playback_rare(&s->playback, (uint16_t)slot, a->seat, a->number);
 }
+
+static const sync_rare_t *shown_block(const body_sync_t *s, uint32_t slot) { return sync_playback_last_rare(&s->playback, (uint16_t)slot); }
 
 uint8_t body_sync_flags(const body_sync_t *s, body_sync_id_t id) {
     const sync_authority_body_t *a = sync_authority_body_const(&s->authority, id);
-    if (a && !sync_authority_local(&s->authority, a)) {
-        const sync_rare_t *rare = played_block(s, body_sync_id_slot(id), a);
-        if (rare) {
-            return rare->flags; /* as of the copy's playback time */
-        }
+    if (!a) {
+        return 0;
     }
-    return sync_authority_flags(&s->authority, id);
+    if (sync_authority_local(&s->authority, a)) {
+        return a->flags;
+    }
+    const sync_rare_t *rare = shown_block(s, body_sync_id_slot(id));
+    return rare ? rare->flags : a->flags;
 }
 
 body_sync_result_t body_sync_set_data(body_sync_t *s, body_sync_id_t id, const void *data, uint32_t size) {
@@ -589,13 +593,11 @@ uint32_t body_sync_data(const body_sync_t *s, body_sync_id_t id, void *out, uint
     if (!a || !out) {
         return 0;
     }
-    const sync_rare_t *rare = sync_authority_local(&s->authority, a) ? NULL : played_block(s, body_sync_id_slot(id), a);
-    if (!rare || !rare->has_data) {
-        return sync_authority_data(&s->authority, id, out, capacity);
-    }
-    uint32_t size = rare->data_size; /* as of playback time */
+    const sync_rare_t *rare = sync_authority_local(&s->authority, a) ? NULL : shown_block(s, body_sync_id_slot(id));
+    const bool played = rare && rare->has_data;
+    uint32_t size = played ? rare->data_size : a->data_size;
     size = size < capacity ? size : capacity;
-    memcpy(out, rare->data, size);
+    memcpy(out, played ? rare->data : a->data, size);
     return size;
 }
 
@@ -676,7 +678,15 @@ body_sync_result_t body_sync_receive_state(body_sync_t *s, uint8_t seat, uint32_
                              kept->newest.rare.holder_generation_low != r->rare.holder_generation_low;
         /* The sender's clock: on a guest the host's, which every body comes on. */
         sync_playback_arrival(&s->playback, seat, tick, s->now);
-        sync_playback_file(&s->playback, seat, tick, r);
+        /* Filed with the data received so far when it carries none, so thinning the buffer
+           never drops the only snapshot of a data change. */
+        sync_record_t filed = *r;
+        if (!filed.rare.has_data && kept->block && kept->newest.rare.has_data) {
+            filed.rare.has_data = true;
+            filed.rare.data_size = kept->newest.rare.data_size;
+            memcpy(filed.rare.data, kept->newest.rare.data, sizeof(filed.rare.data));
+        }
+        sync_playback_file(&s->playback, seat, tick, &filed);
         if (claiming) {
             /* Not applied, yet buffered: the host's state of a body this guest still claims is
                what the copy plays once it is one again. A claimant's motion is its own until the
@@ -1664,18 +1674,14 @@ static void read_local(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
 }
 
 /* Host: a guest's body as this world plays it back, sent to the other guests on the host's own
-   clock: the pose and motion at playback time, the block played with it (or the newest received
-   while none played), and the ownership and hold as the host holds them now. */
+   clock: the pose, motion and block at playback time, under the ownership authority holds. Nothing
+   until a snapshot of that ownership played: the old owner's never goes out as the new one's. */
 static void read_copy(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
     const sync_authority_body_t *a = &s->authority.bodies[slot];
-    const sync_received_t *got = &s->receiver.bodies[slot];
-    /* Only the current ownership's states: the old owner's pose never goes out as the new one's. */
-    if (!got->has || got->from != a->seat || got->epoch != a->number || s->playback.bodies[slot].timeline != a->seat) {
-        return;
-    }
+    const sync_rare_t *played = played_block(s, slot, a);
     sync_play_t play;
     sync_playback_sample(&s->playback, (uint16_t)slot, &play);
-    if (!play.known) {
+    if (!played || !play.known) {
         return;
     }
     sync_record_t *r = &in->state;
@@ -1686,21 +1692,16 @@ static void read_copy(body_sync_t *s, uint32_t slot, sync_body_input_t *in) {
     memcpy(r->rotation, play.rotation, sizeof(r->rotation));
     memcpy(r->velocity, play.velocity, sizeof(r->velocity));
     memcpy(r->angular, play.angular, sizeof(r->angular));
-    const sync_rare_t *played = played_block(s, slot, a);
-    r->rare = played ? *played : got->newest.rare;
+    r->rare = *played;
     if (!r->rare.has_data) {
         r->rare.data_size = 0;
     }
-    body_sync_authority_t now;
-    sync_authority_describe(&s->authority, a, &now);
-    r->owner = now.seat;
-    r->epoch = now.number;
-    r->rare.hold = (uint8_t)now.hold;
-    holder_fields(&r->rare, now.holder);
+    r->owner = a->seat;
+    r->epoch = a->number;
     in->present = true;
     in->asleep = play.at_rest;
-    in->held = now.holder != BODY_SYNC_ID_NONE;
-    in->flying = now.hold == BODY_SYNC_HOLD_UNTIL_SETTLED;
+    in->held = r->rare.holder_slot < BODY_SYNC_BODIES_MAX;
+    in->flying = r->rare.hold == BODY_SYNC_HOLD_UNTIL_SETTLED;
     in->character = s->entries[slot].body_class == BODY_SYNC_CLASS_CHARACTER;
 }
 
@@ -1730,6 +1731,7 @@ void body_sync_collect(body_sync_t *s, uint32_t tick) {
         bool have = s->receiver.bodies[slot].has;
         if (mine) {
             read_local(s, slot, in);
+            sync_playback_forget_played(&s->playback, (uint16_t)slot);
         } else if (is_host(s) && have) {
             read_copy(s, slot, in);
         }

@@ -28,6 +28,7 @@ static uint32_t last_seen[BODY_SYNC_BODIES_MAX]; /* tick of the newest packet th
 static uint32_t tick_now;
 static uint32_t number;
 static float loss;
+static bool deaf; /* the peer drops what arrives, yet its fates say arrived: a joiner before her table */
 static uint64_t rng;
 static uint32_t capacity;
 static uint32_t packets_with_every_character;
@@ -57,6 +58,7 @@ static void start(uint32_t budget, uint32_t cap, float lose, uint64_t seed, uint
     tick_now = 0;
     number = first_number;
     loss = lose;
+    deaf = false;
     rng = seed;
     capacity = cap;
     fate_head = fate_count = 0;
@@ -106,7 +108,7 @@ static uint32_t step(void) {
         for (uint32_t i = 0; i < count; i++) {
             last_seen[decoded[i].slot] = tick_now;
             characters += input[decoded[i].slot].character ? 1u : 0u;
-            if (arrived) {
+            if (arrived && !deaf) {
                 sync_receiver_store(&peer, 0, tick_now, &decoded[i]);
             }
         }
@@ -474,6 +476,43 @@ static void test_a_rest_on_the_acknowledged_pose_is_not_resent(void) {
     TEST_ASSERT_EQUAL_UINT32(before, last_seen[9]);
 }
 
+/* A late joiner drops what came before her table, yet the transport acknowledged it. Under a
+   budget overflowing with moving bodies at 10 % loss, each resting body's refresh, overdue like
+   any late body and due again at once when lost, still brings its block within the refresh and a
+   round trip. */
+static void test_a_refresh_reaches_a_late_joiner_under_a_full_budget(void) {
+    start(0, 1200, 0.10f, 23, 0);
+    uint32_t room = room_in_records(SYNC_DEFAULT_BUDGET);
+    uint32_t M = room * 5u;
+    for (uint16_t s = 0; s < M; s++) {
+        body(s, -35.0f + 0.15f * (float)s, 3.0f + (float)(s % 5), false);
+    }
+    const uint16_t first = (uint16_t)M, last = (uint16_t)(M + 20u);
+    for (uint16_t s = first; s < last; s++) {
+        body(s, 5.0f + 0.1f * (float)s, 0.0f, true);
+        input[s].state.rare.flags = (uint8_t)(1u + s % 15u);
+    }
+    deaf = true;
+    for (uint32_t t = 0; t < 60; t++) {
+        step();
+    }
+    for (uint16_t s = first; s < last; s++) {
+        TEST_ASSERT_TRUE_MESSAGE(sender.bodies[GUEST][s].rest_acked, "the dropped rests were not acknowledged: the case proves nothing");
+    }
+    deaf = false;
+    const uint32_t joined = tick_now, window = sender.refresh + 2u * FATE_DELAY + 2u * bound(M, room);
+    uint32_t done = 0;
+    for (uint32_t t = 0; t < window && done < 20u; t++) {
+        step();
+        done = 0;
+        for (uint16_t s = first; s < last; s++) {
+            done += peer.bodies[s].has && peer.bodies[s].newest.rare.flags == input[s].state.rare.flags ? 1u : 0u;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(20, done, "a resting body's refresh starved or slipped under the full budget");
+    TEST_ASSERT_TRUE(tick_now - joined <= window);
+}
+
 /* A new ownership is a new rest and resends the data: the host refuses a state of any ownership
    but the one it holds, so what a packet of the old one acknowledged may never have been read. */
 static void test_a_new_ownership_is_sent_again(void) {
@@ -611,19 +650,24 @@ static void test_a_rebound_slot_is_not_acknowledged_by_its_old_body(void) {
     TEST_ASSERT_TRUE_MESSAGE(b->data_version != b->acked_data_version, "the old body's packet acknowledged the new body");
 }
 
-/* What slow and sleeping bodies cost: a still body goes out about once in four ticks, a
-   sleeping one every other tick until acknowledged and then never; without fates sleeping
-   bodies stay due. */
+/* What slow and sleeping bodies cost: a still body goes out within its rate and less often than
+   a fast one, a sleeping one until acknowledged and then not before its refresh; without fates
+   sleeping bodies stay due. */
 static void test_slow_and_sleeping_bodies_cost_what_the_rates_say(void) {
     start(0, 1200, 0.0f, 15, 0);
     body(1, 0.0f, 0.0f, false);
-    uint32_t sent = 0;
+    body(2, 1.0f, SYNC_FAST_SPEED, false);
+    uint32_t sent = 0, fast = 0, gap = 0, gap_max = 0;
     for (int t = 0; t < 200; t++) {
-        uint32_t before = last_seen[1];
+        uint32_t before = last_seen[1], before_fast = last_seen[2];
         step();
         sent += last_seen[1] != before ? 1u : 0u;
+        fast += last_seen[2] != before_fast ? 1u : 0u;
+        gap = last_seen[1] != before ? 0u : gap + 1u;
+        gap_max = gap > gap_max ? gap : gap_max;
     }
-    TEST_ASSERT_TRUE_MESSAGE(sent >= 45 && sent <= 55, "a still body is not sent once in four ticks");
+    TEST_ASSERT_TRUE_MESSAGE(gap_max < (uint32_t)ceilf(1.0f / SYNC_RATE_MIN), "a still body went longer than its rate allows");
+    TEST_ASSERT_TRUE_MESSAGE(sent < fast, "a still body cost as much as a fast one");
     start(0, 1200, 0.0f, 16, 0);
     for (uint16_t s = 0; s < 200; s++) {
         body(s, -20.0f + 0.2f * (float)s, 0.0f, true);
@@ -735,6 +779,7 @@ int main(void) {
     RUN_TEST(test_acknowledged_data_rides_the_refresh);
     RUN_TEST(test_a_block_change_asleep_is_sent_until_acknowledged);
     RUN_TEST(test_a_new_ownership_is_sent_again);
+    RUN_TEST(test_a_refresh_reaches_a_late_joiner_under_a_full_budget);
     RUN_TEST(test_a_lost_packet_acknowledges_no_rest_pose);
     RUN_TEST(test_a_rest_on_the_acknowledged_pose_is_not_resent);
     RUN_TEST(test_the_receiver_keeps_the_newest_and_estimates_speed);

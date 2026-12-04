@@ -218,8 +218,10 @@ uint32_t sync_sender_write(sync_sender_t *s, uint8_t seat, bool sim, uint8_t *bu
         if (in->character) {
             candidates[n++] = (sync_candidate_t){(uint16_t)slot, 0, 0.0f};
         } else if (resting) {
+            /* An overdue refresh is aged by how long it is overdue, as an awake body is past
+               SYNC_AGE_MAX: neither waits behind the other for ever. */
             if (!quiet(s, in, b)) {
-                candidates[n++] = (sync_candidate_t){(uint16_t)slot, 3, (float)age};
+                candidates[n++] = (sync_candidate_t){(uint16_t)slot, 1, (float)(age - s->refresh + SYNC_AGE_MAX)};
             }
         } else if (age >= SYNC_AGE_MAX) {
             candidates[n++] = (sync_candidate_t){(uint16_t)slot, 1, (float)age};
@@ -334,6 +336,17 @@ void sync_sender_resolve(sync_sender_t *s, uint8_t seat, uint32_t number, bool a
         }
         p->used = false;
         if (!arrived) {
+            /* A refresh known lost is due again at once, not a refresh later. */
+            for (uint32_t k = 0; k < p->count; k++) {
+                const sync_sent_record_t *e = &p->records[k];
+                sync_seat_body_t *b = &s->bodies[seat][e->slot];
+                if (e->rest && b->rest_acked && b->asleep && e->sleep_epoch == b->sleep_epoch) {
+                    b->last_sent_tick = s->tick - s->refresh;
+                }
+                if (e->data && !data_pending(b) && e->data_version == b->data_version) {
+                    b->data_sent_tick = s->tick - s->refresh;
+                }
+            }
             return;
         }
         float sample = (float)(int32_t)(s->tick - p->tick);

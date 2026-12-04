@@ -41,10 +41,13 @@
    pose with that snapshot's velocities (for a dynamic hold; none once frozen); past it, waiting
    (the seam lets a flight go on its own motion), frozen once t is the freeze span past it, and is driven on when the
    next snapshot comes. A rest snapshot at or before t gives its pose exactly and stops it.
-   The block (sync_codec.h) and its owner are the newest played snapshot's; the data the newest
-   played snapshot's that carried some. A snapshot is played once playback reaches it, or when
-   it is filed late or evicted unplayed while newer than the block played. A body's first
-   snapshot on another timeline forgets what played of the old one. */
+   The block (sync_codec.h), its owner and epoch are the newest played snapshot's; its data too
+   when it carries some (the caller files every record with the data received so far, so no
+   snapshot is the only one that carries a change and thinning loses none). A snapshot is played
+   once playback reaches it, or when it is filed behind playback or evicted unplayed while newer
+   than the block played. A snapshot behind playback is buffered when it is the body's newest
+   (a new owner's first state after her character moved the timeline on), else only played. A
+   body's first snapshot on another timeline forgets what played of the old one. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -104,6 +107,7 @@ typedef struct sync_snapshot {
     bool sim;
     bool at_rest;
     uint8_t owner;
+    uint16_t epoch;
     float position[3];
     float rotation[4];
     float velocity[3];
@@ -132,10 +136,11 @@ typedef struct sync_buffered {
     uint8_t timeline;
     uint8_t count;
     sync_snapshot_t snapshots[SYNC_PLAYBACK_SNAPSHOTS]; /* oldest first */
-    bool played;      /* a snapshot played: `rare` and `owner` hold */
-    uint8_t owner;    /* the played snapshot's owner */
+    bool played;      /* a snapshot played: `rare`, `owner` and `epoch` hold */
+    uint8_t owner;    /* the played snapshot's ownership */
+    uint16_t epoch;
     sync_rare_t rare; /* the block at playback time; rare.has_data: data played */
-    uint32_t block_tick, data_tick;
+    uint32_t block_tick;
     bool ended; /* its owner changed (sync_playback_end): past its newest snapshot it holds still */
 } sync_buffered_t;
 
@@ -166,7 +171,8 @@ void sync_playback_forget_seat(sync_playback_t *p, uint8_t seat, bool keep_state
 typedef enum sync_file {
     SYNC_FILE_TAKEN = 0,
     SYNC_FILE_DUPLICATE, /* that body already holds this sample tick */
-    SYNC_FILE_LATE,      /* behind playback: played at once if newer than what played */
+    SYNC_FILE_LATE,      /* behind playback and older than the newest buffered: only played, if
+                            newer than what played */
 } sync_file_t;
 
 /* A sample's arrival on a timeline, before its record is filed; a repeated one is harmless. */
@@ -190,9 +196,14 @@ typedef struct sync_play {
 } sync_play_t;
 
 void sync_playback_sample(const sync_playback_t *p, uint16_t slot, sync_play_t *out);
-/* The block and data as of playback time and the owner whose snapshot played them; NULL while
-   nothing played. */
-const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t *owner);
+/* The block and data as of playback time when the snapshot that played them is of this owner and
+   epoch; NULL while nothing of that ownership played. */
+const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t owner, uint16_t epoch);
+/* The block and data last played, of whatever ownership; NULL while nothing played. */
+const sync_rare_t *sync_playback_last_rare(const sync_playback_t *p, uint16_t slot);
+/* Forgets what played of a body, its snapshots kept: one this side simulates holds its own
+   block, and a block played before that is no word on it once it is a copy again. */
+void sync_playback_forget_played(sync_playback_t *p, uint16_t slot);
 /* The owner tick the slot plays; false while it has nothing to play (sync_play_t.known): a
    timeline's tick is no picture of a body whose snapshots were all dropped. */
 bool sync_playback_tick(const sync_playback_t *p, uint16_t slot, double *owner_tick);

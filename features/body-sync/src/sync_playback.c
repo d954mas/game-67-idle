@@ -90,22 +90,20 @@ static bool tick_newer(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
 
 /* A snapshot's block, and its data, become the body's when newer than what played. */
 static void play(sync_buffered_t *b, const sync_snapshot_t *s) {
-    if (!b->played || tick_newer(s->tick, b->block_tick)) {
-        sync_rare_t data = b->rare;
-        b->rare = s->rare;
-        b->rare.has_data = data.has_data;
+    if (b->played && !tick_newer(s->tick, b->block_tick)) {
+        return;
+    }
+    sync_rare_t data = b->rare;
+    b->rare = s->rare;
+    if (!s->rare.has_data) {
+        b->rare.has_data = b->played && data.has_data;
         b->rare.data_size = data.data_size;
         memcpy(b->rare.data, data.data, sizeof(data.data));
-        b->owner = s->owner;
-        b->block_tick = s->tick;
-        b->played = true;
     }
-    if (s->rare.has_data && (!b->rare.has_data || tick_newer(s->tick, b->data_tick))) {
-        b->rare.has_data = true;
-        b->rare.data_size = s->rare.data_size;
-        memcpy(b->rare.data, s->rare.data, sizeof(b->rare.data));
-        b->data_tick = s->tick;
-    }
+    b->owner = s->owner;
+    b->epoch = s->epoch;
+    b->block_tick = s->tick;
+    b->played = true;
 }
 
 /* A jump passed every snapshot at or before playback: each body keeps only its newest of them
@@ -229,6 +227,7 @@ static void snapshot_of(sync_snapshot_t *s, uint32_t sample, const sync_record_t
     s->sim = r->sim;
     s->at_rest = r->at_rest;
     s->owner = r->owner;
+    s->epoch = r->epoch;
     memcpy(s->position, r->position, sizeof(s->position));
     memcpy(s->rotation, r->rotation, sizeof(s->rotation));
     memcpy(s->velocity, r->velocity, sizeof(s->velocity));
@@ -255,7 +254,9 @@ sync_file_t sync_playback_file(sync_playback_t *p, uint8_t timeline, uint32_t sa
         }
     }
     const sync_timeline_t *t = &p->timelines[timeline];
-    if ((t->started && at(t, sample) < t->playback) || (b->count == SYNC_PLAYBACK_SNAPSHOTS && (int32_t)(sample - b->snapshots[0].tick) < 0)) {
+    const bool behind = t->started && at(t, sample) < t->playback;
+    const bool older = b->count > 0 && (int32_t)(sample - b->snapshots[b->count - 1u].tick) < 0;
+    if ((behind && older) || (b->count == SYNC_PLAYBACK_SNAPSHOTS && (int32_t)(sample - b->snapshots[0].tick) < 0)) {
         sync_snapshot_t late;
         snapshot_of(&late, sample, r);
         play(b, &late);
@@ -270,6 +271,10 @@ sync_file_t sync_playback_file(sync_playback_t *p, uint8_t timeline, uint32_t sa
         at--;
     }
     snapshot_of(&b->snapshots[at], sample, r);
+    if (behind) { /* the body's newest, already due: it plays now and holds there */
+        play(b, &b->snapshots[at]);
+        b->snapshots[at].played = true;
+    }
     b->count++;
     b->ended = false;
     return SYNC_FILE_TAKEN;
@@ -390,11 +395,24 @@ void sync_playback_sample(const sync_playback_t *p, uint16_t slot, sync_play_t *
     }
 }
 
-const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t *owner) {
+const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t owner, uint16_t epoch) {
+    if (slot >= BODY_SYNC_BODIES_MAX) {
+        return NULL;
+    }
+    const sync_rare_t *rare = sync_playback_last_rare(p, slot);
+    return rare && p->bodies[slot].owner == owner && p->bodies[slot].epoch == epoch ? rare : NULL;
+}
+
+void sync_playback_forget_played(sync_playback_t *p, uint16_t slot) {
+    if (slot < BODY_SYNC_BODIES_MAX) {
+        p->bodies[slot].played = false;
+    }
+}
+
+const sync_rare_t *sync_playback_last_rare(const sync_playback_t *p, uint16_t slot) {
     if (slot >= BODY_SYNC_BODIES_MAX || !p->bodies[slot].has || !p->bodies[slot].played) {
         return NULL;
     }
-    *owner = p->bodies[slot].owner;
     return &p->bodies[slot].rare;
 }
 

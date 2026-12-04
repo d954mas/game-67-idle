@@ -10,9 +10,9 @@
    to, acc += rate. A body is due when acc >= 1, and a sent body's acc goes to 0. A packet takes,
    within min(budget, capacity):
      1. characters (class CHARACTER), every packet;
-     2. bodies unsent for SYNC_AGE_MAX ticks or more, oldest first;
-     3. due bodies, highest acc first, ties by slot from a cursor that turns every tick;
-     4. resting bodies due their refresh, oldest first.
+     2. overdue bodies, most overdue first: awake ones unsent for SYNC_AGE_MAX ticks or more,
+        resting ones past their refresh, each by how long past;
+     3. due bodies, highest acc first, ties by slot from a cursor that turns every tick.
    A record that does not fit is skipped and the next one tried.
 
    rate = 1                      held, flying (hold until settled), just hit (its speed changed
@@ -22,7 +22,7 @@
                                  any other awake body, speed = |v| + SYNC_SPIN_RADIUS * |w|
           SYNC_RATE_REST         asleep, its rest record not acknowledged by this seat
           0                      asleep and acknowledged: not sent until it wakes, its block
-                                 changes or SYNC_REFRESH_S passes (the refresh, rank 4)
+                                 changes or SYNC_REFRESH_S passes (the refresh, overdue)
 
    Staleness bound: with M awake bodies for a seat and room for N >= 1 records a packet after
    the characters, an awake body goes at most max(1 / SYNC_RATE_MIN, SYNC_AGE_MAX + ceil(M / N))
@@ -34,7 +34,8 @@
 
    Every record carries the body's whole block (sync_codec.h), so a lost one needs no repair:
    the next record says it all again. Only the data rides behind a bit: in every record while
-   this seat has not acknowledged the data's current value, and once per SYNC_REFRESH_S.
+   this seat has not acknowledged the data's current value, and once per SYNC_REFRESH_S. A
+   refresh known lost is due again at once.
 
    A rest record goes out as the precise record (sim at rest) whatever the seat's record kind:
    it is the pose the worlds agree on and the one a new owner starts from.
@@ -95,7 +96,7 @@ typedef struct sync_body_input {
 
 typedef struct sync_candidate {
     uint16_t slot;
-    uint8_t rank; /* 0 characters, 1 aged, 2 due, 3 refresh */
+    uint8_t rank; /* 0 characters, 1 overdue, 2 due */
     float key;    /* larger first */
 } sync_candidate_t;
 

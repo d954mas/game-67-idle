@@ -74,7 +74,7 @@ void sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const 
         memcpy(b->velocity, record->velocity, sizeof(b->velocity));
         memcpy(b->angular, record->angular, sizeof(b->angular));
     } else if (same_line) {
-        float span = (float)(uint32_t)(tick - b->tick) * r->dt;
+        float span = (float)(uint32_t)(tick - b->pose_tick) * r->dt;
         for (int i = 0; i < 3; i++) {
             b->velocity[i] = (record->position[i] - b->newest.position[i]) / span;
         }
@@ -89,6 +89,7 @@ void sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const 
     b->newest.rare = rare;
     keep_block(b, record);
     b->has = true;
+    b->pose_tick = tick;
     order(b, from, tick, record);
 }
 
@@ -97,6 +98,10 @@ void sync_receiver_store_block(sync_receiver_t *r, uint8_t from, uint32_t tick, 
         return;
     }
     sync_received_t *b = &r->bodies[record->slot];
+    /* Its tick moves without a pose: a velocity estimated across it would divide an old
+       displacement by one tick. */
+    memset(b->velocity, 0, sizeof(b->velocity));
+    memset(b->angular, 0, sizeof(b->angular));
     keep_block(b, record);
     order(b, from, tick, record);
 }

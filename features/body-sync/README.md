@@ -11,8 +11,9 @@ Two things for co-op physics on Box3D, both without any game in them:
   bits. The game moves the bytes, usually over `coop-net`, and keeps the
   policy: what may be grabbed, who wins a dispute. One bit-packed state
   packet per tick and seat under a byte budget, bodies picked by priority,
-  rest poses and rare fields held until acknowledged, and a receiver that
-  plays copies on a timeline (see "The real seam" below). Authority is the
+  every record whole with its block, rest poses and data held until
+  acknowledged and refreshed every 2 s, and a receiver that plays copies on
+  one timeline per sender (see "The real seam" below). Authority is the
   host's: optimistic claims, each with the claimant's sequence, answered one
   by one by the host.
 - **The stand** (`body_sync_stand`): a host and up to three guests in one
@@ -254,8 +255,9 @@ them; a new owner that changed them itself since its claim keeps its own.
 
 Priority, per seat: each tick `acc += rate`; a body is due at `acc >= 1` and
 a sent body's `acc` goes to 0. A packet takes, within min(budget, capacity):
-characters, every packet; bodies unsent for 30 ticks or more, oldest first;
-due bodies by `acc`. A record that does not fit is left out whole and counted
+characters, every packet; overdue bodies, most overdue first (awake ones
+unsent for 30 ticks or more, resting ones past their 2 s refresh, each by how
+long past); due bodies by `acc`. A record that does not fit is left out whole and counted
 (`deferred`); nothing is split.
 
 | Body | rate |
@@ -293,8 +295,8 @@ handed to the session, not when it is written. Without fates (no
 about 1 KB a tick for ever, against nothing once acknowledged. The block
 (motion type, locks, flags, hold, holder) needs no acknowledgement: it rides
 every record, and the refresh brings it to a seat that lost the last one
-within 2 s and a round trip. The data rides while unacknowledged and with each
-refresh.
+within 2 s and a round trip; a refresh known lost is due again at once. The
+data rides while unacknowledged and with each refresh.
 
 The budget is 1000 bytes (`state_budget`, 0 takes it), clamped by each
 write's capacity. `body_sync_create` refuses a budget without room for one
@@ -372,9 +374,15 @@ starved body shows as a catch-up the render offset or a dynamic hold smooths
   never drawn past where it stopped. A rest snapshot gives its pose to the bit.
   A full buffer drops the oldest once the next one is played, else thins its
   densest stretch, so a long delay plays coarser, never shorter. A snapshot's
-  block takes effect at its time; its data, when it carries some, stays until
-  newer data plays. A late record plays only when it is newer than the one
-  played.
+  block, owner and epoch take effect at its time, and its data: the seam files
+  every record with the data received so far, so thinning never drops the only
+  snapshot of a change. A late record plays only when it is newer than the one
+  played; one newer than every buffered snapshot is buffered and played at once
+  (a new owner's first state after her character moved the timeline on). A
+  copy's flags and data are the played block's while it is of the ownership
+  authority holds now; before that, the bind's, the table's or the handover
+  record's. The host relays a guest's body only from such a block, so nothing
+  of an old ownership goes out under a new one.
 - **Two ways a copy is held.** On a guest, and the host's own bodies anywhere:
   kinematic, driven to the playback pose. On the host, a guest's body that its
   owner simulates dynamically (its character, what it carries or threw): dynamic,

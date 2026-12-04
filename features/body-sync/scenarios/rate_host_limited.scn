@@ -1,5 +1,6 @@
 # The host's channel to the guest narrows below what full pace sends (about 2.1 KB/s on the link
-# in this scene) for 8 s, then frees.
+# in this scene since every record carries its block) for 8 s, then frees. 1500 B/s keeps the
+# narrowing's share of full pace that 1200 B/s was of the 1.8 KB/s before.
 # The host's pace (coop_pace) slows its state packets by itself and comes back once the channel
 # carries again; the run stays playable throughout.
 scenario rate_host_limited
@@ -9,7 +10,7 @@ guests 1
 end 40s
 
 net g1 rtt 100ms jitter 10ms loss 1%
-at 1s net g1 to_guest rate 1200B/s
+at 1s net g1 to_guest rate 1500B/s
 at 9s net g1 to_guest rate off
 
 p0 walk box
