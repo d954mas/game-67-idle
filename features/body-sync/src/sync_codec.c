@@ -16,6 +16,7 @@ typedef struct w_head {
 typedef struct w_owner {
     uint32_t seat;
     uint32_t epoch;
+    uint32_t intent;
 } w_owner_t;
 
 typedef struct w_pose {
@@ -89,7 +90,7 @@ bool sync_codec_init(sync_codec_t *c, const sync_limits_t *limits) {
     const net_bits_range_t v = symmetric(limits->max_speed, SYNC_VELOCITY_STEP), w = symmetric(limits->max_spin, SYNC_SPIN_STEP);
     const net_bits_field_t head[] = {NET_BITS_UINT(w_head_t, slot, SYNC_SLOT_BITS), NET_BITS_UINT(w_head_t, gen, SYNC_GEN_BITS), NET_BITS_BOOL(w_head_t, sim),
                                      NET_BITS_BOOL(w_head_t, rest), NET_BITS_BOOL(w_head_t, data)};
-    const net_bits_field_t owner[] = {NET_BITS_UINT(w_owner_t, seat, 2), NET_BITS_UINT(w_owner_t, epoch, 16)};
+    const net_bits_field_t owner[] = {NET_BITS_UINT(w_owner_t, seat, 2), NET_BITS_UINT(w_owner_t, epoch, 16), NET_BITS_UINT(w_owner_t, intent, 2)};
     net_bits_range_t cp[3], sp[3];
     for (int i = 0; i < 3; i++) {
         cp[i] = inside(lo[i], hi[i], SYNC_COPY_POSITION_STEP);
@@ -115,7 +116,7 @@ bool sync_codec_init(sync_codec_t *c, const sync_limits_t *limits) {
     memcpy(c->block_fields, block, sizeof(block));
     memcpy(c->holder_fields, holder, sizeof(holder));
     uint64_t hash = net_bits_hash_mix(net_bits_hash_mix(SYNC_PROTOCOL, SYNC_GEN_BITS), SYNC_DATA_MAX);
-    if (!layout(&c->head, c->head_fields, 5, sizeof(w_head_t), &hash) || !layout(&c->owner, c->owner_fields, 2, sizeof(w_owner_t), &hash) ||
+    if (!layout(&c->head, c->head_fields, 5, sizeof(w_head_t), &hash) || !layout(&c->owner, c->owner_fields, 3, sizeof(w_owner_t), &hash) ||
         !layout(&c->copy_pose, c->copy_fields, 4, sizeof(w_pose_t), &hash) || !layout(&c->sim_pose, c->sim_fields, 4, sizeof(w_pose_t), &hash) ||
         !layout(&c->motion, c->motion_fields, 6, sizeof(w_motion_t), &hash) || !layout(&c->block, c->block_fields, 6, sizeof(w_block_t), &hash) ||
         !layout(&c->holder, c->holder_fields, 2, sizeof(w_holder_t), &hash)) {
@@ -173,6 +174,7 @@ bool sync_codec_limit(const sync_codec_t *c, sync_record_t *r) {
     }
     r->rare.data_size = r->rare.data_size > SYNC_DATA_MAX ? SYNC_DATA_MAX : r->rare.data_size;
     r->owner &= 3u;
+    r->intent = r->intent < SYNC_INTENT_COUNT ? r->intent : (uint8_t)SYNC_INTENT_NONE;
     r->rare.flags &= (uint8_t)((1u << BODY_SYNC_FLAG_BITS) - 1u);
     r->rare.locks &= 0x3Fu;
     if (r->rare.holder_slot > BODY_SYNC_BODIES_MAX) {
@@ -206,7 +208,7 @@ static void write_body(net_bits_writer_t *wr, const sync_codec_t *c, const sync_
     const sync_rare_t *b = &r->rare;
     w_head_t head = {.slot = r->slot, .gen = r->generation_low, .sim = r->sim, .rest = r->at_rest, .data = b->has_data};
     net_bits_write_record(wr, &c->head, &head);
-    w_owner_t owner = {r->owner, r->epoch};
+    w_owner_t owner = {r->owner, r->epoch, r->intent};
     net_bits_write_record(wr, &c->owner, &owner);
     w_pose_t pose = {r->position[0], r->position[1], r->position[2], {r->rotation[0], r->rotation[1], r->rotation[2], r->rotation[3]}};
     net_bits_write_record(wr, r->sim ? &c->sim_pose : &c->copy_pose, &pose);
@@ -320,8 +322,12 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
         if (owner.seat >= seats) {
             return fail(error, error_size, "owner names a seat out of range");
         }
+        if (owner.intent >= SYNC_INTENT_COUNT) {
+            return fail(error, error_size, "unknown intent");
+        }
         r->owner = (uint8_t)owner.seat;
         r->epoch = (uint16_t)owner.epoch;
+        r->intent = (uint8_t)owner.intent;
         if (!net_bits_read_record(&rd, r->sim ? &c->sim_pose : &c->copy_pose, &pose)) {
             return fail(error, error_size, "pose cut short or off its grid");
         }
@@ -389,5 +395,47 @@ bool sync_packet_read(const sync_codec_t *c, uint8_t seats, const uint8_t *data,
         return fail(error, error_size, "state packet has bytes past its end bit");
     }
     *count = n;
+    return true;
+}
+
+bool sync_length_within(const float v[3], float limit) {
+    float sum = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    return isfinite(sum) && sum <= limit * limit;
+}
+
+/* Scaled until the readers' own check passes: a test on the length instead disagrees with it on
+   the last bit, and an honest table would be refused. */
+static void scale_to(float v[3], float limit) {
+    if (!finite3(v)) {
+        v[0] = v[1] = v[2] = 0.0f;
+        return;
+    }
+    if (sync_length_within(v, limit)) {
+        return;
+    }
+    /* Over the largest component first: a finite vector whose squared length overflows still scales. */
+    float m = fmaxf(fabsf(v[0]), fmaxf(fabsf(v[1]), fabsf(v[2])));
+    float u[3] = {v[0] / m, v[1] / m, v[2] / m};
+    float k = limit / (m * sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]));
+    for (int i = 0; i < 3; i++) {
+        v[i] *= k;
+    }
+    while (!sync_length_within(v, limit)) {
+        for (int i = 0; i < 3; i++) {
+            v[i] *= 0.9999f;
+        }
+    }
+}
+
+bool sync_limit_motion(const sync_limits_t *limits, float position[3], const float rotation[4], float velocity[3], float angular[3]) {
+    if (!finite3(position) || !finite3(rotation) || !isfinite(rotation[3])) {
+        return false;
+    }
+    for (int i = 0; i < 3; i++) {
+        const float lo = limits->bounds_min[i], hi = limits->bounds_max[i];
+        position[i] = position[i] < lo ? lo : position[i] > hi ? hi : position[i];
+    }
+    scale_to(velocity, limits->max_speed);
+    scale_to(angular, limits->max_spin);
     return true;
 }

@@ -5,7 +5,6 @@
 
 #include "features/body_sync/body_sync.h"
 #include "body_sync_core.h"
-#include "stub_wire.h"
 #include "sync_authority.h"
 #include "sync_playback.h"
 #include "sync_policy.h"
@@ -126,14 +125,14 @@ static uint32_t state(side_t *from, side_t *to) {
     return packets;
 }
 
+/* What `from` has to say now, ownership included, without a step: its next packets. The host
+   continues a body it took over at an apply before it sends it. */
 static uint32_t records(side_t *from, side_t *to) {
-    uint32_t size = 0, n = 0;
-    while (body_sync_peek_record(from->sync, to->seat, packet, sizeof(packet), &size)) {
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(to->sync, from->seat, tick_no, packet, size));
-        body_sync_pop_record(from->sync, to->seat);
-        n++;
+    if (from == &host) {
+        body_sync_apply(from->sync, tick_no);
     }
-    return n;
+    body_sync_collect(from->sync, tick_no);
+    return state(from, to);
 }
 
 static void step(side_t *s) {
@@ -151,10 +150,6 @@ static void tick_all(void) {
     state(&host, &other);
     state(&guest, &host);
     state(&other, &host);
-    records(&host, &guest);
-    records(&host, &other);
-    records(&guest, &host);
-    records(&other, &host);
 }
 
 /* A guest claims, the host answers every polled claim with `granted`. */
@@ -252,8 +247,8 @@ static void test_an_older_state_is_stale(void) {
     TEST_ASSERT_TRUE(t.stale >= 1);
 }
 
-/* Claims: the claimant simulates at once, the host takes its poses only after the grant, the
-   granted hold is the claim's, a refusal turns the loser back into a copy. */
+/* Claims: the claimant simulates at once and its records are claims, the granted hold is the
+   claim's, a refusal turns the loser back into a copy. */
 static void test_claims_answers_and_holds(void) {
     tick_all();
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED));
@@ -264,7 +259,7 @@ static void test_claims_answers_and_holds(void) {
     state(&guest, &host);
     body_sync_traffic_t t;
     body_sync_traffic(host.sync, GUEST, &t);
-    TEST_ASSERT_EQUAL_UINT32(1, t.rejected);
+    TEST_ASSERT_EQUAL_UINT32(0, t.rejected);
     records(&guest, &host);
     records(&other, &host);
     body_sync_claim_event_t first, second, none;
@@ -273,10 +268,11 @@ static void test_claims_answers_and_holds(void) {
     TEST_ASSERT_FALSE(body_sync_poll_claim(host.sync, &none));
     TEST_ASSERT_EQUAL_UINT8(GUEST, first.seat);
     TEST_ASSERT_EQUAL(BODY_SYNC_HOLD_UNTIL_SETTLED, first.hold);
-    TEST_ASSERT_TRUE(first.sequence != 0);
+    TEST_ASSERT_TRUE(first.epoch != 0);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &first, true));
     TEST_ASSERT_EQUAL(BODY_SYNC_UNKNOWN, body_sync_answer(host.sync, &first, true)); /* answered already */
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &second, false));
+    /* The second claim names the epoch the first one's grant took: overtaken, its claimant yields. */
+    TEST_ASSERT_EQUAL(BODY_SYNC_UNKNOWN, body_sync_answer(host.sync, &second, false));
     body_sync_authority_t a;
     body_sync_authority(host.sync, ID0, &a);
     TEST_ASSERT_EQUAL_UINT8(GUEST, a.seat);
@@ -287,19 +283,16 @@ static void test_claims_answers_and_holds(void) {
     TEST_ASSERT_FALSE(body_sync_is_local(other.sync, ID0));
     body_sync_authority(guest.sync, ID0, &a);
     TEST_ASSERT_EQUAL(BODY_SYNC_HOLD_UNTIL_SETTLED, a.hold);
-    /* the host now takes the owner's poses, and the owner keeps its own hold against the host's
-       state, which still says UNTIL_RELEASE for a moment */
+    /* the owner keeps its own hold against the host's state, which still says UNTIL_RELEASE for a
+       moment */
     tick_all();
-    body_sync_traffic(host.sync, GUEST, &t);
-    TEST_ASSERT_EQUAL_UINT32(1, t.rejected);
     body_sync_authority(guest.sync, ID0, &a);
     TEST_ASSERT_EQUAL(BODY_SYNC_HOLD_UNTIL_SETTLED, a.hold);
 }
 
 /* A release that crosses the host's grant leaves the body with the host. */
 /* A host state that arrives in the same poll as the grant belongs to the ownership before it: once
-   the guest gives the body back, its copy plays nothing (body_sync_playback false) until a host
-   state sent after the return comes. */
+   the guest gives the body back, its copy plays the host's states since the return. */
 static void test_a_state_beside_the_grant_is_never_played_after_the_return(void) {
     tick_all();
     tick_all();
@@ -313,12 +306,12 @@ static void test_a_state_beside_the_grant_is_never_played_after_the_return(void)
         tick_all();
     }
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
+    records(&guest, &host);
+    records(&host, &guest);
     tick_no++;
     step(&guest);
     double played = 0.0;
     TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, ID0));
-    TEST_ASSERT_FALSE_MESSAGE(body_sync_playback(guest.sync, ID0, &played), "a copy plays a state of the ownership before the grant");
-    records(&guest, &host);
     for (int i = 0; i < 4 && !body_sync_playback(guest.sync, ID0, &played); i++) {
         tick_all();
     }
@@ -333,12 +326,13 @@ static void test_a_release_crossing_the_grant_stays_with_the_host(void) {
     TEST_ASSERT_TRUE(body_sync_poll_claim(host.sync, &c));
     body_sync_answer(host.sync, &c, true); /* the grant is on its way */
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
-    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, ID0));
+    TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0)); /* until the host's state reaches its release */
     records(&host, &guest); /* the grant arrives after the release */
-    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, ID0));
+    TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0));
     records(&guest, &host); /* the release reaches the host */
     TEST_ASSERT_TRUE(body_sync_is_local(host.sync, ID0));
     records(&host, &guest);
+    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, ID0));
     for (int i = 0; i < 3; i++) {
         tick_all();
     }
@@ -346,18 +340,27 @@ static void test_a_release_crossing_the_grant_stays_with_the_host(void) {
     TEST_ASSERT_TRUE(body_sync_is_local(host.sync, ID0));
 }
 
-/* Claim then release before the host hears either: the claim is withdrawn, never polled, and
-   the body stays the host's. */
-static void test_a_released_claim_is_withdrawn(void) {
-    tick_all();
-    body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
-    body_sync_release(guest.sync, ID0);
-    records(&guest, &host);
-    body_sync_claim_event_t c;
-    TEST_ASSERT_FALSE_MESSAGE(body_sync_poll_claim(host.sync, &c), "a withdrawn claim was polled");
-    tick_all();
-    TEST_ASSERT_TRUE(body_sync_is_local(host.sync, ID0));
-    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, ID0));
+/* Claim then release before the host hears either: the host polls one claim that is a release,
+   and whatever it answers the body is the host's in the end. */
+static void test_a_released_claim_ends_with_the_host(void) {
+    for (int granted = 0; granted < 2; granted++) {
+        if (granted) {
+            tearDown();
+            setUp();
+        }
+        tick_all();
+        body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+        body_sync_release(guest.sync, ID0);
+        records(&guest, &host);
+        body_sync_claim_event_t c, none;
+        TEST_ASSERT_TRUE(body_sync_poll_claim(host.sync, &c));
+        TEST_ASSERT_TRUE(c.release);
+        TEST_ASSERT_FALSE(body_sync_poll_claim(host.sync, &none));
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &c, granted != 0));
+        tick_all();
+        TEST_ASSERT_TRUE(body_sync_is_local(host.sync, ID0));
+        TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, ID0));
+    }
 }
 
 /* The owner's hold is its own: a grant of a claim made with another hold does not overwrite a
@@ -467,19 +470,19 @@ static void test_new_owners_start_without_the_old_carrier(void) {
     TEST_ASSERT_EQUAL_UINT32(body_sync_id_make(297, 1), a.holder);
 }
 
-/* A release the guest sent before the host moved the body to it by force is stale: it must
-   not take the body back. */
-static void test_a_stale_release_does_not_undo_a_forced_move(void) {
+/* A forced move to the seat that owns the body only moves its epoch: the owner's release, sent
+   before or after, still gives the body to the host, and one owner is left. */
+static void test_a_release_outlives_an_assign_to_its_own_seat(void) {
     tick_all();
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
     body_sync_assign(host.sync, ID0, GUEST, BODY_SYNC_HOLD_UNTIL_SETTLED);
     records(&host, &guest);
     TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0));
-    records(&guest, &host); /* the old release arrives */
+    records(&guest, &host); /* the release, past the assign */
     records(&host, &guest);
-    TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0));
-    TEST_ASSERT_FALSE(body_sync_is_local(host.sync, ID0));
+    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, ID0));
+    TEST_ASSERT_TRUE(body_sync_is_local(host.sync, ID0));
 }
 
 /* A refusal not yet delivered, a release, then a forced move to the same guest: the forced
@@ -531,18 +534,6 @@ static void test_a_release_that_returns_the_body_withdraws_the_claim_too(void) {
     TEST_ASSERT_TRUE(body_sync_is_local(host.sync, ID0));
 }
 
-/* The answer names the claim it answers: one for an older claim is not the pending one's. */
-static void test_an_answer_counts_only_for_its_claim(void) {
-    tick_all();
-    body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE); /* sequence 1 */
-    body_sync_release(guest.sync, ID0);
-    body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE); /* sequence 2, pending */
-    stub_record_t old = {.type = STUB_REC_ASSIGN, .id = ID0, .seat = BODY_SYNC_SEAT_HOST, .number = 0, .sequence = 1};
-    uint32_t size = stub_wire_put_record(&old, packet, sizeof(packet));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(guest.sync, BODY_SYNC_SEAT_HOST, tick_no, packet, size));
-    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(guest.sync, ID0), "an answer to claim 1 ended claim 2");
-}
-
 /* answer() refuses an event whose claim is no longer pending: superseded, its seat gone, the
    body unbound. */
 static void test_answer_refuses_claims_no_longer_pending(void) {
@@ -556,7 +547,7 @@ static void test_answer_refuses_claims_no_longer_pending(void) {
     records(&guest, &host);
     TEST_ASSERT_EQUAL(BODY_SYNC_UNKNOWN, body_sync_answer(host.sync, &first, true));
     TEST_ASSERT_TRUE(body_sync_poll_claim(host.sync, &second));
-    TEST_ASSERT_TRUE(second.sequence != first.sequence);
+    TEST_ASSERT_TRUE(second.epoch != first.epoch);
     /* a seat that leaves takes its pending claims with it */
     body_sync_claim(other.sync, body_sync_id_make(3, 1), BODY_SYNC_HOLD_UNTIL_RELEASE);
     body_sync_claim(other.sync, body_sync_id_make(8, 1), BODY_SYNC_HOLD_UNTIL_RELEASE);
@@ -577,37 +568,15 @@ static void test_answer_refuses_claims_no_longer_pending(void) {
     TEST_ASSERT_FALSE(body_sync_poll_claim(host.sync, &none));
 }
 
-/* Claim sequences never reach 0, also across the 16-bit wrap: the host refuses a claim of 0. */
-static void test_claim_sequences_skip_zero_at_the_wrap(void) {
+/* Only a host state naming the guest under a newer epoch makes it local: one at its own epoch
+   changes nothing. */
+static void test_authority_moves_only_by_newer_epochs(void) {
     tick_all();
-    stub_record_t r;
-    char why[96];
-    uint32_t size;
-    for (uint32_t i = 0; i < 70000; i++) {
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE));
-        TEST_ASSERT_TRUE(body_sync_peek_record(guest.sync, BODY_SYNC_SEAT_HOST, packet, sizeof(packet), &size));
-        TEST_ASSERT_TRUE_MESSAGE(stub_wire_read_record(packet, size, SEATS, false, &r, why, sizeof(why)), why);
-        TEST_ASSERT_TRUE(r.sequence != 0);
-        body_sync_pop_record(guest.sync, BODY_SYNC_SEAT_HOST);
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
-        body_sync_pop_record(guest.sync, BODY_SYNC_SEAT_HOST);
-    }
-}
-
-/* Only an announcement with a newer number moves authority, and a host state never makes a
-   guest local: crafted bytes that try either change nothing. */
-static void test_authority_moves_only_by_newer_announcements(void) {
-    tick_all();
-    stub_record_t same = {.type = STUB_REC_ASSIGN, .id = ID0, .seat = GUEST, .number = 0, .hold = 0, .sequence = 0};
-    uint32_t size = stub_wire_put_record(&same, packet, sizeof(packet));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(guest.sync, BODY_SYNC_SEAT_HOST, tick_no, packet, size));
-    TEST_ASSERT_FALSE_MESSAGE(body_sync_is_local(guest.sync, ID0), "an equal number moved authority");
-    size = one_state(ID0, GUEST, 50, 0.0f, 0.2f, 0.0f);
+    uint32_t size = one_state(ID0, GUEST, 0, 0.0f, 0.2f, 0.0f);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 1, packet, size));
-    TEST_ASSERT_FALSE_MESSAGE(body_sync_is_local(guest.sync, ID0), "a host state made the guest local");
-    same.number = 1;
-    size = stub_wire_put_record(&same, packet, sizeof(packet));
-    body_sync_receive_record(guest.sync, BODY_SYNC_SEAT_HOST, tick_no, packet, size);
+    TEST_ASSERT_FALSE_MESSAGE(body_sync_is_local(guest.sync, ID0), "an equal epoch moved authority");
+    size = one_state(ID0, GUEST, 1, 0.0f, 0.2f, 0.0f);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 2, packet, size));
     TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0)); /* a newer forced move does */
 }
 
@@ -791,28 +760,35 @@ static void test_a_settled_hold_ends_at_the_first_contact(void) {
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED);
     body_sync_apply(guest.sync, tick_no);
     b3Body_SetLinearVelocity(guest.bodies[0], (b3Vec3){6.0f, 0.0f, 0.0f});
-    int ticks = 0;
-    for (; ticks < 30 && body_sync_is_local(guest.sync, ID0); ticks++) {
+    body_sync_authority_t a = {.hold = BODY_SYNC_HOLD_UNTIL_SETTLED};
+    for (int ticks = 0; ticks < 30 && a.hold == BODY_SYNC_HOLD_UNTIL_SETTLED; ticks++) {
         tick_no++;
         b3World_Step(guest.world, 1.0f / 60.0f, 4);
         body_sync_collect(guest.sync, tick_no);
+        body_sync_authority(guest.sync, ID0, &a);
     }
-    TEST_ASSERT_FALSE_MESSAGE(body_sync_is_local(guest.sync, ID0), "the hold did not end at the contact");
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_HOLD_UNTIL_RELEASE, a.hold, "the hold did not end at the contact");
     TEST_ASSERT_TRUE(b3Body_IsAwake(guest.bodies[0]));
     records(&guest, &host);
     TEST_ASSERT_TRUE(body_sync_is_local(host.sync, ID0));
+    records(&host, &guest);
+    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, ID0));
 }
 
 static void test_a_settled_hold_ends_at_rest(void) {
     body_sync_id_t id = body_sync_id_make(5, 1);
     grant(&guest, id, BODY_SYNC_HOLD_UNTIL_SETTLED);
-    for (int i = 0; i < 300 && body_sync_is_local(guest.sync, id); i++) {
+    body_sync_authority_t a = {.hold = BODY_SYNC_HOLD_UNTIL_SETTLED};
+    for (int i = 0; i < 300 && a.hold == BODY_SYNC_HOLD_UNTIL_SETTLED; i++) {
         tick_no++;
         step(&guest);
+        body_sync_authority(guest.sync, id, &a);
     }
-    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, id));
+    TEST_ASSERT_EQUAL(BODY_SYNC_HOLD_UNTIL_RELEASE, a.hold);
     records(&guest, &host);
     TEST_ASSERT_TRUE(body_sync_is_local(host.sync, id));
+    records(&host, &guest);
+    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, id));
 }
 
 static void test_stale_generations_left_seats_and_refusals(void) {
@@ -851,27 +827,7 @@ static void test_stale_generations_left_seats_and_refusals(void) {
     TEST_ASSERT_EQUAL(BODY_SYNC_INVALID, body_sync_claim(other.sync, body_sync_id_make(3, 1), BODY_SYNC_HOLD_UNTIL_RELEASE));
 }
 
-/* A full queue answers FULL on the guest; the host owes and never drops an announcement. */
-static void test_queues_never_drop(void) {
-    tick_all();
-    body_sync_result_t r = BODY_SYNC_OK;
-    uint32_t taken = 0;
-    for (uint32_t i = 0; i < BODIES && r == BODY_SYNC_OK; i++) {
-        r = body_sync_claim(guest.sync, body_sync_id_make(i, 1), BODY_SYNC_HOLD_UNTIL_RELEASE);
-        taken += r == BODY_SYNC_OK ? 1u : 0u;
-    }
-    TEST_ASSERT_EQUAL(BODY_SYNC_FULL, r);
-    TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_RECORDS_QUEUED, taken);
-    for (uint32_t i = 0; i < BODIES; i++) {
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, body_sync_id_make(i, 1), OTHER, BODY_SYNC_HOLD_UNTIL_RELEASE));
-    }
-    TEST_ASSERT_EQUAL_UINT32(BODIES, records(&host, &other));
-    for (uint32_t i = 0; i < BODIES; i++) {
-        TEST_ASSERT_TRUE(body_sync_is_local(other.sync, body_sync_id_make(i, 1)));
-    }
-}
-
-/* Truncations, bit flips and random bytes on both receive calls: OK or FORMAT, nothing else,
+/* Truncations, bit flips and random bytes on both sides: OK or FORMAT, nothing else,
    and every accepted packet goes through apply, a step and collect without a Box3D assert. */
 static void test_receive_fuzz(void) {
     tick_all();
@@ -903,18 +859,13 @@ static void test_receive_fuzz(void) {
         }
         body_sync_result_t r = body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, 3, buffer, n);
         TEST_ASSERT_TRUE(r == BODY_SYNC_OK || r == BODY_SYNC_FORMAT);
-        r = body_sync_receive_record(guest.sync, BODY_SYNC_SEAT_HOST, 3, buffer, n % 16);
-        TEST_ASSERT_TRUE(r == BODY_SYNC_OK || r == BODY_SYNC_FORMAT);
-        r = body_sync_receive_record(host.sync, GUEST, 3, buffer, n % 16);
+        r = body_sync_receive_state(host.sync, GUEST, 3, buffer, n);
         TEST_ASSERT_TRUE(r == BODY_SYNC_OK || r == BODY_SYNC_FORMAT);
         if (i % 16 == 0) {
             step(&guest);
             step(&host);
         }
     }
-    stub_record_t assign = {.type = STUB_REC_ASSIGN, .id = body_sync_id_make(1, 1), .seat = GUEST, .number = 9};
-    uint32_t rs = stub_wire_put_record(&assign, buffer, sizeof(buffer));
-    TEST_ASSERT_EQUAL(BODY_SYNC_FORMAT, body_sync_receive_record(host.sync, GUEST, 4, buffer, rs));
     TEST_ASSERT_EQUAL(BODY_SYNC_INVALID, body_sync_receive_state(guest.sync, OTHER, 4, valid, size));
     body_sync_traffic_t t;
     body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &t);
@@ -1069,8 +1020,9 @@ static void test_a_state_from_before_a_guests_own_take_plays_nothing_after_it(vo
     }
 }
 
-/* A handover does not wait for the state that would carry the body's flags and locks: the grant
-   and the release carry them. The type is the hold's on both sides. */
+/* A handover does not wait for a state of the body's flags and locks: the grant's notice and the
+   release carry them, once the host heard the owner on her epoch. The type is the hold's on both
+   sides. */
 static void test_a_handover_carries_flags_and_locks(void) {
     tick_all();
     tick_all();
@@ -1091,6 +1043,9 @@ static void test_a_handover_carries_flags_and_locks(void) {
     b3Body_SetType(guest.bodies[0], b3_kinematicBody);
     b3Body_SetMotionLocks(guest.bodies[0], (b3MotionLocks){.angularX = true, .angularZ = true});
     tick_dark();
+    records(&guest, &host); /* heard on her epoch, before her changes reach it */
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_flags(guest.sync, ID0, 10));
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_flags(guest.sync, ID0, 9));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
     records(&guest, &host);
     tick_dark();
@@ -1140,53 +1095,6 @@ static void test_a_grant_of_the_hosts_body_carries_the_hosts_flags(void) {
         TEST_ASSERT_EQUAL_UINT8_MESSAGE(hosts, data, "the new owner goes on from an older owner's data");
         tick_all();
     }
-}
-
-/* A grant may name the hold the host reads for the claimant; a hold no claim can name is refused
-   and answers nothing, so the claim stays pending. */
-static void test_a_grant_as_an_unclaimable_hold_is_refused(void) {
-    tick_all();
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED));
-    records(&guest, &host);
-    body_sync_claim_event_t c;
-    TEST_ASSERT_TRUE(body_sync_poll_claim(host.sync, &c));
-    TEST_ASSERT_EQUAL(BODY_SYNC_INVALID, body_sync_answer_as(host.sync, &c, (body_sync_hold_t)(BODY_SYNC_HOLD_UNTIL_SETTLED + 1)));
-    TEST_ASSERT_EQUAL(BODY_SYNC_INVALID, body_sync_answer_as(host.sync, &c, (body_sync_hold_t)7));
-    body_sync_authority_t a;
-    TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
-    TEST_ASSERT_EQUAL_UINT8(BODY_SYNC_SEAT_HOST, a.seat);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer_as(host.sync, &c, BODY_SYNC_HOLD_UNTIL_RELEASE));
-    TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
-    TEST_ASSERT_EQUAL_UINT8(GUEST, a.seat);
-    TEST_ASSERT_EQUAL(BODY_SYNC_HOLD_UNTIL_RELEASE, a.hold);
-}
-
-/* The host keeps older states for 16 characters; one more binds as any body and is counted, and
-   an unbind frees its place for the next. */
-static void test_characters_past_the_agent_rings_are_counted(void) {
-    b3ShapeDef shape = b3DefaultShapeDef();
-    b3BoxHull cube = b3MakeBoxHull(0.3f, 0.9f, 0.3f);
-    body_sync_id_t ids[17];
-    for (uint32_t i = 0; i < 17; i++) {
-        b3BodyDef d = b3DefaultBodyDef();
-        d.type = b3_dynamicBody;
-        d.position = (b3Vec3){(float)i * 2.0f, 0.9f, 40.0f};
-        b3BodyId body = b3CreateBody(host.world, &d);
-        b3CreateHullShape(body, &shape, &cube.base);
-        ids[i] = body_sync_id_make(BODIES + i, 1);
-        body_sync_bind_t bind = {.body = body, .body_class = BODY_SYNC_CLASS_CHARACTER, .authority = BODY_SYNC_SEAT_HOST};
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(host.sync, ids[i], &bind));
-        TEST_ASSERT_EQUAL_UINT32(i < 16 ? 0u : 1u, body_sync_agent_overflow(host.sync));
-    }
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(host.sync, ids[0]));
-    b3BodyDef d = b3DefaultBodyDef();
-    d.type = b3_dynamicBody;
-    b3BodyId body = b3CreateBody(host.world, &d);
-    b3CreateHullShape(body, &shape, &cube.base);
-    body_sync_bind_t bind = {.body = body, .body_class = BODY_SYNC_CLASS_CHARACTER, .authority = BODY_SYNC_SEAT_HOST};
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(host.sync, body_sync_id_make(BODIES + 17, 1), &bind));
-    TEST_ASSERT_EQUAL_UINT32(1, body_sync_agent_overflow(host.sync));
-    TEST_ASSERT_EQUAL_UINT32(0, body_sync_agent_overflow(guest.sync));
 }
 
 /* A late state packet arriving after a newer one changes nothing: it neither counts as a pose
@@ -1418,8 +1326,8 @@ static void test_a_base_heard_while_a_claim_waits_survives_its_refusal(void) {
     TEST_ASSERT_FALSE(a.base_kinematic);
 }
 
-/* A forced move starts with no holder even to the seat that has the body: on the host itself, and
-   on a guest that owns it, which takes the record's hold. */
+/* A forced move to the host starts with no holder; one to a guest that owns the body only moves
+   its epoch, and she goes on as she is. */
 static void test_a_forced_move_to_the_owner_starts_with_no_holder(void) {
     tick_all();
     const body_sync_id_t carrier = body_sync_id_make(299, 1);
@@ -1442,12 +1350,13 @@ static void test_a_forced_move_to_the_owner_starts_with_no_holder(void) {
     tick_all();
     TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0));
     TEST_ASSERT_TRUE(body_sync_authority(guest.sync, ID0, &a));
-    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_HOLD_UNTIL_SETTLED, a.hold, "the owner kept its hold over the forced one");
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(BODY_SYNC_ID_NONE, a.holder, "the owner kept its carrier through a forced move");
-    TEST_ASSERT_EQUAL(b3_dynamicBody, b3Body_GetType(guest.bodies[0]));
+    TEST_ASSERT_EQUAL(BODY_SYNC_HOLD_UNTIL_RELEASE, a.hold);
+    TEST_ASSERT_EQUAL_UINT32(carrier, a.holder);
+    uint16_t epoch = a.number;
     TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
-    TEST_ASSERT_EQUAL(BODY_SYNC_HOLD_UNTIL_SETTLED, a.hold);
-    TEST_ASSERT_EQUAL_UINT32(BODY_SYNC_ID_NONE, a.holder);
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(a.number, epoch, "the owner did not take the epoch");
+    TEST_ASSERT_EQUAL(BODY_SYNC_HOLD_UNTIL_RELEASE, a.hold);
+    TEST_ASSERT_EQUAL_UINT32(carrier, a.holder);
 }
 
 /* A late joiner's world for body_sync_table_apply: scene bodies in slots 0 and 1, spawns made on
@@ -2021,102 +1930,164 @@ static void test_destroy_gives_the_mask_bits_back(void) {
     TEST_ASSERT_TRUE_MESSAGE(after == B3_DEFAULT_MASK_BITS, "destroy kept the character bit off");
 }
 
-/* The contact gate end to end: the guest's release travels in the seam's records, its claim of
-   the contact that ended the flight after them, so the host has the body back before it judges
-   the claim, and the claim still counts. The host's world around it is measured. */
-static void test_a_contact_claim_counts_after_its_release(void) {
+/* The contact gate end to end: a report of a flight counts under its epoch, and still after
+   its own release ended the flight, within the grace; a recall's end too. */
+static void test_a_contact_report_counts_after_its_release(void) {
     tick_all();
-    body_sync_id_t target = body_sync_id_make(1, 1);
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED);
     tick_all(); /* the guest's first state reaches the host */
     uint16_t n = 0;
-    TEST_ASSERT_FALSE(body_sync_contact_number(other.sync, ID0, &n) || body_sync_contact_number(guest.sync, target, &n)); /* copies */
-    TEST_ASSERT_TRUE(body_sync_contact_number(guest.sync, ID0, &n));
-    body_sync_contact_t c;
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, GUEST, ID0, n, target, tick_no, &c));
-    /* neighbours a metre apart, 0.4 m cubes, nearly still: a finite gap under a metre */
-    TEST_ASSERT_TRUE(c.gap >= 0.0f && c.gap < 1.0f);
-    TEST_ASSERT_TRUE(c.reach >= 0.15f && isfinite(c.reach));
-    TEST_ASSERT_TRUE(c.approach_max >= 0.0f && isfinite(c.approach_max));
-    TEST_ASSERT_FALSE(c.ended);
+    TEST_ASSERT_FALSE(body_sync_contact_epoch(other.sync, ID0, &n) || body_sync_contact_epoch(guest.sync, body_sync_id_make(1, 1), &n)); /* copies */
+    TEST_ASSERT_TRUE(body_sync_contact_epoch(guest.sync, ID0, &n));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, GUEST, ID0, n));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
     records(&guest, &host);
     TEST_ASSERT_TRUE(body_sync_is_local(host.sync, ID0));
-    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, GUEST, ID0, n, target, tick_no, &c),
-                              "the claim of a flight its own release ended was rejected");
-    TEST_ASSERT_TRUE(c.ended && c.ended_age_ticks == 0);
-    TEST_ASSERT_TRUE(c.gap >= 0.0f && c.gap < 1.0f);
-    /* the host's recall of that flight's body, before the release arrived */
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, GUEST, ID0, n), "the report of a flight its own release ended was rejected");
+    /* The host's recall of that flight's body: within the grace, the same. */
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED);
     tick_all();
-    TEST_ASSERT_TRUE(body_sync_contact_number(guest.sync, ID0, &n));
+    TEST_ASSERT_TRUE(body_sync_contact_epoch(guest.sync, ID0, &n));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
-    records(&guest, &host);
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_REVOKED, body_sync_check_contact(host.sync, GUEST, ID0, n, target, tick_no, &c));
-    TEST_ASSERT_TRUE(c.gap >= 0.0f && c.gap < 1.0f); /* measured all the same: the game may log it */
-}
-
-/* A seat that gave a body back is measured where it left it, not where the next owner flies it,
-   and its claim lapses after the grace: one far landing is not credited to both. */
-static void test_an_ended_flight_is_measured_where_its_seat_left_it(void) {
-    tick_all();
-    body_sync_id_t far_target = body_sync_id_make(BODIES - 1, 1);
-    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED);
-    tick_all();
-    uint16_t n = 0, m = 0;
-    TEST_ASSERT_TRUE(body_sync_contact_number(guest.sync, ID0, &n));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
-    records(&guest, &host);
-    grant(&other, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED);
-    TEST_ASSERT_TRUE(body_sync_contact_number(other.sync, ID0, &m));
-    b3Vec3 t = b3Body_GetPosition(other.bodies[BODIES - 1]);
-    b3Body_SetTransform(other.bodies[0], (b3Vec3){t.x + 0.5f, t.y, t.z}, b3Quat_identity);
-    step(&other);
-    state(&other, &host);
-    body_sync_contact_t c;
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, OTHER, ID0, m, far_target, tick_no, &c));
-    TEST_ASSERT_TRUE_MESSAGE(c.gap < 1.0f, "the owner's newest state was not measured");
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, GUEST, ID0, n, far_target, tick_no, &c)); /* within the grace */
-    TEST_ASSERT_TRUE_MESSAGE(c.gap > 10.0f, "the past owner was measured where the next one flies it");
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, GUEST, ID0, n));
     for (int i = 0; i < 70; i++) {
         tick_all();
     }
-    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, ID0, n, far_target, tick_no, &c),
-                              "a voluntary end counted past its grace");
-    TEST_ASSERT_TRUE(isinf(c.gap));
+    TEST_ASSERT_EQUAL_MESSAGE(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, ID0, n), "an end counted past its grace");
 }
 
-/* A guest's claim names a slot the host bound again since: the old generation and the new
-   body are both STALE, as is everything the host cannot judge, and nothing is measured. */
+/* A guest's report names a slot the host bound again since: the old generation and the new body
+   are both STALE, as is everything the host cannot judge. */
 static void test_a_contact_of_a_rebound_slot_is_stale(void) {
     tick_all();
-    body_sync_id_t old = body_sync_id_make(5, 1), fresh = body_sync_id_make(5, 2), target = body_sync_id_make(6, 1);
+    body_sync_id_t old = body_sync_id_make(5, 1), fresh = body_sync_id_make(5, 2);
     grant(&guest, old, BODY_SYNC_HOLD_UNTIL_SETTLED);
     uint16_t n = 0;
-    TEST_ASSERT_TRUE(body_sync_contact_number(guest.sync, old, &n));
-    body_sync_contact_t c;
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, GUEST, old, n, target, tick_no, &c));
+    TEST_ASSERT_TRUE(body_sync_contact_epoch(guest.sync, old, &n));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, GUEST, old, n));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(host.sync, old));
     body_sync_bind_t bind = {.body = host.bodies[5], .body_class = BODY_SYNC_CLASS_LIGHT, .authority = BODY_SYNC_SEAT_HOST, .number = n};
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(host.sync, fresh, &bind));
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, old, n, target, tick_no, &c));
-    TEST_ASSERT_TRUE(isinf(c.gap) && c.reach == 0.0f && c.approach_max == 0.0f);
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, fresh, n, target, tick_no, &c));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, old, n));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, fresh, n));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, old));
     records(&guest, &host); /* the release names the old generation: stale, ends nothing */
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, old, n, target, tick_no, &c));
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, fresh, n, target, tick_no, &c));
-    /* what the host cannot judge either */
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, fresh, n));
     grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_SETTLED);
-    TEST_ASSERT_TRUE(body_sync_contact_number(guest.sync, ID0, &n));
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, GUEST, ID0, n, target, tick_no, NULL));
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, ID0, n, ID0, tick_no, &c));                    /* itself */
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, ID0, n, old, tick_no, &c));                    /* gone */
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, ID0, n, body_sync_id_make(0xFFFF, 1), tick_no, &c));
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, OTHER, ID0, n, target, tick_no, &c));                 /* not its */
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, 200, ID0, n, target, tick_no, &c));                   /* no seat */
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(guest.sync, GUEST, ID0, n, target, tick_no, &c));                /* host only */
+    TEST_ASSERT_TRUE(body_sync_contact_epoch(guest.sync, ID0, &n));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host.sync, GUEST, ID0, n));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, GUEST, body_sync_id_make(0xFFFF, 1), n));
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, OTHER, ID0, n));  /* not its */
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(host.sync, 200, ID0, n));    /* no seat */
+    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_STALE, body_sync_check_contact(guest.sync, GUEST, ID0, n)); /* host only */
+}
+
+/* ---- ownership over a lossy line ---- */
+
+static uint64_t loss_seed = 0x9E3779B97F4A7C15ull;
+
+/* state() with each packet lost at `percent`. */
+static void lossy_state(side_t *from, side_t *to, uint32_t percent) {
+    uint32_t size = 0;
+    while (body_sync_write_state(from->sync, to->seat, packet, CAPACITY, &size)) {
+        uint32_t n = numbers[from->seat][to->seat]++;
+        body_sync_state_sent(from->sync, to->seat, n);
+        loss_seed = loss_seed * 6364136223846793005ull + 1442695040888963407ull;
+        bool lost = (uint32_t)((loss_seed >> 33) % 100u) < percent;
+        if (!lost) {
+            TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(to->sync, from->seat, tick_no, packet, size));
+        }
+        body_sync_resolve(from->sync, to->seat, n, !lost);
+    }
+}
+
+static void lossy_tick(uint32_t percent) {
+    tick_no++;
+    step(&host);
+    step(&guest);
+    step(&other);
+    lossy_state(&host, &guest, percent);
+    lossy_state(&host, &other, percent);
+    lossy_state(&guest, &host, percent);
+    lossy_state(&other, &host, percent);
+}
+
+static void answer_all(bool granted) {
+    body_sync_claim_event_t c;
+    while (body_sync_poll_claim(host.sync, &c)) {
+        body_sync_answer(host.sync, &c, granted);
+    }
+}
+
+/* A claim and a release before the verdict, at 10 % loss: the body ends with the host two epochs
+   on, where the guest left it, and nobody else simulates it. */
+static void test_a_claim_and_a_release_before_the_verdict_over_loss(void) {
+    for (int run = 0; run < 8; run++) {
+        if (run > 0) {
+            tearDown();
+            setUp();
+        }
+        loss_seed += (uint64_t)run * 0x2545F4914F6CDD1Dull;
+        for (int i = 0; i < 4; i++) {
+            tick_all();
+        }
+        body_sync_authority_t a;
+        TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
+        const uint16_t e = a.number;
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE));
+        const b3Vec3 put = {3.0f + (float)run, 0.2f, -2.0f};
+        b3Body_SetTransform(guest.bodies[0], put, b3Quat_identity);
+        b3Body_SetLinearVelocity(guest.bodies[0], (b3Vec3){0.0f, 0.0f, 0.0f});
+        lossy_tick(10);
+        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
+        for (int i = 0; i < 240; i++) {
+            answer_all(true);
+            lossy_tick(10);
+        }
+        for (int i = 0; i < 30; i++) {
+            tick_all();
+        }
+        TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(BODY_SYNC_SEAT_HOST, a.seat, "a claim and a release did not end with the host");
+        TEST_ASSERT_EQUAL_UINT16_MESSAGE((uint16_t)(e + 2u), a.number, "a claim and a release did not end two epochs on");
+        TEST_ASSERT_TRUE(body_sync_is_local(host.sync, ID0));
+        TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, ID0));
+        TEST_ASSERT_FALSE(body_sync_is_local(other.sync, ID0));
+        b3Vec3 at = b3Body_GetPosition(host.bodies[0]);
+        TEST_ASSERT_TRUE_MESSAGE(fabsf(at.x - put.x) < 0.3f && fabsf(at.z - put.z) < 0.3f, "the host did not go on from the guest's final pose");
+    }
+}
+
+/* A refusal of a third guest's claim of a carried body: the carrier goes on carrying it, the host
+   takes her states all the while, and the body never stops on the host. */
+static void test_a_refusal_to_a_third_guest_does_not_freeze_a_carry(void) {
+    tick_all();
+    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
+    for (int i = 0; i < 4; i++) {
+        tick_all();
+    }
+    body_sync_traffic_t before, after;
+    body_sync_traffic(host.sync, GUEST, &before);
+    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(other.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE));
+    float last_x = b3Body_GetPosition(host.bodies[0]).x;
+    uint32_t moved = 0;
+    for (int i = 0; i < 40; i++) {
+        b3Body_SetTransform(guest.bodies[0], (b3Vec3){0.05f * (float)i, 1.0f, 0.0f}, b3Quat_identity);
+        b3Body_SetLinearVelocity(guest.bodies[0], (b3Vec3){3.0f, 0.0f, 0.0f});
+        answer_all(false);
+        tick_all();
+        float x = b3Body_GetPosition(host.bodies[0]).x;
+        moved += x > last_x + 1e-4f ? 1u : 0u;
+        last_x = x;
+        TEST_ASSERT_TRUE(body_sync_is_local(guest.sync, ID0));
+    }
+    body_sync_traffic(host.sync, GUEST, &after);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.rejected, after.rejected, "the carrier's records were refused");
+    TEST_ASSERT_TRUE_MESSAGE(moved >= 25u, "the carried body froze on the host");
+    TEST_ASSERT_FALSE(body_sync_is_local(other.sync, ID0));
+    body_sync_authority_t a;
+    TEST_ASSERT_TRUE(body_sync_authority(host.sync, ID0, &a));
+    TEST_ASSERT_EQUAL_UINT8(GUEST, a.seat);
 }
 
 static float apart_from(b3BodyId body, b3Vec3 q) {
@@ -2210,58 +2181,6 @@ static void test_a_guests_old_generation_is_stale_after_the_host_rebinds(void) {
     TEST_ASSERT_EQUAL_UINT16(was.number, now.number);
     step(&host);
     TEST_ASSERT_TRUE_MESSAGE(apart_from(host.bodies[0], before) < 0.01f, "the new body took the old one's state");
-}
-
-/* Only an ended ownership's bytes count as the old owner's, per id: the guest's state sent twice
-   (an older sample of her ownership) is stale and not counted; her states after a recall and after
-   a removal are, the removed id's through its unbind; another body's and another seat's stay 0. */
-static void test_old_owner_drops_count_an_ended_ownership_per_id(void) {
-    body_sync_id_t gone = body_sync_id_make(1, 1);
-    tick_all();
-    grant(&guest, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE);
-    grant(&guest, gone, BODY_SYNC_HOLD_UNTIL_RELEASE);
-    tick_all();
-    uint8_t sent[CAPACITY];
-    for (int k = 0; k < 3; k++) {
-        if (k == 1) {
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, ID0, BODY_SYNC_SEAT_HOST, BODY_SYNC_HOLD_UNTIL_RELEASE));
-        } else if (k == 2) {
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_unbind(host.sync, gone));
-        }
-        for (int b = 0; b < 2; b++) { /* moved and moving: due at once on a budgeted sender too */
-            b3Body_SetTransform(guest.bodies[b], (b3Vec3){(float)b, 3.0f, -4.0f - (float)k}, b3Quat_identity);
-            b3Body_SetLinearVelocity(guest.bodies[b], (b3Vec3){0.0f, 0.0f, -4.0f});
-        }
-        uint32_t at = ++tick_no, size = 0, ignored = 0;
-        body_sync_collect(guest.sync, at);
-        TEST_ASSERT_TRUE(body_sync_write_state(guest.sync, BODY_SYNC_SEAT_HOST, sent, CAPACITY, &size));
-        while (body_sync_write_state(guest.sync, BODY_SYNC_SEAT_HOST, packet, CAPACITY, &ignored)) {
-        }
-        body_sync_traffic_t t0, t1;
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(host.sync, GUEST, at, sent, size));
-        if (k == 0) {
-            body_sync_traffic(host.sync, GUEST, &t0);
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(host.sync, GUEST, at, sent, size));
-            body_sync_traffic(host.sync, GUEST, &t1);
-            TEST_ASSERT_TRUE_MESSAGE(t1.stale > t0.stale, "a state sent twice was not stale");
-            TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, body_sync_old_owner_drops(host.sync, ID0, GUEST), "an older sample counted as the old owner's");
-            TEST_ASSERT_EQUAL_UINT32(0, body_sync_old_owner_drops(host.sync, gone, GUEST));
-        }
-    }
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(2, body_sync_old_owner_drops(host.sync, ID0, GUEST), "her states after the recall were not the old owner's");
-    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, body_sync_old_owner_drops(host.sync, gone, GUEST), "her state of the removed id was not the old owner's");
-    TEST_ASSERT_EQUAL_UINT32(0, body_sync_old_owner_drops(host.sync, ID0, OTHER));
-    TEST_ASSERT_EQUAL_UINT32(0, body_sync_old_owner_drops(host.sync, body_sync_id_make(2, 1), GUEST));
-    TEST_ASSERT_EQUAL_UINT32(0, body_sync_old_owner_drops(host.sync, body_sync_id_make(0, 2), GUEST)); /* not this generation */
-    /* Her release under the recalled number is the old owner's record. */
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
-    records(&guest, &host);
-    TEST_ASSERT_EQUAL_UINT32(3, body_sync_old_owner_drops(host.sync, ID0, GUEST));
-    /* The slot bound again starts over. */
-    body_sync_bind_t bind = {.body = host.bodies[1], .body_class = BODY_SYNC_CLASS_LIGHT, .authority = BODY_SYNC_SEAT_HOST};
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_bind(host.sync, body_sync_id_make(1, 2), &bind));
-    TEST_ASSERT_EQUAL_UINT32(0, body_sync_old_owner_drops(host.sync, body_sync_id_make(1, 2), GUEST));
-    TEST_ASSERT_EQUAL_UINT32(0, body_sync_old_owner_drops(host.sync, gone, GUEST));
 }
 
 /* The host refuses a generation equal modulo 16 to one it unbound from the slot, for the evidence
@@ -2393,18 +2312,16 @@ int main(void) {
     RUN_TEST(test_claims_answers_and_holds);
     RUN_TEST(test_a_state_beside_the_grant_is_never_played_after_the_return);
     RUN_TEST(test_a_release_crossing_the_grant_stays_with_the_host);
-    RUN_TEST(test_a_released_claim_is_withdrawn);
+    RUN_TEST(test_a_released_claim_ends_with_the_host);
     RUN_TEST(test_the_owner_keeps_its_hold_through_the_grant);
     RUN_TEST(test_the_host_does_not_echo_a_guests_bodies);
     RUN_TEST(test_writes_stay_within_the_limits);
     RUN_TEST(test_new_owners_start_without_the_old_carrier);
-    RUN_TEST(test_a_stale_release_does_not_undo_a_forced_move);
+    RUN_TEST(test_a_release_outlives_an_assign_to_its_own_seat);
     RUN_TEST(test_a_forced_move_lands_after_an_answer);
     RUN_TEST(test_a_release_that_returns_the_body_withdraws_the_claim_too);
-    RUN_TEST(test_an_answer_counts_only_for_its_claim);
     RUN_TEST(test_answer_refuses_claims_no_longer_pending);
-    RUN_TEST(test_claim_sequences_skip_zero_at_the_wrap);
-    RUN_TEST(test_authority_moves_only_by_newer_announcements);
+    RUN_TEST(test_authority_moves_only_by_newer_epochs);
     RUN_TEST(test_only_the_newest_claim_counts);
     RUN_TEST(test_every_claim_is_polled);
     RUN_TEST(test_forced_moves_keep_the_velocity);
@@ -2414,7 +2331,6 @@ int main(void) {
     RUN_TEST(test_a_settled_hold_ends_at_the_first_contact);
     RUN_TEST(test_a_settled_hold_ends_at_rest);
     RUN_TEST(test_stale_generations_left_seats_and_refusals);
-    RUN_TEST(test_queues_never_drop);
     RUN_TEST(test_receive_fuzz);
     RUN_TEST(test_locks_follow_the_last_owner_on_a_grant);
     RUN_TEST(test_locks_follow_the_last_owner_when_a_settled_hold_returns);
@@ -2424,8 +2340,6 @@ int main(void) {
     RUN_TEST(test_a_state_from_before_a_guests_own_take_plays_nothing_after_it);
     RUN_TEST(test_a_handover_carries_flags_and_locks);
     RUN_TEST(test_a_grant_of_the_hosts_body_carries_the_hosts_flags);
-    RUN_TEST(test_a_grant_as_an_unclaimable_hold_is_refused);
-    RUN_TEST(test_characters_past_the_agent_rings_are_counted);
     RUN_TEST(test_a_late_packet_changes_nothing);
     RUN_TEST(test_a_copy_stops_without_news_and_after_a_jump);
     RUN_TEST(test_a_settled_hold_ignores_its_last_holder);
@@ -2452,12 +2366,12 @@ int main(void) {
     RUN_TEST(test_mask_bits_are_taken_and_given_back_exactly);
     RUN_TEST(test_destroy_gives_the_mask_bits_back);
     RUN_TEST(test_bind_refuses_too_many_shapes);
-    RUN_TEST(test_a_contact_claim_counts_after_its_release);
-    RUN_TEST(test_an_ended_flight_is_measured_where_its_seat_left_it);
+    RUN_TEST(test_a_contact_report_counts_after_its_release);
+    RUN_TEST(test_a_claim_and_a_release_before_the_verdict_over_loss);
+    RUN_TEST(test_a_refusal_to_a_third_guest_does_not_freeze_a_carry);
     RUN_TEST(test_a_contact_of_a_rebound_slot_is_stale);
     RUN_TEST(test_a_recall_keeps_what_the_host_does_after_it);
     RUN_TEST(test_a_guests_old_generation_is_stale_after_the_host_rebinds);
-    RUN_TEST(test_old_owner_drops_count_an_ended_ownership_per_id);
     RUN_TEST(test_the_host_quarantines_an_aliasing_generation);
     RUN_TEST(test_a_fast_pool_binds_every_next_generation);
     RUN_TEST(test_a_recall_in_the_tick_of_a_grant_keeps_the_hosts_body);

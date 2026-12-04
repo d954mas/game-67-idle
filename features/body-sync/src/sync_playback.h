@@ -196,9 +196,9 @@ typedef struct sync_play {
 } sync_play_t;
 
 void sync_playback_sample(const sync_playback_t *p, uint16_t slot, sync_play_t *out);
-/* The block and data as of playback time when the snapshot that played them is of this owner and
-   epoch; NULL while nothing of that ownership played. */
-const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t owner, uint16_t epoch);
+/* The block and data as of playback time when the snapshot that played them is this owner's at
+   `from` or a newer epoch (one ownership: its grant onward); NULL while nothing of it played. */
+const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t owner, uint16_t from);
 /* The block and data last played, of whatever ownership; NULL while nothing played. */
 const sync_rare_t *sync_playback_last_rare(const sync_playback_t *p, uint16_t slot);
 /* Forgets what played of a body, its snapshots kept: one this side simulates holds its own

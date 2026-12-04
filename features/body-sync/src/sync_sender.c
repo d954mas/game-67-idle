@@ -54,11 +54,11 @@ static void pose_of(const sync_record_t *r, float out[7]) {
     memcpy(out + 3, r->rotation, 4 * sizeof(float));
 }
 
-static sync_word_t word_of(const sync_record_t *r) { return (sync_word_t){r->owner, r->epoch, r->rare}; }
+static sync_word_t word_of(const sync_record_t *r) { return (sync_word_t){r->owner, r->epoch, r->intent, r->rare}; }
 
 static bool same_word(const sync_word_t *x, const sync_word_t *y) {
     const sync_rare_t *a = &x->block, *b = &y->block;
-    return x->owner == y->owner && x->epoch == y->epoch && a->kinematic == b->kinematic && a->base_kinematic == b->base_kinematic &&
+    return x->owner == y->owner && x->epoch == y->epoch && x->intent == y->intent && a->kinematic == b->kinematic && a->base_kinematic == b->base_kinematic &&
            a->locks == b->locks && a->flags == b->flags && a->hold == b->hold && a->holder_slot == b->holder_slot &&
            a->holder_generation_low == b->holder_generation_low;
 }
@@ -67,7 +67,7 @@ static bool data_pending(const sync_seat_body_t *b) { return b->data_version != 
 
 /* Nothing to say: asleep, its rest acknowledged, its data too, and no refresh due. */
 static bool quiet(const sync_sender_t *s, const sync_body_input_t *in, const sync_seat_body_t *b) {
-    return in->asleep && b->rest_acked && !data_pending(b) && s->tick - b->last_sent_tick < s->refresh;
+    return !in->urgent && in->asleep && b->rest_acked && !data_pending(b) && s->tick - b->last_sent_tick < s->refresh;
 }
 
 static float speed_of(const sync_record_t *r) {
@@ -78,7 +78,7 @@ static float speed_of(const sync_record_t *r) {
 }
 
 static float rate_of(const sync_body_input_t *in, const sync_seat_body_t *b, bool hit) {
-    if (data_pending(b)) {
+    if (in->urgent || data_pending(b)) {
         return 1.0f;
     }
     if (in->asleep) {

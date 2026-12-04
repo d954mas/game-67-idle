@@ -98,10 +98,6 @@ void sync_receiver_store_block(sync_receiver_t *r, uint8_t from, uint32_t tick, 
         return;
     }
     sync_received_t *b = &r->bodies[record->slot];
-    /* Its tick moves without a pose: a velocity estimated across it would divide an old
-       displacement by one tick. */
-    memset(b->velocity, 0, sizeof(b->velocity));
-    memset(b->angular, 0, sizeof(b->angular));
     keep_block(b, record);
     order(b, from, tick, record);
 }

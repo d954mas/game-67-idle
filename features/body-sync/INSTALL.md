@@ -40,17 +40,16 @@ the source and version of each feature from its `feature.json` in the game's
    when the body is local. Fold `body_sync_config_key(&config)` into coop's
    `build_key`, so a build with another tick rate, box or speed limit is
    refused at the handshake.
-2. Each tick, in this order: `body_sync_receive_state` and
-   `body_sync_receive_record` for what the session delivered, `body_sync_apply`,
+2. Each tick, in this order: `body_sync_receive_state` for what the session
+   delivered, `body_sync_apply`,
    the game's actions, `b3World_Step`, the game's judging of the step's
    contacts, `body_sync_collect`, then for each seat
    `body_sync_write_state` until false (send each with
    `coop_session_send_state` and report the number with `body_sync_state_sent`),
-   the fates `body_sync_unresolved` asks for, and `body_sync_peek_record` /
-   `body_sync_pop_record` until none is left; then `coop_session_end_tick`.
-3. Seam records travel on the session's reliable lane. When a game sends records
-   of its own on the same lane, it frames them (the stand prefixes one byte:
-   1 seam, 2 stand) and strips the byte before `body_sync_receive_record`.
+   and the fates `body_sync_unresolved` asks for; then
+   `coop_session_end_tick`.
+3. Ownership rides in the state packets: the seam has no reliable records. The
+   session's reliable lane is the game's own (its records, contact reports).
 4. Grabs: `body_sync_claim` on the grabbing endpoint at once; the host reads
    `body_sync_poll_claim` and answers every polled claim with
    `body_sync_answer(sync, &claim, granted)`. A move that answers no claim (a

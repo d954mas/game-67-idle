@@ -3,7 +3,6 @@
 #include <string.h>
 
 #include "body_sync_core.h"
-#include "stub_wire.h"
 
 static bool fail(char *why, size_t size, const char *what, body_sync_id_t id) {
     if (why && size > 0) {
@@ -35,7 +34,7 @@ uint32_t body_sync_table_write(const body_sync_t *host, uint8_t (*source)(void *
     }
     const sync_authority_t *auth = body_sync_core_authority(host);
     const body_sync_config_t *config = body_sync_core_config(host);
-    stub_limits_t limits = {.max_speed = config->max_speed, .max_spin = config->max_spin};
+    sync_limits_t limits = {.max_speed = config->max_speed, .max_spin = config->max_spin};
     memcpy(limits.bounds_min, config->bounds_min, sizeof(limits.bounds_min));
     memcpy(limits.bounds_max, config->bounds_max, sizeof(limits.bounds_max));
     uint64_t named[BODY_SYNC_BODIES_MAX / 64] = {0};
@@ -102,7 +101,7 @@ uint32_t body_sync_table_write(const body_sync_t *host, uint8_t (*source)(void *
             .velocity = {v.x, v.y, v.z},
             .angular = {w.x, w.y, w.z},
         };
-        if (!stub_wire_limit_motion(&limits, e.position, e.rotation, e.velocity, e.angular) || !normalise(e.rotation)) {
+        if (!sync_limit_motion(&limits, e.position, e.rotation, e.velocity, e.angular) || !normalise(e.rotation)) {
             fail(why, why_size, "a pose not a number", id);
             return 0;
         }

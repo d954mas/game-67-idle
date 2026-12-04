@@ -143,8 +143,8 @@ static void test_another_wire_version_is_refused(void) {
     k.max_spin = base.max_spin;
     const uint64_t key = body_sync_config_key(&base);
     TEST_ASSERT_TRUE_MESSAGE(sync_config_key_of(&k) == key, "the key is not its fields' mix");
-    uint32_t *versions[] = {&k.state_protocol, &k.record_format, &k.table_version};
-    for (int i = 0; i < 3; i++) {
+    uint32_t *versions[] = {&k.state_protocol, &k.table_version};
+    for (int i = 0; i < 2; i++) {
         (*versions[i])++;
         const uint64_t moved = sync_config_key_of(&k);
         (*versions[i])--;

@@ -4,7 +4,6 @@
 #include <string.h>
 
 #include "features/body_sync/body_sync.h"
-#include "stub_wire.h"
 #include "sync_codec.h"
 #include "box3d/constants.h"
 #include "sync_policy.h"
@@ -165,12 +164,14 @@ static void state(side_t *from, side_t *to) {
     TEST_ASSERT_FALSE(body_sync_write_state(from->sync, to->seat, packet, 1200, &size)); /* one a tick */
 }
 
+/* What `from` has to say now, ownership included, without a step: its next packet. The host
+   continues a body it took over at an apply before it sends it. */
 static void records(side_t *from, side_t *to) {
-    uint32_t size = 0;
-    while (body_sync_peek_record(from->sync, to->seat, packet, sizeof(packet), &size)) {
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_record(to->sync, from->seat, tick_no, packet, size));
-        body_sync_pop_record(from->sync, to->seat);
+    if (from == &host) {
+        body_sync_apply(from->sync, tick_no);
     }
+    body_sync_collect(from->sync, tick_no);
+    state(from, to);
 }
 
 static void step(side_t *s) {
@@ -193,10 +194,6 @@ static void tick_all(void) {
     state(&host, &other);
     state(&guest, &host);
     state(&other, &host);
-    records(&host, &guest);
-    records(&host, &other);
-    records(&guest, &host);
-    records(&other, &host);
 }
 
 static void grant(side_t *g, body_sync_id_t id, body_sync_hold_t hold) {
@@ -296,63 +293,6 @@ static void test_a_guests_body_comes_back_moving(void) {
     step(&host);
     TEST_ASSERT_TRUE(body_sync_is_local(host.sync, ID0));
     TEST_ASSERT_TRUE_MESSAGE(speed_of(host.bodies[0]) > 4.0f, "the body lost its velocity at the handover");
-}
-
-/* A guest lets its flight go in mid-air and the host does not hear of it for 20 ticks, while her
-   character's states go on: playback passes the flight's newest state, waits, and freezes past
-   its freeze span. The host's copy flies on its own motion throughout, as the body did; driven
-   back to the frozen pose it would turn round toward where it was. The host's velocity along the
-   throw at the end, `planted` with the frozen flight driven. */
-static void throw_and_release_unheard(uint32_t ticks) {
-    const body_sync_id_t flyer = body_sync_id_make(9, 1);
-    tick_all();
-    grant(&guest, body_sync_id_make(BODIES - 1, 1), BODY_SYNC_HOLD_UNTIL_RELEASE);
-    tick_all();
-    b3Body_SetTransform(guest.bodies[9], (b3Vec3){1.0f, 2.0f, 1.0f}, b3Quat_identity);
-    b3Body_SetLinearVelocity(guest.bodies[9], (b3Vec3){6.0f, 4.0f, 0.0f});
-    grant(&guest, flyer, BODY_SYNC_HOLD_UNTIL_SETTLED); /* thrown up and along, over the others */
-    for (int k = 0; k < 4; k++) {
-        tick_all();
-    }
-    TEST_ASSERT_TRUE_MESSAGE(apart(host.bodies[9], guest.bodies[9]) < 0.5f, "the host did not play the flight");
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, flyer));
-    for (uint32_t k = 0; k < ticks; k++) {
-        tick_no++;
-        step(&host);
-        step(&guest);
-        state(&host, &guest);
-        state(&guest, &host);
-        records(&host, &guest);
-    }
-    TEST_ASSERT_FALSE_MESSAGE(body_sync_is_local(host.sync, flyer), "the release reached the host: the case is not met");
-}
-
-/* A flight whose release the host hears 45 ticks late: the host's copy has coasted, falling, and
-   flies faster than it was thrown (7.2 m/s; about 8.4 m/s by then). The take-back takes off only
-   the correction the copy carried, next to nothing here, and keeps what it gained. */
-static void test_a_flight_taken_back_late_keeps_the_speed_it_gained_falling(void) {
-    const body_sync_id_t flyer = body_sync_id_make(9, 1);
-    throw_and_release_unheard(45);
-    float before = speed_of(host.bodies[9]);
-    TEST_ASSERT_TRUE_MESSAGE(before > 7.4f, "the copy did not fall faster than its throw: the case is not met");
-    records(&guest, &host);
-    tick_no++;
-    step(&host);
-    TEST_ASSERT_TRUE_MESSAGE(body_sync_is_local(host.sync, flyer), "the host did not take the flight back");
-    float after = speed_of(host.bodies[9]);
-    char what[96];
-    snprintf(what, sizeof(what), "the take-back changed the flight's speed from %.2f to %.2f m/s", (double)before, (double)after);
-    TEST_ASSERT_TRUE_MESSAGE(fabsf(after - before) < 0.5f, what);
-}
-
-static float flight_unheard_for_20_ticks(void) {
-    throw_and_release_unheard(20);
-    return b3Body_GetLinearVelocity(host.bodies[9]).x;
-}
-
-static void test_a_frozen_flight_goes_on_its_own_motion(void) {
-    float on = flight_unheard_for_20_ticks();
-    TEST_ASSERT_TRUE_MESSAGE(on > 5.0f, "the host's copy of a frozen flight lost its motion");
 }
 
 /* A pose written under an old grant is rejected after a revoke and a re-grant. */
@@ -517,9 +457,7 @@ static void test_receive_fuzz(void) {
         }
         body_sync_result_t r = body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 30000u + (uint32_t)i, buffer, n);
         TEST_ASSERT_TRUE(r == BODY_SYNC_OK || r == BODY_SYNC_FORMAT);
-        r = body_sync_receive_record(guest.sync, BODY_SYNC_SEAT_HOST, 3, buffer, n % 16);
-        TEST_ASSERT_TRUE(r == BODY_SYNC_OK || r == BODY_SYNC_FORMAT);
-        r = body_sync_receive_record(host.sync, GUEST, 3, buffer, n % 16);
+        r = body_sync_receive_state(host.sync, GUEST, tick_no + 30000u + (uint32_t)i, buffer, n);
         TEST_ASSERT_TRUE(r == BODY_SYNC_OK || r == BODY_SYNC_FORMAT);
         if (i % 16 == 0) {
             step(&guest);
@@ -944,10 +882,8 @@ static void test_a_copy_again_plays_what_came_while_it_was_local(void) {
     TEST_ASSERT_TRUE_MESSAGE(apart(host.bodies[0], guest.bodies[0]) < 0.05f, "a copy again did not play the host's state");
 }
 
-/* A body a guest took and moved, a copy again before the host says anything newer, stays where
-   the guest left it: it never goes back to the snapshots from before its take, and reports no
-   playback, before the apply that drives it as a copy nor after it: those snapshots are no
-   picture of what it shows. */
+/* A body a guest took, moved and gave back stays where she left it as a copy: it never goes back
+   to the snapshots from before its take. */
 static void test_a_copy_again_does_not_replay_old_snapshots(void) {
     tick_all();
     tick_all();
@@ -958,13 +894,15 @@ static void test_a_copy_again_does_not_replay_old_snapshots(void) {
     tick_no++;
     step(&guest);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
-    double played;
-    TEST_ASSERT_FALSE_MESSAGE(body_sync_playback(guest.sync, ID0, &played), "a copy not yet driven reported a playback");
-    tick_no++;
-    step(&guest);
-    b3Vec3 at = b3Body_GetPosition(guest.bodies[0]);
-    TEST_ASSERT_TRUE_MESSAGE(fabsf(at.x - 5.0f) < 0.05f && fabsf(at.z - 5.0f) < 0.05f, "a copy went back to snapshots from before its take");
-    TEST_ASSERT_FALSE_MESSAGE(body_sync_playback(guest.sync, ID0, &played), "a copy with only snapshots from before its take reported a playback");
+    records(&guest, &host);
+    records(&host, &guest);
+    for (int i = 0; i < 2 * DELAY; i++) { /* nothing more from the host */
+        tick_no++;
+        step(&guest);
+        TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, ID0));
+        b3Vec3 at = b3Body_GetPosition(guest.bodies[0]);
+        TEST_ASSERT_TRUE_MESSAGE(fabsf(at.x - 5.0f) < 0.05f && fabsf(at.z - 5.0f) < 0.05f, "a copy went back to snapshots from before its take");
+    }
 }
 
 /* A body that was local from its bind and becomes a copy for the first time keeps its drawn
@@ -1020,7 +958,7 @@ static void test_a_forced_move_while_the_claim_waits_keeps_the_owners_snapshots(
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_assign(host.sync, id, OTHER, BODY_SYNC_HOLD_UNTIL_RELEASE));
     body_sync_claim_event_t c;
     while (body_sync_poll_claim(host.sync, &c)) {
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &c, false));
+        TEST_ASSERT_EQUAL(BODY_SYNC_UNKNOWN, body_sync_answer(host.sync, &c, false)); /* the assign took its epoch */
     }
     records(&host, &guest);
     for (int i = 0; i < 3; i++) { /* nothing more from the host */
@@ -1400,24 +1338,6 @@ static void test_a_cancelled_claim_keeps_the_owners_stream(void) {
     the_guest_follows_the_others_box();
 }
 
-/* The same claim timed out unanswered. */
-static void test_a_timed_out_claim_keeps_the_owners_stream(void) {
-    the_other_drives_the_box();
-    const body_sync_id_t box = body_sync_id_make(5, 1);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, box, BODY_SYNC_HOLD_UNTIL_RELEASE));
-    for (uint32_t i = 0; i < (uint32_t)(SYNC_POLICY_CLAIM_ANSWER_MAX_S * 60.0f) + 20u; i++) {
-        tick_some(false, true);
-    }
-    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, box));
-    records(&guest, &host);
-    body_sync_claim_event_t c;
-    while (body_sync_poll_claim(host.sync, &c)) {
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &c, false));
-    }
-    records(&host, &guest);
-    the_guest_follows_the_others_box();
-}
-
 /* The box moves to the other guest while the guest's clock of the host jumps: the relays after
    the jump carry the new ownership, acked, and the announcement is late. They bring it. */
 static void test_samples_across_a_clock_jump_bring_the_owner(void) {
@@ -1597,43 +1517,6 @@ static void test_groups_play_across_a_clock_jump(void) {
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(5, body_sync_flags(guest.sync, box), "the copy plays the flags from before the jump");
 }
 
-/* While the guest's claim of the host's box waits, a host state with new flags arrives, then an
-   older one late. Refused, the copy plays them: the new flags show only once its playback
-   reaches their sample, not with the older sample's pose. */
-static void test_a_late_older_sample_shows_no_newer_groups_before_their_tick(void) {
-    for (int i = 0; i < 20; i++) {
-        tick_all();
-    }
-    const body_sync_id_t box = body_sync_id_make(5, 1);
-    TEST_ASSERT_EQUAL_UINT8(0, body_sync_flags(guest.sync, box));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, box, BODY_SYNC_HOLD_UNTIL_RELEASE));
-    const b3Vec3 at = b3Body_GetPosition(host.bodies[5]);
-    forge_flags = 5;
-    uint32_t size = forge(5, at.x + 3.0f, BODY_SYNC_SEAT_HOST);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 3, packet, size));
-    forge_flags = 3;
-    size = forge(5, at.x, BODY_SYNC_SEAT_HOST);
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, tick_no + 1, packet, size));
-    forge_flags = 0;
-    records(&guest, &host);
-    body_sync_claim_event_t c;
-    while (body_sync_poll_claim(host.sync, &c)) {
-        TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_answer(host.sync, &c, false));
-    }
-    records(&host, &guest);
-    TEST_ASSERT_FALSE(body_sync_is_local(guest.sync, box));
-    bool shown = false;
-    for (int i = 0; i < 30 && !shown; i++) {
-        tick_no++;
-        step(&guest);
-        shown = body_sync_flags(guest.sync, box) == 5;
-        if (shown) {
-            TEST_ASSERT_TRUE_MESSAGE(b3Body_GetPosition(guest.bodies[5]).x > at.x + 2.5f, "the new flags showed with the older sample's pose");
-        }
-    }
-    TEST_ASSERT_TRUE_MESSAGE(shown, "the new flags never showed");
-}
-
 /* A sleeping box's flags change while the guest's clock of the host jumps: one acknowledged
    packet carries them, and the box sends no pose after. The copy plays the new flags. */
 static void test_groups_of_a_sleeping_body_play_across_a_clock_jump(void) {
@@ -1705,8 +1588,8 @@ static void test_a_copy_again_keeps_its_drawn_pose(void) {
     TEST_ASSERT_TRUE(fabsf(p.x - at.x) < 0.01f); /* physics is the owner's */
 }
 
-/* The handover records carry the data bytes, as they carry flags: a grant right after the host
-   set them, and a release right after the guest did, need no state packet. */
+/* The handover carries the data bytes, as it carries flags: the grant's notice right after the host
+   set them, and the release right after the guest did, once the host heard her on her epoch. */
 static void test_the_data_rides_in_the_handover(void) {
     tick_all();
     const body_sync_id_t id = body_sync_id_make(7, 1);
@@ -1718,6 +1601,7 @@ static void test_the_data_rides_in_the_handover(void) {
     uint8_t got[BODY_SYNC_DATA_MAX];
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(3, body_sync_data(guest.sync, id, got, sizeof(got)), "the grant lost the data");
     TEST_ASSERT_EQUAL_MEMORY(mine, got, 3);
+    records(&guest, &host);
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_set_data(guest.sync, id, theirs, 2));
     TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, id));
     records(&guest, &host);
@@ -1879,15 +1763,14 @@ static void test_a_received_holder_is_checked(void) {
 }
 
 /* A refused holder is counted once, with the state that first named it: an older state that
-   reaches the copy after the claim ended is refused whole and counted as late, and a newer one
-   naming the same holder counts nothing. */
+   reaches the copy later is refused whole and counted as late, and a newer one naming the same
+   holder counts nothing. */
 static void test_a_reordered_older_state_does_not_count_a_refused_holder_again(void) {
     for (int i = 0; i < 90; i++) {
         tick_all();
     }
     static sync_codec_t codec;
     TEST_ASSERT_TRUE(sync_codec_init(&codec, &LIMITS));
-    TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_claim(guest.sync, ID0, BODY_SYNC_HOLD_UNTIL_RELEASE));
     body_sync_traffic_t before, after;
     const uint32_t ahead[3] = {tick_no + 6u, tick_no + 3u, tick_no + 7u};
     for (int round = 0; round < 3; round++) {
@@ -1909,8 +1792,7 @@ static void test_a_reordered_older_state_does_not_count_a_refused_holder_again(v
         TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, ahead[round], packet, size));
         TEST_ASSERT_TRUE(body_sync_traffic(guest.sync, BODY_SYNC_SEAT_HOST, &after));
         if (round == 0) {
-            TEST_ASSERT_TRUE_MESSAGE(after.stale > before.stale, "the refused holder of a claimed body went uncounted");
-            TEST_ASSERT_EQUAL(BODY_SYNC_OK, body_sync_release(guest.sync, ID0));
+            TEST_ASSERT_TRUE_MESSAGE(after.stale > before.stale, "the refused holder went uncounted");
         } else {
             TEST_ASSERT_EQUAL_UINT32_MESSAGE(before.stale + (round == 1 ? 1u : 0u), after.stale, "a state counted the holder again");
         }
@@ -2153,8 +2035,6 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_worlds_at_rest_agree_and_go_quiet);
     RUN_TEST(test_a_guests_body_comes_back_moving);
-    RUN_TEST(test_a_frozen_flight_goes_on_its_own_motion);
-    RUN_TEST(test_a_flight_taken_back_late_keeps_the_speed_it_gained_falling);
     RUN_TEST(test_a_pose_of_an_old_grant_is_rejected);
     RUN_TEST(test_flags_and_holder_move_with_authority_and_the_hold_sets_the_type);
     RUN_TEST(test_locks_follow_the_last_owner);
@@ -2184,7 +2064,6 @@ int main(void) {
     RUN_TEST(test_a_late_state_of_the_old_owner_keeps_the_groups_a_claim_waiting_took);
     RUN_TEST(test_a_claim_waiting_with_no_state_held_keeps_the_relays_groups);
     RUN_TEST(test_a_cancelled_claim_keeps_the_owners_stream);
-    RUN_TEST(test_a_timed_out_claim_keeps_the_owners_stream);
     RUN_TEST(test_samples_across_a_clock_jump_bring_the_owner);
     RUN_TEST(test_a_body_bound_after_its_states_takes_the_owner_from_the_stamps);
     RUN_TEST(test_a_late_state_of_an_earlier_host_ownership_is_refused);
@@ -2192,7 +2071,6 @@ int main(void) {
     RUN_TEST(test_an_announcement_alone_moves_past_the_first_ownership);
     RUN_TEST(test_a_state_from_before_the_guests_own_take_is_refused_after_it);
         RUN_TEST(test_groups_play_across_a_clock_jump);
-    RUN_TEST(test_a_late_older_sample_shows_no_newer_groups_before_their_tick);
     RUN_TEST(test_groups_of_a_sleeping_body_play_across_a_clock_jump);
     RUN_TEST(test_only_taken_records_move_a_timeline);
     RUN_TEST(test_a_copy_again_keeps_its_drawn_pose);

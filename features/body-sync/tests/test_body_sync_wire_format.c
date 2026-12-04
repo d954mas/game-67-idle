@@ -1,5 +1,4 @@
-/* The seam's byte layouts, watched: the state records, the reliable records, and a late joiner's
-   table. Every sample is legal and its own
+/* The seam's byte layouts, watched: the state records and a late joiner's table. Every sample is legal and its own
    reader takes it; the digest covers the bytes and then the fields read back, so a change on
    either side shows. Samples put each field at its legal maximum and at distinct middle values,
    walk every flag and lock bit and every boolean alone, and reach the largest legal count.
@@ -15,7 +14,6 @@
 #include "features/body_sync/body_sync_table.h"
 #include "features/body_sync/body_sync_types.h"
 #include "features/test_goldens/test_goldens.h"
-#include "stub_wire.h"
 #include "sync_codec.h"
 #include "unity.h"
 
@@ -206,6 +204,12 @@ static void build_real_records(void) {
         first.owner = 0;
         first.epoch = 0;
         add(first);
+        /* Each intent. */
+        for (int intent = SYNC_INTENT_CLAIM; intent < SYNC_INTENT_COUNT; intent++) {
+            sync_record_t meant = base;
+            meant.intent = (uint8_t)intent;
+            add(meant);
+        }
     }
     /* Fine values, each rotation selector, sim and copy. */
     for (int largest = 0; largest < 4; largest++) {
@@ -240,7 +244,7 @@ static void build_real_records(void) {
 }
 
 static void take_real(const sync_record_t *r) {
-    take_u32((uint32_t)r->owner | (uint32_t)r->epoch << 8);
+    take_u32((uint32_t)r->owner | (uint32_t)r->epoch << 8 | (uint32_t)r->intent << 24);
     take_u32((uint32_t)r->slot | (uint32_t)r->generation_low << 16);
     take_u32((uint32_t)r->sim | (uint32_t)r->at_rest << 1);
     take_floats(r->position, 3);
@@ -290,83 +294,6 @@ static void test_the_real_state_layout_matches_its_protocol(void) {
         put_packet(&codec, i, 3);
     }
     check_digest("body_sync_state", "SYNC_PROTOCOL", SYNC_PROTOCOL);
-}
-
-/* ---- the reliable records ---- */
-
-static stub_record_t seam_record_of(stub_record_type_t type, bool middle) {
-    stub_record_t r = {.type = type, .id = middle ? body_sync_id_make(0x2A7, 0x1234) : body_sync_id_make(BODY_SYNC_BODIES_MAX - 1, UINT16_MAX)};
-    if (type == STUB_REC_CLAIM) {
-        r.hold = (uint8_t)(middle ? 0 : STUB_HOLD_MAX);
-        r.sequence = (uint16_t)(middle ? 0x0567 : UINT16_MAX);
-    }
-    if (type == STUB_REC_RELEASE || type == STUB_REC_ASSIGN) {
-        r.number = (uint16_t)(middle ? 0x0789 : UINT16_MAX);
-    }
-    if (type == STUB_REC_RELEASE || type == STUB_REC_ASSIGN) {
-        r.sequence = (uint16_t)(middle ? 0x0567 : UINT16_MAX);
-        r.flags = (uint8_t)(middle ? 0x6 : FLAGS_ALL);
-        r.motion_known = true;
-        r.kinematic = !middle;
-        r.base_kinematic = true;
-        r.locks = (uint8_t)(middle ? 0x15 : LOCKS_ALL);
-        r.data_size = (uint8_t)(middle ? 5 : STUB_DATA_MAX);
-        for (uint32_t i = 0; i < r.data_size; i++) {
-            r.data[i] = (uint8_t)(middle ? 0x31U + 0x11U * i : 0xFFU);
-        }
-    }
-    if (type == STUB_REC_ASSIGN) {
-        r.seat = (uint8_t)(middle ? 2 : BODY_SYNC_SEATS_MAX - 1);
-        r.hold = (uint8_t)(middle ? 0 : STUB_HOLD_MAX);
-        r.holder = middle ? body_sync_id_make(0x123, 0x0089) : body_sync_id_make(BODY_SYNC_BODIES_MAX - 2, UINT16_MAX);
-        r.forced = 1;
-    }
-    return r;
-}
-
-static void put_seam_record(const stub_record_t *record) {
-    uint8_t bytes[STUB_RECORD_BYTES_MAX];
-    const uint32_t size = stub_wire_put_record(record, bytes, sizeof(bytes));
-    TEST_ASSERT_TRUE_MESSAGE(size > 0, "a canonical record is no longer legal");
-    take(bytes, size);
-    const bool from_host = record->type == STUB_REC_ASSIGN;
-    stub_record_t r;
-    char why[128] = "";
-    TEST_ASSERT_TRUE_MESSAGE(stub_wire_read_record(bytes, size, BODY_SYNC_SEATS_MAX, from_host, &r, why, sizeof(why)), why);
-    take_u32((uint32_t)r.type | (uint32_t)r.seat << 8 | (uint32_t)r.hold << 16 | (uint32_t)r.forced << 24);
-    take_u32(r.id);
-    take_u32((uint32_t)r.number | (uint32_t)r.sequence << 16);
-    take_u32(r.holder);
-    take_u32((uint32_t)r.flags | (uint32_t)r.motion_known << 4 | (uint32_t)r.kinematic << 5 | (uint32_t)r.base_kinematic << 6 | (uint32_t)r.locks << 8 |
-             (uint32_t)r.data_size << 16);
-    take(r.data, STUB_DATA_MAX);
-}
-
-/* Every type full and middle; then a release and an assignment per flag, lock and boolean bit,
-   and with none. */
-static void test_the_reliable_record_layout_matches_its_format(void) {
-    digest = 0xCBF29CE484222325ULL;
-    for (int type = STUB_REC_CLAIM; type <= STUB_REC_ASSIGN; type++) {
-        for (int middle = 0; middle < 2; middle++) {
-            const stub_record_t r = seam_record_of((stub_record_type_t)type, middle);
-            put_seam_record(&r);
-        }
-    }
-    enum { WALKED = BODY_SYNC_FLAG_BITS + 4 + 6 };
-    const stub_record_type_t walked[2] = {STUB_REC_RELEASE, STUB_REC_ASSIGN};
-    for (int t = 0; t < 2; t++) {
-        for (int bit = -1; bit < WALKED; bit++) {
-            stub_record_t r = seam_record_of(walked[t], true);
-            r.flags = (uint8_t)(bit >= 0 && bit < BODY_SYNC_FLAG_BITS ? 1U << bit : 0U);
-            r.motion_known = bit == BODY_SYNC_FLAG_BITS;
-            r.kinematic = bit == BODY_SYNC_FLAG_BITS + 1;
-            r.base_kinematic = bit == BODY_SYNC_FLAG_BITS + 2;
-            r.forced = (uint8_t)(walked[t] == STUB_REC_ASSIGN && bit == BODY_SYNC_FLAG_BITS + 3);
-            r.locks = (uint8_t)(bit >= BODY_SYNC_FLAG_BITS + 4 ? 1U << (bit - BODY_SYNC_FLAG_BITS - 4) : 0U);
-            put_seam_record(&r);
-        }
-    }
-    check_digest("body_sync_records", "STUB_RECORD_FORMAT", STUB_RECORD_FORMAT);
 }
 
 /* ---- the late joiner's table ---- */
@@ -472,7 +399,6 @@ static void test_the_join_table_layout_matches_its_version(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_real_state_layout_matches_its_protocol);
-    RUN_TEST(test_the_reliable_record_layout_matches_its_format);
     RUN_TEST(test_the_join_table_layout_matches_its_version);
     return UNITY_END();
 }

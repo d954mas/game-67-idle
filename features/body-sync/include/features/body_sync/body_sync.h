@@ -17,12 +17,12 @@ extern "C" {
    decides what may be grabbed and who wins a dispute.
 
    One body_sync_t per endpoint world. The caller owns the loop and calls, each tick, in this
-   order: body_sync_receive_state and body_sync_receive_record for what arrived, body_sync_apply, its own actions, b3World_Step,
+   order: body_sync_receive_state for what arrived, body_sync_apply, its own actions, b3World_Step,
    its own judging of the step's contacts (impacts of the bodies it simulates), body_sync_collect
    (which may end settled holds, so contacts are judged before it), then for each seat
-   body_sync_write_state until it returns false and body_sync_peek_record / body_sync_pop_record
-   until none is left, then the session's flush. Nothing calls back and nothing is allocated
-   after body_sync_create.
+   body_sync_write_state until it returns false, then the session's flush. Everything the seam
+   says travels in its state packets, ownership included: it has no reliable records. Nothing
+   calls back and nothing is allocated after body_sync_create.
 
    How a copy is held (a kinematic body driven to its poses, or a dynamic one corrected toward
    them) and how a body's class is honoured (collision filters of copies, priorities) are the
@@ -78,11 +78,11 @@ typedef struct body_sync_config {
    262144 m/s, max_spin below 524288 rad/s), its state_budget has no room for one widest record
    per seat and one more (the real one's staleness bound needs a record after the characters,
    counted as one a seat: more characters a seat need a budget with room for them),
-   or memory is short. All memory is taken here, about 2.7 MB. */
+   or memory is short. All memory is taken here, about 2.5 MB. */
 body_sync_t *body_sync_create(const body_sync_config_t *config);
 /* Everything two endpoints' seams must share, as one value a game folds into coop's build_key so
    builds that disagree are refused at the handshake (BUILD) before any state: the byte layouts of
-   the state records, the reliable records and the late joiner's table, tick_hz, the authority
+   the state records and the late joiner's table, tick_hz, the authority
    mode, the box and the speed limits. Seat, seats and the rest of the config are this endpoint's
    own; a guest takes its seats from the host's WELCOME, so they agree without the key. */
 uint64_t body_sync_config_key(const body_sync_config_t *config);
@@ -104,7 +104,7 @@ const char *body_sync_last_error(const body_sync_t *sync);
    2 s, so a late joiner that dropped the host's states until its table bound the world holds it
    all within that. */
 void body_sync_seat_joined(body_sync_t *sync, uint8_t seat);
-/* On the host every body under that seat's authority returns to the host at once (its number
+/* On the host every body under that seat's authority returns to the host at once (its epoch
    grows), starting from the newest state that seat sent: pose, velocity, flags, hold and holder
    (a carried body still names its carrier, so it stays kinematic until the caller lets go,
    body_sync_set_holder to none, or unbinds the carrier, which lets go of it by the motion rule,
@@ -124,8 +124,8 @@ typedef struct body_sync_bind {
     /* The seat that simulates it from the start: the host for scene bodies, a player's seat
        for its character. Every endpoint binds the same value. */
     uint8_t authority;
-    /* The authority number it starts with: 0 for a body of the scene; the host's current
-       number when a late joiner is given the table. */
+    /* The epoch it starts with: 0 for a body of the scene; the host's current epoch when a late
+       joiner is given the table. */
     uint16_t number;
     /* What it starts with, the defaults for a body of the scene; a late joiner's table carries
        the host's, so a body in a hand at the join is bound held and kinematic, and does not fall
@@ -222,77 +222,67 @@ bool body_sync_authority(const body_sync_t *sync, body_sync_id_t id, body_sync_a
    type, transform, velocity and motion locks (a copy is unlocked, so it turns to its owner's
    rotation), and the caller must not write them.
 
-   The motion type follows the hold, never the last owner: whenever an endpoint gains or keeps
-   authority (a claim, its grant, a take-back, a release, a claim's timeout, a seat's leave, a
-   forced move), the seam sets a held body kinematic (its holder drives it) and any other its
-   base type: the type it was bound with, so bind a body as authored (dynamic, or kinematic for
-   one that stays so), until its owner sets another with body_sync_set_base_motion, which
-   travels with the body to every endpoint and every later owner. A type set through Box3D
-   alone on a body nobody holds lasts until its next move. A body that resumes free from a copy
-   its owner drove kinematic (a carry) starts at rest: the driver's velocity was never its own.
-   An endpoint that becomes local for a body continues it from what the last owner left: its
-   flags and motion locks from the record that moved authority (a grant, a forced move, a
-   release), else from the newest state received, else from the bind; pose, velocities and hold
-   from the newest state received; the host's records carry the body as it is when it answers
-   or moves it. A claimant keeps on top what it changed itself since its claim: the flags bit by
-   bit, and the locks. The holder is not inherited: a claim, a grant and a forced move start with no
-   holder (the new owner sets its own; a claimant that set one before the grant keeps it), and
-   only a seat that left hands its bodies back still naming their carrier. The owner changes a
-   local body's motion type through Box3D; the seam reads it at collect and sends it, so a copy
-   shows it.
+   Ownership rides every state record: the owner's seat and an epoch the host grows on every move
+   it makes (a verdict, an assign, a take-back, a release, a seat's leave), and on a guest's records
+   its intent: none, a claim or a release. A guest claims by simulating the body at once and
+   stamping its records with the epoch after the host's it knows until a host state answers: a
+   state at that epoch or later naming another owner turns the body back into a copy, one naming
+   this guest confirms it, an older one changes nothing. It releases by stamping its final state
+   with the epoch after its newest until the host's state reaches it. After each move the host
+   sends a guest owner her own body until it hears her on the new epoch; she takes its block, not
+   its pose. A lost packet needs no repair: the next record says it all again (README "Authority").
 
-   Claims and answers are matched by sequence equality, and authority by numbers that only
-   grow; both rely on seam records arriving reliably and in order (the session's record lane
-   keeps that). An implementation that sends them otherwise must keep the same matches. */
+   The motion type follows the hold, never the last owner: whenever an endpoint gains or keeps
+   authority (a claim, its grant, a take-back, a release, a seat's leave, a forced move), the
+   seam sets a held body kinematic (its holder drives it) and any other its base type: the type
+   it was bound with, so bind a body as authored (dynamic, or kinematic for one that stays so),
+   until its owner sets another with body_sync_set_base_motion, which travels with the body to
+   every endpoint and every later owner. A type set through Box3D alone on a body nobody holds
+   lasts until its next move. A body that resumes free from a copy its owner drove kinematic (a
+   carry) starts at rest: the driver's velocity was never its own. An endpoint that becomes local
+   continues from what the last owner left: its block from the host's word (a guest), or the
+   newest state received (the host); pose and velocities from the newest state received. A
+   claimant's records carry no word on the block; on its grant it takes the host's block but for
+   what it changed itself since its claim: the flags bit by bit, the holder, the base type, the
+   locks and the data. The holder is not inherited: a claim, a grant and a forced move start with
+   no holder, and only a seat that left hands its bodies back still naming their carrier. The owner
+   changes a local body's motion type through Box3D; the seam reads it at collect and sends it, so
+   a copy shows it. */
 bool body_sync_is_local(const body_sync_t *sync, body_sync_id_t id);
 
-/* Optimistic take: the body becomes local here at once and a claim, with this endpoint's next
-   claim sequence (never 0, also across the wrap), goes to the host. A copy takes over within
-   the call (its pose, velocities and motion as body_sync_is_local says),
-   so what the caller
-   does to the body from then on (a grab carries it to the hand) is never undone. The claimant simulates the
-   body until the host answers that claim; the host ignores its poses until it is granted. An
-   answer to an older claim of this endpoint (one it released since) changes nothing here. On
-   the host a claim takes effect at once, reaches no queue, and is announced to every guest. A
-   claim of a body already local only changes its hold. FULL when the queue to the host has no
-   room. A claim the host has not answered within 3 s (the worst honest path: its trip with one
-   resend, the answer's, each at most the 1 s evidence cap) ends as refused: the claimant releases
-   the body as body_sync_release does at its next apply, and body_sync_traffic counts it in
-   claim_timeouts; a grab never hangs on a lost answer. */
+/* Optimistic take: the body becomes local here at once and a claim goes to the host in every
+   record of it until the host answers. A copy takes over within the call (its pose, velocities and
+   motion as body_sync_is_local says), so what the caller does to the body from then on (a grab
+   carries it to the hand) is never undone unless the claim is refused. On the host a claim takes
+   effect at once and moves the epoch. A claim of a body already local only changes its hold; one
+   made while its release waits claims again past the release. */
 body_sync_result_t body_sync_claim(body_sync_t *sync, body_sync_id_t id, body_sync_hold_t hold);
 
-/* The local endpoint gives the body back to the host with no holder; on the host it only
-   clears the hold and the holder. INVALID when the body is not local here or no host is
-   joined; FULL when the queue to the host has no room. A release carries the authority number
-   its sender saw and its last claim's sequence. The host takes the body back when that number
-   is its current one, or when the release crosses the grant of that very claim (the body then
-   stays with the host). A release older than the current number (the host moved the body by
-   force since) is stale and does not move the body. Every release that reaches the host
-   withdraws its seat's pending claim of the body, whatever else it does. */
+/* The local endpoint gives the body back to the host with no holder; on the host it only clears
+   the hold and the holder. INVALID when the body is not local here or no host is joined. A guest
+   goes on simulating the body, its records carrying it as the final state, until the host's state
+   reaches the release's epoch; then it is a copy. Released while its claim still waits, the body
+   is the host's from her final state if the host grants that claim, and stays with its owner if
+   not. */
 body_sync_result_t body_sync_release(body_sync_t *sync, body_sync_id_t id);
 
 bool body_sync_poll_claim(body_sync_t *sync, body_sync_claim_event_t *out);
 
-/* Host only: the answer to a polled claim. Granted: the claimant simulates the body from now
-   on with the claim's hold, no holder and a new number (body_sync_answer_as grants another). Refused: nothing changes and the
-   claimant is told, so its optimistic copy turns back into a copy. UNKNOWN when that claim is
-   no longer pending (released, claimed again, its seat left, the body unbound, or already
-   answered): the caller drops the event, nothing is owed for it, and a newer claim, if any,
-   comes from poll. */
+/* Host only: the answer to a polled claim, which moves the epoch to the claim's. Granted: the
+   claimant simulates the body from now on with the claim's hold and no holder (a claim with
+   `release` set gives it to the host from her final state instead). Refused: the owner keeps it,
+   and the claimant's copy turns back into one when the new epoch reaches her. UNKNOWN when that
+   claim is no longer pending (a newer one replaced it, its seat left, the body was unbound, another
+   move reached its epoch, or it was answered): the caller drops the event. */
 body_sync_result_t body_sync_answer(body_sync_t *sync, const body_sync_claim_event_t *claim, bool granted);
-/* Host only: grants a polled claim as body_sync_answer does, under `hold` instead of the claimed
-   one: the host reads it for the claimant until her states come (a catch puts the body in her
-   hand), while she keeps simulating under the hold she claimed. INVALID, answering nothing, for a
-   hold a claim cannot name (only until release and until settled). */
-body_sync_result_t body_sync_answer_as(body_sync_t *sync, const body_sync_claim_event_t *claim, body_sync_hold_t hold);
 
 /* Host only: a forced move that answers no claim (taking a prize back, a removal, a game
-   rule). The body continues on `seat` from its newest state, velocities included, with `hold`,
-   no holder and a new number; the announcement says it answers no claim, so even a seat whose
-   claim of the body was answered or released meanwhile takes it. Pending claims of the body
-   stay pending. A move to the host's own seat takes over within the call, as a claim does: what
-   the caller does to the body from then on (a recall puts it home at rest) is never undone; a body
-   granted away in the same tick, never a copy yet, goes on as the host simulates it. */
+   rule). The body continues on `seat` from its newest state, velocities included, with `hold`
+   and no holder, under a new epoch. A move to the seat that owns it already only moves the
+   epoch: that owner goes on as she is. A move to the host's own seat takes over within the call,
+   as a claim does: what the caller does to the body from then on (a recall puts it home at rest)
+   is never undone; a body granted away in the same tick, never a copy yet, goes on as the host
+   simulates it. Pending claims of the body stay pending while their epoch is still ahead. */
 body_sync_result_t body_sync_assign(body_sync_t *sync, body_sync_id_t id, uint8_t seat, body_sync_hold_t hold);
 
 /* The character carrying a local body; it travels with the body's state. A holder is another
@@ -313,57 +303,40 @@ uint8_t body_sync_flags(const body_sync_t *sync, body_sync_id_t id);
    keeps it; body_sync_authority reads it. INVALID when not local. */
 body_sync_result_t body_sync_set_base_motion(body_sync_t *sync, body_sync_id_t id, bool kinematic);
 
-/* ---- contact claims ---- */
+/* ---- contact reports ---- */
 
-/* The authority number a contact claim of a local body names: the number its states declare.
-   False when nothing is bound, the body is not local, or its claim waits for its answer: the
-   host takes no state of such a claim before its grant, and judges none of its contacts either. */
-bool body_sync_contact_number(const body_sync_t *sync, body_sync_id_t id, uint16_t *number);
+/* The epoch a contact report of a local body names: the ownership its states carry. False when
+   nothing is bound, the body is not local, or its claim still waits: the caller keeps such a
+   report until this turns true (its claim confirmed) and drops it if the body turns back into a
+   copy, so a report never outruns the claim it rests on. */
+bool body_sync_contact_epoch(const body_sync_t *sync, body_sync_id_t id, uint16_t *epoch);
 
-/* Host only: whether `seat` may claim a contact of its body `agent` with `target` under the
-   authority number `number` (body_sync_contact_number on the claimant), and the host's own
-   world around it in `out`. Every argument may come from a peer's bytes: anything out of
-   range, unbound, of an old generation, the host's own seat, a guest calling, or `target`
-   equal to `agent` is STALE; the call never asserts.
-
-   The game sends its claim after that tick's seam records of the seat, on the same ordered
-   lane: then a release (a flight's return at the contact) reaches the host before the claim of
-   the contact that caused it, and a claim made before the seat heard of a host's move reaches
-   it within a round trip of that move. The verdicts:
-   - OK while the seat simulates the agent under that number.
-   - OK within the grace after that ownership ended by the seat's own release, or by the host
-     settling a contest (its take-back or claim, a grant or take to another seat); STALE after.
-     The grace is the evidence's span: a round trip, a playback delay and a tick, capped at
-     SYNC_POLICY_EVIDENCE_AGE_MAX_S.
-   - REVOKED, for good, when the host recalled it (body_sync_assign to any seat, the seat
-     leaving): the recall drops the seat's late claims.
-   - STALE otherwise: a number the seat never held, a claim older than the seat's newest ended
-     ownership of the body (one is kept per seat and body), any ownership from before a seat
-     joined again.
-   `out` measures only what the host itself took of that ownership's states, never the velocity
-   they declare (README "Contact claims"), at `contact_tick`, the claimant's tick of the contact
-   (the one its states are stamped with): a contact lies at most SYNC_POLICY_CHORD_TICKS_MAX (4)
-   ticks on from a taken state, else it has no evidence and the gap is INFINITY.
-   A seat not joined gets nothing of a grace. The seam judges no effect: the game dedupes per target effect
-   across seats, not per claim key (seat, agent, number, target): after an arbitrated end both
-   seats may get OK for the same contact for up to the grace (1 s at most), and after any end the
-   host's own simulation may meet the same target again. */
-body_sync_contact_verdict_t body_sync_check_contact(const body_sync_t *sync, uint8_t seat, body_sync_id_t agent, uint16_t number,
-                                                    body_sync_id_t target, uint32_t contact_tick, body_sync_contact_t *out);
+/* Host only: whether `seat` may report a contact of its body `agent` under `epoch`
+   (body_sync_contact_epoch on the reporter). Every argument may come from a peer's bytes:
+   anything out of range, unbound, of an old generation, the host's own seat, a seat not joined,
+   or a guest calling is STALE; the call never asserts.
+   - OK while the seat owns the agent under that epoch.
+   - OK within the grace after that ownership ended, however it ended: a round trip, a playback
+     delay and a tick, capped at 1 s (what she sent before she heard of the end).
+   - STALE otherwise: an epoch the seat never held, an older ownership than its newest ended one,
+     any ownership from before a seat joined again.
+   The seam judges no geometry and no effect. Effects are idempotent by the game's own dedupe per
+   target, across owners and epochs: in the grace after a handover the old owner and the new one may
+   both report the same physical contact, and after any end the host's own simulation may meet the
+   same target again. */
+body_sync_contact_verdict_t body_sync_check_contact(const body_sync_t *sync, uint8_t seat, body_sync_id_t agent, uint16_t epoch);
 
 /* ---- the tick ---- */
 
 /* One state packet's payload from `seat`, stamped with the sender's tick. A guest takes state
-   from the host only; the host takes from a guest only the bodies that guest simulates under
-   the host's current authority number, and drops the rest as rejected. A state older than the
-   newest one taken from the same sender is stale. Applied at the next body_sync_apply. */
+   from the host only; the host takes from a guest the states of the bodies she owns (stamped
+   with an epoch of her ownership), her claims and her releases, and drops the rest as rejected.
+   A state older than the newest one taken of that ownership is stale. Applied at the next
+   body_sync_apply. */
 body_sync_result_t body_sync_receive_state(body_sync_t *sync, uint8_t seat, uint32_t tick, const uint8_t *data, uint32_t size);
 
-/* One reliable seam record from `seat` (a claim, a release, an authority announcement). */
-body_sync_result_t body_sync_receive_record(body_sync_t *sync, uint8_t seat, uint32_t tick, const uint8_t *data, uint32_t size);
-
 /* Before the step: copies are moved toward their poses for `tick` (how, buffer or none, is the
-   implementation's), authority changes received so far take effect, and a body that became
+   implementation's), ownership changes received so far take effect, and a body that became
    local continues from its newest state as body_sync_is_local says. */
 void body_sync_apply(body_sync_t *sync, uint32_t tick);
 
@@ -395,12 +368,6 @@ void body_sync_state_sent(body_sync_t *sync, uint8_t seat, uint32_t number);
    body_sync_resolve from coop_session_packet_fate once it is final. */
 uint32_t body_sync_unresolved(const body_sync_t *sync, uint8_t seat, uint32_t *numbers, uint32_t max);
 void body_sync_resolve(body_sync_t *sync, uint8_t seat, uint32_t number, bool arrived);
-
-/* The oldest seam record owed to `seat`, copied out without removing it: false when none
-   waits or it does not fit `capacity`. Pop it once the session took it; a record the session
-   refused with FULL stays at the head for the next tick. */
-bool body_sync_peek_record(const body_sync_t *sync, uint8_t seat, uint8_t *buffer, uint32_t capacity, uint32_t *size);
-void body_sync_pop_record(body_sync_t *sync, uint8_t seat);
 
 /* ---- what is drawn ---- */
 
@@ -454,20 +421,6 @@ void body_sync_census(const body_sync_t *sync, body_sync_census_t *out);
 
 /* Measurement: the census and every path's traffic at once (body_sync_stats_format prints it). */
 void body_sync_stats(const body_sync_t *sync, body_sync_stats_t *out);
-
-/* Measurement: what this side dropped of `seat`'s bytes naming `id` (its states and its records)
-   because they speak for an ownership this side does not hold for that seat: a number the seat
-   no longer holds (the body was recalled or moved on), a seat that never owned it, the id
-   unbound since. An old owner's late packets, told apart from the older samples every path
-   drops (body_sync_traffic counts all of them as stale or rejected). The count stays
-   through the id's unbind and starts over when its slot is bound again; 0 for an id never bound.
-   The real seam's wire names a generation modulo 16, so a slot's bytes count for the generation
-   bound there last. */
-uint32_t body_sync_old_owner_drops(const body_sync_t *sync, body_sync_id_t id, uint8_t seat);
-/* Host: characters bound while the host already kept the older states of 16 (README "Contact
-   claims"), since its creation. Each is judged on its last 12 taken states alone, so a claim of
-   its contact the record lane resent is a missed effect. 0 on a guest. */
-uint32_t body_sync_agent_overflow(const body_sync_t *sync);
 
 #ifdef __cplusplus
 }

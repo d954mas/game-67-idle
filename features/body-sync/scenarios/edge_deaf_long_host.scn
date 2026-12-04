@@ -1,5 +1,5 @@
-# The host stops reading for 10 s while the guest keeps sending: she grabs meanwhile, and once the
-# host reads again she grabs and throws.
+# The host stops reading for 10 s while the guest keeps sending: she grabs meanwhile and carries
+# the box on her claim; once the host reads again she throws.
 scenario edge_deaf_long_host
 scene two_chars_item
 seed 53
@@ -11,12 +11,9 @@ net g1 rtt 100ms jitter 20ms loss 2%
 at 3s deaf host for 10s
 p1 walk box
 at 5s p1 grab box as deaf_grab
-at 15s p1 walk box
-p1 grab box as grab
-p1 throw 0 1 -1 speed 6 as throw
+at 15s p1 throw 0 1 -1 speed 6 as throw
 
-# Derived: the host reads her claim at 13 s at the earliest, past the seam's 3 s answer limit
-# (SYNC_POLICY_CLAIM_ANSWER_MAX_S): the grab ends refused, and her release meets the late grant.
-expect result deaf_grab refused
-expect result grab granted
+# Derived: the host reads her claim at 13 s at the earliest; a claim has no answer limit, so it
+# waits, stamped on every record, and the host grants it then.
+expect result deaf_grab granted
 expect result throw done

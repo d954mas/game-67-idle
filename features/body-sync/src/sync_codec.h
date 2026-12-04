@@ -11,7 +11,8 @@
 
    One record, every part always present unless said:
      head       slot 10 bits, generation low SYNC_GEN_BITS, sim 1, rest 1, data 1
-     ownership  owner seat 2, epoch 16: the ownership the state was taken under
+     ownership  owner seat 2, epoch 16: the ownership the state was taken under; intent 2
+                (sync_intent_t, NONE on the host's records), 3 refused
      pose       copy: position on a 1/512 m grid, rotation smallest three at 9 bits
                 sim:  position on a 1/4096 m grid, rotation smallest three at 15 bits
      motion     sim and not at rest: velocity on a 1/32 m/s grid in [-max_speed, max_speed],
@@ -48,7 +49,7 @@ enum {
        read after it could pass. */
     SYNC_GEN_BITS = 4,
     SYNC_GEN_MASK = (1 << SYNC_GEN_BITS) - 1,
-    SYNC_PROTOCOL = 8,
+    SYNC_PROTOCOL = 9,
     SYNC_DATA_MAX = BODY_SYNC_DATA_MAX,
 };
 /* Macros, not enum members: gcc warns when one anonymous enum is compared with net-bits' own. */
@@ -81,6 +82,14 @@ typedef struct sync_rare {
     uint8_t data[SYNC_DATA_MAX];
 } sync_rare_t;
 
+/* What a guest's record asks of the host besides its state (README "Authority"). */
+typedef enum sync_intent {
+    SYNC_INTENT_NONE = 0, /* the state of an ownership the sender holds */
+    SYNC_INTENT_CLAIM,    /* the sender takes the body at `epoch`, one past the host's it knew */
+    SYNC_INTENT_RELEASE,  /* the sender's final state; the body goes to the host at `epoch` */
+    SYNC_INTENT_COUNT,
+} sync_intent_t;
+
 typedef struct sync_record {
     uint16_t slot;
     uint8_t generation_low; /* the id's generation & SYNC_GEN_MASK */
@@ -88,6 +97,7 @@ typedef struct sync_record {
     bool at_rest;           /* the owner's body is asleep: this pose holds until it wakes */
     uint8_t owner;          /* the seat that simulates the body */
     uint16_t epoch;         /* its ownership number when the state was taken */
+    uint8_t intent;         /* sync_intent_t */
     float position[3];
     float rotation[4]; /* x, y, z, w */
     float velocity[3]; /* sim only; zero at rest */
@@ -98,7 +108,7 @@ typedef struct sync_record {
 /* The tables of one seam, built once at create from its limits. */
 typedef struct sync_codec {
     sync_limits_t limits;
-    net_bits_field_t head_fields[5], owner_fields[2], copy_fields[4], sim_fields[4], motion_fields[6], block_fields[6], holder_fields[2];
+    net_bits_field_t head_fields[5], owner_fields[3], copy_fields[4], sim_fields[4], motion_fields[6], block_fields[6], holder_fields[2];
     net_bits_layout_t head, owner, copy_pose, sim_pose, motion, block, holder;
     uint32_t record_bits_max; /* a sim record in motion with a holder and full data, its "more" bit included */
     uint32_t record_bits_min; /* a copy record with no holder and no data */
@@ -112,6 +122,13 @@ bool sync_codec_init(sync_codec_t *codec, const sync_limits_t *limits);
 
 /* `v` scaled down to at most `limit` long; zero when a component is not a finite number. */
 void sync_limit3(float v[3], float limit);
+/* The one speed check of every reader of untrusted motion: the squared length within the limit's
+   square, a finite sum; sync_limit_motion scales until it passes. */
+bool sync_length_within(const float v[3], float limit);
+/* Brings what this side is about to write inside the limits, so it always passes the peer's
+   checks: a position clamped to the box, a velocity or spin scaled down to its limit, one that is
+   not a number sent as rest. False, nothing to write, for a pose that is not a number. */
+bool sync_limit_motion(const sync_limits_t *limits, float position[3], const float rotation[4], float velocity[3], float angular[3]);
 
 /* Brings a record inside the limits before it is written, as body_sync_config_t promises: a
    position clamped to the box, a velocity or spin scaled down to its limit, a velocity that is

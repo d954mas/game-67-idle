@@ -395,12 +395,12 @@ void sync_playback_sample(const sync_playback_t *p, uint16_t slot, sync_play_t *
     }
 }
 
-const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t owner, uint16_t epoch) {
+const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t owner, uint16_t from) {
     if (slot >= BODY_SYNC_BODIES_MAX) {
         return NULL;
     }
     const sync_rare_t *rare = sync_playback_last_rare(p, slot);
-    return rare && p->bodies[slot].owner == owner && p->bodies[slot].epoch == epoch ? rare : NULL;
+    return rare && p->bodies[slot].owner == owner && (int16_t)(uint16_t)(p->bodies[slot].epoch - from) >= 0 ? rare : NULL;
 }
 
 void sync_playback_forget_played(sync_playback_t *p, uint16_t slot) {

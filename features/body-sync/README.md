@@ -33,7 +33,7 @@ one process or in two.
 
 | Header | What it gives |
 |---|---|
-| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact claims (`check_contact`, with the claimant's `contact_number`), the tick (`receive_state`, `receive_record`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`, `peek_record`/`pop_record`), `render_offset`, `traffic` by kind, `meets_characters`, `lost_take` and `round_trip`. Includes Box3D. |
+| `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact reports (`check_contact`, with the reporter's `contact_epoch`), the tick (`receive_state`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`), `render_offset`, `traffic` by kind, `meets_characters`, `lost_take` and `round_trip`. Includes Box3D. |
 | `features/body_sync/body_sync_types.h` | The seam's plain numbers and types without Box3D. |
 | `features/body_sync/body_sync_table.h` | A late joiner's table as bytes with no Box3D: its entry (id, owner, number, hold, holder, flags, base type, source, pose and velocities), `encode`, the joiner's limits, and `check`, which refuses the whole table on any field out of place before any of it is applied. |
 | `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN, REFUSED, CAPPED or FAR for a cue from the wire), `hold`, `release`, `due` and `held` (a cue waiting for its picture), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
@@ -161,8 +161,8 @@ calls them and moves bodies as they say. None of the parts includes Box3D
   see "Playback" below.
 - **Policy** (`sync_policy`): every handover the caller does not ask for (a
   flight's end); see "Authority".
-- **Authority** (`sync_authority`): claims, answers, releases, forced moves,
-  the reliable records; also where each body's state goes and in which record
+- **Authority** (`sync_authority`): ownership by epoch in the state stream
+  (claims, answers, releases, forced moves); also where each body's state goes and in which record
   kind, when a settled hold ends and what a holder names.
 
 The shell decides nothing that needs no Box3D; the seam suite
@@ -187,9 +187,8 @@ data 4 plus 8 a byte. The owner and the block are 33 bits of every record: the
 price of a record that is whole on its own, with no acknowledged state to
 resend.
 
-Two endpoints must share three byte layouts: these state records
-(`SYNC_PROTOCOL`), the reliable records (`STUB_RECORD_FORMAT`) and the late
-joiner's table (`BODY_SYNC_TABLE_VERSION`), and the config both ends must agree
+Two endpoints must share two byte layouts: these state records
+(`SYNC_PROTOCOL`) and the late joiner's table (`BODY_SYNC_TABLE_VERSION`), and the config both ends must agree
 on: `tick_hz`, the authority mode, the box, `max_speed` and `max_spin`.
 `body_sync_config_key(config)` mixes all of them; a game folds it into coop's
 `build_key` beside its own record tables, so builds that disagree are refused
@@ -197,8 +196,7 @@ at the handshake with BUILD before any state (the stand does). Changing any one
 field changes the key (`test_body_sync_config_key`, a real handshake per field).
 
 `test_body_sync_wire_format` (core) guards each layout by an FNV-1a 64 digest
-in `tests/goldens/wire_format.golden` keyed `body_sync_state_v<SYNC_PROTOCOL>`,
-`body_sync_records_v<STUB_RECORD_FORMAT>`
+in `tests/goldens/wire_format.golden` keyed `body_sync_state_v<SYNC_PROTOCOL>`
 and `body_sync_table_v<BODY_SYNC_TABLE_VERSION>`. Its samples are legal and
 read back by the format's own reader, and the digest covers the bytes and then
 the fields read back (floats by their bits, so a grid moved by a fraction of a
@@ -215,14 +213,14 @@ matches modulo 16 reads as current; records are newest-wins per sender, so
 only a pose sent before a respawn and read after it could pass. The host
 closes that gap with a quarantine: `body_sync_bind` refuses (TAKEN) a
 generation equal modulo 16 to one it unbound from the slot less than
-`SYNC_POLICY_EVIDENCE_AGE_MAX_S` and the longest playback delay ago (75 ticks
+`SYNC_POLICY_GRACE_MAX_S` and the longest playback delay ago (75 ticks
 at 60 Hz), on both implementations; another generation binds at once, and
 guests bind as the host tells them. On TAKEN a game binds the slot's next
 generation (a projectile or debris pool that raises the generation on every
 reuse never meets the quarantine, however fast it recycles) or takes another
 free slot. A record the old owner sent before she
 heard of the unbind arrives within that on a path whose round trip is inside
-the evidence cap; one later still can read as the new body's. The number does
+the grace cap; one later still can read as the new body's. The number does
 not rise across a rebind instead: every endpoint binds the number it is given,
 and a guest's copy takes a pose without asking its number. The grids hold while every coordinate of the box is below 2048 m in
 magnitude (a float cannot keep 1/4096 m apart past it), max_speed below
@@ -246,12 +244,12 @@ epoch, the authority number it was taken under. The host takes a guest's poses
 only from the owner and under the current number, in that guest's tick order: a
 late packet is stale. A guest orders the host's records by the same
 number against the one authority it holds of the body, whatever moved it last
-(a stamp, an announcement, a grant, the table): an older number, or another
-owner under the same one, is late; a newer one names the owner on the spot. The
-reliable records that move
-authority (a grant, a forced move, a release) carry the body's flags, motion
-type and locks, so a handover never waits for the state that would carry
-them; a new owner that changed them itself since its claim keeps its own.
+(a stamp, a grant, an assign, the table): an older number, or another
+owner under the same one, is late; a newer one names the owner on the spot.
+Every record carries the body's block (flags, motion type, locks, hold,
+holder), so a handover never waits for a state that would carry them; a new
+owner that changed them itself since its claim keeps its own, and the host
+keeps its own block against a claimant's records.
 
 Priority, per seat: each tick `acc += rate`; a body is due at `acc >= 1` and
 a sent body's `acc` goes to 0. A packet takes, within min(budget, capacity):
@@ -308,11 +306,9 @@ gives it. A guest's bodies reach the other guests one tick after the host took
 them, stamped with their age. One seam takes about 2.7 MB (1.4 MB of it the
 playback buffer), fixed at create. The capacity a caller passes is what the transport carries
 after its own prefix: `coop_session_state_max`, which is the link's
-`max_unreliable` minus the session's header. The seam's reliable records go
-on their own lane and are not in the budget; on the stand's heaviest scenes a
-state packet and its tick's records together never passed that capacity
-(`flush_over_limit` 0), which matters on a transport that splits a message
-sharing a flush with others.
+`max_unreliable` minus the session's header. A claim or release, and the
+host's notice to a new owner, send the body every tick until heard (`urgent`
+in `sync_sender`), so ownership needs no lane of its own.
 
 Measured on `pile_throw` (60 light bodies and a ball, one guest, seed 5), mean
 bytes a second to the guest: copy 6 210, sim 3 387, held 0 (the only carried
@@ -521,27 +517,48 @@ through playback. There is no other hold: a claim with a hold past
   side no longer judges a contact (measured on the stand's random sweep: a third
   of the struck tables moved less than half as far as solo, where the first
   contact keeps them as solo to 0.1 mm).
-- **A catch.** A caller's claim is the caller's to answer: `body_sync_answer`
-  may grant a body another guest flies, an arbitrated end of hers (her late
-  states are dropped by their number, her contact claims count within the
-  grace), and `body_sync_answer_as` grants under another hold than the one
-  claimed (the claimant keeps simulating under her own). The host's move to
-  another guest forgets what it received (its hold, holder and pose; from a
-  guest the flags and data stay the body's, from the host they are the host's
-  own), and a copy shows its played flags and data only while they are its
-  current owner's, so `body_sync_authority` there reads the grant's hold and no
-  holder until the new owner's states come. The stand catches only a throw in
-  flight: a hold until settled with no holder, under an ownership the host
-  itself granted as a grab, from the thrower's release until the seam ends the
-  hold at its first contact or rest. A catch is granted into her hand (until
-  release) whatever hold she claimed, so a caught body is never caught back
-  until thrown from a granted grab, and two catchers of one throw get it once
-  (`catch_guest_throw_100`, `catch_guest_throw_250`, `catch_race`;
-  `test_body_sync_claims`: a forged catcher). A game judges a later claim on
-  its own record of what it granted, never on `hold` alone. The catch is judged
-  on `body_sync_check_contact` of the catcher's character and the body: the gap
-  within her grab (her reach less the capsule's radius) and the measure's own
-  slop for its evidence.
+- **Ownership by epoch.** Ownership rides in the state stream; there is no
+  record lane of the seam's. The host keeps per body its owner, its epoch
+  (16 bits, compared on the circle) and `granted`, the epoch the owner's
+  ownership began. Every record names an owner, an epoch and an intent:
+  `NONE` (the state of an ownership the sender holds), `CLAIM` or `RELEASE`
+  (a fourth value is FORMAT). Every verdict moves the epoch, so a late record
+  of an older ownership is older than the host's and dropped.
+  - **Claim.** A guest stamps every record of the body `(self, e+1, CLAIM)`,
+    `e` the newest epoch she heard, and simulates it at once. The host takes a
+    claim newer than its epoch as pending (`body_sync_poll_claim`); a claim it
+    has overtaken (another verdict, an assign) is dropped, and
+    `body_sync_answer` on it returns UNKNOWN. A grant moves the body to
+    `(claimant, e+1)`; a refusal renumbers it `(owner, e+1)`, so her claim is
+    older than every state that follows.
+  - **Release.** A guest stamps `(self, e', RELEASE)` with her final pose and
+    velocity, `e'` one past the newest epoch she sent (`e+2` while her claim
+    at `e+1` is unconfirmed), and repeats it every tick. From the owner the
+    host commits that final state and moves the body to `(HOST, e')`; a
+    release from a claimant waits as a claim with `release` set, and its grant
+    does the same. A release the host renumbered past goes again one past the
+    new epoch, so a release is never lost to a renumber.
+  - **Guest order.** For a host state `(o, h)`: while a claim or release of
+    hers waits, a state older than her stamp is late, another owner at
+    `h >= stamp` makes her a copy, and her own name confirms a claim (her block
+    is kept for what she set since the claim, the rest is the notice's). An
+    owner yields to another owner at a newer epoch and takes a newer epoch
+    naming her as hers. A copy becomes local on a newer epoch naming her: a
+    grant, an `assign` or a race all end the same way. A state at her own epoch
+    naming another owner is late.
+  - **Assign.** `body_sync_assign` moves the body to any seat at a new epoch
+    and overtakes every waiting claim of it. An assign to the owner's own seat
+    only renumbers: she goes on as she is, hold and holder kept.
+  - **A catch.** A caller's claim is the caller's to answer: `body_sync_answer`
+    may grant a body another guest flies, an arbitrated end of hers (her late
+    states are dropped by their epoch, her contact reports count within the
+    grace). The stand catches only a throw in flight: a hold until settled with
+    no holder, under an ownership the host itself granted as a grab, judged
+    against any point of the flight's path over the catcher's round trip and a
+    playback delay (`catch_guest_throw_100`, `catch_guest_throw_250`,
+    `catch_race`; `test_body_sync_claims`: a far catch is refused). A caught
+    body goes into her hand. A game judges a later claim on its own record of
+    what it granted, never on `hold` alone.
 - **The host's hold.** A guest's body is held on the host as any dynamic copy
   (owner's velocity and the closed error), and keeps `character_category`'s
   bits there, so the host's character meets it.
@@ -550,137 +567,45 @@ through playback. There is no other hold: a claim with a hold past
 - **A guest that leaves** hands its bodies back as any seat does (from its
   newest state, velocities included).
 
-- **Contact claims.** The owner of a body judges its contacts and the host
-  checks the claim with `body_sync_check_contact(seat, agent, number, target)`;
-  the claim names `body_sync_contact_number` (the number the body's states
-  declare, so a waiting take names its grant's, a take right after a release
-  the host has not answered yet included; a claim that is not a take names
-  none until it is granted, since the host takes none of its states before).
-  The game sends its claim after that tick's seam records of the seat, on the
-  same ordered lane: the contact that ends a flight sends its release first, so the host has the
-  body back before it reads the claim, and a gate on "owns it now" alone would
-  refuse every honest one. The host keeps, per seat and body, that seat's newest
-  ended ownership: its number, how it ended, the host's tick then and the
-  seat's last state the host took. The verdicts:
-  - OK while the seat owns the body under the number.
-  - OK within the grace after the seat's own release (a let-go, a flight's
-    return) or the host's arbitration of a contest (its take-back or claim, a
-    grant or take to another seat), STALE after. The guest simulates on as owner
-    until it hears of the end, so its honest claims of that time land within a
-    round trip of it. The grace is the evidence's span: a round trip, a
-    playback delay and a tick, capped at `SYNC_POLICY_EVIDENCE_AGE_MAX_S` (1 s). Past it, the claim would credit a landing of whoever
-    flies the body since.
-  - REVOKED for good after a recall: `body_sync_assign` to any seat (its own
-    included), the seat leaving. The recall drops the seat's late claims.
-  - STALE for anything else: an old generation, a number the seat never held
-    (another seat's, or the one a refused take's states declared, which the
-    host's next move to that seat skips), a claim older than the seat's newest
-    ended ownership, any ownership from before a seat joined again after a
-    leave, a guest calling.
-  The host's world comes with it, measured only on what the host itself took
-  of that ownership, never on the velocity its owner declares (a guest that
-  sent a faster velocity than its body showed would widen both limits). The
-  host keeps the owner's last 12 taken states of each body (position, the
-  sender's tick, its own), past the ownership's end until another ownership's
-  states replace them. A character (`BODY_SYNC_CLASS_CHARACTER`, the claims'
-  agent, sent every tick) also keeps 64 older ones of its ownership, every
-  `sync_policy_agent_stride` ticks (1 at 60 Hz), so the evidence spans the
-  claim's whole lag, up to `SYNC_POLICY_EVIDENCE_AGE_MAX_S`, not 200 ms of it;
-  they start over with the ring (a new ownership, a teleport) and are judged by
-  every rule below, a chord only between a state and the one that followed it.
-  Past 16 characters on a host (`body_sync_agent_overflow` counts them), or above 252 Hz, an older contact has gaps: a
-  missed effect, never a false one. A gap in them is no evidence, never a wider bound: it
-  may cost an effect, never forge one. All of it stands only while the seat is
-  heard within the claim's grace (a seat gone silent leaves no evidence). The
-  claim names the contact's tick on the claimant's clock, the one its states
-  are stamped with (a take: the take record's stamp). That tick is the
-  claimant's word, so the host dates the evidence by its own ticks: a state
-  counts only while the host took it at most `SYNC_POLICY_CLAIM_LAG_GRACES` (2)
-  graces before it judges the claim (at most 1 s), one for the claim's own trip
-  and one for the record lane resending it. Over the claims sweep the latest
-  honest claim came 1.33 graces after its state (two resends at 25 % loss), a
-  take 8 ticks. A state older than that is no evidence, however the claim names
-  its tick: an agent that rests sends nothing, and its last states would
-  otherwise stand for any contact named on them for as long as it owns. The contact lies on from
-  a taken state stamped at most `SYNC_POLICY_CHORD_TICKS_MAX` (4) ticks before
-  it, for the ticks between: along the step that led to that state when that
-  step spans as few ticks (only the contact turns the body), or on the chord to
-  the next state when the contact comes before it and they are as close. A
-  contact further on from every state has no evidence; the time it may grow
-  over is those ticks, never a delay. A state's span is the sender's, kept
-  within the playback delay of the host's own ticks between the two: stamps far
-  apart buy no time, stamps squeezed together neither speed a step up nor turn a
-  gap into a chord. The gap is the agent's box from the target's at the nearest
-  of these, the target where the claimant's own states, or the host at its take
-  of it, put it at the contact (its states only under an ownership of it whose
-  claims the seat may still make: never once the host took it back and the
-  grace ran out, or recalled it). A target the host shows as it is now is put
-  back along its own velocity by the time since the contact (at most the grace),
-  so a body that flew into the agent's old place is judged where its path had
-  it. The reach is the take slop, the target's bend off that path (sized as the
-  agent's, never more than its travel at its speed now over that time, so a
-  resting target gets none; a target at a claimant's own state gets that
-  travel) and a bend of the agent's path of `SYNC_POLICY_CONTACT_BEND_MS2`
-  (20 m/s^2): 4.4 cm over 4 ticks. The
-  approach is the fastest step of those very states (the step into each, and
-  the chord's) plus the target's speed, never a step elsewhere in the ring: a
-  fast throw that rolls on to a slow touch claims the touch's speed. A step
-  faster than the box's speed is a teleport, never capped: the states before it
-  are dropped, and it starts the evidence over as a point with no step, so the
-  agent is where the host shows it, with no speed and no push until its next
-  step.
-  With no state that close before the contact the gap is INFINITY: a throw whose every flight state
-  the network lost, or that ended before the host heard of it, is a missed
-  effect, never a guessed one. The seam's records carry no pose, so a release
-  cannot stand in. A guest that acknowledges late raises its measured round trip:
-  the cap keeps it from widening a take's or a contact's reach and the grace
-  past 1 s. A seat that left gets nothing of a grace. The seam sets no
-  threshold and judges no effect: the game dedupes per target effect across
-  seats, not per claim key (seat, agent, number, target). After an arbitrated
-  end both seats may get OK for the same contact for up to the grace (1 s at
-  most), and after any end the host's own simulation may meet the same target
-  again. A guest that released a body it only claimed or took cannot know the
-  host's number (a withdrawal or refusal moves none, a crossed grant two) and
-  names none for a re-take until it hears a newer one.
+- **Contact reports.** The owner of a body judges its contacts; the host checks
+  a report with `body_sync_check_contact(seat, agent, epoch)`, the epoch the
+  reporter read from `body_sync_contact_epoch`. The verdicts:
+  - OK while the seat owns the body at that epoch (from `granted` to the
+    current epoch);
+  - OK within the grace after that ownership ended: a round trip, a playback
+    delay and a tick, at most `SYNC_POLICY_GRACE_MAX_S` (1 s). The guest
+    simulates on as owner until she hears of the end, so her honest reports of
+    that time land inside it;
+  - STALE otherwise: an epoch the seat never held, an older ownership than its
+    newest ended one, any ownership from before a seat joined again.
+  `body_sync_contact_epoch` is false while a claim waits: the caller keeps the
+  report until the confirming host state and drops it if she yields, so a
+  report never outruns its claim. The seam judges no geometry and no effect.
+  Effects are idempotent by the game's own dedupe per target across owners
+  and epochs: in the grace after a handover the old owner and the new one may
+  both report one physical contact, and after any end the host's own
+  simulation may meet the same target again.
 
-What the gate promises: a contact claim is consistent with what the
-host itself saw of the claimant's agent at the named contact, its position, step
-and time. It does not stop an owner that really moves its own bodies into a
-target: the owner simulates them, and the host shows that motion. A gap in the evidence is a missed effect, never a false one. A finding
-that breaks this is a bug; anything outside it is out of scope.
-
-The stand plays the game's side of contact claims. The owner of a flying body
-(a throw's settling hold) judges each contact with
-the host's own rule (`stand_rules_impact`). The host applies its own bodies'
-effects at once. A guest sends an impact record (target, agent, the agent's
-`body_sync_contact_number`, the contact's approach speed, the contact's tick)
-on its record lane after that tick's seam records; the parser refuses a tick
-after the record's own stamp or more than `STAND_CONTACT_AGE_MAX_TICKS` (120)
-before it. A body that names no number (a claim not yet
-granted) sends nothing: a missed effect, never a false one. The guest sends
-each key (agent, number, target) once, so a body bouncing on a target claims it
-once and a new throw, under a new number, claims a target that survived again.
-The host refuses a record its parser refuses (counted, dropped, the seat
-stays), a key it judged before, a verdict other than OK, a gap past the
-seam's reach, and a claimed speed past the approach it saw times
-`STAND_IMPACT_SPEED_SCALE` (1.25) plus `STAND_IMPACT_SPEED_SLACK` (0.5 m/s).
-These limits are the stand's policy, not the seam's contract. The target's
-state dedupes across seats: a broken body is gone, a felled one carries the
-knock flag. The host holds each seat's claims of a tick in that seat's own
-queue (64), so one seat's flood costs only its own claims, and it keeps each
-seat's judged keys apart. A guest sends its stand records only once its seam
-records of the tick are all out, so a claim never overtakes its release. Every
-claim the host parses lands in one of `claims_overflow`, `claims_repeat`,
-`claims_rejected`, `claims_idle` (accepted, nothing left to do: no effect, a
-push of a body the host does not simulate) and `claim_effects`, which add up to
-`claims`; `claims_format` counts what the parser refused, and `claims_ended`
-the claims the gate passed after the agent's ownership had ended (a flight a
-heavy door ends sends its release first: `throw_glass_door`). The sweep
+The stand plays the game's side of contact reports. The owner of a flying body
+(a throw's settling hold) judges each contact with the host's own rule
+(`stand_rules_impact`). The host applies its own bodies' effects at once. A
+guest sends an impact record (target, agent, the agent's epoch, the contact's
+speed, the contact's tick) on its record lane; a report of a body whose claim
+waits is held (`STAND_HELD_IMPACTS`, 16) until the claim is confirmed and
+dropped when the body is no longer hers or the report is older than
+`STAND_CONTACT_AGE_MAX_TICKS` (120). The guest sends each key (agent, epoch,
+target) once. The host refuses a record its parser refuses (counted, dropped,
+the seat stays), a key it judged before and a verdict other than OK. The
+target's state dedupes across seats: a broken body is gone, a felled one
+carries the knock flag. The host holds each seat's reports of a tick in that
+seat's own queue (64), so one seat's flood costs only its own. Every report the
+host parses lands in one of `claims_overflow`, `claims_repeat`,
+`claims_rejected`, `claims_idle` (accepted, nothing left to do) and
+`claim_effects`, which add up to `claims`; `claims_format` counts what the
+parser refused, and `claims_ended` the reports the gate passed after the
+agent's ownership had ended (`throw_glass_door`, `recall_flight`). The sweep
 (`test_body_sync_claims --sweep`) throws at the glass from rest and after a
-walk, in both modes: at 100 ms, 20 ms of jitter and 2 % loss, and at 150 ms,
-60 ms and 10 %, every honest claim applies; at 200 ms, 80 ms and 25 % over 24
-seeds, 80 of 89 apply (a contact more than 4 ticks after the last state the
-host took, or a claimed speed above the steps it holds at the contact).
+walk at 100 ms with 2 % loss, 150 ms with 10 % and 200 ms with 25 %.
 
 ## Cues
 
@@ -791,26 +716,10 @@ owed, so `cues_once` fails on a congested run), and a cue that finds a queue
 full of other records is shed itself. A record other than a cue that still
 does not fit is lost, counted, and fails `effects_once`.
 
-The seam's grab claims use the same idea: the host keeps each seat's newest
-claim sequence (one count across its claims and takes, sent in order and once),
-and drops a claim record not ahead of it on the counter's circle as a copy, so a
-copy is never polled and granted twice. A claim the host leaves unanswered
-ends: after `SYNC_POLICY_CLAIM_ANSWER_MAX_S` (3 s, 180 ticks at 60 Hz: the claim
-reaches the host within two graces, its trip and one resend, the answer comes
-back within one more, each grace at most the 1 s evidence cap) the claimant
-releases the body as refused, the same release `body_sync_release` sends (the
-host withdraws the claim, or keeps the body where the release crosses its
-grant), and `body_sync_traffic` counts it in `claim_timeouts`. A grab never
-hangs on a lost answer; an outage longer than 3 s refuses it, and so does a
-host game that defers `body_sync_answer`: a claim it answers more than 3 s
-after the claim was made has already ended as refused on the claimant, and the
-host's grant meets her release. A claim record naming sequence 0 is FORMAT.
-The stand's `one_owner` fails on any such timeout the scenario does not
-expect: a timeout passes only as the refusal of a grab the scenario names
-refused (`expect result <grab> refused`, or `expect one_of refused` with its
-label), matched to that grab by the tick its claim turned back into a copy. A
-cut, stall or deafness that outlasts the limit no longer excuses one on its
-own.
+A grab claim needs no sequence: its epoch orders it. A claim the host has not
+answered is stamped again on every record until a host state settles it, so a
+lost packet only delays it; the game answers when it likes, and a claim an
+assign or another verdict overtook ends with that state.
 
 ## Running the stand
 
@@ -1149,7 +1058,7 @@ placements coming again before the last one closed, and one that never ends is
 the catch-up the law forbids) and `behind_ticks` (max, p95: how many
 owner ticks a copy plays behind its owner's newest; a frozen or late clock shows
 here). A check of a playback metric on a guest with no copy measured fails: no
-sample is no evidence. Each scenario says which of its bounds are derived and
+sample is no measure. Each scenario says which of its bounds are derived and
 from what, and which were measured. Most of `step.count` on the real seam is a
 dynamic hold on the host closing its error at its correction speed (after a cut
 in `cut_short`, at a walk's start in `two_walk`). A guest's body another guest plays through the host
@@ -1339,9 +1248,10 @@ tick cap kept for every tick rate up to 1000 Hz; the wrap; own, refused and
 seen cues; the host's and a relay's window edges; a lane that doubles and
 reorders plays each cue once, strictly forward; held cues due across the wrap
 and in their origin's order. `test_body_sync_authority` (core) runs the
-authority decisions without Box3D: claim records polled once, a claim of the
-first body after 32768 claims of another answered, a claim whose answer is lost
-released as refused exactly past 3 s, contact claims and the host's evidence.
+authority decisions without Box3D: the epoch table (every host intake and guest
+order row), a claim and a release before the verdict, a refusal to a third
+guest, an assign, a seat leaving, and contact reports within and past the
+grace.
 `test_body_sync_policy` (core) runs the policy's flight end and a claim with an
 unknown hold as FORMAT. `test_body_sync_claims` (core) floods the host's queue
 to a guest with cues and hit claims, and runs a guest's catch of another
@@ -1403,12 +1313,11 @@ FUZZ_SEED_DIR=corpus/fuzz_sync_packet ~/g67-fuzz/body-sync/fuzz_sync_packet
 | Harness | Parser | Invariant past "no crash, no UB" |
 | --- | --- | --- |
 | `fuzz_sync_packet` | `sync_packet_read` | every record within the limits; written again, reads back the same records, the rotation within `net_bits_quat_error` at its width |
-| `fuzz_stub_record` | `stub_wire_read_record` | written again, the same bytes; a claim's sequence never 0 |
 | `fuzz_table` | `body_sync_table_check`, `body_sync_table_apply` | the verdict matches every rule `body_sync_table.h` states, read again on its own (slots, generations, a body named once, seats, holds, holders named by their whole id and no loop, flags, scene bodies the joiner has, spawns of a template above the spawn base, poses, rotations within the tolerance and speeds within the limits); a table taken encodes back to the same bytes, and the stub seam applies it into a Box3D world whole, with no assert: every body bound under its entry, rotations normalised, the scene bodies it lacks removed |
 | `fuzz_stand_record` | `stand_record_decode` | every rule `stand_logic.h` states per kind; encoded again, the same bytes; a spawn's normalised rotation keeps the direction sent |
 | `fuzz_cues` | `body_sync_cues_take`, `_make`, `_hold`, `_release`, `_held` | a shadow from `body_sync_cues.h` predicts every verdict, every id made or refused and every cue the hold hands back (order, early) with each origin's held cues, ticks anywhere on the 32-bit circle |
-| `fuzz_authority` | `sync_authority_receive` among honest claims, answers and moves, stamps near or anywhere | a record moves at most the body it names, on the host only to its seat or the host; the host's number rises on every move; a seat that left owns nothing; no claim waits past `SYNC_POLICY_CLAIM_ANSWER_MAX_S` |
-| `fuzz_seam_real` | `body_sync_receive_state` and `_record` on Box3D worlds, payloads to 1200 bytes, stamps near or anywhere | OK or FORMAT only; no Box3D assert; every body's seat and hold in range |
+| `fuzz_authority` | `sync_authority_intake` and `_guest_order` among honest claims, releases, answers and moves, epochs near or anywhere | a record moves at most the body it names, and only to the host; the host's epoch rises on every move; a seat that left owns nothing; with nothing forged, the guest settles on exactly the host's owners and epochs |
+| `fuzz_seam_real` | `body_sync_receive_state` both ways on Box3D worlds, payloads to 1200 bytes, stamps near or anywhere | OK or FORMAT only; no Box3D assert; every body's seat and hold in range |
 
 ## Compatibility
 
@@ -1437,7 +1346,18 @@ host's world plays it on the host's own timeline (a guest keeps one timeline)
 and cues at the host's tick, removing `body_sync_seat_line_tick`,
 `body_sync_cues_relay_tick` and `body_sync_cue_origin_t.relayed_any` and
 `.relayed`, and adds `body_sync_traffic_t.state_records_sent` and the metric
-`records_to_guest` (fields inserted: a layout change); 0.3.0 changed what the seam promises (writes
+`records_to_guest` (fields inserted: a layout change); 0.22.0 moves ownership
+into the state stream by epoch (owner, epoch and an intent NONE, CLAIM or
+RELEASE in every record, `SYNC_PROTOCOL` 9) and judges contact reports by epoch
+and grace, removing the seam's reliable records (their receive, peek and pop
+calls, `body_sync_answer_as`,
+`STUB_RECORD_FORMAT`), claim sequences and timeouts
+(`SYNC_POLICY_CLAIM_ANSWER_MAX_S`; the metrics `claim_timeouts` and
+`late_drops`, fields removed from `body_sync_guest_metrics_t`: a layout
+change), the contact geometry
+(`body_sync_contact_number`, `body_sync_contact_t`, the pose rings and the
+evidence constants) and the stand's impact speed limits; it adds
+`body_sync_contact_epoch` and `STAND_HELD_IMPACTS`; 0.3.0 changed what the seam promises (writes
 clamped to the limits, no inherited holder, stale releases); 0.4.0 added a
 body's damping, a character's facing and activity, motion locks that travel
 with the state, the report printer and the viewer's drawer hook; 0.6.0 the

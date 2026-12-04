@@ -22,9 +22,6 @@ enum {
     BODY_SYNC_FLAG_BITS = 4,
     /* The largest record the seam writes; a capacity below it gets no record. */
     BODY_SYNC_RECORD_MAX = 64,
-    /* A guest's claims and releases queued and not yet popped; past it they answer FULL. The
-       host's records never fill: what it owes a seat is kept per body and the newest is sent. */
-    BODY_SYNC_RECORDS_QUEUED = 256,
     /* Opaque bytes a caller attaches to a body (body_sync_set_data). */
     BODY_SYNC_DATA_MAX = 8,
     /* Shapes per body whose collision mask a copy's class may change (character_category). */
@@ -50,7 +47,6 @@ typedef enum body_sync_result {
     BODY_SYNC_INVALID, /* a call outside the contract: id, seat or role out of range; nothing changed */
     BODY_SYNC_TAKEN,   /* bind: the slot already holds a body */
     BODY_SYNC_UNKNOWN, /* no body under that id, or no such claim pending; nothing changed */
-    BODY_SYNC_FULL,    /* a guest's record queue is full: retry after popping; nothing changed */
     BODY_SYNC_FORMAT,  /* peer bytes refused whole; close that peer */
 } body_sync_result_t;
 
@@ -77,62 +73,41 @@ typedef enum body_sync_authority_mode {
 
 typedef struct body_sync_authority {
     uint8_t seat;    /* the seat that simulates the body */
-    uint16_t number; /* grows on every change the host makes; older numbers lose */
+    uint16_t number; /* the epoch: grows on every move the host makes; older epochs lose */
     body_sync_hold_t hold;
     body_sync_id_t holder; /* the character carrying it, BODY_SYNC_ID_NONE when free */
     bool base_kinematic;   /* the type it takes while nobody holds it (body_sync_set_base_motion) */
 } body_sync_authority_t;
 
 /* A claim that reached the host, in arrival order. Host only; false when none waits. Every
-   claim is polled exactly once unless its claimant released the body or claimed it again
-   first (only its newest claim of a body counts), or left, or the body was unbound. */
+   claim is polled once unless a newer one of the same seat and body replaced it, its seat left,
+   the body was unbound, or another move of the host reached its epoch first. */
 typedef struct body_sync_claim_event {
     body_sync_id_t id;
     uint8_t seat;
-    uint16_t sequence; /* the claimant's own count of its claims, never 0 */
-    uint32_t tick;     /* the claimant's tick when it claimed */
+    uint16_t epoch; /* the epoch the claimant stamps: past the host's own */
+    uint32_t tick;  /* the claimant's tick of the record that carried it */
     body_sync_hold_t hold;
+    /* The claimant let go before an answer came: granted, the body is the host's from her final
+       state; refused, it stays with its owner. */
+    bool release;
 } body_sync_claim_event_t;
 
-/* The host's verdict on a guest's contact claim (body_sync_check_contact). */
+/* The host's verdict on a guest's contact report (body_sync_check_contact). */
 typedef enum body_sync_contact_verdict {
-    /* The seat simulates the agent under that number now, or that ownership ended by its own
-       release or the host's arbitration within the grace. */
+    /* The seat owns the agent at that epoch, or that ownership ended within the grace. */
     BODY_SYNC_CONTACT_OK = 0,
-    /* Nothing to judge: a body, generation, seat or number the host does not know for that seat,
+    /* Nothing to judge: a body, generation, seat or epoch the host does not know for that seat,
        or an end past its grace. */
     BODY_SYNC_CONTACT_STALE,
-    /* The host recalled that ownership (an assign, the seat leaving): its late claims are dropped. */
-    BODY_SYNC_CONTACT_REVOKED,
 } body_sync_contact_verdict_t;
-
-/* The host's own world around a contact claim, metres and m/s; the game sets its thresholds. */
-typedef struct body_sync_contact {
-    /* Between the boxes of the agent and the target, the agent along the nearest path its taken
-       states show (README "Contact claims"). INFINITY when the verdict is STALE or the host took
-       no state of that ownership within the grace. */
-    float gap;
-    /* How far apart they may be after a real touch along that path: the take slop, the target's
-       travel and the path's bend over its time. */
-    float reach;
-    /* The part of `reach` a touch itself adds (Box3D's contact distance, a pose's rounding and turn,
-       with margin): the rest is the evidence's own slop, what a rule judging a reach other than a
-       touch (a grab) adds to that reach instead. */
-    float slop;
-    /* The agent's fastest travel between its taken states, at most max_speed, plus the target's
-       shown speed. */
-    float approach_max;
-    /* The verdict read an ownership that ended, `ended_age_ticks` of the host's ticks ago. */
-    bool ended;
-    uint32_t ended_age_ticks;
-} body_sync_contact_t;
 
 typedef enum body_sync_traffic_kind {
     BODY_SYNC_TRAFFIC_HEADER = 0, /* the seam's own bytes in a packet: counts, ticks, acks */
     BODY_SYNC_TRAFFIC_COPY,       /* poses for interpolated copies */
     BODY_SYNC_TRAFFIC_SIM,        /* poses with velocities a receiver simulates from */
     BODY_SYNC_TRAFFIC_HELD,       /* carried bodies riding their holder's record */
-    BODY_SYNC_TRAFFIC_AUTHORITY,  /* claims, releases, announcements, authority numbers */
+    BODY_SYNC_TRAFFIC_AUTHORITY,  /* every record's block: holds, holders, flags, motion, data */
     BODY_SYNC_TRAFFIC_COUNT,
 } body_sync_traffic_kind_t;
 
@@ -146,24 +121,20 @@ typedef struct body_sync_traffic {
     uint64_t received_bytes[BODY_SYNC_TRAFFIC_COUNT];
     uint32_t packets_sent;
     uint64_t state_records_sent; /* body records in those packets */
-    uint32_t records_sent;
-    uint32_t stale;    /* records naming an unbound id, an old generation, an old tick or number */
-    uint32_t rejected; /* poses of bodies the sender had no authority over */
-    uint32_t refused;  /* packets and records refused with FORMAT */
+    uint32_t stale;    /* records naming an unbound id, an old generation, an old tick or epoch */
+    uint32_t rejected; /* records of bodies the sender had no authority over */
+    uint32_t refused;  /* packets refused with FORMAT */
     /* A budgeted sender's starvation, sent side only: records that were due
        but did not fit a packet, and the most ticks an awake body went between two packets. */
     uint64_t deferred;
     uint32_t stale_max_ticks;
-    /* On a guest, for the host: its claims the host left unanswered past
-       SYNC_POLICY_CLAIM_ANSWER_MAX_S (3 s), released as refused (body_sync_claim). */
-    uint32_t claim_timeouts;
 } body_sync_traffic_t;
 
 /* Who simulates what on this side, and the jumps the seam hid, at one moment
    (body_sync_census). */
 typedef struct body_sync_census {
     uint32_t bound; /* bodies bound here */
-    uint32_t local; /* of them, those this side simulates: under its authority, or claimed and waiting */
+    uint32_t local; /* of them, those this side simulates: its own, or its claim or release waiting */
     /* Bound bodies by the seat whose authority this side knows for them. */
     uint32_t owned[BODY_SYNC_SEATS_MAX];
     /* Jumps since create: a shown copy's physics pose moved onto a received pose by more than

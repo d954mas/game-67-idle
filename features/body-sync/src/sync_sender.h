@@ -15,9 +15,10 @@
      3. due bodies, highest acc first, ties by slot from a cursor that turns every tick.
    A record that does not fit is skipped and the next one tried.
 
-   rate = 1                      held, flying (hold until settled), just hit (its speed changed
-                                 by SYNC_HIT_SPEED in one tick, or its ownership or block
-                                 changed), or its data unacknowledged
+   rate = 1                      urgent (a guest's claim or release waits, or the host owes the
+                                 owner her epoch notice), held, flying (hold until settled), just
+                                 hit (its speed changed by SYNC_HIT_SPEED in one tick, or its
+                                 ownership, intent or block changed), or its data unacknowledged
           SYNC_RATE_MIN + (1 - SYNC_RATE_MIN) * min(1, speed / SYNC_FAST_SPEED)
                                  any other awake body, speed = |v| + SYNC_SPIN_RADIUS * |w|
           SYNC_RATE_REST         asleep, its rest record not acknowledged by this seat
@@ -57,10 +58,11 @@
 
 #include "sync_codec.h"
 
-/* What a record says besides its pose and data: whose state it is and its block. */
+/* What a record says besides its pose and data: whose state it is, its intent and its block. */
 typedef struct sync_word {
     uint8_t owner;
     uint16_t epoch;
+    uint8_t intent;
     sync_rare_t block;
 } sync_word_t;
 
@@ -87,6 +89,7 @@ enum {
    values (its has_data is ignored); the sender limits, picks and quantizes. */
 typedef struct sync_body_input {
     bool present;
+    bool urgent; /* every tick, asleep or not, until the word it carries is answered */
     bool character;
     bool held;
     bool flying;

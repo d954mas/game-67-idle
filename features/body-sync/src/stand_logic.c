@@ -298,11 +298,6 @@ stand_effect_t stand_rules_impact(const stand_target_t *target, float speed) {
     return STAND_EFFECT_NONE;
 }
 
-bool stand_impact_accepts(float gap, float reach, float approach_max, float claimed_speed) {
-    /* NaN fails every comparison, so a non-finite measure refuses. */
-    return gap <= reach && claimed_speed <= approach_max * STAND_IMPACT_SPEED_SCALE + STAND_IMPACT_SPEED_SLACK;
-}
-
 bool stand_claim_keys_has(const stand_claim_keys_t *keys, stand_claim_key_t key) {
     for (uint32_t i = 0; i < keys->count; i++) {
         const stand_claim_key_t *k = &keys->keys[i];

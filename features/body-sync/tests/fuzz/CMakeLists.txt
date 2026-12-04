@@ -37,7 +37,6 @@ function(body_sync_fuzz name)
 endfunction()
 
 body_sync_fuzz(fuzz_sync_packet SOURCES fuzz_sync_packet.c LIBS body_sync_parts)
-body_sync_fuzz(fuzz_stub_record SOURCES fuzz_stub_record.c LIBS body_sync_parts)
 body_sync_fuzz(fuzz_authority SOURCES fuzz_authority.c LIBS body_sync_parts)
 body_sync_fuzz(fuzz_stand_record SOURCES fuzz_stand_record.c LIBS body_sync_stand_logic)
 body_sync_fuzz(fuzz_table SOURCES fuzz_table.c LIBS body_sync)

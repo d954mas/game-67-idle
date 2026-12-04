@@ -1,6 +1,5 @@
-/* The seam's two receive calls (body_sync_receive_state, body_sync_receive_record) on real Box3D
-   worlds. A host and one guest
-   bind the same few bodies (a character of the guest's among them) and play honest ticks
+/* The seam's receive call (body_sync_receive_state) on real Box3D worlds, both ways: ownership
+   rides in the states. A host and one guest bind the same few bodies (a character of the guest's among them) and play honest ticks
    between the hostile bytes, so the bytes meet bodies in every authority state: claimed, held,
    in flight, handed back. Each receive answers OK or FORMAT and never hands Box3D anything it
    asserts on, and every body keeps an owner inside the session and a hold it names.
@@ -8,11 +7,10 @@
    Input: one byte of setup (reserved, ignored), then steps, each an
    operation byte, a two-byte size (little-endian, at most the link's 1200 bytes) and that many
    bytes:
-     0 guest receives a state from the host    1 guest receives a record from the host
-     2 host receives a state from the guest    3 host receives a record from the guest
-     4 an honest tick                          5 an honest action: the guest claims, releases or
-                                                 takes, the host answers or assigns
-   For 0..3 the payload leads with the sender's tick stamp: with bit 7 of the operation byte,
+     0 guest receives a state from the host    1 host receives a state from the guest
+     2 an honest tick                          3 an honest action: the guest claims or releases,
+                                                 the host answers or assigns
+   For 0 and 1 the payload leads with the sender's tick stamp: with bit 7 of the operation byte,
    four bytes of it whole (a stamp anywhere on the 32-bit circle); without, one signed byte that
    moves it from the receiver's tick (-128..127). */
 
@@ -21,7 +19,7 @@
 #include "features/body_sync/body_sync.h"
 #include "fuzz_common.h"
 
-/* LINK_MAX: net-link's unreliable message limit, the most a state packet holds; records are far shorter. */
+/* LINK_MAX: net-link's unreliable message limit, the most a state packet holds. */
 enum { SEATS = 3, GUEST = 1, BODIES = 8, CHARACTER = BODIES - 1, PACKET = 16000, STEPS_MAX = 256, LINK_MAX = 1200 };
 #define CAT_CHARACTER (1ull << 5)
 
@@ -110,7 +108,7 @@ static void states(side_t *from, side_t *to, keep_fn keep) {
     uint8_t seat = to->seat, from_seat = from->seat;
     for (int guard = 0; guard < 16 && body_sync_write_state(from->sync, seat, packet, PACKET, &size); guard++) {
         if (keep) {
-            keep(to == &guest ? 0 : 2, packet, size);
+            keep(to == &guest ? 0 : 1, packet, size);
         }
         /* Hostile bytes accepted earlier may leave the honest side out of step: FORMAT is then a
            refusal, not a fault. */
@@ -121,25 +119,12 @@ static void states(side_t *from, side_t *to, keep_fn keep) {
     }
 }
 
-static void records(side_t *from, side_t *to, keep_fn keep) {
-    uint32_t size = 0;
-    for (int guard = 0; guard < 512 && body_sync_peek_record(from->sync, to->seat, packet, PACKET, &size); guard++) {
-        if (keep) {
-            keep(to == &guest ? 1 : 3, packet, size);
-        }
-        expect_ok_or_format(body_sync_receive_record(to->sync, from->seat, tick_no, packet, size));
-        body_sync_pop_record(from->sync, to->seat);
-    }
-}
-
 static void honest_tick(keep_fn keep) {
     tick_no++;
     step(&host);
     step(&guest);
     states(&host, &guest, keep);
     states(&guest, &host, keep);
-    records(&host, &guest, keep);
-    records(&guest, &host, keep);
 }
 
 static void honest_action(uint8_t what, uint8_t which) {
@@ -273,7 +258,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     size_t at = 1;
     for (uint32_t steps = 0; steps < STEPS_MAX && at + 3 <= size; steps++) {
         uint8_t code = data[at];
-        uint8_t op = code % 6;
+        uint8_t op = code % 4;
         uint32_t n = (uint32_t)(data[at + 1] | (data[at + 2] << 8)) % (LINK_MAX + 1u);
         at += 3;
         if (n > size - at) {
@@ -282,7 +267,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         const uint8_t *bytes = data + at;
         at += n;
         uint32_t stamp = tick_no;
-        if (op <= 3) {
+        if (op <= 1) {
             if ((code & 0x80u) && n >= 4) {
                 stamp = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
                 bytes += 4;
@@ -298,15 +283,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             expect_ok_or_format(body_sync_receive_state(guest.sync, BODY_SYNC_SEAT_HOST, stamp, bytes, n));
             break;
         case 1:
-            expect_ok_or_format(body_sync_receive_record(guest.sync, BODY_SYNC_SEAT_HOST, stamp, bytes, n));
-            break;
-        case 2:
             expect_ok_or_format(body_sync_receive_state(host.sync, GUEST, stamp, bytes, n));
             break;
-        case 3:
-            expect_ok_or_format(body_sync_receive_record(host.sync, GUEST, stamp, bytes, n));
-            break;
-        case 4:
+        case 2:
             honest_tick(NULL);
             break;
         default:

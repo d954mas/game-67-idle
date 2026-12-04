@@ -375,11 +375,11 @@ static const struct {
     {"claims.count", STAND_UNIT_COUNT},          {"claims_rejected.count", STAND_UNIT_COUNT}, {"claims_format.count", STAND_UNIT_COUNT},
     {"claims_repeat.count", STAND_UNIT_COUNT},   {"claim_effects.count", STAND_UNIT_COUNT},   {"claims_overflow.count", STAND_UNIT_COUNT},
     {"claims_idle.count", STAND_UNIT_COUNT},     {"carry_gap.max", STAND_UNIT_LENGTH},       {"join_drift.max", STAND_UNIT_LENGTH},       {"claims_ended.count", STAND_UNIT_COUNT},
-    {"own_ticks.max", STAND_UNIT_TICKS},         {"late_drops.count", STAND_UNIT_COUNT},
+    {"own_ticks.max", STAND_UNIT_TICKS},
     {"cues_played.count", STAND_UNIT_COUNT},     {"cues_expected.count", STAND_UNIT_COUNT},   {"cue_echoes.count", STAND_UNIT_COUNT},
     {"cue_seen.count", STAND_UNIT_COUNT},        {"cue_refused.count", STAND_UNIT_COUNT},
     {"cues_heard.count", STAND_UNIT_COUNT},      {"cue_early.count", STAND_UNIT_COUNT},       {"cue_shed.count", STAND_UNIT_COUNT},
-    {"cue_lead_ticks.max", STAND_UNIT_TICKS},    {"cue_late_ticks.max", STAND_UNIT_TICKS},    {"cue_capped.count", STAND_UNIT_COUNT},    {"claim_timeouts.count", STAND_UNIT_COUNT},
+    {"cue_lead_ticks.max", STAND_UNIT_TICKS},    {"cue_late_ticks.max", STAND_UNIT_TICKS},    {"cue_capped.count", STAND_UNIT_COUNT},
     {"cue_implausible.count", STAND_UNIT_COUNT},
     {"send_rate.min", STAND_UNIT_COUNT},         {"send_tries.min", STAND_UNIT_COUNT},         {"send_shortfall.end", STAND_UNIT_COUNT},
 };
@@ -642,8 +642,6 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = m->cue_lead_ticks_max;
         } else if (strcmp(name, "cue_late_ticks.max") == 0) {
             v = m->cue_late_ticks_max;
-        } else if (strcmp(name, "claim_timeouts.count") == 0) {
-            v = (double)m->claim_timeouts;
         } else if (strcmp(name, "cue_capped.count") == 0) {
             v = (double)m->cue_capped;
         } else if (strcmp(name, "cue_implausible.count") == 0) {
@@ -654,8 +652,6 @@ bool stand_metric_value(const body_sync_report_t *report, const stand_metrics_t 
             v = (double)m->send_tries_min;
         } else if (strcmp(name, "send_shortfall.end") == 0) {
             v = (double)m->send_shortfall_end;
-        } else if (strcmp(name, "late_drops.count") == 0) {
-            v = (double)m->late_drops;
         } else if (strcmp(name, "step.count") == 0) {
             v = (double)m->step_count;
         } else if (strcmp(name, "snap.count") == 0) {
@@ -1000,9 +996,6 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         key(&j, "cue_late_ticks_max");
         number(&j, gm->cue_late_ticks_max);
         put(&j, ",");
-        key(&j, "claim_timeouts");
-        putf(&j, "%u", gm->claim_timeouts);
-        put(&j, ",");
         key(&j, "cue_capped");
         putf(&j, "%u", gm->cue_capped);
         put(&j, ",");
@@ -1068,9 +1061,9 @@ bool stand_json_write(const body_sync_report_t *r, const stand_metrics_t *m, boo
         number(&j, gm->loss);
         put(&j, "},");
         key(&j, "seam");
-        putf(&j, "{\"refused\":%u,\"stale\":%u,\"rejected\":%u,\"late_drops\":%u,\"deferred\":%llu,\"stale_max_ticks\":%u,"
+        putf(&j, "{\"refused\":%u,\"stale\":%u,\"rejected\":%u,\"deferred\":%llu,\"stale_max_ticks\":%u,"
                  "\"flush_over_limit\":%u,\"packets_to_guest\":%u,\"records_to_guest\":%llu}",
-             gm->refused, gm->stale, gm->rejected, gm->late_drops, (unsigned long long)gm->deferred, gm->stale_max_ticks,
+             gm->refused, gm->stale, gm->rejected, (unsigned long long)gm->deferred, gm->stale_max_ticks,
              gm->flush_over_limit, gm->packets_to_guest, (unsigned long long)gm->records_to_guest);
         if (with_series && m) {
             series(&j, m, g);

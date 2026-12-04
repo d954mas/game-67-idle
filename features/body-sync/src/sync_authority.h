@@ -1,63 +1,52 @@
 #ifndef BODY_SYNC_SYNC_AUTHORITY_H
 #define BODY_SYNC_SYNC_AUTHORITY_H
 
-/* Who simulates each body: claims, answers, releases, forced moves, seats leaving, and the
-   reliable records that carry them, with the bytes of stub_wire's record format. Pure C, no
-   Box3D: the shell asks it and reports what it received; it never touches a body.
+/* Who simulates each body, carried in the state stream: every record names its owner and epoch,
+   a guest's also its intent (sync_intent_t). Pure C, no Box3D: the shell asks it and reports what
+   it received; it never touches a body.
 
-   A body that becomes local continues the last owner's: its flags, hold and (for a seat that
-   left) holder from the newest state received, now; its motion type, locks and velocities at
-   the shell's next apply, which `resume` asks for. The records that move authority (a grant, a
-   forced move, a release) carry the body's flags, motion type and locks as its owner left
-   them, and those win over the state received, which may not have arrived yet. A claimant
-   keeps on top what it changed itself since its claim: the flags bit by bit, the motion type
-   and the locks, each apart. The host's records carry its body as it is when it answers or
-   moves it: the shell notes the live motion first (sync_authority_note_motion). */
+   The host keeps per body (owner, epoch, granted): every move it makes grows the epoch, and it
+   takes the owner's states stamped granted..epoch, so a verdict on another seat's claim never
+   strands the carrier. A guest claims by stamping (self, epoch + 1, CLAIM) on every record until
+   a host state answers; it releases by stamping (self, one past its newest epoch, RELEASE) with
+   its final state until the host's state reaches that epoch. The host's verdict on a claim at an
+   epoch past its own moves to that epoch: granted to the claimant, refused to the owner it has.
+   A guest yields to any host state at or past the epoch it stamps that names another owner; one
+   that names it confirms its claim, or renumbers the ownership its release ends, which then goes
+   again past it; an older one is late. Epochs compare on the 16-bit circle.
+   After every move the host sends a guest owner her own body (the epoch notice: its block counts,
+   its pose not) until it hears her stamp that epoch with no intent.
+
+   A body that becomes local continues the last owner's: its flags, hold, data and base from the
+   newest block received, its motion type, locks and velocities at the shell's next apply, which
+   `resume` asks for. A claimant's records carry no word on the block: on its grant it takes the
+   notice's block but for what it changed itself since its claim (the flags bit by bit, the
+   holder, the base type, the locks and the data, each apart). */
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include "features/body_sync/body_sync_types.h"
-#include "stub_wire.h"
+#include "sync_codec.h"
 #include "sync_policy.h"
-
-/* A state the host took of a guest's body: where, the sender's tick, the host's tick. The ring
-   keeps enough of them to span a contact claim's grace at the full state rate of a flying body
-   under the slowest honest path (README "Contact claims"). An agent (a character) also keeps an
-   older ring that spans the claim's whole lag (SYNC_POLICY_CLAIM_LAG_GRACES, at most
-   SYNC_POLICY_EVIDENCE_AGE_MAX_S): its contacts are claimed by records the lane may resend, and a
-   character goes out every tick, so 12 states are 200 ms of it. */
-enum { SYNC_AUTHORITY_POSES = 12, SYNC_AUTHORITY_AGENT_POSES = 64, SYNC_AUTHORITY_AGENTS = 16 };
-typedef struct sync_authority_pose {
-    float position[3];
-    float step[3]; /* metres a tick from the state before it in the ring; 0 without a span */
-    uint32_t tick, host_tick;
-    /* The sender's tick of the state the step came from: a chord joins two states only where one
-       followed the other, never across states an agent's older ring skipped. */
-    uint32_t prev_tick;
-    /* Ticks from the state before it: the sender's span, within the jitter granted of the host's
-       own, at least one. 0 for the first state of the ring: a step faster than the box's speed
-       starts the ring over at its state, no evidence of a path into it. */
-    uint32_t span;
-} sync_authority_pose_t;
 
 typedef struct sync_authority_body {
     bool bound;
     uint16_t generation;
-    uint8_t seat;
-    uint16_t number;
+    uint8_t seat;     /* the owner; on a guest the host's word as last heard */
+    uint16_t number;  /* the epoch; on a guest the newest heard */
+    uint16_t granted; /* host: the epoch the owner's ownership began; her records count from it */
+    bool notice;      /* host: a guest owner not yet heard at `number`, who is sent her own body */
+    uint8_t intent;   /* guest: sync_intent_t of its records, NONE but while a claim or release waits */
+    uint16_t stamp;   /* guest: the epoch its records carry while the intent waits */
     uint8_t hold;
     body_sync_id_t holder;
     body_sync_id_t last_holder; /* a settled hold ignores contacts with the character that let it go */
     uint8_t flags;
-    bool claim_pending;   /* guest: simulating optimistically until the host answers claim_seq */
-    uint16_t claim_seq;
-    uint32_t claim_tick; /* guest: this endpoint's tick when it made claim_seq */
-    bool holder_mine;     /* guest: the caller set the holder since this endpoint became local */
-    uint16_t granted_seq; /* host: the claim the current owner was granted, 0 after any other move */
-    bool resume;          /* became local: the shell continues it from the newest state at apply */
-    /* The newest state received for the body, as far as authority reads it. */
+    bool holder_mine; /* the caller set the holder since this endpoint became local */
+    bool resume;      /* became local: the shell continues it from the newest state at apply */
+    /* The newest block received for the body, as far as authority reads it. */
     bool has_in;
     uint8_t in_hold;
     body_sync_id_t in_holder;
@@ -68,17 +57,12 @@ typedef struct sync_authority_body {
     bool kinematic;
     uint8_t locks;
     /* The type the body takes while nobody holds it, apart as flags are: this endpoint's own
-       (the bind's, a record's, what it set: sync_authority_set_base_motion), and the owner's as
-       last received, which a copy reads and a claim starts from. A refused optimistic claim then
-       leaves nothing of its own behind, and the owner's word is never lost to it. */
+       (the bind's, a notice's, what it set: sync_authority_set_base_motion), and the owner's as
+       last received, which a copy reads and a claim starts from. */
     bool base_kinematic;
     bool in_base_kinematic;
     bool base_mine; /* the owner set it since this endpoint became local */
-    /* Host: a counted release's tick, the sender's stamp, until the next resume reads it or another
-       move of the body forgets it: whether the newest state received is the owner's last. */
-    bool released;
-    uint32_t released_tick;
-    /* A record's locks to continue from at the next resume. */
+    /* A notice's locks to continue from at the next resume. */
     bool take_motion;
     uint8_t take_locks;
     /* What the shell set at the last resume, to tell the owner's own changes since. */
@@ -86,74 +70,32 @@ typedef struct sync_authority_body {
     bool applied_kinematic;
     uint8_t applied_locks;
     uint8_t flags_mine; /* the flag bits set_flags changed since this endpoint became local */
-    /* The opaque bytes: a local body's, and the newest received; a new owner keeps its own
-       once it set them since its claim, as with flags. */
     uint8_t data_size;
-    uint8_t data[STUB_DATA_MAX];
+    uint8_t data[BODY_SYNC_DATA_MAX];
     uint8_t in_data_size;
-    uint8_t in_data[STUB_DATA_MAX];
+    uint8_t in_data[BODY_SYNC_DATA_MAX];
     bool data_mine;
-    bool locks_mine;     /* the owner changed the locks since the last resume */
-    uint8_t number_lag; /* guest: sync_number_lag_t, what the host's number is against b->number */
-    /* Host: the owner's newest states the shell took, a ring of SYNC_AUTHORITY_POSES of one
-       ownership (seat and number): the only evidence of where its contacts can be, since the
-       velocities it declares are its own word. Kept past the ownership's end for its claims. */
-    uint8_t pose_seat;
-    uint16_t pose_number;
-    uint8_t pose_count, pose_next;
-    sync_authority_pose_t poses[SYNC_AUTHORITY_POSES];
-    uint8_t agent_ring; /* host: its agent ring's index plus one (sync_authority_set_agent), 0 none */
+    bool locks_mine; /* the owner changed the locks since the last resume */
 } sync_authority_body_t;
 
-/* Host: an agent's older taken states, every `agent_stride`-th of one ownership's, starting over
-   with the body's ring (an ownership's first state, a teleport). Its states are those the ring
-   holds as they were taken, so each keeps the step from the state before it in the stream. */
-typedef struct sync_authority_agent_ring {
-    bool used;
-    uint8_t count, next;
-    sync_authority_pose_t poses[SYNC_AUTHORITY_AGENT_POSES];
-} sync_authority_agent_ring_t;
-
-/* Guest: what its release did to the host's number, until it hears a newer one. */
-typedef enum sync_number_lag {
-    SYNC_LAG_NONE = 0,
-    SYNC_LAG_ONE,     /* it released a body it owned: the host's move adds one */
-    /* It released a body it only claimed or took: the host withdrew or refused that (no move),
-       or granted it and then took the release (two), or still owes a crossed release's move. */
-    SYNC_LAG_UNKNOWN,
-} sync_number_lag_t;
-
+/* Host: a guest's claim waiting for the game's answer. A release from a seat that does not own
+   the body is a claim too, whose grant takes its final state and hands the body to the host. */
 typedef struct sync_authority_pending {
     bool active;
     bool polled;
-    uint16_t sequence;
+    bool release;
+    uint16_t epoch;
     uint8_t hold;
     uint32_t tick;
     uint32_t order;
+    sync_record_t final; /* release: the claimant's state to go on from */
 } sync_authority_pending_t;
 
-enum { SYNC_AUTHORITY_RECORD_BYTES = STUB_RECORD_BYTES_MAX, SYNC_AUTHORITY_OWED_WORDS = BODY_SYNC_BODIES_MAX / 64 };
-
-/* How a guest's ownership of a body ended, for its contact claims (sync_authority_check_contact). */
-typedef enum sync_authority_end {
-    SYNC_END_NONE = 0,
-    SYNC_END_VOLUNTARY,  /* its own release: a flight's return at contact or rest, a let-go */
-    /* The host settled a contest: its take-back or claim, a grant or take to another seat. The
-       guest simulates on as owner until it hears, so its claims of that time are honest. */
-    SYNC_END_ARBITRATED,
-    /* The host recalled it (an assign, to any seat; the seat left): late claims are dropped. */
-    SYNC_END_REVOKED,
-} sync_authority_end_t;
-
+/* Host: a guest's ownership of a body that ended, the epochs it held and when. */
 typedef struct sync_authority_ended {
-    uint16_t number;
-    uint8_t how;   /* sync_authority_end_t */
-    bool has_pose; /* the host took a state of that ownership from the seat */
-    uint32_t tick; /* the host's `now` at the end */
-    /* The seat's last state the host took and the fastest step its taken states showed (metres a
-       tick): the evidence left once another ownership's states replaced the ring. */
-    sync_authority_pose_t pose;
-    float travel;
+    bool valid;
+    uint16_t from, to;
+    uint32_t tick;
 } sync_authority_ended_t;
 
 typedef struct sync_authority {
@@ -161,47 +103,19 @@ typedef struct sync_authority {
     uint8_t seats;
     bool joined[BODY_SYNC_SEATS_MAX];
     sync_authority_body_t bodies[BODY_SYNC_BODIES_MAX];
-    /* guest: claims and releases to the host, in order */
-    uint8_t queue[BODY_SYNC_RECORDS_QUEUED][SYNC_AUTHORITY_RECORD_BYTES];
-    uint8_t queue_size[BODY_SYNC_RECORDS_QUEUED];
-    uint32_t queue_head, queue_count;
-    uint16_t claim_counter;
-    /* host: claims, and what each seat is owed (a body's latest authority, the answer to its claim) */
     sync_authority_pending_t pending[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
     uint32_t pending_count, order;
-    uint64_t owed[BODY_SYNC_SEATS_MAX][SYNC_AUTHORITY_OWED_WORDS];
-    uint16_t answer[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
-    /* The newest claim sequence taken from each seat, 0 none: a seat counts its claims and takes
-       in one sequence and sends them in order and once, so the next is one step on and a claim not
-       ahead of the last is a copy, never polled again. */
-    uint16_t claim_heard[BODY_SYNC_SEATS_MAX];
-    bool forced[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX]; /* the owed move answers no claim */
     uint32_t holders_refused; /* guest: carriers refused when a body stopped being local, counted as stale */
-    uint32_t claims_expired; /* guest: claims released unanswered past SYNC_POLICY_CLAIM_ANSWER_MAX_S */
     uint32_t now;
-    /* Host: `now` when the host last took a state from each seat. A resting body sends none, so
-       its last state stands only while its seat is still heard. */
-    uint32_t heard[BODY_SYNC_SEATS_MAX];
-    /* Host: each seat's newest ownership of each body that ended, kept through a leave until the
+    /* Host: each seat's newest ended ownership of each body, kept through a leave until the
        body is bound again or the seat joins after one. */
     sync_authority_ended_t ended[BODY_SYNC_SEATS_MAX][BODY_SYNC_BODIES_MAX];
-    /* Per slot, for the generation bound there last (kept through its unbind): what this side
-       dropped of each seat's bytes speaking for an ownership it does not hold for that seat
-       (body_sync_old_owner_drops). */
-    uint16_t old_owner_generation[BODY_SYNC_BODIES_MAX];
-    uint32_t old_owner_drops[BODY_SYNC_BODIES_MAX][BODY_SYNC_SEATS_MAX];
     /* Host: per slot and generation modulo 16, `now` at its last unbind (a bit in unbound_ever
        once there was one); bind refuses that generation modulo 16 for rebind_ticks after it
        (sync_policy_rebind_ticks), set by the shell, and no other. */
     uint32_t unbound_tick[BODY_SYNC_BODIES_MAX][16];
     uint16_t unbound_ever[BODY_SYNC_BODIES_MAX];
     uint32_t rebind_ticks;
-    /* Host: the agents' older rings, and the sender ticks between two states kept there
-       (sync_policy_agent_stride), set by the shell. A body past SYNC_AUTHORITY_AGENTS agents keeps
-       only its ring: an older contact of it is a missed one. */
-    sync_authority_agent_ring_t agent_rings[SYNC_AUTHORITY_AGENTS];
-    uint32_t agent_stride;
-    uint32_t agents_unringed; /* agents bound while every older ring was in use (body_sync_agent_overflow) */
     char *error; /* the shell's last-error text, written on INVALID */
     size_t error_size;
 } sync_authority_t;
@@ -209,10 +123,9 @@ typedef struct sync_authority {
 void sync_authority_init(sync_authority_t *a, uint8_t self, uint8_t seats, char *error, size_t error_size);
 bool sync_authority_is_host(const sync_authority_t *a);
 
-/* Joining forgets what the seat was owed and its claims and starts its take budget full; a join
-   after a leave (not a repeated one) also forgets its ended ownerships. Leaving forgets the rest
-   too, and on the host every body of that seat returns to the host with its received hold and
-   holder, an end the seat's contact claims read as revoked. */
+/* Joining forgets the seat's claims; a join after a leave (not a repeated one) also forgets its
+   ended ownerships. Leaving forgets its claims too, and on the host every body of that seat moves
+   to the host with its received hold and holder. */
 void sync_authority_seat_joined(sync_authority_t *a, uint8_t seat);
 void sync_authority_seat_left(sync_authority_t *a, uint8_t seat);
 
@@ -221,15 +134,13 @@ void sync_authority_seat_left(sync_authority_t *a, uint8_t seat);
 body_sync_result_t sync_authority_bind(sync_authority_t *a, body_sync_id_t id, uint8_t seat, uint16_t number);
 /* Every other body that names it as its holder lets go: `freed` (when not NULL) gets a bit for
    each such body that is local here, whose motion the shell then sets by the rule. */
-body_sync_result_t sync_authority_unbind(sync_authority_t *a, body_sync_id_t id, uint64_t freed[SYNC_AUTHORITY_OWED_WORDS]);
-
-/* Host: `agent` gives the body an older ring of its taken states (a character, whose contacts
-   are claimed), or takes it away. False when every agent ring is in use. */
-bool sync_authority_set_agent(sync_authority_t *a, body_sync_id_t id, bool agent);
+enum { SYNC_AUTHORITY_SLOT_WORDS = BODY_SYNC_BODIES_MAX / 64 };
+body_sync_result_t sync_authority_unbind(sync_authority_t *a, body_sync_id_t id, uint64_t freed[SYNC_AUTHORITY_SLOT_WORDS]);
 
 /* NULL when nothing is bound under `id` (slot, generation). */
 sync_authority_body_t *sync_authority_body(sync_authority_t *a, body_sync_id_t id);
 const sync_authority_body_t *sync_authority_body_const(const sync_authority_t *a, body_sync_id_t id);
+/* This side simulates it: it owns it, or a claim or release of it waits. */
 bool sync_authority_local(const sync_authority_t *a, const sync_authority_body_t *b);
 /* Fills bound, local and owned of a census; the jumps are the implementation's. */
 void sync_authority_census(const sync_authority_t *a, body_sync_census_t *out);
@@ -242,50 +153,63 @@ bool sync_authority_holder_ok(const sync_authority_t *a, body_sync_id_t id, body
 /* The body_sync.h calls of the same names, with the same results. */
 body_sync_result_t sync_authority_claim(sync_authority_t *a, body_sync_id_t id, body_sync_hold_t hold);
 body_sync_result_t sync_authority_release(sync_authority_t *a, body_sync_id_t id);
-/* Guest, at apply: a claim the host has not answered within SYNC_POLICY_CLAIM_ANSWER_MAX_S is
-   released as refused, as sync_authority_release does (the host withdraws it, or keeps the body
-   where the release crosses its grant). A release the full queue refuses tries again next tick. */
-void sync_authority_expire_claims(sync_authority_t *a, uint32_t tick_hz);
 bool sync_authority_poll(sync_authority_t *a, body_sync_claim_event_t *out);
-/* `grant_as`: the hold the host grants under, SYNC_AUTHORITY_AS_CLAIMED for the claim's own;
-   any other than a claimable hold (until release, until settled) is INVALID and answers nothing. */
-enum { SYNC_AUTHORITY_AS_CLAIMED = 0xFF };
-body_sync_result_t sync_authority_answer(sync_authority_t *a, const body_sync_claim_event_t *claim, bool granted, uint8_t grant_as);
+/* A granted release (sync_authority_pending_t) sets *commit to the final state the host goes
+   on from, valid until the next intake; NULL otherwise. */
+body_sync_result_t sync_authority_answer(sync_authority_t *a, const body_sync_claim_event_t *claim, bool granted, const sync_record_t **commit);
 body_sync_result_t sync_authority_assign(sync_authority_t *a, body_sync_id_t id, uint8_t seat, body_sync_hold_t hold);
 body_sync_result_t sync_authority_set_holder(sync_authority_t *a, body_sync_id_t id, body_sync_id_t holder);
 body_sync_result_t sync_authority_set_flags(sync_authority_t *a, body_sync_id_t id, uint8_t flags);
-uint8_t sync_authority_flags(const sync_authority_t *a, body_sync_id_t id);
 body_sync_result_t sync_authority_set_data(sync_authority_t *a, body_sync_id_t id, const void *data, uint32_t size);
-/* A local body's bytes, or a copy's newest received. */
-uint32_t sync_authority_data(const sync_authority_t *a, body_sync_id_t id, void *out, uint32_t capacity);
 
-/* Host: the shell took a state of the body from its owner `seat` stamped with that sender's
-   `tick`, at the host's `a->now`: the evidence of that ownership's contact claims. A state of
-   another ownership starts the ring over. Its span is the sender's, kept within `jitter_ticks`
-   (the spread its playback delay already absorbs) of the host's own, and at least a tick; its
-   step divides by it. Stamps close together neither speed a step up nor turn a gap into a short
-   chord, stamps far apart buy no time. A step past `max_step` (metres a tick: the box's speed) is
-   a teleport, refused as evidence (span 0), never capped. */
-void sync_authority_received_pose(sync_authority_t *a, sync_authority_body_t *b, uint8_t seat, uint32_t tick, uint32_t jitter_ticks,
-                                  float max_step, const float position[3]);
-/* The shell stored a newer state of the body: what a take inherits from it. A holder that is
-   no bound body here, or closes a loop in this endpoint's view, is an ordering effect (the holder's
-   own bind or state still on its way) and reads as none: false then, for the shell to count as
-   stale. A holder that is the body itself is malformed, refused before (sync_authority_self_held). */
+/* What a record of a local body says of its ownership: owner, epoch and intent. */
+void sync_authority_stamp(const sync_authority_t *a, const sync_authority_body_t *b, uint8_t *owner, uint16_t *epoch, uint8_t *intent);
+/* The body goes out every tick: a guest's claim or release waits, or the host owes its owner the
+   notice. */
+bool sync_authority_urgent(const sync_authority_t *a, const sync_authority_body_t *b);
+
+/* Guest: a host state of the body names `owner` at `epoch`. */
+typedef enum sync_state_order {
+    SYNC_ORDER_LATE = 0,  /* older than the ownership this side holds or stamps: dropped */
+    SYNC_ORDER_COPY,      /* a copy's state, to play */
+    SYNC_ORDER_LOCAL,     /* the body is local here and stays so (a release re-stamped past it); the state's pose is not its own */
+    SYNC_ORDER_GRANTED,   /* local from now on: its claim was granted, sync_authority_adopt keeping its own */
+    SYNC_ORDER_ASSIGNED,  /* local from now on by the host's move: sync_authority_adopt, whole */
+} sync_state_order_t;
+sync_state_order_t sync_authority_guest_order(sync_authority_t *a, sync_authority_body_t *b, uint8_t owner, uint16_t epoch);
+/* A notice's block (`holder` as this side names it) becomes the body's, but for what this side
+   changed since its claim when `keep_own`. */
+void sync_authority_adopt(sync_authority_t *a, sync_authority_body_t *b, const sync_rare_t *block, body_sync_id_t holder, bool keep_own);
+
+/* Host: a guest's record of the body. */
+typedef enum sync_intake {
+    SYNC_INTAKE_REJECT = 0, /* nothing of it counts */
+    SYNC_INTAKE_STATE,      /* the owner's state, pose and block */
+    SYNC_INTAKE_POSE,       /* the owner's pose; its block is a claimant's, the host keeps its own */
+    SYNC_INTAKE_RELEASED,   /* the owner's final state: the body is the host's from it */
+    SYNC_INTAKE_CLAIM,      /* a claim waits for the game (sync_authority_poll) */
+} sync_intake_t;
+sync_intake_t sync_authority_intake(sync_authority_t *a, sync_authority_body_t *b, uint8_t seat, uint32_t tick, const sync_record_t *record);
+
+/* The shell stored a newer block of the body. A holder that is no bound body here, or closes a
+   loop in this endpoint's view, is an ordering effect (the holder's own bind or state still on its
+   way) and reads as none: false then, for the shell to count as stale. */
 bool sync_authority_received(sync_authority_t *a, sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags);
-/* The newest data bytes received for a copy. */
 void sync_authority_received_data(sync_authority_body_t *b, uint8_t size, const uint8_t *data);
 /* A copy's motion as received (known false: never received). */
 void sync_authority_received_motion(sync_authority_body_t *b, bool known, bool kinematic, uint8_t locks);
-/* The owner's base type as received; taken whether or not the body is local here. */
 void sync_authority_received_base(sync_authority_body_t *b, bool base_kinematic);
 /* The base type as this endpoint reads it: its own for a local body, the owner's for a copy. */
 bool sync_authority_base(const sync_authority_t *a, const sync_authority_body_t *b);
+/* The block as this side has it: its own for a local body or none received, else the newest
+   received. On the host, a guest's body's block as the host holds it, which the notice carries. */
+uint8_t sync_authority_flags(const sync_authority_t *a, body_sync_id_t id);
+uint32_t sync_authority_data(const sync_authority_t *a, body_sync_id_t id, void *out, uint32_t capacity);
+void sync_authority_block(const sync_authority_t *a, const sync_authority_body_t *b, sync_rare_t *out);
 
 /* A local body's motion as the shell read it at collect. */
 void sync_authority_note_motion(sync_authority_t *a, sync_authority_body_t *b, bool kinematic, uint8_t locks);
-/* The motion type of a body this endpoint gains or keeps authority over, on every seam and every
-   path (a claim, a grant, a take-back, a release, a timeout, a seat's leave, a forced move): held,
+/* The motion type of a body this endpoint gains or keeps authority over, on every path: held,
    kinematic, its holder drives it; else its base type. The current type received is never
    adopted: a held body goes out kinematic, and a new owner without its holder would keep it
    kinematic with nothing to move it. */
@@ -295,15 +219,15 @@ body_sync_result_t sync_authority_set_base_motion(sync_authority_t *a, body_sync
 /* After sync_authority_bind: the hold, holder, flags and base type the body starts with (a late
    joiner's table carries the host's). */
 void sync_authority_bound_as(sync_authority_t *a, sync_authority_body_t *b, uint8_t hold, body_sync_id_t holder, uint8_t flags, bool base_kinematic);
-/* The locks a resume continues from: a record's, else the state received, else the bind's. */
+/* The locks a resume continues from: a notice's, else the state received, else the bind's. */
 uint8_t sync_authority_resume_locks(const sync_authority_body_t *b, bool received_known, uint8_t received_locks, uint8_t bound_locks);
 /* The shell set this motion at a resume. */
 void sync_authority_applied(sync_authority_body_t *b, bool kinematic, uint8_t locks);
 
 /* The seats a body's state goes to this tick (bit per seat): a guest sends what it simulates
-   to the host; the host sends each joined guest every body that guest does not simulate, a
-   guest's own body only when it has a state of it to relay. */
-uint8_t sync_authority_route(const sync_authority_t *a, uint32_t slot, bool have_state);
+   to the host; the host sends each joined guest every body that guest does not own, and the
+   owner her own while the notice is owed. */
+uint8_t sync_authority_route(const sync_authority_t *a, uint32_t slot);
 /* How a copy is held here: on the host a body a guest simulates stays dynamic with its own
    mass, its velocity corrected toward the guest's state, so it pushes light bodies and is held
    by heavy ones; unless the owner holds it kinematic (carried), and everywhere else, a copy is
@@ -323,107 +247,20 @@ bool sync_authority_sends_sim(const sync_authority_t *a);
 
 /* A local body with a settled hold, after the step: asleep, or touched a moving body other
    than its last holder. The policy decides (sync_policy_flight_returns): true when the hold
-   ended (see sync_authority_settled). */
+   ended: the host keeps the body with no hold, a guest releases it. */
 bool sync_authority_settle(sync_authority_t *a, body_sync_id_t id, bool asleep, bool touched_moving, uint32_t age);
 
-/* Host: whether `seat` may claim a contact of `agent` under `number` (body_sync_check_contact,
-   the ownership half): every argument untrusted, anything unknown STALE. A voluntary or
-   arbitrated end counts for `grace_ticks` of `now` after it. *ended names the end the verdict
-   read, NULL while the seat owns the agent or for STALE. */
-body_sync_contact_verdict_t sync_authority_check_contact(const sync_authority_t *a, uint8_t seat, body_sync_id_t agent, uint16_t number,
-                                                         uint32_t grace_ticks, const sync_authority_ended_t **ended);
-/* What the host's world says around a contact or a take, for sync_authority_contact_measure:
-   the target's box and speed (m/s), the agent's box less its position (where it sits around a
-   pose), and the limits. */
-typedef struct sync_contact_scene {
-    float target_lo[3], target_hi[3];
-    float agent_lo[3], agent_hi[3];
-    float target_speed;
-    /* A contact claim of a body the host shows now (`rewind`): its velocity, m/s. The fit puts it
-       back along it by the time since the contact, so only a bend off that path is slack. */
-    float target_velocity[3];
-    bool rewind;
-    uint32_t tick_hz;
-    float max_speed;
-    /* The contact's tick on the claimant's clock, the one its states are stamped with: a contact
-       claim names it, a take is stamped with it. */
-    uint32_t contact_tick;
-    /* A take: a state taken after contact_tick also places the agent, as a point. */
-    bool later_points;
-    /* The claim's grace: the seat must be heard within it, and only a state within it pushes. */
-    uint32_t window_ticks;
-    /* The least time the target may have travelled since the touch, ticks: the guest touched its
-       copy of it, a one-way trip and a delay old, and the claim takes the way back. */
-    float target_ticks;
-    /* Ticks the agent may have pushed its own copy of the target ahead of the host's picture: the
-       reach adds the agent's travel over them. 0 for a contact claim. */
-    float push_ticks;
-} sync_contact_scene_t;
-
-/* The gate keeps a claim consistent with what the host saw of the claimant's agent at the named
-   contact (position, step, time); an owner really moving its bodies into a target is out of its
-   scope, and a gap in the evidence is a missed effect, never a false one (README "Contact claims").
-   Host: a contact claim measured on what the host itself took of `seat`'s ownership of the
-   agent (`ended` from sync_authority_check_contact, NULL for a current one), never on the
-   velocity the owner declares. A gap in the host's evidence is no evidence, never a wider bound.
-   Nothing stands once the seat is not heard within the window, and no state the host took more
-   than SYNC_POLICY_CLAIM_LAG_GRACES windows ago (its own ticks: the claim names its tick). The
-   contact lies on from a taken state stamped at most SYNC_POLICY_CHORD_TICKS_MAX ticks before
-   scene->contact_tick, for the ticks between (along the step that led to it when that step's span
-   is as short: a contact turns a body only at the contact), or on the chord to the next state when
-   the contact comes before it and their span is as short. *gap is the agent's box from the
-   target's at the nearest of those; *reach is SYNC_POLICY_TAKE_SLOP_M, the target's travel over
-   that path's time, SYNC_POLICY_CONTACT_BEND_MS2's bend of it and the agent's fastest step of the
-   window over push_ticks; *approach_max the fastest step of the states the contact lies on from
-   plus the target's speed. False when no state is that close before the contact: the host has no
-   evidence of it, and the claim is a missed effect. */
-bool sync_authority_contact_measure(const sync_authority_t *a, body_sync_id_t agent, uint8_t seat, const sync_authority_ended_t *ended,
-                                    const sync_contact_scene_t *scene, float *gap, float *reach, float *approach_max);
-/* The same of the body `b` itself: a take's evidence asks it of each of the claimant's agents. */
-bool sync_authority_path_measure(const sync_authority_t *a, const sync_authority_body_t *b, uint8_t seat, const sync_authority_ended_t *ended,
-                                 const sync_contact_scene_t *scene, float *gap, float *reach, float *approach_max);
-/* Host: the newest state of `b` taken from `seat` stamped at most SYNC_POLICY_CHORD_TICKS_MAX
-   ticks before `tick` on that seat's clock, NULL when none. The states count only under an
-   ownership of `b` whose contacts the seat may still claim (sync_authority_check_contact within
-   `grace_ticks`): once the host took `b` back and the grace ran out, they are another time's. */
-const sync_authority_pose_t *sync_authority_pose_at(const sync_authority_t *a, const sync_authority_body_t *b, uint8_t seat, uint32_t tick,
-                                                    uint32_t grace_ticks);
-/* The number a contact claim of a local body names (body_sync_contact_number). */
-bool sync_authority_contact_number(const sync_authority_t *a, const sync_authority_body_t *b, uint16_t *number);
+/* Host: whether `seat` may report a contact of `agent` under `epoch` (body_sync_check_contact):
+   every argument untrusted, anything unknown STALE. An ended ownership counts for `grace_ticks`
+   of `now` after its end. */
+body_sync_contact_verdict_t sync_authority_check_contact(const sync_authority_t *a, uint8_t seat, body_sync_id_t agent, uint16_t epoch,
+                                                         uint32_t grace_ticks);
+/* The epoch a contact report of a local body names (body_sync_contact_epoch): false while its
+   claim waits. */
+bool sync_authority_contact_epoch(const sync_authority_t *a, const sync_authority_body_t *b, uint16_t *epoch);
 
 /* The id a record's holder names on this side, by slot and low generation bits; NONE when no
    body of that generation is bound there. */
 body_sync_id_t sync_authority_holder_id(const sync_authority_t *a, uint32_t slot, uint8_t generation_low, uint8_t generation_bits);
 
-/* `seat`'s bytes naming `slot` at `generation` (its low `generation_bits` on the real seam's wire)
-   were dropped as speaking for an ownership this side does not hold for that seat: counted for the
-   generation the slot was bound with last, when it matches. */
-void sync_authority_old_owner_drop(sync_authority_t *a, uint8_t seat, uint32_t slot, uint32_t generation, uint8_t generation_bits);
-uint32_t sync_authority_old_owner_drops(const sync_authority_t *a, body_sync_id_t id, uint8_t seat);
-
-/* Guest: the authority a host state names (seat, number, hold). A state never makes this
-   endpoint local: only an announcement or its own claim does. */
-void sync_authority_from_state(sync_authority_t *a, sync_authority_body_t *b, uint8_t seat, uint16_t number, uint8_t hold);
-
-/* Guest: a host state of the body on `timeline`, stamped with the authority `number` it was
-   taken under. The body's one authority orders it, whichever word moved that last (a stamp, the
-   authority group, an announcement, a grant, the bind): a newer number names the owner now
-   (sync_authority_from_state with `hold`). True when the state is of the ownership this guest
-   holds now; an older number, or another owner under the same one, is a late state. Numbers
-   compare on the 16-bit circle, newer within 32767 moves. */
-bool sync_authority_state_order(sync_authority_t *a, sync_authority_body_t *b, uint8_t timeline, uint16_t number, uint8_t hold);
-
-/* One reliable record from `seat`: FORMAT for bytes stub_wire refuses, its reason in `why`.
-   A record naming no bound body counts in *stale. */
-body_sync_result_t sync_authority_receive(sync_authority_t *a, uint8_t seat, uint32_t tick, const uint8_t *data, uint32_t size, uint32_t *stale,
-                                          char *why, size_t why_size);
-
-/* A settled hold ended at collect (asleep, or a contact): the host keeps the body with no hold,
-   a guest releases it when its queue has room. Returns the hold the body has now. */
-uint8_t sync_authority_settled(sync_authority_t *a, body_sync_id_t id);
-
-/* The records owed to `seat`, as body_sync_peek_record and body_sync_pop_record; pop returns
-   the bytes it removed, zero when none. */
-bool sync_authority_peek(const sync_authority_t *a, uint8_t seat, uint8_t *buffer, uint32_t capacity, uint32_t *size);
-uint32_t sync_authority_pop(sync_authority_t *a, uint8_t seat);
 #endif

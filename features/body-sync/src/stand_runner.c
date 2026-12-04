@@ -193,6 +193,10 @@ typedef struct endpoint {
     float drawn_moved[STAND_BODIES_MAX];   /* the drawn pose's move this tick, m */
     uint32_t pending_since[STAND_BODIES_MAX];
     stand_claim_keys_t claimed; /* impact claims this guest sent */
+    /* Impact claims of a body whose own claim waits: sent once it is confirmed, dropped if it
+       turns back into a copy (body_sync_contact_epoch). */
+    stand_record_t held_impacts[STAND_HELD_IMPACTS];
+    uint32_t held_impact_count;
     uint32_t knock_id[STAND_BODIES_MAX];
     uint8_t knock_seen[STAND_BODIES_MAX];
     uint8_t knock_count[STAND_BODIES_MAX];
@@ -214,7 +218,6 @@ typedef struct endpoint {
     /* Each body's authority as last checked: a move that leaves a body here is checked once. */
     uint16_t seen_number[STAND_BODIES_MAX];
     bool seen_local[STAND_BODIES_MAX];
-    uint32_t timeouts_matched; /* claim timeouts matched to a grab that ended refused in their tick */
 } endpoint_t;
 
 /* A cue as the stand sees every endpoint at once: who must play it exactly once. */
@@ -246,7 +249,6 @@ typedef struct action_track {
     bool answered_on_host;
     bool shows;    /* moved its character, sent a claim or took effect */
     bool answered; /* a guest claim the host answers */
-    bool timed_out; /* a guest's grab the seam's claim limit ended as refused */
     uint8_t seen_mask;
     body_sync_outcome_t outcome;
     int32_t host_ticks, echo_ticks, seen_ticks;
@@ -261,13 +263,6 @@ typedef struct action_track {
     uint32_t own_k, own_acted_k, own_next_k;
     float own_from[3], own_step[3], own_prior[3], own_hold[3];
     int32_t own_ticks;
-    /* A recall or removal of a body a guest simulated: the host's count of that guest's late
-       packets of it (body_sync_old_owner_drops) at the move, open until she stopped simulating it
-       and the slowest one-way trip more, then what came in. late_seat 0: no window. */
-    bool late_open, late_stopped;
-    uint8_t late_seat;
-    body_sync_id_t late_id;
-    uint32_t late_base, late_count, late_stopped_tick;
 } action_track_t;
 
 struct body_sync_stand {
@@ -857,69 +852,6 @@ static void target_point(body_sync_stand_t *st, endpoint_t *ep, const body_sync_
     memcpy(out, target->point, sizeof(float) * 3);
 }
 
-static uint32_t late_so_far(const body_sync_stand_t *st, const action_track_t *t) {
-    uint32_t now = body_sync_old_owner_drops(st->ep[0].sync, t->late_id, t->late_seat);
-    return now > t->late_base ? now - t->late_base : 0u; /* a slot bound again starts its count over */
-}
-
-static void close_late(body_sync_stand_t *st, action_track_t *t) {
-    if (t->late_open) {
-        t->late_open = false;
-        t->late_count = late_so_far(st, t);
-    }
-}
-
-/* Opened before the move, while the host still names the guest that simulates the body. A new
-   window of the same guest and body ends the one before, so no late packet counts twice. */
-static void open_late(body_sync_stand_t *st, int32_t index, body_sync_id_t id) {
-    body_sync_authority_t a;
-    if (!body_sync_authority(st->ep[0].sync, id, &a) || a.seat == BODY_SYNC_SEAT_HOST || a.seat >= st->endpoints) {
-        return;
-    }
-    for (uint32_t i = 0; i < st->scenario.action_count; i++) {
-        if (st->actions[i].late_seat == a.seat && st->actions[i].late_id == id) {
-            close_late(st, &st->actions[i]);
-        }
-    }
-    action_track_t *t = &st->actions[index];
-    t->late_open = true;
-    t->late_stopped = false;
-    t->late_seat = a.seat;
-    t->late_id = id;
-    t->late_base = body_sync_old_owner_drops(st->ep[0].sync, id, a.seat);
-}
-
-/* Packets the old owner sent before it stopped simulating the body reach the host within the
-   slowest one-way trip, a cut, stall or deafness included. */
-static void watch_late(body_sync_stand_t *st) {
-    uint32_t way = (uint32_t)ceilf(st->one_way_max_ms * (float)BODY_SYNC_TICK_HZ / 1000.0f) + st->frozen_max + 2u;
-    for (uint32_t i = 0; i < st->scenario.action_count; i++) {
-        action_track_t *t = &st->actions[i];
-        if (!t->late_open) {
-            continue;
-        }
-        endpoint_t *ep = &st->ep[t->late_seat];
-        if (!t->late_stopped && (!ep->active || !stand_world_slot(ep->world, t->late_id) || !body_sync_is_local(ep->sync, t->late_id))) {
-            t->late_stopped = true;
-            t->late_stopped_tick = st->now;
-        }
-        if (t->late_stopped && st->now >= t->late_stopped_tick + way) {
-            close_late(st, t);
-        }
-    }
-}
-
-/* A guest's late packets over every window, an open one's so far: a report taken mid-run counts
-   what came in until then. */
-static uint32_t late_drops_of(const body_sync_stand_t *st, uint8_t seat) {
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < st->scenario.action_count; i++) {
-        const action_track_t *t = &st->actions[i];
-        n += t->late_seat != seat ? 0u : t->late_open ? late_so_far(st, t) : t->late_count;
-    }
-    return n;
-}
-
 /* p0's recall and removal: the host's own rule over a body whoever owns it. A recall is the
    forced move to the host, then a placement at rest; the seam's number moves, so the old owner's
    late states and claims are dropped. A removal is a break with nothing left behind. */
@@ -960,9 +892,6 @@ static void host_rule(body_sync_stand_t *st, endpoint_t *ep, int32_t index) {
     if (!s || s->character) {
         finish_action(st, ep, index, BODY_SYNC_OUTCOME_FAILED);
         return;
-    }
-    if (!st->local) {
-        open_late(st, index, id);
     }
     if (a->verb == BODY_SYNC_VERB_REMOVE) {
         drop_if_held(ep, id);
@@ -1339,13 +1268,9 @@ static void character_tick(body_sync_stand_t *st, endpoint_t *ep) {
 
 /* ---- host decisions ---- */
 
-/* A catch: a grab of a body flying under another guest. The host's copy of that body runs a round
-   trip and more ahead of what the catcher saw, so where the host shows the two now is no evidence;
-   the seam's contact measure is: the catcher's character on the path the host's own taken states of
-   it show, the body put back along its velocity to the claim's tick. The grab took it within
-   `reach` of the character's centre, so at most reach less the capsule's radius from its box; the
-   measure's slop for its own evidence (how far its path and the body's may have bent since) comes
-   on top, not a touch's, which a grab needs none of. */
+/* A catch: a grab of a body flying under another guest. The host shows the throw and the catcher
+   a round trip and a playback delay past where she met it: the reach widens by how far both
+   travel in that time, at most a second of it. */
 static bool catch_in_reach(const body_sync_stand_t *st, endpoint_t *host, const body_sync_claim_event_t *claim, const stand_target_t *t,
                            const body_sync_authority_t *now) {
     if (!t->live || !t->desc || t->character || t->held || !(t->desc->flags & BODY_SYNC_BODY_GRABBABLE) ||
@@ -1358,12 +1283,26 @@ static bool catch_in_reach(const body_sync_stand_t *st, endpoint_t *host, const 
     if (!agent || !body_sync_authority(host->sync, agent, &mine) || mine.seat != claim->seat) {
         return false;
     }
-    body_sync_contact_t c;
-    if (body_sync_check_contact(host->sync, claim->seat, agent, mine.number, claim->id, claim->tick, &c) != BODY_SYNC_CONTACT_OK) {
-        return false;
+    float catcher[3];
+    stand_character_position(&(stand_character_t){.slot = character_slot(st, claim->seat)}, host->world, catcher);
+    b3BodyId body = body_sync_body(host->sync, claim->id), her = body_sync_body(host->sync, agent);
+    /* She claimed what her copy showed, a round trip and a playback delay behind the host's pose
+       of the flight: any point of the flight's path over that span is in her reach. */
+    uint32_t lag = (uint32_t)ceilf(body_sync_round_trip(host->sync, claim->seat)) + 7u;
+    lag = lag < BODY_SYNC_TICK_HZ ? lag : BODY_SYNC_TICK_HZ;
+    b3Vec3 v = b3Body_GetLinearVelocity(body);
+    float reach = st->scene.character.reach + b3Length(b3Body_GetLinearVelocity(her)) * (float)lag / (float)BODY_SYNC_TICK_HZ;
+    for (uint32_t k = 0; k <= lag; k++) {
+        float back = (float)k / (float)BODY_SYNC_TICK_HZ;
+        stand_target_t was = *t;
+        was.position[0] -= v.x * back;
+        was.position[1] -= v.y * back;
+        was.position[2] -= v.z * back;
+        if (stand_rules_grab(&was, catcher, reach)) {
+            return true;
+        }
     }
-    float grab = st->scene.character.reach - st->scene.character.radius;
-    return c.gap <= c.reach - c.slop + grab;
+    return false;
 }
 
 static void answer_claims(body_sync_stand_t *st) {
@@ -1391,18 +1330,10 @@ static void answer_claims(body_sync_stand_t *st) {
                 grab = (int32_t)i;
             }
         }
-        /* The thrower's packets of the flight sent before she hears of the catch come in late. */
-        if (granted && caught && grab >= 0) {
-            open_late(st, grab, claim.id);
-        }
         /* A catch puts the body in her hand on the host, whatever hold she claimed: a claim of a
            settled hold with no holder would leave it a flight another guest could catch from her. */
-        bool as_grab = claim.hold == BODY_SYNC_HOLD_UNTIL_RELEASE;
-        if (granted && caught) {
-            body_sync_answer_as(host->sync, &claim, BODY_SYNC_HOLD_UNTIL_RELEASE);
-        } else {
-            body_sync_answer(host->sync, &claim, granted);
-        }
+        bool as_grab = claim.hold == BODY_SYNC_HOLD_UNTIL_RELEASE && !claim.release;
+        body_sync_answer(host->sync, &claim, granted);
         check_moves(st, host);
         body_sync_authority(host->sync, claim.id, &now);
         uint32_t body = body_sync_id_slot(claim.id);
@@ -1448,14 +1379,14 @@ static void judge_impact(body_sync_stand_t *st, uint8_t seat, const stand_record
         st->claims_repeat[seat]++;
         return;
     }
-    body_sync_contact_t c;
-    body_sync_contact_verdict_t verdict = body_sync_check_contact(host->sync, seat, r->body, r->number, r->target, r->tick, &c);
-    if (verdict == BODY_SYNC_CONTACT_OK && c.ended) {
-        st->claims_ended[seat]++;
-    }
-    if (verdict != BODY_SYNC_CONTACT_OK || !stand_impact_accepts(c.gap, c.reach, c.approach_max, r->speed)) {
+    body_sync_authority_t now;
+    if (body_sync_check_contact(host->sync, seat, r->body, r->number) != BODY_SYNC_CONTACT_OK || r->target == r->body ||
+        !body_sync_authority(host->sync, r->target, &now)) {
         st->claims_rejected[seat]++;
         return;
+    }
+    if (!body_sync_authority(host->sync, r->body, &now) || now.seat != seat) {
+        st->claims_ended[seat]++;
     }
     if (r->cue != 0) {
         cue_relay(st, (body_sync_cue_id_t){.origin = seat, .sequence = r->cue}, r->tick, STAND_CUE_IMPACT, r->target);
@@ -1512,7 +1443,41 @@ static void answer_stand_claims(body_sync_stand_t *st) {
 /* The owner of a flying body judges its contacts with the host's own rule: the host applies its
    bodies' at once, a guest claims under the number its body flies with. A guest whose body names
    no number (a claim not yet granted) sends nothing: an effect missed, never a false one. */
+/* False while the agent's claim waits: the report is kept until then. Marked sent only once
+   queued: a claim the full queue dropped goes again at the next hit, and its cue plays only with
+   a claim that goes. */
+static bool send_impact(body_sync_stand_t *st, endpoint_t *ep, stand_record_t *r) {
+    uint16_t epoch = 0;
+    if (!body_sync_contact_epoch(ep->sync, r->body, &epoch)) {
+        return false;
+    }
+    r->number = epoch;
+    stand_claim_key_t key = {.agent = r->body, .target = r->target, .number = epoch, .seat = ep->index};
+    body_sync_cue_id_t cue;
+    if (!stand_claim_keys_has(&ep->claimed, key) && queue_room(ep, BODY_SYNC_SEAT_HOST)) {
+        r->cue = cue_make(st, ep, coop_session_tick(ep->session), &cue) ? cue.sequence : 0;
+        queue_record(st, ep, BODY_SYNC_SEAT_HOST, r);
+        stand_claim_keys_add(&ep->claimed, key);
+    }
+    return true;
+}
+
+static void send_held_impacts(body_sync_stand_t *st, endpoint_t *ep) {
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < ep->held_impact_count; i++) {
+        stand_record_t *r = &ep->held_impacts[i];
+        bool fresh = coop_session_tick(ep->session) - r->tick <= STAND_CONTACT_AGE_MAX_TICKS;
+        if (fresh && body_sync_is_local(ep->sync, r->body) && !send_impact(st, ep, r)) {
+            ep->held_impacts[kept++] = *r;
+        }
+    }
+    ep->held_impact_count = kept;
+}
+
 static void impacts(body_sync_stand_t *st, endpoint_t *ep) {
+    if (!is_host_ep(ep)) {
+        send_held_impacts(st, ep);
+    }
     for (uint32_t i = 0; i < ep->world->hit_count; i++) {
         const stand_hit_t *h = &ep->world->hits[i];
         for (int side = 0; side < 2; side++) {
@@ -1539,20 +1504,9 @@ static void impacts(body_sync_stand_t *st, endpoint_t *ep) {
                 apply_impact(st, effect, fid, tid, &t);
                 continue;
             }
-            uint16_t number = 0;
-            if (!body_sync_contact_number(ep->sync, fid, &number)) {
-                continue;
-            }
-            /* Marked sent only once queued: a claim the full queue dropped goes again at the next hit,
-               and its cue plays only with a claim that goes. */
-            stand_claim_key_t key = {.agent = fid, .target = tid, .number = number, .seat = ep->index};
-            stand_record_t r = {.type = STAND_REC_IMPACT, .target = tid, .body = fid, .number = number, .speed = h->speed,
-                                .tick = coop_session_tick(ep->session)};
-            body_sync_cue_id_t cue;
-            if (!stand_claim_keys_has(&ep->claimed, key) && queue_room(ep, BODY_SYNC_SEAT_HOST)) {
-                r.cue = cue_make(st, ep, r.tick, &cue) ? cue.sequence : 0;
-                queue_record(st, ep, BODY_SYNC_SEAT_HOST, &r);
-                stand_claim_keys_add(&ep->claimed, key);
+            stand_record_t r = {.type = STAND_REC_IMPACT, .target = tid, .body = fid, .speed = h->speed, .tick = coop_session_tick(ep->session)};
+            if (!send_impact(st, ep, &r) && ep->held_impact_count < STAND_HELD_IMPACTS && body_sync_is_local(ep->sync, fid)) {
+                ep->held_impacts[ep->held_impact_count++] = r;
             }
         }
     }
@@ -1863,8 +1817,6 @@ static bool record_in(body_sync_stand_t *st, endpoint_t *ep, uint8_t seat, uint3
         return false;
     }
     switch (data[0]) {
-    case STAND_FAMILY_SEAM:
-        return body_sync_receive_record(ep->sync, seat, tick, data + 1, size - 1) != BODY_SYNC_FORMAT;
     case STAND_FAMILY_STAND:
         return stand_bytes_in(st, ep, seat, tick, data + 1, size - 1);
     case STAND_FAMILY_BLOB:
@@ -2206,23 +2158,8 @@ static void send_all(body_sync_stand_t *st, endpoint_t *ep) {
                 body_sync_resolve(ep->sync, seat, numbers[i], fate == COOP_PACKET_ARRIVED);
             }
         }
-        bool seam_left = false;
-        while (cap_record > 1 && body_sync_peek_record(ep->sync, seat, st->packet + 1, cap_record - 1, &size)) {
-            st->packet[0] = STAND_FAMILY_SEAM;
-            if (coop_session_send_record(ep->session, seat, st->packet, size + 1) != COOP_SEND_OK) {
-                seam_left = true;
-                break;
-            }
-            body_sync_pop_record(ep->sync, seat);
-            flushed += size + 1;
-            if (guest >= 0) {
-                stand_metrics_bytes(&st->metrics, (uint32_t)guest, direction, BODY_SYNC_TRAFFIC_AUTHORITY, 1, st->now);
-            }
-        }
-        /* The stand's records wait behind the seam's: a claim must not overtake the release or
-           take it follows, even when it alone would fit. */
         out_queue_t *q = &ep->queues[seat];
-        while (!seam_left && q->count > 0) {
+        while (q->count > 0) {
             if (coop_session_send_record(ep->session, seat, q->data[q->head], q->size[q->head]) != COOP_SEND_OK) {
                 break;
             }
@@ -2494,13 +2431,11 @@ static void traffic_add(body_sync_traffic_t *to, const body_sync_traffic_t *t) {
         to->received_bytes[k] += t->received_bytes[k];
     }
     to->packets_sent += t->packets_sent;
-    to->records_sent += t->records_sent;
     to->stale += t->stale;
     to->rejected += t->rejected;
     to->refused += t->refused;
     to->deferred += t->deferred;
     to->stale_max_ticks = t->stale_max_ticks > to->stale_max_ticks ? t->stale_max_ticks : to->stale_max_ticks;
-    to->claim_timeouts += t->claim_timeouts;
 }
 
 /* A guest's seam traffic toward the host over the run: its earlier sessions' and this one's. */
@@ -2664,13 +2599,6 @@ static void track_actions(body_sync_stand_t *st) {
                 a->awaiting = false;
                 a->outcome = BODY_SYNC_OUTCOME_REFUSED;
                 a->echo_ticks = (int32_t)(st->now - a->start_tick);
-                /* The seam's claim limit ends a claim in the apply that turns it back into a copy,
-                   so a timeout counted by now is this refusal's. */
-                body_sync_traffic_t t;
-                if (body_sync_traffic(actor_ep->sync, BODY_SYNC_SEAT_HOST, &t) && t.claim_timeouts > actor_ep->timeouts_matched) {
-                    actor_ep->timeouts_matched++;
-                    a->timed_out = true;
-                }
             }
         }
         if (!a->measuring) {
@@ -3798,7 +3726,6 @@ bool body_sync_stand_tick(body_sync_stand_t *st) {
     if (!st->local) {
         sample(st);
         track_actions(st);
-        watch_late(st);
         record_held(st);
     }
     record_pace(st);
@@ -3939,33 +3866,6 @@ static void inv_at_rest(body_sync_stand_t *st) {
     }
 }
 
-/* Whether the scenario expects the action labelled `label` to end refused (`expect result` or
-   `expect one_of` with that outcome). */
-static bool refusal_expected(const body_sync_stand_t *st, const char *label) {
-    for (uint32_t i = 0; label[0] && i < st->scenario.expect_count; i++) {
-        const body_sync_expect_t *x = &st->scenario.expects[i];
-        if ((x->kind != BODY_SYNC_EXPECT_RESULT && x->kind != BODY_SYNC_EXPECT_ONE_OF) || x->outcome != BODY_SYNC_OUTCOME_REFUSED) {
-            continue;
-        }
-        for (uint32_t k = 0; k < x->label_count; k++) {
-            if (strcmp(x->labels[k], label) == 0) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-/* The claim timeouts of guest `g` the scenario expects: each matched to a grab whose refusal the
-   scenario names. */
-static uint32_t timeouts_expected(const body_sync_stand_t *st, uint32_t g) {
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < st->scenario.action_count; i++) {
-        n += st->actions[i].timed_out && st->scenario.actions[i].player == g && refusal_expected(st, st->scenario.actions[i].label) ? 1u : 0u;
-    }
-    return n;
-}
-
 /* One owner: every endpoint's bookkeeping of a body matches what its world does with it, at any
    tick a move of authority happened and at the end; once settled, exactly one endpoint simulates
    each body and all name the same seat. */
@@ -4015,20 +3915,6 @@ static void inv_one_owner(body_sync_stand_t *st) {
     }
     for (uint32_t k = 0; k < st->move_offenders; k++) {
         stand_inv_offend(inv, STAND_INV_ONE_OWNER, st->move_detail);
-    }
-    /* The seam ends a claim the host never answered (body_sync_claim's limit): the grab did not
-       hang, but the answer went missing. Only a grab whose refusal the scenario expects may end
-       so. Both counts span every session of the guest: a rejoin neither hides an earlier
-       session's unexpected timeout nor lends its expected ones to the next. */
-    for (uint32_t e = 1; e < st->endpoints; e++) {
-        body_sync_traffic_t t;
-        uint32_t expected = timeouts_expected(st, e);
-        guest_seam_traffic(&st->ep[e], &t);
-        if (st->ep[e].built && !st->left[e] && t.claim_timeouts > expected) {
-            snprintf(text, sizeof(text), "endpoint %u: %u claims unanswered past the limit, ended as refused, %u of them expected", e,
-                     t.claim_timeouts, expected);
-            stand_inv_offend(inv, STAND_INV_ONE_OWNER, text);
-        }
     }
     /* Owners are judged at rest, or at an end that never rested once the scheduled items are over
        by a rare window: a handover then still in flight is one the rare check would have failed. */
@@ -4491,7 +4377,6 @@ static void evaluate(body_sync_stand_t *st) {
         gm->refused = a.refused + b.refused;
         gm->stale = a.stale + b.stale;
         gm->rejected = a.rejected + b.rejected;
-        gm->late_drops = late_drops_of(st, (uint8_t)g);
         gm->deferred = a.deferred + b.deferred;
         gm->stale_max_ticks = a.stale_max_ticks > b.stale_max_ticks ? a.stale_max_ticks : b.stale_max_ticks;
         gm->flush_over_limit = st->flush_over[g - 1];
@@ -4516,7 +4401,6 @@ static void evaluate(body_sync_stand_t *st) {
         gm->cue_early = st->ep[g].kept.cue_early + st->ep[0].kept.cue_early_from[g];
         gm->cue_shed = st->ep[0].kept.cues_shed[g];
         gm->cue_capped = st->cue_capped[g];
-        gm->claim_timeouts = b.claim_timeouts;
         gm->claims_rejected = st->claims_rejected[g];
         gm->claims_idle = st->claims_idle[g];
         gm->claim_effects = st->claim_effects[g];
@@ -4841,7 +4725,6 @@ static bool endpoint_build(body_sync_stand_t *st, endpoint_t *ep, bool bind, bod
     }
     body_sync_config_t sc = seam_config(st, ep->world->world, (uint8_t)i);
     ep->sync = body_sync_create(&sc);
-    ep->timeouts_matched = 0; /* a new seam counts its timeouts anew */
     if (!ep->sync || !body_sync_cues_init(&ep->cues, (uint8_t)i, st->endpoints, BODY_SYNC_TICK_HZ)) {
         error_text(error, 0, "the seam refused its config");
         return false;

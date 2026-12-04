@@ -112,8 +112,6 @@ extern "C" {
      cue_early.count [cues]: relayed cues played before their picture (the hold full, or 30 ticks
        waited), on this guest's world or, for her cues, on the host's; cue_shed.count: the host's
        cue records to this guest a full queue shed, still owed (cues_once fails on them)
-     claim_timeouts.count [claims]: this guest's claims the host left unanswered past 3 s, released
-       as refused
      cue_capped.count [claims]: this guest's claims that came past the host's cue cap in one host
        tick: judged as intents without a cue, the cue neither played nor relayed
      send_rate.min [ticks a second]: the fewest ticks of a whole second in which the host's session
@@ -133,12 +131,6 @@ extern "C" {
        own step rather than the motion before it, a grabbed body carried in the actor's hand,
        a punch's swing in the actor's activity. A walk done unmoved is not measured; one never
        shown (a walk that failed unmoved included), or no own action at all, fails a check
-     late_drops.count [records]: for each recall or removal (the scenario's p0 recall and remove)
-       of a body the guest simulated, the guest's states and records of that body the host's seam
-       dropped as speaking for her ended ownership (body_sync_old_owner_drops: her old number, or
-       the id unbound) from the host's move until she stopped simulating the body, and the run's
-       slowest one-way trip and longest cut, stall or deafness after: the old owner's late
-       packets. Older samples and other bodies never count; a window still open counts so far
    - claims: a guest's hit and impact claims the host parsed. Each lands in exactly one of
      overflow (its seat's queue for the tick was full), repeat (an impact key judged before),
      rejected (the seam's gate said STALE or REVOKED, or the stand's limits or rules refused it:
@@ -240,7 +232,6 @@ typedef struct body_sync_guest_metrics {
     /* What the host's seam dropped of this seat's bytes of a body it simulated, as its ended
        ownership's, from each recall or removal of the body until it stopped and one slowest trip
        more: its late packets. */
-    uint32_t late_drops;
     uint64_t deferred;                 /* both ends: due records the budget left out */
     uint32_t stale_max_ticks;          /* the worse end */
     uint32_t flush_over_limit;         /* ticks, both directions */
@@ -256,7 +247,6 @@ typedef struct body_sync_guest_metrics {
     uint32_t cues_played, cues_expected, cue_echoes, cue_seen, cue_refused;
     uint32_t cues_heard, cue_early, cue_shed;
     double cue_lead_ticks_max, cue_late_ticks_max;
-    uint32_t claim_timeouts; /* this guest's claims the host left unanswered past the limit */
     uint32_t cue_capped;     /* this guest's claims whose cue the host's per-tick cap dropped */
     uint32_t cue_implausible; /* cues refused as stamped far from their origin's picture (FAR) */
     /* Ticks a second the host sent this guest a state packet: the lowest over the whole seconds

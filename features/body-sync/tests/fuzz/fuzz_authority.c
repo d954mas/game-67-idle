@@ -1,30 +1,30 @@
-/* The real seam's authority records (sync_authority_receive): claims, takes and releases a guest
-   sends, the host's grants, refusals and moves, on their own without Box3D. A host and a guest
-   bind the same bodies and trade honest records between the hostile ones, so the bytes meet
-   pending claims, owed answers and ended ownerships. Whatever arrives, every result is one of
-   the seam's and every bound body keeps a seat inside the session and a hold it names. A shadow
-   of each body's owner and number checks what sync_authority.h promises: a record from seat s
-   moves at most the body it names, on the host only to s or the host; the host's number rises
-   on every move and never falls; after seat_left(s) s owns nothing; after expire_claims no
-   guest claim waits past SYNC_POLICY_CLAIM_ANSWER_MAX_S (but behind a full queue).
+/* The real seam's ownership by epoch (sync_authority_intake, sync_authority_guest_order), on its
+   own without Box3D or a wire. A host and a guest bind the same bodies; honest ticks carry each
+   side's stamps to the other, between hostile records the host takes from a guest seat and
+   hostile states the guest takes from the host. Whatever arrives, every result is one of the
+   seam's and every bound body keeps a seat inside the session and a hold it names. A shadow of
+   each body's owner and epoch checks what sync_authority.h promises: a guest's record moves at
+   most the body it names, and only to the host; the host's epoch rises on every move and never
+   falls; after seat_left(s) s owns nothing. An input with no hostile record or state also
+   settles: once every claim is answered and the stamps have crossed, the guest simulates
+   exactly the bodies the host says it owns, at the host's epoch.
 
-   Input: one byte of setup (reserved, ignored), then steps of an operation
-   byte, a size byte and that many bytes:
-     0 host receives a record from a guest seat   1 guest receives a record from the host
-     2 guest claims                               3 guest releases or takes
-     4 host answers every polled claim            5 host assigns, reclaims or sets a holder
-     6 an honest tick, `now` first moved on by the payload's first byte: records both ways,
-       claims expire
+   Input: one byte of setup (reserved, ignored), then steps of an operation byte, a size byte
+   and that many bytes:
+     0 host takes a record from a guest seat     1 guest takes a host state
+     2 guest claims                              3 guest releases
+     4 host answers every polled claim           5 host assigns or sets a holder
+     6 an honest tick, `now` first moved on by the payload's first byte
      7 a guest seat leaves or joins the host
-   For 0 and 1 the payload's first byte b leads: bit 0 picks the seat (op 0: seat 1 + b % 2);
-   bit 1 set, the next four bytes are the whole stamp; clear, the stamp is `now` + (b >> 2) - 32. */
+   For 0 and 1 the payload is: body, owner, intent, then the epoch as an offset from the side's
+   own epoch of the body (one byte, signed), or whole (two more bytes) when bit 7 of the intent
+   byte is set; the record comes from seat 1 + (body >> 7). */
 
 #include "fuzz_common.h"
-#include "stub_wire.h"
 #include "sync_authority.h"
 #include "sync_policy.h"
 
-enum { SEATS = 3, GUEST = 1, BODIES = 8, TICK_HZ = 60, STEPS_MAX = 256 };
+enum { SEATS = 3, GUEST = 1, BODIES = 8, TICK_HZ = 60, STEPS_MAX = 256, SETTLE_ROUNDS = 6 };
 
 static sync_authority_t host, guest;
 static char host_error[128], guest_error[128];
@@ -46,7 +46,7 @@ static void check_bodies(const sync_authority_t *a) {
     }
 }
 
-/* Each bound body's owner and number on one side. */
+/* Each bound body's owner and epoch on one side. */
 typedef struct owners {
     bool bound[BODIES];
     uint8_t seat[BODIES];
@@ -62,19 +62,7 @@ static void owners_of(const sync_authority_t *a, owners_t *o) {
     }
 }
 
-/* What one step did to a side's owners: `named` is the only body that may move (BODIES: none),
-   and only to `to_a` or `to_b` (any seat when either is SEATS). */
-static void check_moves(const owners_t *before, const owners_t *after, uint32_t named, uint8_t to_a, uint8_t to_b) {
-    for (uint32_t i = 0; i < BODIES; i++) {
-        if (!before->bound[i] || !after->bound[i] || before->seat[i] == after->seat[i]) {
-            continue;
-        }
-        FUZZ_CHECK(i == named);
-        FUZZ_CHECK(to_a == SEATS || to_b == SEATS || after->seat[i] == to_a || after->seat[i] == to_b);
-    }
-}
-
-/* The host's number grows on every change it makes: a move raises it, nothing lowers it. */
+/* The host's epoch grows on every change it makes: a move raises it, nothing lowers it. */
 static void check_host_numbers(const owners_t *before, const owners_t *after) {
     for (uint32_t i = 0; i < BODIES; i++) {
         if (!before->bound[i] || !after->bound[i]) {
@@ -86,82 +74,83 @@ static void check_host_numbers(const owners_t *before, const owners_t *after) {
     }
 }
 
-/* The slot a record names, or BODIES when it does not parse. */
-static uint32_t named_slot(const uint8_t *bytes, uint32_t size, bool from_host) {
-    stub_record_t r;
-    char why[128];
-    return stub_wire_read_record(bytes, size, SEATS, from_host, &r, why, sizeof(why)) ? body_sync_id_slot(r.id) : BODIES;
-}
-
-/* A receive whose moves are checked: from a guest seat, at most the body it names, to that seat
-   or the host; from the host, at most the body it names; the other side untouched. */
-static body_sync_result_t receive_checked(sync_authority_t *to, uint8_t seat, uint32_t stamp, const uint8_t *bytes, uint32_t size) {
-    owners_t host_before, host_after, guest_before, guest_after;
-    owners_of(&host, &host_before);
-    owners_of(&guest, &guest_before);
-    uint32_t stale = 0;
-    char why[128];
-    body_sync_result_t r = sync_authority_receive(to, seat, stamp, bytes, size, &stale, why, sizeof(why));
-    FUZZ_CHECK(r == BODY_SYNC_OK || r == BODY_SYNC_FORMAT);
-    owners_of(&host, &host_after);
-    owners_of(&guest, &guest_after);
-    bool to_host = to == &host;
-    uint32_t named = r == BODY_SYNC_OK ? named_slot(bytes, size, !to_host) : BODIES;
-    if (to_host) {
-        check_moves(&host_before, &host_after, named, seat, BODY_SYNC_SEAT_HOST);
-        check_moves(&guest_before, &guest_after, BODIES, 0, 0);
-    } else {
-        check_moves(&guest_before, &guest_after, named, SEATS, SEATS);
-        check_moves(&host_before, &host_after, BODIES, 0, 0);
-    }
+/* A record of body `slot` as `from` stamps it, its block `from`'s own. */
+static sync_record_t record_of(const sync_authority_t *from, const sync_authority_body_t *b, uint32_t slot) {
+    sync_record_t r;
+    memset(&r, 0, sizeof(r));
+    r.slot = (uint16_t)slot;
+    r.generation_low = 1;
+    r.rotation[3] = 1.0f;
+    sync_authority_stamp(from, b, &r.owner, &r.epoch, &r.intent);
+    sync_authority_block(from, b, &r.rare);
     return r;
 }
 
-typedef void (*keep_fn)(uint8_t op, uint8_t seat, const uint8_t *bytes, uint32_t size);
-
-static void pipe_records(keep_fn keep) {
-    uint8_t buffer[BODY_SYNC_RECORD_MAX];
-    uint32_t size = 0;
-    for (int guard = 0; guard < 512 && sync_authority_peek(&guest, BODY_SYNC_SEAT_HOST, buffer, sizeof(buffer), &size); guard++) {
-        if (keep) {
-            keep(0, GUEST, buffer, size);
-        }
-        receive_checked(&host, GUEST, now, buffer, size);
-        sync_authority_pop(&guest, BODY_SYNC_SEAT_HOST);
-    }
-    for (int guard = 0; guard < 512 && sync_authority_peek(&host, GUEST, buffer, sizeof(buffer), &size); guard++) {
-        if (keep) {
-            keep(1, BODY_SYNC_SEAT_HOST, buffer, size);
-        }
-        receive_checked(&guest, BODY_SYNC_SEAT_HOST, now, buffer, size);
-        sync_authority_pop(&host, GUEST);
-    }
-    /* Seat 2 has no endpoint here: what the host owes it is dropped. */
-    for (int guard = 0; guard < 512 && sync_authority_peek(&host, 2, buffer, sizeof(buffer), &size); guard++) {
-        sync_authority_pop(&host, 2);
-    }
-}
-
-/* A claim the guest still waits on past the answer limit: none after expire_claims, unless its
-   release found the queue to the host full. */
-static void check_claims_expired(void) {
-    if (guest.queue_count >= BODY_SYNC_RECORDS_QUEUED) {
+/* A guest's record moves at most the body it names, and only to the host. */
+static void host_takes(uint8_t seat, const sync_record_t *r) {
+    sync_authority_body_t *b = sync_authority_body(&host, body_sync_id_make(r->slot, 1));
+    if (!b || !host.joined[seat]) {
         return;
     }
-    const uint32_t limit = (uint32_t)ceilf(SYNC_POLICY_CLAIM_ANSWER_MAX_S * (float)TICK_HZ);
+    owners_t before, after;
+    owners_of(&host, &before);
+    sync_intake_t intake = sync_authority_intake(&host, b, seat, now, r);
+    FUZZ_CHECK((uint32_t)intake <= SYNC_INTAKE_CLAIM);
+    owners_of(&host, &after);
     for (uint32_t i = 0; i < BODIES; i++) {
-        const sync_authority_body_t *b = sync_authority_body_const(&guest, body_sync_id_make(i, 1));
-        FUZZ_CHECK(!b || !b->claim_pending || guest.now - b->claim_tick <= limit);
+        if (before.bound[i] && after.bound[i] && before.seat[i] != after.seat[i]) {
+            FUZZ_CHECK(i == r->slot && after.seat[i] == BODY_SYNC_SEAT_HOST);
+        }
     }
 }
 
-static void honest_tick(keep_fn keep, uint32_t skip) {
+/* A host state moves nothing on the host. */
+static void guest_takes(const sync_record_t *r) {
+    sync_authority_body_t *b = sync_authority_body(&guest, body_sync_id_make(r->slot, 1));
+    if (!b) {
+        return;
+    }
+    owners_t before, after;
+    owners_of(&host, &before);
+    sync_state_order_t order = sync_authority_guest_order(&guest, b, r->owner, r->epoch);
+    FUZZ_CHECK((uint32_t)order <= SYNC_ORDER_ASSIGNED);
+    if (order == SYNC_ORDER_GRANTED || order == SYNC_ORDER_ASSIGNED) {
+        sync_authority_adopt(&guest, b, &r->rare, BODY_SYNC_ID_NONE, order == SYNC_ORDER_GRANTED);
+    }
+    owners_of(&host, &after);
+    FUZZ_CHECK(memcmp(&before, &after, sizeof(before)) == 0);
+}
+
+/* Every local body of the guest's to the host, then every body of the host's to the guest. */
+static void honest_tick(uint32_t skip) {
     now += 1u + skip;
     host.now = now;
     guest.now = now;
-    sync_authority_expire_claims(&guest, TICK_HZ);
-    check_claims_expired();
-    pipe_records(keep);
+    for (uint32_t i = 0; i < BODIES; i++) {
+        const sync_authority_body_t *b = sync_authority_body_const(&guest, body_sync_id_make(i, 1));
+        if (b && sync_authority_local(&guest, b)) {
+            sync_record_t r = record_of(&guest, b, i);
+            host_takes(GUEST, &r);
+        }
+    }
+    if (!host.joined[GUEST]) {
+        return;
+    }
+    for (uint32_t i = 0; i < BODIES; i++) {
+        const sync_authority_body_t *b = sync_authority_body_const(&host, body_sync_id_make(i, 1));
+        if (b) {
+            sync_record_t r = record_of(&host, b, i);
+            guest_takes(&r);
+        }
+    }
+}
+
+static void answer_all(bool granted) {
+    body_sync_claim_event_t c;
+    for (int guard = 0; guard < 64 && sync_authority_poll(&host, &c); guard++) {
+        const sync_record_t *commit = NULL;
+        expect_result(sync_authority_answer(&host, &c, granted, &commit));
+    }
 }
 
 static void act(uint8_t op, uint8_t a, uint8_t b) {
@@ -173,31 +162,71 @@ static void act(uint8_t op, uint8_t a, uint8_t b) {
     case 3:
         expect_result(sync_authority_release(&guest, id));
         break;
-    case 4: {
-        body_sync_claim_event_t c;
-        while (sync_authority_poll(&host, &c)) {
-            uint8_t as = (b & 6u) == 0 ? (uint8_t)SYNC_AUTHORITY_AS_CLAIMED : (uint8_t)(b >> 1 & 3u);
-            expect_result(sync_authority_answer(&host, &c, (b & 1u) != 0, as));
+    case 4:
+        answer_all((b & 1u) != 0);
+        break;
+    case 5:
+        if (b % 2 == 0) {
+            expect_result(sync_authority_assign(&host, id, (uint8_t)(b / 2 % (SEATS + 1)), (body_sync_hold_t)(b / 8 % 3)));
+        } else {
+            expect_result(sync_authority_set_holder(&host, id, (b & 8u) ? id_of((uint8_t)(a + 1)) : BODY_SYNC_ID_NONE));
+        }
+        break;
+    default: {
+        uint8_t seat = (uint8_t)(1 + a % (SEATS - 1));
+        if (b & 1u) {
+            sync_authority_seat_left(&host, seat);
+            for (uint32_t i = 0; i < BODIES; i++) {
+                const sync_authority_body_t *body = sync_authority_body_const(&host, body_sync_id_make(i, 1));
+                FUZZ_CHECK(!body || body->seat != seat);
+            }
+        } else {
+            sync_authority_seat_joined(&host, seat);
         }
         break;
     }
-    case 5:
-        switch (b % 2) {
-        case 0:
-            expect_result(sync_authority_assign(&host, id, (uint8_t)(b / 2 % (SEATS + 1)), (body_sync_hold_t)(b / 8 % 3)));
-            break;
-        default:
-            expect_result(sync_authority_set_holder(&host, id, (b & 8u) ? id_of((uint8_t)(a + 1)) : BODY_SYNC_ID_NONE));
-            break;
+    }
+}
+
+/* A hostile record or state from the payload: body, owner, intent, epoch. */
+static void forge(uint8_t op, const uint8_t *bytes, uint32_t n) {
+    if (n < 4) {
+        return;
+    }
+    sync_authority_t *to = op == 0 ? &host : &guest;
+    uint32_t slot = bytes[0] % BODIES;
+    const sync_authority_body_t *b = sync_authority_body_const(to, body_sync_id_make(slot, 1));
+    if (!b) {
+        return;
+    }
+    sync_record_t r = record_of(to, b, slot);
+    r.owner = (uint8_t)(bytes[1] % SEATS);
+    r.intent = (uint8_t)(bytes[2] % SYNC_INTENT_COUNT); /* the codec refuses the fourth */
+    r.epoch = (bytes[2] & 0x80u) && n >= 5 ? (uint16_t)(bytes[3] | bytes[4] << 8) : (uint16_t)(b->number + (int8_t)bytes[3]);
+    if (op == 0) {
+        host_takes((uint8_t)(1 + (bytes[0] >> 7)), &r);
+    } else {
+        guest_takes(&r);
+    }
+}
+
+/* With every claim answered and the stamps crossed, the guest simulates what the host says it
+   owns, at the host's epoch. */
+static void check_settled(void) {
+    sync_authority_seat_joined(&host, GUEST);
+    for (int round = 0; round < SETTLE_ROUNDS; round++) {
+        honest_tick(0);
+        answer_all(false);
+    }
+    honest_tick(0);
+    for (uint32_t i = 0; i < BODIES; i++) {
+        const sync_authority_body_t *h = sync_authority_body_const(&host, body_sync_id_make(i, 1));
+        const sync_authority_body_t *g = sync_authority_body_const(&guest, body_sync_id_make(i, 1));
+        if (!h || !g) {
+            continue;
         }
-        break;
-    default:
-        if (b & 1u) {
-            sync_authority_seat_left(&host, (uint8_t)(1 + a % (SEATS - 1)));
-        } else {
-            sync_authority_seat_joined(&host, (uint8_t)(1 + a % (SEATS - 1)));
-        }
-        break;
+        FUZZ_CHECK(sync_authority_local(&guest, g) == (h->seat == GUEST));
+        FUZZ_CHECK(g->intent == SYNC_INTENT_NONE && g->number == h->number);
     }
 }
 
@@ -208,69 +237,38 @@ static void open_pair(void) {
         sync_authority_t *a = sides[s];
         sync_authority_init(a, s ? GUEST : BODY_SYNC_SEAT_HOST, SEATS, s ? guest_error : host_error, 128);
         a->rebind_ticks = sync_policy_rebind_ticks(TICK_HZ);
-        a->agent_stride = sync_policy_agent_stride(TICK_HZ, SYNC_AUTHORITY_AGENT_POSES);
         a->now = now;
         for (uint32_t i = 0; i < BODIES; i++) {
             uint8_t owner = i == BODIES - 1 ? GUEST : i == BODIES - 2 ? 2 : BODY_SYNC_SEAT_HOST;
             FUZZ_CHECK(sync_authority_bind(a, body_sync_id_make(i, 1), owner, 0) == BODY_SYNC_OK);
         }
     }
-    FUZZ_CHECK(sync_authority_set_agent(&host, body_sync_id_make(BODIES - 1, 1), true));
     sync_authority_seat_joined(&host, GUEST);
     sync_authority_seat_joined(&host, 2);
     sync_authority_seat_joined(&guest, BODY_SYNC_SEAT_HOST);
 }
 
-static uint8_t seed_bytes[4096];
-static uint32_t seed_size, seed_ops;
-
-static void keep_step(uint8_t op, uint8_t seat, const uint8_t *bytes, uint32_t size) {
-    if (size > 250 || seed_size + 4 + size > sizeof(seed_bytes) || seed_ops >= 8) {
-        return;
-    }
-    seed_bytes[seed_size++] = op;
-    seed_bytes[seed_size++] = (uint8_t)(size + 1);
-    /* Seat 1 is bit 0 clear; (b >> 2) - 32 == 0 is the stamp as sent. */
-    seed_bytes[seed_size++] = (uint8_t)((seat == BODY_SYNC_SEAT_HOST ? 0u : seat - 1u) | (32u << 2));
-    memcpy(seed_bytes + seed_size, bytes, size);
-    seed_size += size;
-    seed_ops++;
-}
-
-static void write_seeds(void) {
-    static const uint8_t scripts[][3] = {{2, 1, 0}, {2, 2, 1}, {3, 1, 1}, {5, 3, 3}, {5, 2, 1}, {5, 1, 2}, {2, 3, 2}, {3, 2, 0}};
-    uint32_t index = 0;
-    {
-        for (uint32_t s = 0; s < 8; s++) {
-            open_pair();
-            for (uint32_t k = 0; k < s; k++) {
-                act(scripts[k][0], scripts[k][1], scripts[k][2]);
-                act(4, 0, 1);
-                honest_tick(NULL, 0);
-            }
-            seed_size = 0;
-            seed_ops = 0;
-            seed_bytes[seed_size++] = 0;
-            act(scripts[s][0], scripts[s][1], scripts[s][2]);
-            honest_tick(keep_step, 0);
-            act(4, 0, s & 1u ? 1 : 0);
-            honest_tick(keep_step, 0);
-            /* Then a claim left unanswered past its limit: a step of 200 ticks. */
-            static const uint8_t wait[] = {2, 2, 2, 0, 6, 1, 200, 6, 0};
-            if (seed_ops && seed_size + sizeof(wait) <= sizeof(seed_bytes)) {
-                memcpy(seed_bytes + seed_size, wait, sizeof(wait));
-                seed_size += (uint32_t)sizeof(wait);
-                fuzz_seed_write("authority", index++, seed_bytes, seed_size);
-            }
-        }
-    }
-}
+/* Claims granted and refused, a release before the verdict, an assign over a waiting claim, a
+   leave and a join, and a record or state forged next to them. */
+static const uint8_t SEEDS[][24] = {
+    {0, 2, 2, 1, 0, 6, 0, 4, 1, 1, 6, 0, 3, 1, 1, 6, 0},
+    {0, 2, 2, 2, 0, 3, 1, 2, 6, 0, 4, 1, 1, 6, 0},
+    {0, 2, 2, 3, 0, 6, 0, 4, 1, 0, 6, 0, 2, 2, 3, 0},
+    {0, 2, 2, 4, 0, 5, 2, 4, 2, 6, 0, 4, 1, 1, 6, 0},
+    {0, 2, 2, 1, 0, 6, 0, 4, 1, 1, 7, 2, 0, 1, 6, 0},
+    {0, 0, 4, 7, 1, 2, 1, 6, 0, 4, 1, 1, 6, 0},
+    {0, 1, 4, 7, 1, 0, 1, 6, 0},
+    {0, 0, 5, 3, 1, 0x82, 0xff, 0x7f, 6, 0},
+};
+static const uint8_t SEED_SIZES[] = {17, 15, 16, 16, 16, 14, 9, 10};
 
 int LLVMFuzzerInitialize(int *argc, char ***argv) {
     (void)argc;
     (void)argv;
     if (fuzz_seed_dir()) {
-        write_seeds();
+        for (uint32_t s = 0; s < sizeof(SEED_SIZES); s++) {
+            fuzz_seed_write("authority", s, SEEDS[s], SEED_SIZES[s]);
+        }
         exit(0);
     }
     return 0;
@@ -282,6 +280,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
     open_pair();
     size_t at = 1;
+    bool forged = false;
     owners_t host_before, host_after;
     for (uint32_t steps = 0; steps < STEPS_MAX && at + 2 <= size; steps++) {
         uint8_t op = data[at] % 8;
@@ -294,42 +293,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         at += n;
         owners_of(&host, &host_before);
         if (op <= 1) {
-            uint8_t seat = op == 0 ? GUEST : BODY_SYNC_SEAT_HOST;
-            uint32_t stamp = now;
-            if (n > 0) {
-                uint8_t b = bytes[0];
-                bytes++;
-                n--;
-                if (op == 0) {
-                    seat = (uint8_t)(1 + (b & 1u));
-                }
-                if ((b & 2u) && n >= 4) {
-                    stamp = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
-                    bytes += 4;
-                    n -= 4;
-                } else {
-                    stamp = now + (uint32_t)((int32_t)(b >> 2) - 32);
-                }
-            }
-            receive_checked(op == 0 ? &host : &guest, seat, stamp, bytes, n);
+            forge(op, bytes, n);
+            forged = true;
         } else if (op == 6) {
-            honest_tick(NULL, n > 0 ? bytes[0] : 0u);
+            honest_tick(n > 0 ? bytes[0] : 0u);
         } else {
             act(op, n > 0 ? bytes[0] : 0, n > 1 ? bytes[1] : 0);
-            if (op == 7 && (n > 1 ? bytes[1] : 0) & 1u) {
-                uint8_t left = (uint8_t)(1 + (n > 0 ? bytes[0] : 0) % (SEATS - 1));
-                for (uint32_t i = 0; i < BODIES; i++) {
-                    const sync_authority_body_t *b = sync_authority_body_const(&host, body_sync_id_make(i, 1));
-                    FUZZ_CHECK(!b || b->seat != left);
-                }
-            }
         }
         owners_of(&host, &host_after);
         check_host_numbers(&host_before, &host_after);
         check_bodies(&host);
         check_bodies(&guest);
     }
-    honest_tick(NULL, 0);
+    if (!forged) {
+        check_settled();
+    }
     check_bodies(&host);
     check_bodies(&guest);
     return 0;

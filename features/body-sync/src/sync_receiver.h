@@ -53,9 +53,8 @@ bool sync_receiver_accept(const sync_receiver_t *r, uint16_t slot, uint8_t owner
 /* Keeps an accepted record from `from` sent at `tick`: its order, pose, velocities and block,
    and its data when it carries some. */
 void sync_receiver_store(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record);
-/* Keeps only the order, the block and the data of an accepted record, for a body this side
-   simulates while its claim waits: the pose stays, or none while none came; its velocities
-   are zero, there being no pose at that tick to estimate them from. */
+/* Keeps only the order, the block and the data of an accepted record: the pose and its
+   velocities stay those of the newest state before it (a release past what ended a flight). */
 void sync_receiver_store_block(sync_receiver_t *r, uint8_t from, uint32_t tick, const sync_record_t *record);
 
 #endif

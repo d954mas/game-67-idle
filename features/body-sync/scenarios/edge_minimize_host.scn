@@ -1,5 +1,5 @@
-# The host's window is minimised for 30 s: the guest grabs meanwhile, and once the host is back
-# she grabs again and throws.
+# The host's window is minimised for 30 s: the guest grabs meanwhile and carries the box on her
+# claim; once the host is back she throws.
 scenario edge_minimize_host
 scene two_chars_item
 seed 43
@@ -11,13 +11,9 @@ net g1 rtt 100ms jitter 20ms loss 2%
 at 3s stall host for 30s
 p1 walk box
 at 5s p1 grab box as frozen_grab
-at 36s p1 walk box
-p1 grab box as grab
-p1 throw 0 1 -1 speed 6 as throw
+at 36s p1 throw 0 1 -1 speed 6 as throw
 
-# Derived: no answer leaves a frozen host, so the claim ends refused at the seam's answer limit,
-# 3 s (SYNC_POLICY_CLAIM_ANSWER_MAX_S), and the host's late grant meets her release: the box stays
-# the host's.
-expect result frozen_grab refused
-expect result grab granted
+# Derived: a frozen host answers nothing and a claim has no answer limit: her claim waits, stamped
+# on every record, and the host grants it once it runs again at 33 s.
+expect result frozen_grab granted
 expect result throw done

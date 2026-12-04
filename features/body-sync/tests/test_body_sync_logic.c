@@ -238,7 +238,7 @@ static void test_refusals_name_their_line(void) {
         {"scenario a\nscene b\nexpect moved table solo <= 1cm\n", 3},
         {"scenario a\nscene b\nexpect moved table <= solo 1cm interaction\n", 3},
         {"scenario a\nscene b\nexpect moved table <= 1cm interaction 2cm\n", 3},
-        {"scenario a\nscene b\nguests 1\nexpect late_drops.count <= 3 stub 9\n", 4},
+        {"scenario a\nscene b\nguests 1\nexpect claims.count <= 3 stub 9\n", 4},
         {"scenario a\nscene b\nguests 1\nexpect local_correction.max <= 1cm stub 2m\n", 4},
         {"scenario a\nscene b\nat 600s p0 walk 1 1\n", 3},
         {"scenario a\nscene b\nat 600s net g1 loss 2%\n", 3},
@@ -517,29 +517,6 @@ static void test_impact_rules_by_role(void) {
     TEST_ASSERT_EQUAL(STAND_EFFECT_NONE, stand_rules_impact(&c, 60.0f));
 }
 
-/* The host's limits: the gap within the reach, the claimed speed within a quarter plus slack of
-   the approach it saw; a measure that is not a number refuses. */
-static void test_impact_limits(void) {
-    TEST_ASSERT_TRUE(stand_impact_accepts(0.0f, 1.0f, 7.0f, 7.0f));
-    TEST_ASSERT_TRUE(stand_impact_accepts(1.0f, 1.0f, 7.0f, 7.0f * STAND_IMPACT_SPEED_SCALE + STAND_IMPACT_SPEED_SLACK));
-    TEST_ASSERT_FALSE(stand_impact_accepts(1.01f, 1.0f, 7.0f, 7.0f));
-    TEST_ASSERT_FALSE(stand_impact_accepts(0.0f, 1.0f, 7.0f, 7.0f * STAND_IMPACT_SPEED_SCALE + STAND_IMPACT_SPEED_SLACK + 0.01f));
-    TEST_ASSERT_TRUE(stand_impact_accepts(0.0f, 1.0f, 0.0f, STAND_IMPACT_SPEED_SLACK));
-    TEST_ASSERT_FALSE(stand_impact_accepts(INFINITY, 1.0f, 7.0f, 1.0f)); /* a STALE verdict's gap */
-    TEST_ASSERT_FALSE(stand_impact_accepts(NAN, 1.0f, 7.0f, 1.0f));
-    TEST_ASSERT_FALSE(stand_impact_accepts(0.0f, NAN, 7.0f, 1.0f));
-    TEST_ASSERT_FALSE(stand_impact_accepts(0.0f, 1.0f, NAN, 1.0f));
-    /* Monotone: a wider reach or a faster approach never refuses what a tighter one took. */
-    for (float gap = 0.0f; gap < 3.0f; gap += 0.5f) {
-        for (float speed = 0.0f; speed < 12.0f; speed += 1.0f) {
-            bool a = stand_impact_accepts(gap, 1.5f, 6.0f, speed), b = stand_impact_accepts(gap, 2.5f, 8.0f, speed);
-            TEST_ASSERT_TRUE(!a || b);
-        }
-    }
-}
-
-/* A key is sent once; a new number (a new throw), another target, agent or seat is a new key; the
-   ring forgets the oldest past its size. */
 static void test_claim_keys(void) {
     stand_claim_keys_t *keys = calloc(1, sizeof(*keys));
     const stand_claim_key_t k = {.agent = ID(5, 1), .target = ID(4, 2), .number = 7, .seat = 1};
@@ -1216,7 +1193,6 @@ int main(void) {
     RUN_TEST(test_catch_takes_only_a_throw);
     RUN_TEST(test_records_round_trip_and_refuse);
     RUN_TEST(test_impact_rules_by_role);
-    RUN_TEST(test_impact_limits);
     RUN_TEST(test_claim_keys);
     RUN_TEST(test_impact_record_refusals);
     RUN_TEST(test_cue_fields_out_of_range_are_refused);

@@ -204,7 +204,7 @@ static void test_a_record_never_splits(void) {
 static const float IDENTITY[4] = {0, 0, 0, 1};
 
 /* A record by hand up to its pose: the "more" bit, the head and the ownership. */
-static void begin_record(net_bits_writer_t *w, uint32_t slot, uint32_t gen, bool sim, bool rest, bool data, uint32_t owner) {
+static void begin_record_meant(net_bits_writer_t *w, uint32_t slot, uint32_t gen, bool sim, bool rest, bool data, uint32_t owner, uint32_t intent) {
     net_bits_write(w, 1, 1);
     net_bits_write(w, slot, SYNC_SLOT_BITS);
     net_bits_write(w, gen, SYNC_GEN_BITS);
@@ -213,6 +213,11 @@ static void begin_record(net_bits_writer_t *w, uint32_t slot, uint32_t gen, bool
     net_bits_write(w, data, 1);
     net_bits_write(w, owner, 2);
     net_bits_write(w, 7, 16);
+    net_bits_write(w, intent, 2);
+}
+
+static void begin_record(net_bits_writer_t *w, uint32_t slot, uint32_t gen, bool sim, bool rest, bool data, uint32_t owner) {
+    begin_record_meant(w, slot, gen, sim, rest, data, owner, SYNC_INTENT_NONE);
 }
 
 static void copy_pose(net_bits_writer_t *w) {
@@ -272,6 +277,14 @@ static void test_the_reader_refuses_malformed_packets(void) {
     copy_pose(&w);
     block(&w, 0, false);
     TEST_ASSERT_FALSE(read_packet(end_packet(&w), &count));
+    /* An intent past RELEASE: the writer never sends one. */
+    for (uint32_t intent = SYNC_INTENT_RELEASE; intent <= SYNC_INTENT_COUNT; intent++) {
+        net_bits_writer_init(&w, packet, sizeof(packet));
+        begin_record_meant(&w, 5, 1, false, false, false, 0, intent);
+        copy_pose(&w);
+        block(&w, 0, false);
+        TEST_ASSERT_EQUAL(intent < SYNC_INTENT_COUNT, read_packet(end_packet(&w), &count));
+    }
     /* A hold past UNTIL_SETTLED: the writer never sends one. */
     for (uint32_t hold = BODY_SYNC_HOLD_UNTIL_SETTLED; hold <= BODY_SYNC_HOLD_UNTIL_SETTLED + 1u; hold++) {
         net_bits_writer_init(&w, packet, sizeof(packet));

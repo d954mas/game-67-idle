@@ -149,17 +149,12 @@ bool stand_rules_hit(const stand_target_t *target, const float origin[3], float 
    same rule judges on the owner (whether to claim) and on the host (what to apply). */
 stand_effect_t stand_rules_impact(const stand_target_t *target, float speed);
 
-/* The host's acceptance of a guest's impact claim beyond the seam's verdict: stand policy, not
-   the seam's contract (a game sets its own). The host measures on its late world, so the claimed
-   approach may exceed what it saw by a quarter plus 0.5 m/s, a hit event's approach against the
-   sampled speeds of the states; the gap must lie within the reach the seam derives. */
-#define STAND_IMPACT_SPEED_SCALE 1.25f
 /* The oldest contact an impact claim may name, ticks before the record's own stamp: a claim waits
-   behind its tick's seam records a tick or two; one this old names a contact the host's evidence
-   (12 states) no longer holds. A contact after the stamp never happened. */
+   behind its tick's records, or for its agent's claim to be confirmed. A contact after the stamp
+   never happened. */
 #define STAND_CONTACT_AGE_MAX_TICKS 120u
-#define STAND_IMPACT_SPEED_SLACK 0.5f
-bool stand_impact_accepts(float gap, float reach, float approach_max, float claimed_speed);
+/* Impact claims a guest keeps while their agent's claim waits. */
+enum { STAND_HELD_IMPACTS = 16 };
 
 /* Claim keys already sent or judged: (seat, agent, number, target). One flight of one owner
    names one number, so a body bouncing on a target claims it once, and a new throw (a new
@@ -211,7 +206,7 @@ typedef struct stand_record {
     stand_record_type_t type;
     uint32_t target;   /* HIT, IMPACT, VERDICT, REMOVE, SPAWN: a body_sync_id_t */
     uint32_t body;     /* IMPACT: the flying body, the claim's agent */
-    uint16_t number;   /* IMPACT: the agent's authority number at the contact (body_sync_contact_number) */
+    uint16_t number;   /* IMPACT: the agent's epoch at the contact (body_sync_contact_epoch) */
     uint16_t action;   /* HIT, VERDICT: the claimant's action index */
     uint8_t accepted;  /* VERDICT */
     uint8_t source;    /* SPAWN: template index */

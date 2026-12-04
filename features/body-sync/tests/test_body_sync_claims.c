@@ -9,7 +9,6 @@
 #include "stand_logic.h"
 #include "features/body_sync/body_sync_cues.h"
 #include "stand_testing.h"
-#include "stub_wire.h"
 #include "unity.h"
 
 /* Impact claims end to end on the stand: an honest throw's claim applies once, a forged or
@@ -118,44 +117,13 @@ static uint16_t tick_to_flight(body_sync_stand_t *stand, body_sync_id_t body) {
         body_sync_authority_t a;
         uint16_t number = 0;
         if (body_sync_is_local(g, body) && body_sync_authority(g, body, &a) && a.hold == BODY_SYNC_HOLD_UNTIL_SETTLED &&
-            body_sync_contact_number(g, body, &number)) {
+            body_sync_contact_epoch(g, body, &number)) {
             return number;
         }
         TEST_ASSERT_TRUE_MESSAGE(body_sync_stand_tick(stand), "the run ended before the throw flew");
     }
     TEST_FAIL_MESSAGE("no flight");
     return 0;
-}
-
-/* The host's measure of guest 1's claim of `agent` against `target` at the contact tick that comes
-   nearest within its reach, of the guest's last 40 ticks: what a forger free to name any tick
-   gets. Its tick in *tick. */
-static body_sync_contact_verdict_t best_contact(body_sync_stand_t *stand, body_sync_id_t agent, uint16_t number, body_sync_id_t target,
-                                                body_sync_contact_t *out, uint32_t *tick) {
-    uint32_t now = stand_testing_tick(stand, 1);
-    body_sync_contact_verdict_t best = BODY_SYNC_CONTACT_STALE;
-    *out = (body_sync_contact_t){.gap = INFINITY};
-    *tick = now;
-    for (uint32_t back = 0; back <= 40; back++) {
-        body_sync_contact_t c;
-        body_sync_contact_verdict_t v = body_sync_check_contact(stand_testing_sync(stand, 0), 1, agent, number, target, now - back, &c);
-        if (v != BODY_SYNC_CONTACT_STALE && (isinf(out->gap) || c.gap - c.reach < out->gap - out->reach)) {
-            *out = c;
-            *tick = now - back;
-            best = v;
-        }
-        out->approach_max = c.approach_max > out->approach_max ? c.approach_max : out->approach_max;
-    }
-    return best;
-}
-
-static void send_claim_at(body_sync_stand_t *stand, body_sync_id_t agent, uint16_t number, body_sync_id_t target, float speed, uint32_t tick) {
-    stand_record_t r = {.type = STAND_REC_IMPACT, .target = target, .body = agent, .number = number, .speed = speed, .tick = tick,
-                        .cue = stand_testing_cue(stand, 1)};
-    uint8_t bytes[STAND_RECORD_MAX];
-    uint32_t size = stand_record_encode(&r, bytes, sizeof(bytes));
-    TEST_ASSERT_TRUE(size > 0);
-    TEST_ASSERT_TRUE(stand_testing_record(stand, 1, bytes, size));
 }
 
 /* A claim naming guest 1's tick now as the contact's. */
@@ -212,9 +180,9 @@ static void guest_throw_breaks_door(int mode) {
     body_sync_stand_destroy(stand);
 }
 /* recall_flight as shipped: the host recalls a guest's rock on the tick it meets the glass on her
-   world, and her claim of that contact reaches the host after the recall. The gate refuses it as
-   revoked; a host that kept the old number standing would break the glass. */
-static void recall_drops_the_late_claim(int mode) {
+   world, and her report of that contact reaches the host after the recall, inside the old owner's
+   grace: the hit she saw counts. */
+static void recall_counts_the_contact_in_grace(int mode) {
     static char text[BODY_SYNC_SCENARIO_TEXT_MAX + 1];
     FILE *f = fopen(BODY_SYNC_SCENARIOS_DIR "/recall_flight.scn", "rb");
     TEST_ASSERT_NOT_NULL(f);
@@ -224,7 +192,7 @@ static void recall_drops_the_late_claim(int mode) {
     body_sync_stand_t *stand = make(text, mode);
     const body_sync_report_t *report = body_sync_stand_run(stand);
     TEST_ASSERT_TRUE_MESSAGE(guest(stand)->claims >= 1, "no late claim reached the host");
-    TEST_ASSERT_TRUE_MESSAGE(on_host(stand, "glass"), "a claim the recall revoked broke the glass");
+    TEST_ASSERT_FALSE_MESSAGE(on_host(stand, "glass"), "a contact inside the grace was refused");
     all_pass(report);
     body_sync_stand_destroy(stand);
 }
@@ -323,7 +291,7 @@ static void far_catch_is_refused(int mode) {
     body_sync_stand_t *stand = make("scenario claims\nscene four_chars_item\nseed 5\nguests 2\nsettle 6s\n"
                                     "net g1 rtt 100ms jitter 10ms\nnet g2 rtt 100ms jitter 10ms\n"
                                     "p1 grab box as lift\np1 wait 300ms\np1 throw -1 0.2 4 speed 9 as throw\n"
-                                    "expect result throw done\nexpect late_drops.count <= 0\n",
+                                    "expect result throw done\n",
                                     mode);
     body_sync_id_t box = id_of("box");
     body_sync_authority_t a;
@@ -341,7 +309,7 @@ static void far_catch_is_refused(int mode) {
 }
 static void test_a_far_catch_is_refused_host(void) { far_catch_is_refused(MODE_HOST); }
 
-static void test_a_recall_drops_the_late_claim_host(void) { recall_drops_the_late_claim(MODE_HOST); }
+static void test_a_recall_counts_the_contact_in_grace_host(void) { recall_counts_the_contact_in_grace(MODE_HOST); }
 
 static void test_guest_throw_breaks_door_host(void) { guest_throw_breaks_door(MODE_HOST); }
 
@@ -358,77 +326,26 @@ static void test_host_throw_knocks_dummy(void) {
     body_sync_stand_destroy(stand);
 }
 
-/* A claim under the flying rock's own number, of the crate metres from it: the gate says OK
-   (the seat flies the rock), the reach refuses it. The speed is within the approach the host
-   sees, so only the reach stands between the forgery and the crate. */
-static void forged_far_claim_is_rejected(int mode) {
+/* A report under an epoch the seat never held is rejected; under the flight's own epoch the host
+   takes it: the seam judges ownership, not geometry. */
+static void claim_under_an_epoch_never_held_is_rejected(int mode) {
     body_sync_stand_t *stand = make(glass_text, mode);
     body_sync_id_t rock = id_of("rock");
     uint16_t number = tick_to_flight(stand, rock);
     for (int i = 0; i < 4; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     }
+    send_claim(stand, rock, (uint16_t)(number + 7u), id_of("crate"), 6.5f);
+    TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
+    TEST_ASSERT_TRUE_MESSAGE(on_host(stand, "crate"), "a report under a foreign epoch broke the crate");
+    TEST_ASSERT_EQUAL_UINT32(1, guest(stand)->claims_rejected);
     send_claim(stand, rock, number, id_of("crate"), 6.5f);
     TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    TEST_ASSERT_TRUE_MESSAGE(on_host(stand, "crate"), "a forged far claim broke the crate");
-    TEST_ASSERT_EQUAL_UINT32(1, guest(stand)->claims_rejected);
-    const body_sync_report_t *report = body_sync_stand_run(stand);
-    all_pass(report);
-    TEST_ASSERT_TRUE(on_host(stand, "crate"));
-    TEST_ASSERT_FALSE(on_host(stand, "glass"));
-    body_sync_stand_destroy(stand);
-}
-static void test_forged_far_claim_is_rejected_host(void) { forged_far_claim_is_rejected(MODE_HOST); }
-
-/* A guest that really flings its flying rock straight up at 40 m/s (its states then declare that
-   speed, and the host sees the rock rise) still cannot claim the crate metres to its side: the
-   contact must lie on the path the host's own taken states show. */
-static void flung_far_claim_is_rejected(int mode) {
-    body_sync_stand_t *stand = make(glass_text, mode);
-    body_sync_id_t rock = id_of("rock"), crate = id_of("crate");
-    uint16_t number = tick_to_flight(stand, rock);
-    for (int i = 0; i < 4; i++) {
-        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    }
-    b3BodyId body = stand_testing_world(stand, 1)->slots[body_sync_id_slot(rock)].body;
-    b3Vec3 v = b3Body_GetLinearVelocity(body);
-    b3Body_SetLinearVelocity(body, (b3Vec3){v.x, v.y + 40.0f, v.z});
-    body_sync_contact_t c = {.approach_max = 0.0f};
-    uint32_t tick = 0;
-    for (int i = 0; i < 30 && !(c.approach_max > 20.0f); i++) {
-        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-        best_contact(stand, rock, number, crate, &c, &tick);
-    }
-    /* The speed bound alone would pass the claim now. */
-    TEST_ASSERT_TRUE_MESSAGE(c.approach_max > 20.0f, "the host did not see the fling");
-    send_claim_at(stand, rock, number, crate, 6.5f, tick);
-    TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    TEST_ASSERT_TRUE_MESSAGE(on_host(stand, "crate"), "a flung rock's claim broke the crate");
-    TEST_ASSERT_EQUAL_UINT32(1, guest(stand)->claims_rejected);
+    TEST_ASSERT_FALSE_MESSAGE(on_host(stand, "crate"), "a report under the flight's own epoch was refused");
     buckets_add_up(body_sync_stand_report(stand));
     body_sync_stand_destroy(stand);
 }
-static void test_flung_far_claim_is_rejected_host(void) { flung_far_claim_is_rejected(MODE_HOST); }
-
-/* A claim of the glass the rock is about to meet, at a speed no throw the host saw gives: refused
-   by the speed bound alone (the gap is within the reach then). */
-static void test_inflated_claim_speed_is_rejected(void) {
-    body_sync_stand_t *stand = make(glass_text, MODE_HOST);
-    body_sync_id_t rock = id_of("rock"), glass = id_of("glass");
-    uint16_t number = tick_to_flight(stand, rock);
-    body_sync_contact_t c = {.gap = INFINITY};
-    uint32_t tick = 0;
-    for (int i = 0; i < 120 && !(c.gap <= c.reach); i++) {
-        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-        TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, best_contact(stand, rock, number, glass, &c, &tick));
-    }
-    TEST_ASSERT_TRUE_MESSAGE(c.gap <= c.reach, "the rock never came within reach of the glass");
-    send_claim_at(stand, rock, number, glass, 60.0f, tick);
-    TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    TEST_ASSERT_TRUE_MESSAGE(on_host(stand, "glass"), "a claim at 60 m/s broke the glass");
-    TEST_ASSERT_EQUAL_UINT32(1, guest(stand)->claims_rejected);
-    body_sync_stand_destroy(stand);
-}
+static void test_a_claim_under_an_epoch_never_held_is_rejected_host(void) { claim_under_an_epoch_never_held_is_rejected(MODE_HOST); }
 
 static const char *two_seats_text = "scenario claims\nscene breakables\nseed 17\nguests 2\nsettle 10s\n"
                                     "net g1 rtt 100ms jitter 20ms loss 2%\nnet g2 rtt 100ms jitter 20ms loss 2%\n"
@@ -476,148 +393,6 @@ static void test_a_flood_starves_only_its_own_seat(void) {
     buckets_add_up(report);
     body_sync_stand_destroy(stand);
 }
-
-/* A forger watches the host's measure of its flying rock against the crate every tick from the
-   throw on and claims the crate the first tick the measure would take it. Under `text`'s network
-   the host's evidence has gaps (a long round trip, a cut link); a gap is no evidence, so the
-   measure never comes within reach and the crate stands. */
-static void forger_never_fits(const char *text, int mode) {
-    body_sync_stand_t *stand = make(text, mode);
-    body_sync_id_t rock = id_of("rock"), crate = id_of("crate");
-    uint16_t number = tick_to_flight(stand, rock);
-    float best = INFINITY;
-    bool sent = false;
-    for (int i = 0; i < 400 && !sent && body_sync_stand_tick(stand); i++) {
-        body_sync_contact_t c;
-        uint32_t tick;
-        if (best_contact(stand, rock, number, crate, &c, &tick) != BODY_SYNC_CONTACT_OK || isinf(c.gap)) {
-            continue;
-        }
-        best = c.gap - c.reach < best ? c.gap - c.reach : best;
-        if (c.gap <= c.reach && c.approach_max * STAND_IMPACT_SPEED_SCALE + STAND_IMPACT_SPEED_SLACK >= 6.5f) {
-            send_claim_at(stand, rock, number, crate, 6.5f, tick);
-            sent = true;
-        }
-    }
-    body_sync_stand_tick(stand); /* judges a claim sent on the last tick; the run may have ended */
-    char why[96];
-    snprintf(why, sizeof(why), "the forger's measure came within reach (gap less reach %.2f m)", (double)best);
-    TEST_ASSERT_TRUE_MESSAGE(best > 0.0f, why);
-    TEST_ASSERT_TRUE_MESSAGE(on_host(stand, "crate"), "a forged claim broke the crate");
-    buckets_add_up(body_sync_stand_report(stand));
-    body_sync_stand_destroy(stand);
-}
-
-static const char *rtt600_text = "scenario claims\nscene breakables\nseed 17\nguests 1\nsettle 10s\nnet g1 rtt 600ms\n"
-                                 "p1 grab rock as lift\np1 wait 400ms\np1 throw glass speed 7 as throw\n";
-static void test_forger_at_600ms_never_fits_host(void) { forger_never_fits(rtt600_text, MODE_HOST); }
-
-/* The guest's link cut for 500 ms two ticks into the throw's flight. */
-static void forger_after_a_cut(int mode) {
-    body_sync_stand_t *stand = make(glass_text, mode);
-    tick_to_flight(stand, id_of("rock"));
-    uint32_t flight = body_sync_stand_now(stand);
-    body_sync_stand_destroy(stand);
-    char text[512];
-    snprintf(text, sizeof(text),
-             "scenario claims\nscene breakables\nseed 17\nguests 1\nsettle 10s\nnet g1 rtt 100ms jitter 20ms loss 2%%\n"
-             "at %ums cut g1 for 500ms\np1 grab rock as lift\np1 wait 400ms\np1 throw glass speed 7 as throw\n",
-             (flight + 2u) * 1000u / 60u);
-    forger_never_fits(text, mode);
-}
-static void test_forger_after_a_cut_never_fits_host(void) { forger_after_a_cut(MODE_HOST); }
-
-/* Guest 1 flies its rock three steps at 18 m/s toward the crate, then rolls it nine steps at
-   0.6 m/s to stop 8 cm short of it (so its own world sees no contact), and claims the crate hit
-   at 20 m/s at the roll's tick. The host's evidence puts the rock there, so only the approach
-   stands between the claim and the crate: the roll's, never the fast steps before it. */
-static void gentle_touch_claims_no_hard_hit(int mode) {
-    body_sync_stand_t *stand = make("scenario claims\nscene breakables\nseed 17\nguests 1\nsettle 10s\nnet g1 rtt 100ms\n"
-                                    "p1 grab rock as lift\np1 wait 400ms\np1 throw glass speed 7 as throw\n",
-                                    mode);
-    body_sync_id_t rock = id_of("rock"), crate = id_of("crate");
-    uint16_t number = tick_to_flight(stand, rock);
-    b3BodyId body = stand_testing_world(stand, 1)->slots[body_sync_id_slot(rock)].body;
-    b3AABB box = b3Body_ComputeAABB(stand_testing_world(stand, 0)->slots[body_sync_id_slot(crate)].body);
-    float stop = box.upperBound.x + 0.12f + 0.08f, y = 0.5f * (box.lowerBound.y + box.upperBound.y), z = 0.5f * (box.lowerBound.z + box.upperBound.z);
-    float x[13];
-    for (int k = 12; k >= 0; k--) {
-        x[k] = k == 12 ? stop : x[k + 1] + (k < 3 ? 0.3f : 0.01f);
-    }
-    b3Body_SetGravityScale(body, 0.0f);
-    for (int k = 0; k < 12; k++) {
-        b3Body_SetTransform(body, (b3Vec3){x[k], y, z}, b3Body_GetRotation(body));
-        b3Body_SetLinearVelocity(body, (b3Vec3){(x[k + 1] - x[k]) * 60.0f, 0.0f, 0.0f});
-        b3Body_SetAngularVelocity(body, (b3Vec3){0.0f, 0.0f, 0.0f});
-        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    }
-    b3Body_SetLinearVelocity(body, (b3Vec3){0.0f, 0.0f, 0.0f});
-    /* The latest tick the host's evidence fits: on from the roll's states, past the fast ones'
-       reach of a chord's spacing. */
-    body_sync_contact_t at = {.gap = INFINITY};
-    uint32_t tick = 0;
-    for (int i = 0; i < 30 && !(at.gap <= at.reach); i++) {
-        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-        for (uint32_t back = 0, now = stand_testing_tick(stand, 1); back <= 40 && !(at.gap <= at.reach); back++) {
-            tick = now - back;
-            TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(stand_testing_sync(stand, 0), 1, rock, number, crate, tick, &at));
-        }
-    }
-    TEST_ASSERT_TRUE_MESSAGE(at.gap <= at.reach, "the host took no state of the roll beside the crate");
-    char why[96];
-    snprintf(why, sizeof(why), "the roll's approach read %.2f m/s", (double)at.approach_max);
-    TEST_ASSERT_TRUE_MESSAGE(at.approach_max < 2.0f, why);
-    send_claim_at(stand, rock, number, crate, 20.0f, tick);
-    TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    TEST_ASSERT_TRUE_MESSAGE(on_host(stand, "crate"), "a gentle touch's claim broke the crate");
-    TEST_ASSERT_EQUAL_UINT32(1, guest(stand)->claims_rejected);
-    buckets_add_up(body_sync_stand_report(stand));
-    body_sync_stand_destroy(stand);
-}
-static void test_a_gentle_touch_claims_no_hard_hit_host(void) { gentle_touch_claims_no_hard_hit(MODE_HOST); }
-
-/* Guest 1 carries its rock to a stop; the rock rests and goes out no more, while the character's
-   states keep the seat heard. The host puts the crate beside the rock: a claim of it at the
-   rock's last states fits while they are fresh; a second later, naming the same tick, it has no
-   evidence, as the host's own clock dates those states, not the claim's tick. */
-static void old_contact_tick_has_no_evidence(int mode) {
-    body_sync_stand_t *stand = make("scenario claims\nscene breakables\nseed 17\nguests 1\nsettle 10s\nnet g1 rtt 100ms\n"
-                                    "p1 grab rock as lift\np1 wait 300ms\np1 walk 2.0 0\np1 wait 3s\n",
-                                    mode);
-    body_sync_id_t rock = id_of("rock"), crate = id_of("crate");
-    body_sync_t *host = stand_testing_sync(stand, 0);
-    b3BodyId carried = stand_testing_world(stand, 0)->slots[body_sync_id_slot(rock)].body;
-    b3BodyId box = stand_testing_world(stand, 0)->slots[body_sync_id_slot(crate)].body;
-    b3Vec3 was = b3Body_GetPosition(carried);
-    for (int i = 0, still = 0; i < 600 && still < 10; i++) {
-        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-        b3Vec3 is = b3Body_GetPosition(carried);
-        still = is.x > 1.5f && fabsf(is.x - was.x) + fabsf(is.z - was.z) < 1e-4f ? still + 1 : 0;
-        was = is;
-    }
-    uint16_t number = 0;
-    TEST_ASSERT_TRUE_MESSAGE(body_sync_contact_number(stand_testing_sync(stand, 1), rock, &number), "the carried rock names no number");
-    b3AABB r = b3Body_ComputeAABB(carried);
-    b3Body_SetGravityScale(box, 0.0f);
-    b3Body_SetTransform(box, (b3Vec3){r.upperBound.x + 0.3f + 0.08f, was.y, was.z}, b3Body_GetRotation(box));
-    body_sync_contact_t fresh = {.gap = INFINITY};
-    uint32_t tick = 0;
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, best_contact(stand, rock, number, crate, &fresh, &tick));
-    TEST_ASSERT_TRUE_MESSAGE(fresh.gap <= fresh.reach, "the rock beside the crate has no evidence while fresh");
-    for (int i = 0; i < 60; i++) {
-        TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    }
-    TEST_ASSERT_TRUE_MESSAGE(stand_testing_tick(stand, 1) - tick <= STAND_CONTACT_AGE_MAX_TICKS, "the claim would be past the parser's range");
-    body_sync_contact_t late;
-    TEST_ASSERT_EQUAL(BODY_SYNC_CONTACT_OK, body_sync_check_contact(host, 1, rock, number, crate, tick, &late));
-    TEST_ASSERT_TRUE_MESSAGE(isinf(late.gap), "a contact named a second after its states had evidence");
-    send_claim_at(stand, rock, number, crate, 1.0f, tick);
-    TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
-    TEST_ASSERT_EQUAL_UINT32(1, guest(stand)->claims_rejected);
-    buckets_add_up(body_sync_stand_report(stand));
-    body_sync_stand_destroy(stand);
-}
-static void test_an_old_contact_tick_has_no_evidence_host(void) { old_contact_tick_has_no_evidence(MODE_HOST); }
 
 /* A hit claim from guest `seat` on `target`, swung from where the host has the target, stamped
    with the guest's tick `tick`, under `cue` (0: none). */
@@ -1082,14 +857,10 @@ int main(int argc, char **argv) {
     RUN_TEST(test_guest_throw_knocks_dummy_host);
     RUN_TEST(test_guest_throw_breaks_door_host);
     RUN_TEST(test_host_throw_knocks_dummy);
-    RUN_TEST(test_forged_far_claim_is_rejected_host);
+    RUN_TEST(test_a_claim_under_an_epoch_never_held_is_rejected_host);
     RUN_TEST(test_resent_claim_applies_once);
-    RUN_TEST(test_flung_far_claim_is_rejected_host);
-    RUN_TEST(test_inflated_claim_speed_is_rejected);
     RUN_TEST(test_two_seats_claim_one_target);
     RUN_TEST(test_a_flood_starves_only_its_own_seat);
-    RUN_TEST(test_forger_at_600ms_never_fits_host);
-    RUN_TEST(test_forger_after_a_cut_never_fits_host);
     RUN_TEST(test_an_accepted_hit_that_does_nothing_is_idle);
     RUN_TEST(test_state_and_verdicts_outrank_cues_in_a_full_queue);
     RUN_TEST(test_the_host_caps_a_guests_cues_in_one_tick);
@@ -1104,10 +875,8 @@ int main(int argc, char **argv) {
     RUN_TEST(test_a_claim_cue_stamped_far_is_refused_on_the_host_and_never_relayed);
     RUN_TEST(test_cues_relay_between_guests_counting_from_different_ticks);
     RUN_TEST(test_a_cue_plays_in_step_without_its_origins_character);
-    RUN_TEST(test_a_gentle_touch_claims_no_hard_hit_host);
-    RUN_TEST(test_an_old_contact_tick_has_no_evidence_host);
     RUN_TEST(test_a_carried_rock_follows_its_carrier_host);
-    RUN_TEST(test_a_recall_drops_the_late_claim_host);
+    RUN_TEST(test_a_recall_counts_the_contact_in_grace_host);
     RUN_TEST(test_a_guest_catches_a_guest_throw_host);
     RUN_TEST(test_a_far_catch_is_refused_host);
     RUN_TEST(test_a_resent_catch_is_granted);

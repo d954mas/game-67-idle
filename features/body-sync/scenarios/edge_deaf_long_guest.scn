@@ -1,7 +1,6 @@
 # The guest stops reading for 10 s while the host keeps sending: she throws, and once the box is
-# the host's again she walks to it and grabs it where it landed, all unheard. The host grants the grab; her claim
-# ends at the answer limit and its release crosses the grant, so the host takes the box back from
-# her carry: with no holder it must fall, not hang kinematic where her hand was.
+# the host's again she walks to it and grabs it where it landed, all unheard. The host grants the
+# grab; she carries the box on her claim and hears the grant when she reads again.
 scenario edge_deaf_long_guest
 scene two_chars_item
 seed 47
@@ -21,7 +20,5 @@ at 5s p0 walk 1 -1
 expect result grab granted
 expect result throw done
 # Derived: her grab follows her walk from 7 s, which ends at the box wherever it landed, so it
-# starts in reach and before 10 s (measured at 7.0 s); she reads no answer before 13 s, past the
-# seam's 3 s answer limit (SYNC_POLICY_CLAIM_ANSWER_MAX_S) from her claim, so the grab ends refused
-# and her release meets the grant.
-expect result deaf_grab refused
+# starts in reach (measured at 7.0 s); a claim has no answer limit, so she reads the grant at 13 s.
+expect result deaf_grab granted
