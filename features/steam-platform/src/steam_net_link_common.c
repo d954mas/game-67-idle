@@ -11,7 +11,10 @@ enum {
     FAKE_MS_MAX = 10000,
 };
 
-static const float DEFAULT_TIMEOUT_S = 10.0F;
+/* Above coop-net's default silence (45 s), which judges a stopped game itself: a link that timed
+   out first would end every seat with its own TIMEOUT. */
+static const float DEFAULT_TIMEOUT_S = 60.0F;
+static const float DEFAULT_CONNECT_TIMEOUT_S = 10.0F;
 static const float TIMEOUT_MIN_S = 0.25F;
 static const float TIMEOUT_MAX_S = 600.0F;
 static const float DEFAULT_CLOSE_WAIT_S = 5.0F;
@@ -86,7 +89,7 @@ bool steam_net_link_settle(const steam_net_link_config_t *config, bool host, ste
         return false;
     }
     if (!settle_seconds(config->timeout_s, DEFAULT_TIMEOUT_S, TIMEOUT_MAX_S, &settled.timeout_ms)
-        || !settle_seconds(config->connect_timeout_s, DEFAULT_TIMEOUT_S, TIMEOUT_MAX_S, &settled.connect_timeout_ms)
+        || !settle_seconds(config->connect_timeout_s, DEFAULT_CONNECT_TIMEOUT_S, TIMEOUT_MAX_S, &settled.connect_timeout_ms)
         || !settle_seconds(config->close_wait_s, DEFAULT_CLOSE_WAIT_S, CLOSE_WAIT_MAX_S, &settled.close_wait_ms)) {
         return false;
     }

@@ -455,7 +455,14 @@ uint64_t link_identity(const net_link_t *base, net_link_peer_t handle) {
     return p != nullptr && (p->state == peer_state::live || p->state == peer_state::ending) ? p->identity : 0;
 }
 
-const net_link_ops_t LINK_OPS = {link_send, link_poll, link_flush, link_close, link_destroy, link_stats, link_identity};
+/* Steam shapes every packet of the process, so the fake is this window's, whichever link sets it. */
+bool link_fake(net_link_t *, const net_link_fake_t *fake) {
+    const steam_net_link_fake_t send = {fake != nullptr ? fake->loss : 0.0F, fake != nullptr ? fake->lag_ms : 0.0F, 0.0F, 0.0F};
+    steam_net_link_set_fake(&send, nullptr, 0.0F);
+    return true;
+}
+
+const net_link_ops_t LINK_OPS = {link_send, link_poll, link_flush, link_close, link_destroy, link_stats, link_identity, link_fake};
 
 // #endregion
 

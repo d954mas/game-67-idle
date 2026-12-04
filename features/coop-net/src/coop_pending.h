@@ -5,13 +5,16 @@
 
 #include "features/net_link/net_link.h"
 
-/* A host's peers that connected and have not sent a valid hello yet. One non-zero identity
-   holds one entry, its newest connection; with every entry taken the oldest waiting peer gives
-   way. Either way the peer pushed out is the caller's to close, so a crowd of silent
-   connections never makes the host refuse a newcomer. */
+/* A host's peers that connected and have not sent a valid hello yet, one entry per connection:
+   two windows of one account (one identity, two peers) wait side by side. One non-zero identity
+   holds at most COOP_PENDING_PER_IDENTITY entries, past which its own oldest gives way, so it
+   never pushes out another's; with every entry taken the oldest waiting peer gives way. Either
+   way the peer pushed out is the caller's to close, so a crowd of silent connections never makes
+   the host refuse a newcomer. */
 
 enum {
     COOP_PENDING_MAX = 32,
+    COOP_PENDING_PER_IDENTITY = 4,
 };
 
 typedef struct coop_pending {

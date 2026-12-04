@@ -376,6 +376,51 @@ static trace_t run_script(uint64_t seed, int b_variant) {
     return trace;
 }
 
+/* The fake network rides on the sending end's own conditions: its loss and lag show on top of
+   them, the other way stays clean, and NULL takes it off. */
+static void test_the_fake_network_adds_to_the_senders_path(void) {
+    enum { COUNT = 2000, PER_TICK = 100 };
+    world_t w;
+    const net_link_sim_config_t config = config_of(77, 1, 1);
+    world_open(&w, &config, 1);
+    const net_link_fake_t fake = {.lag_ms = 50.0F, .loss = 0.5F};
+    TEST_ASSERT_TRUE(net_link_set_fake(w.host, &fake));
+    uint32_t received = 0;
+    int64_t first_ms = -1;
+    const int64_t sent_ms = now_ms(&w);
+    net_link_event_t events[BATCH];
+    for (uint32_t tick = 0; tick < COUNT / PER_TICK + 20; tick++) {
+        for (uint32_t k = 0; k < PER_TICK && tick * PER_TICK + k < COUNT; k++) {
+            TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, NET_LINK_SEND_UNRELIABLE, 0, tick * PER_TICK + k, 16));
+        }
+        net_link_flush(w.host);
+        net_link_sim_advance(w.sim, 0.01);
+        uint32_t n;
+        while ((n = net_link_poll(w.guest[0], events, BATCH)) > 0) {
+            first_ms = first_ms < 0 ? now_ms(&w) - sent_ms : first_ms;
+            received += n;
+        }
+    }
+    const double lost = 1.0 - (double)received / (double)COUNT;
+    TEST_ASSERT_TRUE(lost > 0.4 && lost < 0.6);
+    TEST_ASSERT_TRUE(first_ms >= 50);
+    TEST_ASSERT_TRUE(net_link_set_fake(w.host, NULL));
+    received = 0;
+    for (uint32_t k = 0; k < PER_TICK; k++) {
+        TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, NET_LINK_SEND_UNRELIABLE, 0, k, 16));
+    }
+    net_link_flush(w.host);
+    for (int step = 0; step < 10; step++) {
+        net_link_sim_advance(w.sim, 0.01);
+        uint32_t n;
+        while ((n = net_link_poll(w.guest[0], events, BATCH)) > 0) {
+            received += n;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(PER_TICK, received);
+    world_close(&w);
+}
+
 static void test_one_seed_gives_one_trace_and_paths_do_not_share_chance(void) {
     const trace_t first = run_script(5, 0), again = run_script(5, 0);
     TEST_ASSERT_EQUAL_UINT64(first.all, again.all);
@@ -1322,6 +1367,7 @@ int main(void) {
     RUN_TEST(test_a_stalled_reliable_lane_holds_only_itself);
     RUN_TEST(test_reliable_survives_a_hostile_path_exactly_once_in_order);
     RUN_TEST(test_unreliable_loss_follows_the_setting);
+    RUN_TEST(test_the_fake_network_adds_to_the_senders_path);
     RUN_TEST(test_one_seed_gives_one_trace_and_paths_do_not_share_chance);
     RUN_TEST(test_nothing_leaves_before_the_flush);
     RUN_TEST(test_connect_takes_one_delay_each_way);

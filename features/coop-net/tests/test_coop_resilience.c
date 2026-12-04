@@ -692,7 +692,7 @@ static void refusing_close(net_link_t *link, net_link_peer_t peer, uint32_t reas
 static void refusing_destroy(net_link_t *link) { net_link_destroy(((refusing_link_t *)link)->inner); }
 static bool refusing_stats(const net_link_t *link, net_link_peer_t peer, net_link_stats_t *out) { return net_link_stats(((const refusing_link_t *)link)->inner, peer, out); }
 static uint64_t refusing_identity(const net_link_t *link, net_link_peer_t peer) { return net_link_identity(((const refusing_link_t *)link)->inner, peer); }
-static const net_link_ops_t REFUSING_OPS = {refusing_send, refusing_poll, refusing_flush, refusing_close, refusing_destroy, refusing_stats, refusing_identity};
+static const net_link_ops_t REFUSING_OPS = {refusing_send, refusing_poll, refusing_flush, refusing_close, refusing_destroy, refusing_stats, refusing_identity, NULL};
 
 static void test_a_refused_hello_is_sent_again(void) {
     coop_world_open(&world, 41, 1, NULL);
@@ -749,7 +749,7 @@ static void watching_close(net_link_t *link, net_link_peer_t peer, uint32_t reas
 static void watching_destroy(net_link_t *link) { (void)link; } /* the world destroys the inner link */
 static bool watching_stats(const net_link_t *link, net_link_peer_t peer, net_link_stats_t *out) { return net_link_stats(((const watching_link_t *)link)->inner, peer, out); }
 static uint64_t watching_identity(const net_link_t *link, net_link_peer_t peer) { return net_link_identity(((const watching_link_t *)link)->inner, peer); }
-static const net_link_ops_t WATCHING_OPS = {watching_send, watching_poll, watching_flush, watching_close, watching_destroy, watching_stats, watching_identity};
+static const net_link_ops_t WATCHING_OPS = {watching_send, watching_poll, watching_flush, watching_close, watching_destroy, watching_stats, watching_identity, NULL};
 
 /* Puts a watching link between `session` and its link. */
 static void watch(watching_link_t *w, coop_session_t *session) {

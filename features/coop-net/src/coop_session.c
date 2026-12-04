@@ -4,9 +4,36 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#ifdef _WIN32
+#include <process.h>
+#define coop_process_id() ((uint64_t)_getpid())
+#else
+#include <unistd.h>
+#define coop_process_id() ((uint64_t)getpid())
+#endif
 
 /* Times past this are a caller bug; below it a double keeps a time to better than a millisecond. */
 #define COOP_TIME_MAX_S 1.0e12
+
+static uint64_t mix64(uint64_t z) {
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+uint64_t coop_session_player_key(void) {
+    /* Drawn once: two windows started together still differ by process id and clock. */
+    static uint64_t key;
+    if (key == 0) {
+        struct timespec now = {0};
+        (void)timespec_get(&now, TIME_UTC);
+        uint64_t seed = mix64(coop_process_id() ^ mix64((uint64_t)now.tv_sec * 1000000000ULL + (uint64_t)now.tv_nsec));
+        seed ^= mix64((uint64_t)(uintptr_t)&key ^ (uint64_t)clock());
+        key = seed != 0 ? seed : 1;
+    }
+    return key;
+}
 
 net_link_lanes_t coop_session_lanes(void) {
     net_link_lanes_t lanes = {.count = COOP_LANE_COUNT};

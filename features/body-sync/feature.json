@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "body-sync",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "title": "Body sync",
   "status": "opt-in",
   "kind": "network-foundation",
@@ -22,6 +22,7 @@
     "body_sync_set_data / data: up to 8 opaque bytes a body, read at a copy's playback time",
     "body_sync_cues_init / make / take / reset: cue ids for one-shot events and intents, each played once per endpoint in its origin's order (body_sync_cues.h)",
     "body_sync_round_trip / meets_characters: the measured round trip to a seat and a LIGHT copy that still meets this side's characters",
+    "body_sync_coop_create / destroy / leave / set_time / poll / apply / claim / release / poll_claim / answer / spawn / unbind / bind_character / send_record / end_tick / stats / session_stats / config_key: the adapter that drives one seam over one coop-net session (body_sync_coop.h): the guest seam made at WELCOME, the baseline barrier, the host's spawn, unbind and character records, one ordered record queue per seat, paced state, packet fates, the claim rules, the link's fake network",
     "body_sync_scene_* and body_sync_scene_catalog: scenes as data and the 9-scene catalog",
     "body_sync_scenario_parse / load: the scenario text format",
     "body_sync_stand_create / tick / run / report / world_hash / body_count / body / write_json / save_json / main: the stand"
@@ -33,9 +34,9 @@
     "test_slow": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"body_sync\" -L slow --output-on-failure"
   },
   "registers": {
-    "cmake_targets": ["body_sync", "body_sync_cues", "body_sync_parts", "body_sync_stand_logic", "body_sync_stand", "body_sync_stand_cli", "body_sync_view", "body_sync_stand_view"],
+    "cmake_targets": ["body_sync", "body_sync_coop", "body_sync_cues", "body_sync_parts", "body_sync_stand_logic", "body_sync_stand", "body_sync_stand_cli", "body_sync_view", "body_sync_stand_view"],
     "ctest_targets": [
-      "test_body_sync_wire_format", "test_body_sync_logic", "test_body_sync_table", "test_body_sync_cues", "test_body_sync_playback", "test_body_sync_codec", "test_body_sync_sender", "test_body_sync_authority", "test_body_sync_policy", "test_body_sync_seam", "test_body_sync_real", "test_body_sync_stand", "test_body_sync_claims", "test_body_sync_two_processes", "test_body_sync_two_processes_*",
+      "test_body_sync_wire_format", "test_body_sync_coop", "test_body_sync_logic", "test_body_sync_table", "test_body_sync_cues", "test_body_sync_playback", "test_body_sync_codec", "test_body_sync_sender", "test_body_sync_authority", "test_body_sync_policy", "test_body_sync_seam", "test_body_sync_real", "test_body_sync_stand", "test_body_sync_claims", "test_body_sync_two_processes", "test_body_sync_two_processes_*",
       "test_body_sync_free_step", "test_body_sync_scn_*", "test_body_sync_rough_scn_*", "test_body_sync_claims_loss_sweep"
     ]
   }

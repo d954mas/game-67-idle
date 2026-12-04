@@ -19,7 +19,7 @@ The feature has three parts and no dependency beyond libc:
 
 | Header | What it gives |
 |---|---|
-| `features/net_link/net_link.h` | `net_link_send`, `poll`, `flush`, `close`, `destroy`, size limits, lane count, `stats`, `identity`. Events: `CONNECTED`, `MESSAGE`, `DISCONNECTED` with a reason; each carries the peer's identity. |
+| `features/net_link/net_link.h` | `net_link_send`, `poll`, `flush`, `close`, `destroy`, size limits, lane count, `stats`, `identity`, and `set_fake`: a development fake network (lag, loss) on a link's sends where its transport has one (the simulator adds it to that link's own paths; Steam's is the process's). Events: `CONNECTED`, `MESSAGE`, `DISCONNECTED` with a reason; each carries the peer's identity. |
 | `features/net_link/net_link_transport.h` | For a transport author: embed `net_link_t` first, fill it with `net_link_init` and an ops table. The front calls check lanes, flags, empty messages, size limits and null arguments before an op runs. |
 | `features/net_link/net_link_sim.h` | `net_link_sim_create` (one allocation), a host link, guest links, `advance` (time belongs to the caller), per-direction conditions and a cut. |
 | `features/net_link/net_link_capture.h` | `NLCP` file, version 1: one record per message sent or polled (time, direction, identity, tag, lane, kind, size, optional bytes) and a reader that treats the file as untrusted. |
@@ -125,7 +125,8 @@ exactly-once reliable delivery under 30% loss with jitter, duplicates, reorder
 and a cut, loss share within a band, one seed one trace, flush, delay bounds
 for copies and held packets, jitter spread, rate and priority for both kinds,
 back-pressure, messages that overtake the accept, a close that lingers past
-destroy, cuts and timeouts, stats and handles.
+destroy, cuts and timeouts, stats and handles, and the fake network on top of a
+path's own conditions.
 `test_net_link_capture` checks the capture against a recorded session and
 refuses cut and garbage files. `test_net_link_wire_format` guards the capture
 file's layout: a file with payloads and one without, each holding records with

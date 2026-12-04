@@ -16,9 +16,20 @@ Two things for co-op physics on Box3D, both without any game in them:
   one timeline per sender (see "The real seam" below). Authority is the
   host's: optimistic claims, each with the claimant's sequence, answered one
   by one by the host.
+- **The adapter** (`body_sync_coop`): the only glue between a `coop-net`
+  session and the seam, so a game writes none. It opens the session, makes a
+  guest's seam at the host's WELCOME from the seat, seat count and tick rate it
+  gives, holds back every state and record until the host's baseline is in the
+  guest's world, sends the host's spawns, unbinds and character bindings as its
+  own reliable records, keeps one ordered record queue per seat for those and the
+  game's, paces the state packets, reads the packet fates back, answers claims a
+  host game left waiting and claims a crossed grab once more. It lives in this
+  feature, as its own target, because it cannot exist without the seam and
+  body-sync already stands on coop-net; the `body_sync` target stays free of any
+  transport, so a game on another session links it alone.
 - **The stand** (`body_sync_stand`): a host and up to three guests in one
-  process, each with its own Box3D world built from one scene, its own seam and
-  its own `coop-net` session, joined by a seeded `net_link_sim`. A text
+  process, each with its own Box3D world built from one scene, its own adapter
+  over its own `coop-net` session, joined by a seeded `net_link_sim`. A text
   scenario schedules player actions and network conditions; the run writes
   metrics as JSON and checks invariants at its end. Without a window it runs in
   CTest; a drawer (a window, a game's own target) walks one endpoint's bodies
@@ -34,6 +45,7 @@ one process or in two.
 | Header | What it gives |
 |---|---|
 | `features/body_sync/body_sync.h` | The seam: `create` with the box and speeds a peer's numbers must stay in, seats joined and left, `bind`/`unbind` an id to a `b3BodyId` with its starting authority, number, hold, holder and flags, a late joiner's table (`table_write` on the host, `table_apply` on the joiner), authority (`claim`, `release`, `poll_claim`, `answer`, `assign`, `set_holder`, `set_flags`, `set_base_motion`), the host's gate on contact reports (`check_contact`, with the reporter's `contact_epoch`), the tick (`receive_state`, `apply`, `collect`, `write_state`, `state_sent`, `unresolved`/`resolve`), `render_offset`, `traffic` by kind, `meets_characters` and `round_trip`. Includes Box3D. |
+| `features/body_sync/body_sync_coop.h` | The adapter (target `body_sync_coop`): `create` from a config holding the link, the seam's config and the world callbacks; `poll` for WELCOME, READY, SEAT_JOINED, SEAT_LEFT, CLOSED, RECORD, CHARACTER, SPAWNED, UNBOUND; `apply`, `claim`/`release`, `poll_claim`/`answer`, `spawn`, `unbind`, `bind_character`, `send_record` (FIFO per seat, `SHEDDABLE`), `end_tick`; `seam`, `session`, `ready`, `tick`, `stats`, `session_stats`, `refuse`, `leave`, `config_key`. The envelope is a family byte on every record: SEAM (spawn as a one-entry table, unbind, character) or GAME (the game's bytes). |
 | `features/body_sync/body_sync_types.h` | The seam's plain numbers and types without Box3D. |
 | `features/body_sync/body_sync_table.h` | A late joiner's table as bytes with no Box3D: its entry (id, owner, number, hold, holder, flags, base type, source, pose and velocities), `encode`, the joiner's limits, and `check`, which refuses the whole table on any field out of place before any of it is applied. |
 | `features/body_sync/body_sync_cues.h` | Cue ids for one-shot events and the intents that cause them: `init`, `make` (an id a seat makes and plays at once), `take` (PLAY, OWN, SEEN, REFUSED, CAPPED or FAR for a cue from the wire), `hold`, `release`, `due` and `held` (a cue waiting for its picture), `reset` (a seat that joined again or left). Pure data; the caller that plays cues links target `body_sync_cues`. |
@@ -192,7 +204,9 @@ Two endpoints must share two byte layouts: these state records
 on: `tick_hz`, the authority mode, the box, `max_speed` and `max_spin`.
 `body_sync_config_key(config)` mixes all of them; a game folds it into coop's
 `build_key` beside its own record tables, so builds that disagree are refused
-at the handshake with BUILD before any state (the stand does). Changing any one
+at the handshake with BUILD before any state. The adapter folds it in itself
+with its envelope's version (`SYNC_COOP_WIRE_VERSION`, `body_sync_coop_config_key`),
+whose layout `test_body_sync_wire_format` watches beside the other two. Changing any one
 field changes the key (`test_body_sync_config_key`, a real handshake per field).
 
 `test_body_sync_wire_format` (core) guards each layout by an FNV-1a 64 digest
@@ -750,8 +764,9 @@ overrides the scenario's seed for sweeps. `--net rough` floors every guest path
 at 75 ms each way, 10 % loss and 10 % reordering after the connect (README
 "Invariants"); the metrics name the column (`net`: "rough" or "scenario").
 
-A run has three phases. Before tick 0 every guest connects and is seated in
-seat g; that is not measured. Then the scenario's items run, within 600 s of
+A run has three phases. Before tick 0 every guest connects, is seated in
+seat g and takes the host's world from its baseline, as a late joiner does; that
+is not measured. Then the scenario's items run, within 600 s of
 virtual time: a schedule that cannot fit is refused. The run ends at the hard
 `end`, or when every endpoint's world has been at rest for 0.5 s after the
 last item ended, or when `settle` has passed without rest.
@@ -1320,6 +1335,7 @@ FUZZ_SEED_DIR=corpus/fuzz_sync_packet ~/g67-fuzz/body-sync/fuzz_sync_packet
 | Harness | Parser | Invariant past "no crash, no UB" |
 | --- | --- | --- |
 | `fuzz_sync_packet` | `sync_packet_read` | every record within the limits; written again, reads back the same records, the rotation within `net_bits_quat_error` at its width |
+| `fuzz_coop_seam` | `sync_coop_read_seam` | a record taken is one of the three kinds at its exact size, ids inside the guest's world, a spawn of a template with no holder, a seat inside the session's; written again, the same bytes |
 | `fuzz_table` | `body_sync_table_check`, `body_sync_table_apply` | the verdict matches every rule `body_sync_table.h` states, read again on its own (slots, generations, a body named once, seats, holds, holders named by their whole id and no loop, flags, scene bodies the joiner has, spawns of a template above the spawn base, poses, rotations within the tolerance and speeds within the limits); a table taken encodes back to the same bytes, and the stub seam applies it into a Box3D world whole, with no assert: every body bound under its entry, rotations normalised, the scene bodies it lacks removed |
 | `fuzz_stand_record` | `stand_record_decode` | every rule `stand_logic.h` states per kind; encoded again, the same bytes; a spawn's normalised rotation keeps the direction sent |
 | `fuzz_cues` | `body_sync_cues_take`, `_make`, `_hold`, `_release`, `_held` | a shadow from `body_sync_cues.h` predicts every verdict, every id made or refused and every cue the hold hands back (order, early) with each origin's held cues, ticks anywhere on the 32-bit circle |

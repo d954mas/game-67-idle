@@ -120,6 +120,10 @@ typedef struct body_sync_traffic {
     uint64_t sent_bytes[BODY_SYNC_TRAFFIC_COUNT];
     uint64_t received_bytes[BODY_SYNC_TRAFFIC_COUNT];
     uint32_t packets_sent;
+    /* Of them, those whose fate came back lost (body_sync_resolve), and the round trip of the
+       arrived ones in ticks, smoothed, 0 before the first (body_sync_round_trip). */
+    uint32_t packets_lost;
+    float round_trip_ticks;
     uint64_t state_records_sent; /* body records in those packets */
     uint32_t stale;    /* records naming an unbound id, an old generation, an old tick or epoch */
     uint32_t rejected; /* records of bodies the sender had no authority over */

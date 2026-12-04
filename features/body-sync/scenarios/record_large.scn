@@ -1,6 +1,6 @@
-# Opaque game records beside the sync's on the reliable lane: one of the largest size the session
-# takes each way, ahead of a grab on a rate-limited path, and one byte more, which the session
-# refuses at the send.
+# Opaque game records beside the sync's on the reliable lane: one of the largest size the adapter
+# takes each way, ahead of a grab on a rate-limited path, and one byte more, which it refuses at
+# the send.
 scenario record_large
 scene two_chars_item
 seed 73
@@ -9,17 +9,17 @@ settle 6s
 
 net g1 rtt 100ms jitter 20ms loss 2% rate 128KB/s
 
-# Derived: a record and its 5-byte RECORD header fit one reliable message, 16384 bytes on the
-# simulator's link and coop-net's COOP_RELIABLE_CAP: 16379 bytes, family byte and stand header
-# included. At 128 KB/s it holds the path 128 ms, and the claim waits behind it.
-p1 send 16379B as big_up
+# Derived: a record, the adapter's envelope byte and its 5-byte RECORD header fit one reliable
+# message, 16384 bytes on the simulator's link and coop-net's COOP_RELIABLE_CAP: 16378 bytes, the
+# stand's family byte and header included. At 128 KB/s it holds the path 128 ms, and the claim waits behind it.
+p1 send 16378B as big_up
 p1 walk box
 p1 grab box as grab
-p1 send 16380B as over_up
+p1 send 16379B as over_up
 p1 throw 0 1 -1 speed 6 as throw
 p0 wait 1s
-p0 send 16379B as big_down
-p0 send 16380B as over_down
+p0 send 16378B as big_down
+p0 send 16379B as over_down
 
 expect result big_up done
 expect result over_up refused

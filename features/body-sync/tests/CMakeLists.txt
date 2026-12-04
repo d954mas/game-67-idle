@@ -37,6 +37,9 @@ body_sync_test(test_body_sync_playback LIBS body_sync_parts)
 body_sync_test(test_body_sync_config_key LIBS body_sync body_sync_parts coop_net net_link)
 target_sources(test_body_sync_config_key PRIVATE "${BODY_SYNC_DIR}/../coop-net/tests/coop_test_world.c")
 target_include_directories(test_body_sync_config_key PRIVATE "${BODY_SYNC_DIR}/../coop-net/tests")
+# The adapter end to end on the network simulator.
+body_sync_test(test_body_sync_coop LIBS body_sync_coop body_sync coop_net net_link)
+box3d_enable(test_body_sync_coop)
 body_sync_test(test_body_sync_policy LIBS body_sync_parts)
 body_sync_test(test_body_sync_real LIBS body_sync net_bits)
 body_sync_test(test_body_sync_stand LIBS body_sync_stand body_sync)
@@ -65,7 +68,7 @@ set(BODY_SYNC_SLOW_SCENARIOS stack_punch pile_throw cabinet_carry mannequin_hits
 set(BODY_SYNC_TWICE_SCENARIOS two_walk bounce_wall cut_short cut_long hitch_guest hitch_host two_ping)
 
 set(core_tests test_body_sync_logic test_body_sync_table test_body_sync_wire_format test_body_sync_cues test_body_sync_playback test_body_sync_policy
-    test_body_sync_config_key
+    test_body_sync_config_key test_body_sync_coop
     test_body_sync_seam test_body_sync_codec test_body_sync_sender test_body_sync_authority test_body_sync_real test_body_sync_stand
     test_body_sync_claims)
 set(slow_tests test_body_sync_free_step test_body_sync_claims_loss_sweep)

@@ -60,7 +60,7 @@
    sends them faster than the shortest timeout allows (16 a second, after a burst of 1024)
    breaks the rules like any other and reads TRANSPORT. The burst is what may wait in Steam
    while this side does not poll, so a link left unpolled for more than 1024 of its peer's
-   keepalive periods (64 s with the shortest timeout, 43 minutes with the default) cuts that
+   keepalive periods (64 s with the shortest timeout, over 4 hours with the default) cuts that
    peer too. */
 
 #ifdef __cplusplus
@@ -85,7 +85,8 @@ typedef struct steam_net_link_config {
        max_reliable_bytes. Zero: Steam's 524288. */
     uint32_t send_buffer_bytes;
     /* A connected peer silent for this long is DISCONNECTED with TIMEOUT; it is read within
-       about a second after. 0.25..600; zero: 10. */
+       about a second after. 0.25..600; zero: 60, above coop-net's default silence timeout,
+       which a session needs to stay below this. */
     float timeout_s;
     /* A guest whose host has not answered for this long is DISCONNECTED with UNREACHABLE.
        The time also covers this process's wait for its own Steam certificate, which a fresh

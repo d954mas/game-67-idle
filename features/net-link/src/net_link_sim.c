@@ -45,6 +45,11 @@ typedef struct sim_record {
     bool on_wire;
 } sim_record_t;
 
+typedef struct sim_fake {
+    int64_t lag_us;
+    double loss;
+} sim_fake_t;
+
 typedef struct sim_event {
     int64_t time_us;
     uint64_t serial;
@@ -124,6 +129,7 @@ typedef struct sim_guest {
     sim_event_t connected;
     sim_event_t disconnected;
     uint32_t peer; /* host peer slot, SIM_NONE when not linked */
+    sim_fake_t fake; /* on what this guest sends */
     sim_dir_t dir[2];
 } sim_guest_t;
 
@@ -142,6 +148,7 @@ typedef struct sim_host {
     bool open;
     uint64_t identity;
     uint32_t max_peers;
+    sim_fake_t fake; /* on what the host sends, every path */
 } sim_host_t;
 
 struct net_link_sim {
@@ -406,6 +413,19 @@ static void control_reply(net_link_sim_t *sim, sim_guest_t *guest, uint8_t contr
     control_send(guest, NET_LINK_SIM_TO_GUEST, index, time_us);
 }
 
+/* The sending end's fake rides on top of the path's own conditions. */
+static const sim_fake_t *sender_fake(const sim_guest_t *guest, uint32_t d) {
+    return d == NET_LINK_SIM_TO_HOST ? &guest->fake : &guest->sim->host.fake;
+}
+
+static sim_conditions_t sent_conditions(const sim_guest_t *guest, uint32_t d) {
+    sim_conditions_t c = guest->dir[d].conditions;
+    const sim_fake_t *fake = sender_fake(guest, d);
+    c.delay_us += fake->lag_us;
+    c.loss = 1.0 - (1.0 - c.loss) * (1.0 - fake->loss);
+    return c;
+}
+
 static void transmit(sim_guest_t *guest, uint32_t d, uint32_t index, int64_t time_us) {
     sim_dir_t *dir = &guest->dir[d];
     sim_record_t *record = &dir->records[index];
@@ -415,7 +435,8 @@ static void transmit(sim_guest_t *guest, uint32_t d, uint32_t index, int64_t tim
         /* A cut draws nothing, so the attempts after it meet the fates they would have met. */
         sim_rng_t rng;
         sim_rng_attempt(&rng, dir->fate_seed, dir->fate_stream, record->lane, record->lane_serial, record->attempt);
-        sim_fate_draw(&rng, &dir->conditions, record->kind == KIND_RELIABLE, &fate);
+        const sim_conditions_t conditions = sent_conditions(guest, d);
+        sim_fate_draw(&rng, &conditions, record->kind == KIND_RELIABLE, &fate);
         record->attempt += record->attempt < UINT32_MAX ? 1U : 0U;
     }
     if (fate.lost) {
@@ -1123,7 +1144,8 @@ static uint64_t guest_identity(const net_link_t *link, net_link_peer_t handle) {
 
 static void path_stats(const net_link_sim_t *sim, const sim_guest_t *guest, uint32_t out_dir, net_link_stats_t *out) {
     const sim_dir_t *send = &guest->dir[out_dir], *recv = &guest->dir[1 - out_dir];
-    const int64_t round_trip_us = send->conditions.delay_us + recv->conditions.delay_us + (send->conditions.jitter_us + recv->conditions.jitter_us) / 2;
+    const int64_t round_trip_us = send->conditions.delay_us + recv->conditions.delay_us + (send->conditions.jitter_us + recv->conditions.jitter_us) / 2 +
+                                  guest->fake.lag_us + sim->host.fake.lag_us;
     out->ping_ms = (float)((double)round_trip_us / 1000.0);
     out->quality = guest->cut ? 0.0F : (float)(1.0 - recv->conditions.loss);
     out->out_bytes_per_s = window_rate(&send->sent, sim->now_us);
@@ -1159,8 +1181,25 @@ static bool guest_stats(const net_link_t *link, net_link_peer_t handle, net_link
 
 // #endregion
 
-static const net_link_ops_t host_ops = {host_send, host_poll, host_flush, host_close, host_destroy, host_stats, host_identity};
-static const net_link_ops_t guest_ops = {guest_send, guest_poll, guest_flush, guest_close, guest_destroy, guest_stats, guest_identity};
+static void fake_set(sim_fake_t *out, const net_link_fake_t *fake) {
+    const float lag = fake && fake->lag_ms > 0.0F ? (fake->lag_ms < 10000.0F ? fake->lag_ms : 10000.0F) : 0.0F;
+    const float loss = fake && fake->loss > 0.0F ? (fake->loss < 1.0F ? fake->loss : 1.0F) : 0.0F;
+    out->lag_us = (int64_t)((double)lag * 1000.0 + 0.5);
+    out->loss = (double)loss;
+}
+
+static bool host_fake(net_link_t *link, const net_link_fake_t *fake) {
+    fake_set(&((sim_host_t *)link)->fake, fake);
+    return true;
+}
+
+static bool guest_fake(net_link_t *link, const net_link_fake_t *fake) {
+    fake_set(&((sim_guest_t *)link)->fake, fake);
+    return true;
+}
+
+static const net_link_ops_t host_ops = {host_send, host_poll, host_flush, host_close, host_destroy, host_stats, host_identity, host_fake};
+static const net_link_ops_t guest_ops = {guest_send, guest_poll, guest_flush, guest_close, guest_destroy, guest_stats, guest_identity, guest_fake};
 
 // #region network
 
@@ -1258,6 +1297,7 @@ net_link_t *net_link_sim_host(net_link_sim_t *sim, uint64_t identity, uint32_t m
     host->open = true;
     host->identity = identity;
     host->max_peers = max_peers;
+    host->fake = (sim_fake_t){0};
     return &host->link;
 }
 
@@ -1288,6 +1328,7 @@ net_link_t *net_link_sim_guest(net_link_sim_t *sim, uint64_t identity) {
     memset(&guest->connected, 0, sizeof(guest->connected));
     memset(&guest->disconnected, 0, sizeof(guest->disconnected));
     guest->peer = SIM_NONE;
+    guest->fake = (sim_fake_t){0};
     for (uint32_t d = 0; d < 2; d++) {
         const uint64_t stream = ((uint64_t)guest->index << 40) | ((uint64_t)guest->opens << 1) | d;
         dir_reset(sim, &guest->dir[d], stream);

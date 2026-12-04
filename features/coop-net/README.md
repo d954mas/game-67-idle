@@ -29,7 +29,7 @@ directly.
 
 | Group | Calls |
 |---|---|
-| Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy`; `coop_session_stall_rate_min` (the slowest path a paced sender's stall guarantee holds on) |
+| Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy`; `coop_session_stall_rate_min` (the slowest path a paced sender's stall guarantee holds on); `coop_session_player_key` (this process's key for `config.player_key`) |
 | Measurements | `coop_session_seat_stats`, `coop_session_stats`, `coop_session_stats_format`, `coop_session_peer`; `coop_capture_report_read` and `_format` in `coop_capture_report.h` |
 | Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_holds`, `_set_world_key` (host) |
 | Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks` |
@@ -182,14 +182,14 @@ protocol fails and names the constant to bump; after the bump, re-record with
 1. The guest's link reports `CONNECTED`; the guest sends HELLO and starts its
    handshake timer.
 2. The host keeps peers that connected and have sent no valid hello in a table
-   of 32. One non-zero identity holds one entry: a newer connection replaces the
-   older, which is closed with `HANDSHAKE`. With the table full, the oldest
+   of 32, one entry per connection, so two windows of one account wait side by
+   side. One non-zero identity holds at most 4 entries: past that its own oldest
+   is closed with `HANDSHAKE`, never another's. With the table full, the oldest
    waiting peer is closed with `HANDSHAKE` and the newcomer takes its place;
    `FULL` means only that every seat is taken. What remains: a storm of
    connections with fresh identities, arriving faster than the table turns over,
    can still push an honest peer out before its hello lands (on Steam that needs
-   that many accounts); and on a transport where clients name their own
-   identity, a connection can replace another player's waiting connection.
+   that many accounts).
 3. On the HELLO the host checks, in this order, and closes the peer with the
    first reason that applies: protocol (`VERSION`), build key (`BUILD`), open
    flag (`SHUT`, unless the hello's link identity and player key match a seated
@@ -300,7 +300,7 @@ emptied the link, so its own stall never reads as the peer's silence:
   dead path. 45 s: a stall of 30 s (a minimised window, a debugger, a hung
   driver; the stand's edge_minimize scenarios) resumes in its seat with its
   catch-up to spare, one of a minute does not hold the others' world. A link that names its own timeout
-  (`net_link_timeout_s`: Steam's `timeout_s`, 10 s by default) must have a
+  (`net_link_timeout_s`: Steam's `timeout_s`, 60 s by default) must have a
   longer one, or `coop_session_host` and `coop_session_join` refuse the config
   (`coop_session_config_error` says why), since the link would end every seat
   first with its own `TIMEOUT`; with a link that cannot tell, keep it longer
@@ -447,6 +447,12 @@ calls `coop_session_free_seat` (true when the seat was kept) or the session
 ends: how long a run waits for a player is the game's policy. Keeping off is a
 free seat once its player left. A kept seat trusts the link identity like a
 takeover.
+
+Two windows of one account have one link identity (Steam's SteamID over the IP
+link with `local_without_proof`); the player key tells them apart. It must be
+non-zero and the same on every join of one window: `coop_session_player_key()`
+draws one per process from its id and the clock and keeps it, so each window
+gets its own seat and a reconnect finds it.
 
 ## Acknowledgements and packet fates
 

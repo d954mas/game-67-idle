@@ -20,7 +20,7 @@ endfunction()
 
 # The parts that decide without touching a body: the codec, the sender, the naive receiver,
 # authority and the record bytes. No Box3D, so their tests run alone.
-add_library(body_sync_parts STATIC src/sync_codec.c src/sync_sender.c src/sync_receiver.c src/sync_playback.c src/sync_policy.c src/sync_authority.c src/sync_table.c src/sync_wire_key.c)
+add_library(body_sync_parts STATIC src/sync_codec.c src/sync_sender.c src/sync_receiver.c src/sync_playback.c src/sync_policy.c src/sync_authority.c src/sync_table.c src/sync_wire_key.c src/sync_coop_wire.c)
 target_include_directories(body_sync_parts PUBLIC include src)
 target_link_libraries(body_sync_parts PUBLIC net_bits)
 body_sync_flags(body_sync_parts)
@@ -38,6 +38,14 @@ box3d_enable(body_sync)
 target_link_libraries(body_sync PUBLIC nt::box3d PRIVATE body_sync_parts)
 body_sync_flags(body_sync)
 
+# The adapter: one coop-net session driving one seam, so a game writes no glue between them. The
+# seam stays transport-free; a game on another session links body_sync alone.
+add_library(body_sync_coop STATIC src/body_sync_coop.c)
+target_include_directories(body_sync_coop PUBLIC include)
+box3d_enable(body_sync_coop)
+target_link_libraries(body_sync_coop PUBLIC body_sync coop_net net_link PRIVATE body_sync_parts)
+body_sync_flags(body_sync_coop)
+
 # The stand's decisions without physics: scenes as data, the catalog, the scenario parser, the
 # schedule, the host rules, metrics and JSON. No Box3D, so its tests run alone.
 add_library(body_sync_stand_logic STATIC
@@ -53,7 +61,7 @@ body_sync_flags(body_sync_stand_logic)
 
 # The stand: worlds, the test character, the runner over net_link_sim and coop-net, the CLI.
 add_library(body_sync_stand STATIC src/stand_world.c src/stand_runner.c src/stand_main.c)
-target_link_libraries(body_sync_stand PUBLIC body_sync_stand_logic body_sync coop_net PRIVATE net_link body_sync_parts body_sync_cues)
+target_link_libraries(body_sync_stand PUBLIC body_sync_stand_logic body_sync body_sync_coop coop_net PRIVATE net_link body_sync_parts body_sync_cues)
 box3d_enable(body_sync_stand)
 body_sync_flags(body_sync_stand)
 add_executable(body_sync_stand_cli cli/main.c)

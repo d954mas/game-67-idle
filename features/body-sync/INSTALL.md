@@ -14,8 +14,13 @@ add_subdirectory("${NET_LINK_DIR}" "${CMAKE_BINARY_DIR}/net-link")
 add_subdirectory("${NET_BITS_DIR}" "${CMAKE_BINARY_DIR}/net-bits")
 add_subdirectory("${COOP_NET_DIR}" "${CMAKE_BINARY_DIR}/coop-net")
 add_subdirectory("${BODY_SYNC_DIR}" "${CMAKE_BINARY_DIR}/body-sync")
-target_link_libraries(game PRIVATE body_sync)
+target_link_libraries(game PRIVATE body_sync_coop)
 ```
+
+`body_sync_coop` is the adapter that drives the seam over one coop-net session and
+brings `body_sync`, `coop_net` and `net_link` with it. A game on another session
+links `body_sync` alone and writes the glue itself (below, "Use the seam without
+the adapter").
 
 `body_sync` brings Box3D through `features/box3d/cmake/Box3D.cmake` and links
 `nt::box3d` publicly, since its header names `b3BodyId`. A game that plays cues links
@@ -26,7 +31,41 @@ the capacity: the link's limit less the session's own header. Record
 the source and version of each feature from its `feature.json` in the game's
 `dependencies.json`.
 
-## Use the seam
+## Use the adapter
+
+1. Open the game's link with `coop_session_lanes()` (net-link's simulator, Steam's
+   IP or P2P link). Fill `body_sync_coop_config_t`: the link, host or guest, the
+   seat count (host), the game's own `build_key` (content and record tables; the
+   adapter folds in the seam's key and its envelope's), the world key, the seam's
+   config without seat and seats, the world callbacks (`body_sync_table_world_t`:
+   scene ids, spawn of a template, remove, bind), the host's `source` callback
+   (which template a spawned body came from), and for development the link's
+   `fake` network. A guest's `player_key` may stay zero: it takes
+   `coop_session_player_key()`, one per process, so two windows of one account
+   are two players and each reconnect finds its own seat.
+2. `body_sync_coop_create`. The host binds its world's bodies on
+   `body_sync_coop_seam` at once. A guest's seam comes at the WELCOME event and
+   is empty; at READY the host's world is in it (its baseline, applied through
+   the world callbacks), and only then do states, records and spawns reach it.
+3. Each tick: `body_sync_coop_set_time`, `body_sync_coop_poll` until false;
+   while `body_sync_coop_ready`: `body_sync_coop_apply`, the game's actions
+   (claims and releases through `body_sync_coop_claim` / `_release`), on the
+   host `body_sync_coop_poll_claim` and `_answer`, `b3World_Step`, the game's
+   contact judging, `body_sync_collect(seam, body_sync_coop_tick(coop))`; then
+   `body_sync_coop_end_tick` every tick.
+4. The host: `body_sync_coop_spawn` for a body made at run time (bound and told
+   to every guest), `body_sync_coop_unbind` before destroying one,
+   `body_sync_coop_bind_character(seat, id)` on each SEAT_JOINED. Game records
+   go through `body_sync_coop_send_record` with `BODY_SYNC_COOP_SHEDDABLE` for
+   what a full queue may drop; they arrive once, in order, as RECORD events.
+5. A claim the host's game leaves unanswered at `end_tick` gets the default
+   (granted when the host owns the body and nobody holds it). A guest's grab
+   refused or crossed while unconfirmed is claimed once more; a game that lets go
+   of a grab calls `body_sync_coop_release`, also on a copy.
+6. A peer's game record the game refuses: `body_sync_coop_refuse(coop, seat,
+   reason)`.
+
+## Use the seam without the adapter
 
 1. `body_sync_create` per endpoint world: its seat, the session's seat count
    and tick rate, and the box and speeds every bound body stays within (a

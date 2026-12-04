@@ -1,4 +1,5 @@
-/* The seam's byte layouts, watched: the state records and a late joiner's table. Every sample is legal and its own
+/* The seam's byte layouts, watched: the state records, a late joiner's table and the adapter's
+   envelope. Every sample is legal and its own
    reader takes it; the digest covers the bytes and then the fields read back, so a change on
    either side shows. Samples put each field at its legal maximum and at distinct middle values,
    walk every flag and lock bit and every boolean alone, and reach the largest legal count.
@@ -15,6 +16,7 @@
 #include "features/body_sync/body_sync_types.h"
 #include "features/test_goldens/test_goldens.h"
 #include "sync_codec.h"
+#include "sync_coop_wire.h"
 #include "unity.h"
 
 void setUp(void) {}
@@ -396,9 +398,42 @@ static void test_the_join_table_layout_matches_its_version(void) {
     check_digest("body_sync_table", "BODY_SYNC_TABLE_VERSION", BODY_SYNC_TABLE_VERSION);
 }
 
+/* The adapter's SEAM records, each kind at its largest values and a middle one: a spawn of a
+   template body, an unbind, a character named and cleared. */
+static void put_seam(const uint8_t *bytes, uint32_t size) {
+    TEST_ASSERT_TRUE(size > 0);
+    take(bytes, size);
+    sync_coop_seam_t r;
+    char why[160] = "";
+    TEST_ASSERT_TRUE_MESSAGE(sync_coop_read_seam(bytes, size, &TABLE_LIMITS, &r, why, sizeof(why)), why);
+    take_u32((uint32_t)r.kind | (uint32_t)r.seat << 8);
+    take_u32(r.id);
+    take_u32(r.entry.id);
+    take_floats(r.entry.position, 3);
+}
+
+static void test_the_coop_envelope_matches_its_version(void) {
+    digest = 0xCBF29CE484222325ULL;
+    uint8_t out[SYNC_COOP_SEAM_MAX];
+    for (int middle = 0; middle < 2; middle++) {
+        body_sync_table_entry_t e = entry_of(middle != 0);
+        e.id = body_sync_id_make(middle ? SPAWN_BASE + 3u : BODY_SYNC_BODIES_MAX - 1u, middle ? 5u : 0xFFFFu);
+        e.holder = BODY_SYNC_ID_NONE;
+        e.source = (uint8_t)(middle ? 0 : TEMPLATES - 1);
+        put_seam(out, sync_coop_write_spawn(&e, out, sizeof(out)));
+        put_seam(out, sync_coop_write_unbind(e.id, out, sizeof(out)));
+        put_seam(out, sync_coop_write_character((uint8_t)(middle ? 1 : BODY_SYNC_SEATS_MAX - 1), middle ? e.id : BODY_SYNC_ID_NONE, out,
+                                                sizeof(out)));
+    }
+    const uint8_t game[2] = {SYNC_COOP_FAMILY_GAME, 0x5A};
+    take(game, sizeof(game));
+    check_digest("body_sync_coop", "SYNC_COOP_WIRE_VERSION", SYNC_COOP_WIRE_VERSION);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_the_real_state_layout_matches_its_protocol);
     RUN_TEST(test_the_join_table_layout_matches_its_version);
+    RUN_TEST(test_the_coop_envelope_matches_its_version);
     return UNITY_END();
 }

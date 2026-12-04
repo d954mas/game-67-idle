@@ -111,12 +111,15 @@ struct coop_session_stats; /* features/coop_net/coop_session.h */
 bool body_sync_stand_net_stats(const body_sync_stand_t *stand, uint32_t endpoint, struct coop_session_stats *session, body_sync_stats_t *sync,
                                double *time_s);
 
-/* A hash of one endpoint's world: for every live slot in order, its slot, generation, motion
+/* A hash of one endpoint's world as the scene built it, before any session: for every live slot
+   in order, its slot, generation, motion
    type, motion locks, the filter of its shape (a carried body's differs), shape, size, mass,
    and the bits of its transform, velocities and awake state. Equal hashes mean those values
    are equal to the bit; they do not promise equal sleep timers, contact caches or the
-   solver's warm start, so two worlds with one hash may still part on a later step. Before the
-   first tick every endpoint's hash is the same. 0 for an endpoint out of range. */
+   solver's warm start, so two worlds with one hash may still part on a later step. Every
+   endpoint's is the same; a guest's world then takes the host's table, which wakes its dynamic
+   bodies and writes each rotation as a unit (body_sync_table_apply). 0 for an endpoint out of
+   range. */
 uint64_t body_sync_stand_world_hash(const body_sync_stand_t *stand, uint32_t endpoint);
 
 /* ---- what a drawer reads ---- */

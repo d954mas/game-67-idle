@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "coop-net",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "title": "Coop net",
   "status": "opt-in",
   "kind": "network-foundation",
@@ -12,6 +12,7 @@
   "dependencies": ["features/net-link", "features/net-bits"],
   "provides": [
     "coop_session_lanes / coop_session_host / coop_session_join / coop_session_destroy: a session on a net_link",
+    "coop_session_player_key: a process's non-zero key, so two windows of one account are two players and a reconnect finds its seat",
     "coop_session_seat / seats / tick_hz / seated / set_open / kick / free_seat / set_world_key: seats, kept seats and the handshake",
     "coop_session_set_time / tick / end_tick: the game's clock and empty state packets that keep acknowledgements flowing",
     "coop_session_poll: WELCOME, SEAT_JOINED, SEAT_LEFT, CLOSED, STATE, RECORD, BASELINE, the host's records on their side of its cut",

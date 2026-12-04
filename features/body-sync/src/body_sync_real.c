@@ -1733,7 +1733,12 @@ uint32_t body_sync_unresolved(const body_sync_t *s, uint8_t seat, uint32_t *numb
     return sync_sender_unresolved(&s->sender, seat, numbers, max);
 }
 
-void body_sync_resolve(body_sync_t *s, uint8_t seat, uint32_t number, bool arrived) { sync_sender_resolve(&s->sender, seat, number, arrived); }
+void body_sync_resolve(body_sync_t *s, uint8_t seat, uint32_t number, bool arrived) {
+    if (seat < s->config.seats && !arrived) {
+        s->traffic[seat].packets_lost++;
+    }
+    sync_sender_resolve(&s->sender, seat, number, arrived);
+}
 
 bool body_sync_render_offset(const body_sync_t *s, body_sync_id_t id, float position[3], float rotation[4]) {
     if (!sync_authority_body_const(&s->authority, id)) {
@@ -1792,6 +1797,7 @@ bool body_sync_traffic(const body_sync_t *s, uint8_t seat, body_sync_traffic_t *
     out->deferred = st->deferred;
     out->state_records_sent = st->records;
     out->stale_max_ticks = st->stale_max_ticks;
+    out->round_trip_ticks = sync_sender_round_trip(&s->sender, seat);
     const sync_authority_t *a = &s->authority;
     if (!sync_authority_is_host(a) && seat == BODY_SYNC_SEAT_HOST) {
         out->stale += a->holders_refused;

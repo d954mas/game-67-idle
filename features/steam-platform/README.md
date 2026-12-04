@@ -376,7 +376,10 @@ net-link has it) and weights (Steam shares one priority by them; 0 is settled
 to 1, since Steam refuses it), `max_peers` (1..16), `max_reliable_bytes` (1..524288, 16384
 by default; Steam's `RecvMaxMessageSize` is set from it, so a peer cannot make
 this side buffer a larger message), `send_buffer_bytes` (Steam's
-`SendBufferSize`), `timeout_s`, `connect_timeout_s` and `local_without_proof`
+`SendBufferSize`), `timeout_s` (60 s by default, above coop-net's default
+silence timeout of 45 s, so a session at its defaults judges a stopped game
+itself; `test_steam_coop_defaults` holds the two together), `connect_timeout_s`
+(10 s by default) and `local_without_proof`
 (Steam's `IPLocalHost_AllowWithoutAuth`, development only, both ends; with
 it on one end only, the connect works or not by whether the certificates are
 ready). With it on both ends a fresh child process connected before its

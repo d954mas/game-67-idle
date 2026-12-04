@@ -145,6 +145,19 @@ bool net_link_stats(const net_link_t *link, net_link_peer_t peer, net_link_stats
    with in the simulator. Zero when `peer` is not connected. */
 uint64_t net_link_identity(const net_link_t *link, net_link_peer_t peer);
 
+/* The transport's own bad network on what this end sends, for tests and development builds:
+   every packet waits lag_ms longer and a `loss` share of them is lost (reliable ones are sent
+   again). Zero values are a clean path. */
+typedef struct net_link_fake {
+    float lag_ms; /* 0..10000 */
+    float loss;   /* 0..1 */
+} net_link_fake_t;
+
+/* Sets the fake on this end's sends from now on; NULL clears it. False when the transport has
+   none. Its reach is the transport's: the simulator shapes this link's paths alone, Steam every
+   packet the process sends (steam_net_link_set_fake), so two links of one process share it. */
+bool net_link_set_fake(net_link_t *link, const net_link_fake_t *fake);
+
 #ifdef __cplusplus
 }
 #endif

@@ -442,8 +442,9 @@ static const char *idle_text = "scenario idle\nscene breakables\nseed 17\nguests
                                "";
 
 /* A burst of cues fills the host's queue to the guest: the removal and the spawns of the crate a
-   hit breaks, and the verdict on that hit, shed cues and still arrive; a removal past a queue full
-   of records that are not cues is lost and counted, and effects_once fails on it. */
+   hit breaks (the adapter's own, never counted against it) and the verdict on that hit, which
+   sheds a cue, still arrive; a verdict past a queue full of records that are not cues is lost and
+   counted, and effects_once fails on it. */
 static void test_state_and_verdicts_outrank_cues_in_a_full_queue(void) {
     body_sync_stand_t *stand = make(idle_text, MODE_HOST);
     for (int i = 0; i < 30; i++) {
@@ -457,7 +458,7 @@ static void test_state_and_verdicts_outrank_cues_in_a_full_queue(void) {
     TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, STAND_REC_SPAWN) >= 1, "the crate's contents never came");
     TEST_ASSERT_TRUE_MESSAGE(stand_testing_records_in(stand, 1, STAND_REC_VERDICT) >= 1, "the hit's verdict never came");
     TEST_ASSERT_EQUAL_UINT32(0, stand_testing_records_lost(stand, 0));
-    TEST_ASSERT_TRUE(report->guests[0].cue_shed >= 2);
+    TEST_ASSERT_TRUE(report->guests[0].cue_shed >= 1);
     TEST_ASSERT_FALSE(stand_world_slot(stand_testing_world(stand, 1), id_of("crate")) != NULL);
     all_pass(report);
     body_sync_stand_destroy(stand);
@@ -466,7 +467,7 @@ static void test_state_and_verdicts_outrank_cues_in_a_full_queue(void) {
     for (int i = 0; i < 30; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     }
-    TEST_ASSERT_EQUAL_UINT32(256, stand_testing_flood(stand, 1, STAND_REC_REMOVE, 257));
+    TEST_ASSERT_EQUAL_UINT32(256, stand_testing_flood(stand, 1, STAND_REC_VERDICT, 257));
     TEST_ASSERT_EQUAL_UINT32(1, stand_testing_records_lost(stand, 0));
     report = body_sync_stand_run(stand);
     TEST_ASSERT_FALSE(report->passed);
@@ -517,14 +518,14 @@ static void test_an_honest_burst_loses_cues_never_intents(void) { host_caps_a_gu
 static const char *shed_text = "scenario shed\nscene four_chars_item\nseed 23\nguests 2\nsettle 8s\nnet g1 rtt 100ms\nnet g2 rtt 100ms\n"
                                "p1 wait 3s\nexpect cues_once\n";
 
-/* The host's queue to guest 2 is full of removals when guest 1's accepted hit is relayed: the cue
+/* The host's queue to guest 2 is full of verdicts when guest 1's accepted hit is relayed: the cue
    is shed, still owed, and cues_once fails on it while no record is lost. */
 static void test_a_shed_cue_fails_cues_once(void) {
     body_sync_stand_t *stand = make(shed_text, MODE_HOST);
     for (int i = 0; i < 60; i++) {
         TEST_ASSERT_TRUE(body_sync_stand_tick(stand));
     }
-    TEST_ASSERT_EQUAL_UINT32(256, stand_testing_flood(stand, 2, STAND_REC_REMOVE, 256));
+    TEST_ASSERT_EQUAL_UINT32(256, stand_testing_flood(stand, 2, STAND_REC_VERDICT, 256));
     send_hit(stand, 1, id_of("box"), stand_testing_cue(stand, 1));
     const body_sync_report_t *report = body_sync_stand_run(stand);
     TEST_ASSERT_TRUE(report->guests[1].cue_shed >= 1);

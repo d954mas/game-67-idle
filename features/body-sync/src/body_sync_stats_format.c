@@ -129,7 +129,8 @@ uint32_t body_sync_stats_format(char *out, uint32_t capacity, const body_sync_st
         (void)snprintf(label, sizeof(label), seat == BODY_SYNC_SEAT_HOST ? "h" : "g%d", seat);
         kinds(&t, label, "out", tr->sent_bytes, was ? was->sent_bytes : NULL, dt_s);
         kinds(&t, label, "in", tr->received_bytes, was ? was->received_bytes : NULL, dt_s);
-        put(&t, "%s stale %u rejected %u bad %u deferred %llu\n", label, tr->stale, tr->rejected, tr->refused, (unsigned long long)tr->deferred);
+        put(&t, "%s stale %u rejected %u bad %u deferred %llu lost %u of %u rtt %.1f ticks\n", label, tr->stale, tr->rejected, tr->refused,
+            (unsigned long long)tr->deferred, tr->packets_lost, tr->packets_sent, (double)tr->round_trip_ticks);
     }
     return t.length;
 }

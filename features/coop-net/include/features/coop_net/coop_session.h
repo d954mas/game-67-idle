@@ -139,7 +139,9 @@ typedef struct coop_session_config {
        BUILD. */
     uint64_t build_key;
     /* What tells this player's game from another instance with the same link identity (two
-       windows of one account). The host reports it with the seat. Guest only. */
+       windows of one account): non-zero, and the same on every join of this window, so a
+       reconnect finds its seat. coop_session_player_key gives one. The host reports it with the
+       seat. Guest only. */
     uint64_t player_key;
     /* The world this side holds, as the game's own bytes; the host's is sent to a guest with
        its welcome. A guest that passes none takes the host's; a guest that passes one is
@@ -178,7 +180,7 @@ typedef struct coop_session_config {
        than a heartbeat, both clocks start over. Every seated side sends a state packet at least
        every COOP_HEARTBEAT_S of its clock whatever its idle ticks and frame rate, so silence means a stopped process or a dead
        path, and no timeout travels in the handshake. A link that names its own timeout
-       (net_link_timeout_s: a Steam link's timeout_s, 10 s by default) must have a longer one,
+       (net_link_timeout_s: a Steam link's timeout_s, 60 s by default) must have a longer one,
        or the session is refused, since the link would end every seat first with its own
        TIMEOUT; with a link that cannot tell, keep it longer all the same. Zero:
        COOP_SILENCE_TIMEOUT_DEFAULT_S; COOP_SILENCE_TIMEOUT_MIN_S..3600 otherwise. */
@@ -192,6 +194,10 @@ typedef struct coop_session_config {
        COOP_STATE_PER_TICK_DEFAULT. */
     uint32_t state_per_tick_max;
 } coop_session_config_t;
+
+/* This process's player key: non-zero, drawn once from its id and the clock, the same on every
+   call. Two windows of one account get different ones. */
+uint64_t coop_session_player_key(void);
 
 /* NULL when the config is valid for that role, else a short English reason: what
    coop_session_host and coop_session_join refuse before they try for memory. Among them: a link
@@ -286,8 +292,7 @@ typedef enum coop_event_type {
        again takes its seat over (the host closes the old connection with REPLACED and reports
        SEAT_LEFT, then SEAT_JOINED), and a player whose seat is kept (config.keep_seats) gets it
        back. That is safe where the transport authenticates identities (Steam) and not where a
-       client names its own, where a connection can also take over another player's waiting
-       connection (one waiting entry per identity) or claim a kept seat; identity zero never
+       client names its own, where a connection can also claim a kept seat; identity zero never
        takes a seat over and is never kept. */
     COOP_EVENT_SEAT_JOINED,
     /* The player of `seat` is gone; `reason` says why. A guest's own close code reaches the
