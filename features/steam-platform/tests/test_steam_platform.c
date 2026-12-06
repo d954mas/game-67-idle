@@ -1,5 +1,6 @@
 #include "steam_platform_common.h"
 #include "steam_platform_internal.h"
+#include "features/steam_platform/steam_dispatch.h"
 #include "unity.h"
 
 #include <string.h>
@@ -39,6 +40,9 @@ static void assert_inert(void) {
     steam_platform_internal_counters(&before);
 
     TEST_ASSERT_FALSE(steam_platform_ready());
+    TEST_ASSERT_FALSE(steam_dispatch_listen(1, NULL, NULL));
+    TEST_ASSERT_FALSE(steam_dispatch_await(1, 1, NULL, NULL));
+    steam_dispatch_unlisten(1, NULL, NULL);
     TEST_ASSERT_EQUAL_UINT64(0, steam_platform_user());
     TEST_ASSERT_FALSE(steam_platform_overlay_ready());
     steam_platform_run_frame();

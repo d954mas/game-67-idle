@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "steam-platform",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "title": "Steam platform",
   "status": "opt-in",
   "kind": "platform-integration",
@@ -11,6 +11,7 @@
   "owners": ["features/steam-platform"],
   "dependencies": ["libc", "Steamworks SDK through STEAMWORKS_SDK_DIR (optional, outside git; only redistributable_bin ships)", "features/net-link for the steam_net_link target (optional; added before this feature)"],
   "provides": [
+    "steam_dispatch_listen / steam_dispatch_unlisten / steam_dispatch_await: share the single callback queue with a native Steam SDK extension",
     "steam_platform_start / steam_platform_stop / steam_platform_ready: one connection per process, statuses READY, NO_SDK, NO_CLIENT, RESTARTING, FAILED",
     "steam_platform_run_frame / steam_platform_next_event: manual dispatch into a fixed event queue (OVERLAY)",
     "steam_platform_user / steam_platform_overlay_ready / steam_platform_open_overlay",

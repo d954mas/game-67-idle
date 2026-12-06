@@ -6,6 +6,7 @@
 
 #include "steam_live.hpp"
 #include "steam_platform_internal.h"
+#include "features/steam_platform/steam_dispatch.h"
 
 #include <steam/steam_api.h>
 
@@ -156,12 +157,12 @@ int first_cycle(const char *self_path) {
 
     relay_log relay{};
     connection_log connection{};
-    if (!steam_platform_internal_listen(SteamRelayNetworkStatus_t::k_iCallback, on_relay_status, &relay)
-        || !steam_platform_internal_listen(SteamNetConnectionStatusChangedCallback_t::k_iCallback, on_connection_status,
+    if (!steam_dispatch_listen(SteamRelayNetworkStatus_t::k_iCallback, on_relay_status, &relay)
+        || !steam_dispatch_listen(SteamNetConnectionStatusChangedCallback_t::k_iCallback, on_connection_status,
                                            &connection)) {
         return fail("listen refused");
     }
-    if (steam_platform_internal_listen(SteamRelayNetworkStatus_t::k_iCallback, on_relay_status, &relay)) {
+    if (steam_dispatch_listen(SteamRelayNetworkStatus_t::k_iCallback, on_relay_status, &relay)) {
         return fail("the same listener was accepted twice");
     }
     HSteamNetConnection a = 0;
@@ -171,15 +172,15 @@ int first_cycle(const char *self_path) {
 
     call_log call{};
     const SteamAPICall_t handle = SteamUtils()->CheckFileSignature(self_path);
-    if (!steam_platform_internal_await_call(handle, CheckFileSignature_t::k_iCallback, on_signature, &call)) {
+    if (!steam_dispatch_await(handle, CheckFileSignature_t::k_iCallback, on_signature, &call)) {
         return fail("await CheckFileSignature refused");
     }
-    if (steam_platform_internal_await_call(handle, CheckFileSignature_t::k_iCallback, on_signature, &call)) {
+    if (steam_dispatch_await(handle, CheckFileSignature_t::k_iCallback, on_signature, &call)) {
         return fail("the same handle was awaited twice");
     }
     call_log cancelled{};
     const SteamAPICall_t other = SteamUtils()->CheckFileSignature(self_path);
-    if (!steam_platform_internal_await_call(other, CheckFileSignature_t::k_iCallback, on_signature, &cancelled)
+    if (!steam_dispatch_await(other, CheckFileSignature_t::k_iCallback, on_signature, &cancelled)
         || !steam_platform_internal_cancel_call(other) || steam_platform_internal_cancel_call(other)) {
         return fail("await then cancel of a second call did not behave");
     }
@@ -221,7 +222,7 @@ int first_cycle(const char *self_path) {
 
 int stop_from_inside() {
     s_stops_inside = 0;
-    if (!steam_platform_internal_listen(SteamNetConnectionStatusChangedCallback_t::k_iCallback, stop_inside, nullptr)) {
+    if (!steam_dispatch_listen(SteamNetConnectionStatusChangedCallback_t::k_iCallback, stop_inside, nullptr)) {
         return fail("listen for the stopping handler refused");
     }
     HSteamNetConnection a = 0;
@@ -244,7 +245,7 @@ int stop_from_inside() {
 int last_cycle(const char *self_path) {
     connection_log connection{};
     call_log call{};
-    if (!steam_platform_internal_listen(SteamNetConnectionStatusChangedCallback_t::k_iCallback, on_connection_status,
+    if (!steam_dispatch_listen(SteamNetConnectionStatusChangedCallback_t::k_iCallback, on_connection_status,
                                         &connection)) {
         return fail("listen refused after a restart");
     }
@@ -252,7 +253,7 @@ int last_cycle(const char *self_path) {
     HSteamNetConnection b = 0;
     socket_pair(&a, &b);
     const SteamAPICall_t handle = SteamUtils()->CheckFileSignature(self_path);
-    if (!steam_platform_internal_await_call(handle, CheckFileSignature_t::k_iCallback, on_signature, &call)) {
+    if (!steam_dispatch_await(handle, CheckFileSignature_t::k_iCallback, on_signature, &call)) {
         return fail("await refused after a restart");
     }
     pump_until(10.0, [&] { return connection.count > 0 && call.count > 0; });

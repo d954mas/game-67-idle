@@ -4,8 +4,10 @@
 
 The process's connection to Steam behind a pure C header: start, one call a
 frame that empties Steam's callback queue, typed events the game pulls, and
-stop. The game never includes a Steam header; only this feature's C++ files
-do.
+stop. A native integration using additional Steam interfaces can register raw
+callback handlers and asynchronous call results in `steam_dispatch.h`.
+The platform delivers both during its next frame pumps. Keep SDK structures
+inside that integration and unregister handlers before unloading their owner.
 
 Its second target, `steam_net_link`, is a `net-link` transport on Steam's
 networking sockets. In IP mode two windows on one PC, or machines on one LAN,
@@ -123,8 +125,9 @@ Events, in a fixed queue of `STEAM_PLATFORM_EVENT_CAPACITY` (16) filled by
 |---|---|---|
 | `OVERLAY` | `GameOverlayActivated_t` | `active`: shown. Only changes: Steam may repeat a state, the game hears it once. After `stop` the overlay counts as closed. |
 
-Every other callback is freed in the same frame and counted (see
-Validation); none is left in Steam's queue.
+A registered native extension receives its matching callbacks before the
+platform frees their payloads. Unhandled callbacks are counted and freed in
+the same frame.
 
 Programmer errors on the caller's arguments do not crash: a NULL config is
 `FAILED`; a NULL or zero-size message buffer is not written; a message is cut
@@ -525,6 +528,14 @@ struct layout, a close code on the wire, or what a build without the SDK does.
 The internal headers are not part of the contract and change with the feature.
 
 ## Extension points
+
+`features/steam_platform/steam_dispatch.h` serves native modules that use
+additional SDK interfaces. `steam_dispatch_listen` and `steam_dispatch_unlisten`
+manage raw callback handlers by SDK callback ID. `steam_dispatch_await` takes
+the handle returned by an asynchronous SDK call and its expected callback ID.
+Register the result before the next frame. On an I/O failure the payload can
+be null. The handlers run on the game thread, and payload bytes live through
+the call. A stopped platform and a build without the SDK reject registrations.
 
 `src/steam_platform_internal.h` is the seam for other translation units of
 this feature and its tests; a game never includes it:

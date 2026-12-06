@@ -8,10 +8,10 @@
 /* The process's connection to Steam: start, one call a frame, events the game pulls, stop.
 
    Steam's API is one per process, so this module is one per process too and takes no handle.
-   All calls come from the thread that called steam_platform_start. Nothing calls back.
+   All calls come from the thread that called steam_platform_start. SDK extensions registered
+   through steam_dispatch.h run inside steam_platform_run_frame on that same thread.
 
-   The game never sees Steam's headers: they are C++, and the one file that includes them
-   lives in this feature. A build without the Steamworks SDK gets this same header and a
+   The basic service needs only this C header. A build without the Steamworks SDK gets a
    module that answers NO_SDK, so the game compiles, links and plays solo either way; so does
    a build with the SDK on a machine where Steam is not running. Neither case shows a dialog.
 
