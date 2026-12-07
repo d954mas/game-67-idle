@@ -255,6 +255,12 @@ possibility, not a feature.
   stand: up to four worlds in one process over `net_link_sim`, scenes as data,
   text scenarios of actions and network conditions, metrics as JSON and
   end-of-run invariants. [Install](body-sync/INSTALL.md).
+- [Voice chat](voice-chat/README.md) (`L2`, `0.1.0`, opt-in, native only, depends
+  on `audio-core` feeds; on a coop session, `coop-net` extra lanes and `net-link`
+  `NO_DELAY`): in-game voice for up to eight players in a host-relayed star over a
+  transport the game supplies. Session core with gate, push-to-talk tail, mute,
+  block and polled status; 4-byte wire; a platform backend seam with a contract
+  suite; a local PCM backend; a falloff helper. [Install](voice-chat/INSTALL.md).
 - `shader-programs/` (`L0`, `0.1.0`): one linked program per vertex/fragment
   shader-resource pair, shared by the materials made through it, linked when
   both stages are ready and relinked after a context loss. Reference:

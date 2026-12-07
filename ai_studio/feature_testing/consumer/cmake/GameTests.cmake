@@ -128,6 +128,9 @@ if(NOT EMSCRIPTEN)
     # The stand's window, never built by default and never in CTest.
     add_subdirectory("${BODY_SYNC_DIR}/example" "${CMAKE_BINARY_DIR}/_body_sync_example")
 
+    # Voice on a coop session's extra lane, played through audio-core feeds; after coop-net.
+    add_subdirectory("${GAME_REPO_ROOT}/features/voice-chat/tests" "${CMAKE_BINARY_DIR}/_voice_chat_tests")
+
     # Without STEAMWORKS_SDK_DIR this builds the stub and its test; with it, also the live
     # probe and the overlay example (never built by default).
     set(STEAM_PLATFORM_DIR "${GAME_REPO_ROOT}/features/steam-platform")
@@ -312,13 +315,12 @@ if(NOT EMSCRIPTEN)
     add_test(NAME test_audio_backend_native COMMAND test_audio_backend_native)
     set_tests_properties(test_audio_backend_native PROPERTIES LABELS "core")
 
-    # The push-PCM feeds, rendered through lockstep capture; the stress test needs a thread.
-    find_package(Threads REQUIRED)
+    # The push-PCM feeds, rendered through lockstep capture.
     add_executable(test_audio_backend_native_feed
         "${AUDIO_CORE_TESTS}/test_audio_backend_native_feed.c"
         "${AUDIO_CORE_SRC}/audio_backend_miniaudio.c"
         "${AUDIO_CORE_SRC}/audio_miniaudio_impl.c")
-    target_link_libraries(test_audio_backend_native_feed PRIVATE audio_unity Threads::Threads)
+    target_link_libraries(test_audio_backend_native_feed PRIVATE audio_unity)
     target_include_directories(test_audio_backend_native_feed PRIVATE "${AUDIO_CORE_SRC}" "${AUDIO_CORE_VENDOR}" "${AUDIO_CORE_INC}")
     target_compile_definitions(test_audio_backend_native_feed PRIVATE
         AUDIO_MINIAUDIO_TEST_NO_DEVICE=1 AUDIO_CORE_CAPTURE_ENABLED=1 AUDIO_CORE_FEED_ENABLED=1 _CRT_SECURE_NO_WARNINGS)
