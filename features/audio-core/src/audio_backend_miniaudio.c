@@ -304,6 +304,7 @@ bool audio_capture_failed(void) { return atomic_load_explicit(&s_capture_overflo
 _Static_assert((AUDIO_FEED_FRAMES & (AUDIO_FEED_FRAMES - 1u)) == 0u, "the ring indexes by mask");
 _Static_assert(AUDIO_MAX_FEEDS >= 1 && AUDIO_MAX_FEEDS <= 255, "a handle keeps its slot in 8 bits");
 _Static_assert(AUDIO_FEED_RATE == AUDIO_NATIVE_SAMPLE_RATE, "a feed never resamples");
+_Static_assert(ATOMIC_LLONG_LOCK_FREE == 2, "the audio thread reads a clear without a lock");
 
 /* One feed: `base` first, as miniaudio reaches the source through it. The game thread owns
    the fields up to `closing`, the audio thread those from `clear_seen`; the atomics between
@@ -318,14 +319,15 @@ typedef struct audio_feed_slot_t {
     uint32_t start_frames;
     uint32_t max_frames;
     uint32_t cleared_at; /* write cursor at the last clear: queued counts from it until the audio thread jumps */
+    bool clear_pending;  /* the audio thread has not jumped to cleared_at yet */
+    uint32_t clear_count;
     uint32_t close_epoch;
     bool closing; /* closed while a read ran: reusable once `epoch` moves on */
     atomic_bool active;
     atomic_uint epoch; /* odd while the audio thread reads this feed */
     atomic_uint write; /* frames written, wrapping */
     atomic_uint read;  /* frames played or dropped, wrapping; only the audio thread moves it */
-    atomic_uint clear_to;
-    atomic_uint clear_seq;
+    atomic_ullong clear; /* clear count << 32 | write cursor at that clear: one store, never torn */
     atomic_uint gain_bits;
     atomic_uint pan_bits;
     atomic_uint underruns;
@@ -356,10 +358,11 @@ static float bits_float(uint32_t bits) {
 /* Audio thread. Starts, caps and plays out the queue into `pcm`, which holds silence. */
 static void feed_mix(audio_feed_slot_t *slot, float *pcm, uint32_t frames) {
     uint32_t read = atomic_load_explicit(&slot->read, memory_order_relaxed);
-    const uint32_t seq = atomic_load_explicit(&slot->clear_seq, memory_order_acquire);
-    if (seq != slot->clear_seen) {
-        slot->clear_seen = seq;
-        const uint32_t target = atomic_load_explicit(&slot->clear_to, memory_order_relaxed);
+    /* Acquired before the write cursor: a clear's target is never ahead of the writes it saw. */
+    const unsigned long long clear = atomic_load_explicit(&slot->clear, memory_order_acquire);
+    if ((uint32_t)(clear >> 32) != slot->clear_seen) {
+        slot->clear_seen = (uint32_t)(clear >> 32);
+        const uint32_t target = (uint32_t)clear;
         if ((int32_t)(target - read) > 0) read = target; /* a later clear's target may already be behind a cap skip */
         slot->playing = false;
         slot->waited = 0;
@@ -476,18 +479,23 @@ audio_feed_t audio_feed_open(const audio_feed_config_t *config) {
     for (uint32_t i = 0; i < AUDIO_MAX_FEEDS; ++i) {
         audio_feed_slot_t *slot = &s_feeds[i];
         if (slot->open || !slot->sound_initialized) continue;
-        if (slot->closing && atomic_load(&slot->epoch) == slot->close_epoch) continue; /* its last read still runs */
-        slot->closing = false;
+        if (slot->closing) {
+            /* Closed while a read ran: that read only mixes one block and never blocks. */
+            while (atomic_load(&slot->epoch) == slot->close_epoch) {
+            }
+            slot->closing = false;
+        }
         uint32_t max = config->max_frames < AUDIO_FEED_FRAMES ? config->max_frames : AUDIO_FEED_FRAMES;
         uint32_t start = config->start_frames < 1u ? 1u : config->start_frames;
         if (max < start) max = start < AUDIO_FEED_FRAMES ? start : AUDIO_FEED_FRAMES;
         slot->start_frames = start < max ? start : max;
         slot->max_frames = max;
         slot->cleared_at = 0;
+        slot->clear_pending = false;
+        slot->clear_count = 0;
         atomic_store_explicit(&slot->write, 0u, memory_order_relaxed);
         atomic_store_explicit(&slot->read, 0u, memory_order_relaxed);
-        atomic_store_explicit(&slot->clear_to, 0u, memory_order_relaxed);
-        atomic_store_explicit(&slot->clear_seq, 0u, memory_order_relaxed);
+        atomic_store_explicit(&slot->clear, 0ull, memory_order_relaxed);
         atomic_store_explicit(&slot->gain_bits, float_bits(1.0f), memory_order_relaxed);
         atomic_store_explicit(&slot->pan_bits, float_bits(0.0f), memory_order_relaxed);
         atomic_store_explicit(&slot->underruns, 0u, memory_order_relaxed);
@@ -537,7 +545,13 @@ uint32_t audio_feed_queued(audio_feed_t feed) {
     if (slot == NULL) return 0;
     const uint32_t write = atomic_load_explicit(&slot->write, memory_order_relaxed);
     uint32_t from = atomic_load_explicit(&slot->read, memory_order_acquire);
-    if ((int32_t)(slot->cleared_at - from) > 0) from = slot->cleared_at;
+    if (slot->clear_pending) {
+        if ((int32_t)(from - slot->cleared_at) >= 0) {
+            slot->clear_pending = false;
+        } else {
+            from = slot->cleared_at;
+        }
+    }
     return write - from;
 }
 
@@ -545,8 +559,9 @@ void audio_feed_clear(audio_feed_t feed) {
     audio_feed_slot_t *slot = feed_slot(feed);
     if (slot == NULL) return;
     slot->cleared_at = atomic_load_explicit(&slot->write, memory_order_relaxed);
-    atomic_store_explicit(&slot->clear_to, slot->cleared_at, memory_order_relaxed);
-    atomic_fetch_add_explicit(&slot->clear_seq, 1u, memory_order_release);
+    slot->clear_pending = true;
+    slot->clear_count++;
+    atomic_store_explicit(&slot->clear, ((unsigned long long)slot->clear_count << 32) | slot->cleared_at, memory_order_release);
 }
 
 void audio_feed_set_gain(audio_feed_t feed, float gain) {

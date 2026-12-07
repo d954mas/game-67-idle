@@ -237,17 +237,36 @@ static void *render_thread(void *unused) {
 }
 #endif
 
-void test_writes_clears_and_closes_race_the_audio_thread_safely(void) {
+#if defined(_WIN32)
+static HANDLE s_thread;
+#else
+static pthread_t s_thread;
+#endif
+
+static void render_start(void) {
     atomic_store(&s_stop, false);
     atomic_store(&s_rendered, 0u);
     atomic_store(&s_bad, false);
 #if defined(_WIN32)
-    HANDLE thread = CreateThread(NULL, 0, render_thread, NULL, 0, NULL);
-    TEST_ASSERT_NOT_NULL(thread);
+    s_thread = CreateThread(NULL, 0, render_thread, NULL, 0, NULL);
+    TEST_ASSERT_NOT_NULL(s_thread);
 #else
-    pthread_t thread;
-    TEST_ASSERT_EQUAL_INT(0, pthread_create(&thread, NULL, render_thread, NULL));
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&s_thread, NULL, render_thread, NULL));
 #endif
+}
+
+static void render_stop(void) {
+    atomic_store(&s_stop, true);
+#if defined(_WIN32)
+    WaitForSingleObject(s_thread, INFINITE);
+    CloseHandle(s_thread);
+#else
+    pthread_join(s_thread, NULL);
+#endif
+}
+
+void test_writes_clears_and_closes_race_the_audio_thread_safely(void) {
+    render_start();
     audio_feed_t feeds[AUDIO_MAX_FEEDS] = {0};
     uint32_t seed = 12345u;
     for (int op = 0; op < 200000 || atomic_load(&s_rendered) < 2000u; ++op) {
@@ -261,16 +280,29 @@ void test_writes_clears_and_closes_race_the_audio_thread_safely(void) {
         }
         (void)audio_feed_queued(feeds[i]);
     }
-    atomic_store(&s_stop, true);
-#if defined(_WIN32)
-    WaitForSingleObject(thread, INFINITE);
-    CloseHandle(thread);
-#else
-    pthread_join(thread, NULL);
-#endif
+    render_stop();
     TEST_ASSERT_FALSE(atomic_load(&s_bad));
     for (uint32_t i = 0; i < AUDIO_MAX_FEEDS; ++i) audio_feed_close(feeds[i]);
     for (uint32_t i = 0; i < AUDIO_MAX_FEEDS; ++i) open_feed(480, 960); /* every slot came back */
+}
+
+/* A full pool closed and reopened at once (a room left and the next one joined in one frame)
+   gets every feed back, even when a close lands while the audio thread reads that feed. */
+void test_a_full_pool_reopens_at_once_while_the_audio_thread_reads(void) {
+    audio_feed_t feeds[AUDIO_MAX_FEEDS];
+    for (uint32_t i = 0; i < AUDIO_MAX_FEEDS; ++i) feeds[i] = open_feed(480, 4800);
+    render_start();
+    uint32_t refused = 0;
+    for (uint32_t round = 0; round < 20000u || atomic_load(&s_rendered) < 1000u; ++round) {
+        const uint32_t i = round % AUDIO_MAX_FEEDS;
+        (void)audio_feed_write(feeds[i], s_pcm, 480);
+        audio_feed_close(feeds[i]);
+        feeds[i] = audio_feed_open(&(audio_feed_config_t){480, 4800});
+        refused += feeds[i].value == 0u ? 1u : 0u;
+    }
+    render_stop();
+    TEST_ASSERT_EQUAL_UINT32(0, refused);
+    TEST_ASSERT_FALSE(atomic_load(&s_bad));
 }
 // #endregion
 
@@ -288,5 +320,6 @@ int main(void) {
     RUN_TEST(test_handles_go_stale_at_shutdown);
     RUN_TEST(test_open_write_render_and_close_allocate_nothing);
     RUN_TEST(test_writes_clears_and_closes_race_the_audio_thread_safely);
+    RUN_TEST(test_a_full_pool_reopens_at_once_while_the_audio_thread_reads);
     return UNITY_END();
 }
