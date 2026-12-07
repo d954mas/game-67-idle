@@ -16,6 +16,16 @@ Minimize optional commentary. During execution, send only required notices,
 blocking questions, meaningful progress updates, risk/verification notes, and
 the final result.
 
+## Reddit Posts
+
+Before preparing a Reddit post for publication, read the target subreddit's
+current rules in full, through the last rule, including any linked guidelines
+that apply to the post. Check the complete draft against every rule before
+calling it ready or publishing it. Verify posting eligibility, including any
+limits tied to prior posts, and open the actual links to confirm they meet the
+rules. If a rule blocks the post or compliance cannot be verified, explain that
+before presenting the draft as ready or publishing it.
+
 ## Playgama Publishing Preferences
 
 For the lead's games on Playgama, enable distribution to all available partner
