@@ -56,8 +56,8 @@ typedef struct shell_shown_t {
 
 typedef struct shell_text_t {
     nt_material_t material;
-    nt_resource_t font_resource;
     nt_font_t font;
+    bool font_filled; /* the boot pack's face is in the font */
 } shell_text_t;
 
 /* Returns 0 to continue, otherwise the process exit code. The options must
@@ -73,6 +73,8 @@ void shell_platform_shutdown(void);
 bool shell_boot_init(const shell_options_t *options, World *world);
 nt_hash32_t shell_boot_pack_id(void);
 const shell_text_t *shell_boot_text(void);
+/* Fills the font from the boot pack once the pack is ready; call before text is laid out. */
+void shell_boot_fill_font(void);
 void shell_boot_shutdown(void);
 
 void shell_tick_init(const shell_options_t *options);

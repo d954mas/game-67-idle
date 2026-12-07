@@ -35,7 +35,6 @@ void shell_present_upload(void) {
    touch their stale handles and draws nothing. */
 static void restore_gpu(void) {
     nt_resource_invalidate(NT_ASSET_SHADER_CODE);
-    nt_resource_invalidate(NT_ASSET_FONT);
     nt_resource_invalidate(NT_ASSET_MESH);
     nt_resource_invalidate(NT_ASSET_TEXTURE);
     nt_font_step();
@@ -64,6 +63,7 @@ shell_shown_t shell_present(World *world, const game_input_frame_t *input, shell
     // The UI is immediate mode: while the gate is off no widget exists to be
     // hit, so anything that clicks or photographs must turn rendering back on
     // and let a frame pass.
+    shell_boot_fill_font();
     nt_font_step();
     if (nt_app_render_enabled()) {
         // render systems read the world
@@ -72,7 +72,7 @@ shell_shown_t shell_present(World *world, const game_input_frame_t *input, shell
             // draw_world stays a direct shell call until render systems become features.
             render_mesh_draw(world);
             const shell_text_t *text = shell_boot_text();
-            hud_draw(text->material, text->font_resource, text->font);
+            hud_draw(text->material, text->font_filled, text->font);
         }
         if (tick.ready) {
             game_features_draw_ui(world, input);

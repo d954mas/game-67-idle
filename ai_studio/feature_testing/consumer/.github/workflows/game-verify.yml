@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  EMSDK_VERSION: '4.0.10'
+  EMSDK_VERSION: '7.0.0'
   STUDIO_REPOSITORY: 'd954mas/game-67-idle'
 
 jobs:

@@ -53,7 +53,12 @@ that step covers, then `audio_capture_end`. No tail drain is needed.
    seeking back, so encode to a file: an MP3 written to a pipe has none.
    Open music with `audio_clip_stream` and short cues with `audio_clip_load`.
 2. Add short cues to `game.ntpack` and music to a separate `music.ntpack`,
-   as `NT_ASSET_BLOB` under codec-neutral IDs. `audio_clip_stream` changes
+   as `NT_ASSET_BLOB` under codec-neutral IDs. The game starts the engine
+   blob pool (link `nt_blob`) and registers its adapters before it mounts a pack:
+   `nt_blob_init(n)` and `nt_resource_register_type(NT_ASSET_BLOB,
+   &(nt_resource_type_desc_t){.activate = nt_blob_activate, .deactivate =
+   nt_blob_deactivate})`; `nt_blob_shutdown()` follows `nt_resource_shutdown()`.
+   `audio_clip_stream` changes
    decoding, not network delivery: music inside the core pack still delays
    startup. The blank template automatically packs authored tracks under
    `assets/audio/music/`; its README documents generated IDs and opt-in delivery.

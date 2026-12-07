@@ -14,7 +14,7 @@
    ring; test -> injected sink. Buffered (never a blocking write per frame). Not a save slot. */
 
 /* Register a fragment's generated descriptor table (<frag>_ev_descs / _count) into the
-   writer's hash->desc lookup (typed rendering). Call once after nt_hash_init, same site as
+   writer's hash->desc lookup (typed rendering). Call once at boot, same site as
    the DevAPI tail registration. Duplicate type hashes trigger a debug assert. */
 void game_analytics_register_descs(const game_event_desc_t *const *descs, int count);
 

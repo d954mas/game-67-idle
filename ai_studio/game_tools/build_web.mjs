@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
 
 import { findStudioRoot } from "./lib/studio_root.mjs";
 import { createRuntimeBuildRecord, validateRuntimeBuildRecord } from "./lib/runtime_build.mjs";
@@ -46,6 +47,42 @@ export function parseBuildArgs(argv) {
     throw new Error("preview requires wasm-debug or wasm-devapi-debug");
   }
   return args;
+}
+
+const emsdkToolchainFile = (emsdk) => join(emsdk, "upstream", "emscripten", "cmake", "Modules", "Platform", "Emscripten.cmake");
+
+function emsdkVersion(emsdk, read) {
+  try {
+    return JSON.parse(read(join(emsdk, "upstream", "emscripten", "emscripten-version.txt"), "utf8"));
+  } catch {
+    return "";
+  }
+}
+
+// The engine pins one Emscripten (.toolchain-versions) and its setup script installs it
+// under ~/.neotolis/toolchain. A machine-wide EMSDK may name another release, so it is
+// used only when it is that release; NT_EMSDK names an emsdk to use regardless.
+export function resolveEmsdk(environment, studioRoot, { platform = process.platform, home = homedir(), exists = existsSync, read = readFileSync } = {}) {
+  if (environment.NT_EMSDK) return environment.NT_EMSDK;
+  const versionsFile = join(studioRoot, "external", "neotolis-engine", ".toolchain-versions");
+  const pin = exists(versionsFile) ? (/^EMSDK_VERSION=(\S+)/m.exec(read(versionsFile, "utf8"))?.[1] || "") : "";
+  if (!pin) return environment.EMSDK || (platform === "win32" && exists("C:/develop/emsdk") ? "C:/develop/emsdk" : "");
+  const installed = join(home, ".neotolis", "toolchain", `emsdk-${pin}`);
+  if (exists(emsdkToolchainFile(installed))) return installed.replace(/\\/g, "/");
+  if (environment.EMSDK && emsdkVersion(environment.EMSDK, read) === pin) return environment.EMSDK;
+  throw new Error(`the engine pins Emscripten ${pin}: install it with python external/neotolis-engine/scripts/setup_toolchain.py emsdk, or set NT_EMSDK to an emsdk to build with`);
+}
+
+// emcc reads the config and the Python/Node a global `emsdk activate` exported; with
+// another emsdk they would run this one's compiler on that one's runtime.
+export function emsdkEnvironment(environment, emsdk) {
+  if (!emsdk) return { ...environment };
+  const env = { ...environment, EMSDK: emsdk, EM_CONFIG: join(emsdk, ".emscripten") };
+  if (environment.EMSDK !== emsdk) {
+    delete env.EMSDK_PYTHON;
+    delete env.EMSDK_NODE;
+  }
+  return env;
 }
 
 export function resolveEmcmakePath(environment = {}, platform = process.platform) {
@@ -117,7 +154,7 @@ export function createBuildPlan(options) {
   const nativeDir = hostBuildDir(gameDir, name);
   const webDir = join(gameDir, "build", name);
   const emsdk = inputEnv.EMSDK || "";
-  const toolchain = emsdk ? join(emsdk, "upstream", "emscripten", "cmake", "Modules", "Platform", "Emscripten.cmake") : "";
+  const toolchain = emsdk ? emsdkToolchainFile(emsdk) : "";
   if (emsdk && !options.toolchainExists) throw new Error(`EMSDK is set but its CMake toolchain is missing: ${toolchain}`);
   const concreteWindowsEmcmake = options.emcmakePath && /^[A-Za-z]:[\\/]/.test(options.emcmakePath);
   if (!emsdk && platform === "win32" && !concreteWindowsEmcmake) {
@@ -147,6 +184,9 @@ export function createBuildPlan(options) {
   }
   steps.push({ kind: "run", command: "cmake", args: ["--build", nativeDir, "--target", "game_asset_packs"] });
   const configureArgs = ["-S", gameDir, "-B", webDir, "-G", "Ninja"];
+  // CMake keeps the toolchain a tree was first configured with; another emsdk needs a fresh tree.
+  const samePath = (a, b) => a.replace(/\\/g, "/").toLowerCase() === b.replace(/\\/g, "/").toLowerCase();
+  if (toolchain && options.webToolchainRecord && !samePath(options.webToolchainRecord, toolchain)) configureArgs.push("--fresh");
   let configureCommand = "cmake";
   if (options.emcmakePath) {
     configureCommand = options.emcmakePath;
@@ -279,6 +319,20 @@ export function executeBuildPlan(plan, deps = {}) {
   return plan.message;
 }
 
+// The toolchain a configured web tree really uses: CMake records the platform file it
+// included once, and a later -DCMAKE_TOOLCHAIN_FILE changes only the cache entry.
+function readCachedToolchain(webDir) {
+  const filesDir = join(webDir, "CMakeFiles");
+  if (!existsSync(filesDir)) return "";
+  for (const entry of readdirSync(filesDir)) {
+    const system = join(filesDir, entry, "CMakeSystem.cmake");
+    if (!existsSync(system)) continue;
+    const used = /include\("([^"]*Emscripten\.cmake)"\)/.exec(readFileSync(system, "utf8"))?.[1];
+    if (used) return used;
+  }
+  return "";
+}
+
 // configureArgs: the game's own CMake options per build, (args) => ({ host, web }).
 export function main(argv = process.argv.slice(2), environment = process.env, { gameDir: requestedGameDir = process.cwd(), configureArgs } = {}) {
   try {
@@ -287,15 +341,17 @@ export function main(argv = process.argv.slice(2), environment = process.env, { 
     const studioRoot = findStudioRoot(gameDir);
     const compileProfile = compileProfileForTarget(args.target, args.preset, compileFlagsForArgs(args));
     const runtimeBuild = args.preview ? null : createRuntimeBuildRecord({ gameDir, studioRoot, compileProfile });
-    const emsdk = environment.EMSDK || (process.platform === "win32" && existsSync("C:/develop/emsdk") ? "C:/develop/emsdk" : "");
-    const toolchain = emsdk ? join(emsdk, "upstream", "emscripten", "cmake", "Modules", "Platform", "Emscripten.cmake") : "";
+    const emsdk = resolveEmsdk(environment, studioRoot);
+    const toolchain = emsdk ? emsdkToolchainFile(emsdk) : "";
+    const env = emsdkEnvironment(environment, emsdk);
     const plan = createBuildPlan({
       gameDir,
       args,
-      env: { ...environment, ...(emsdk ? { EMSDK: emsdk } : {}) },
+      env,
       platform: process.platform,
-      emcmakePath: resolveEmcmakePath({ ...environment, ...(emsdk ? { EMSDK: emsdk } : {}) }, process.platform),
+      emcmakePath: resolveEmcmakePath(env, process.platform),
       nativeConfigured: existsSync(join(nativeTreeFor(gameDir, args), "CMakeCache.txt")),
+      webToolchainRecord: readCachedToolchain(join(gameDir, "build", buildName(args))),
       hostArgsRecord: readHostArgsStamp(join(nativeTreeFor(gameDir, args), HOST_ARGS_STAMP)),
       studioRoot,
       toolchainExists: Boolean(toolchain && existsSync(toolchain)),

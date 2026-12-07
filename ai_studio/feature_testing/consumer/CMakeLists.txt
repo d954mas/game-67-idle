@@ -8,6 +8,10 @@ set(ENGINE_DIR "${GAME_REPO_ROOT}/external/neotolis-engine")
 # The UI kit outlines its action labels and on-world text; the engine
 # defaults the feature off and asserts on the first outlined glyph.
 set(NT_FONT_EMBOLDEN_ENABLED ON CACHE BOOL "Build synthetic font weight and outline support." FORCE)
+if(GAME_DEVAPI_ENABLED)
+    # Readable event type labels for game.events.tail; nt_core publishes the choice to every target.
+    set(NT_HASH_LABELS ON CACHE BOOL "Build the hash-to-string label registry." FORCE)
+endif()
 add_subdirectory("${ENGINE_DIR}" "${CMAKE_BINARY_DIR}/_engine")
 if(NOT EMSCRIPTEN AND NOT TARGET nt_builder)
     add_subdirectory("${ENGINE_DIR}/tools/builder" "${CMAKE_BINARY_DIR}/_builder")

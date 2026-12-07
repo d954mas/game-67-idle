@@ -257,11 +257,18 @@ static void answer_login(bool accepted) {
 
 static void draw_mock_modal(nt_ui_context_t *ctx) {
     const platform_sdk_mock_flow_t flow = platform_sdk_mock_flow();
-    bool open = flow != PLATFORM_SDK_MOCK_IDLE;
+    const uint32_t id = nt_ui_id("platform_sdk/mock_ad/modal");
+    // The mock flow, not the player, decides when the dialog is up.
+    const bool open = flow != PLATFORM_SDK_MOCK_IDLE;
+    if (open && !nt_ui_is_open(ctx, id)) {
+        nt_ui_modal_open(ctx, id);
+    } else if (!open && nt_ui_is_open(ctx, id)) {
+        nt_ui_close(ctx, id);
+    }
     nt_ui_modal_style_t style = nt_ui_modal_style_defaults();
     style.flags = 0U;
-    style.backdrop_alpha = 0.72F;
-    if (!nt_ui_modal_visible(ctx, nt_ui_id("platform_sdk/mock_ad/modal"), &style, &open)) {
+    style.backdrop_color = 0xB8000000U; /* black at 0.72 */
+    if (!nt_ui_modal_begin(ctx, id, &style, NULL)) {
         return;
     }
 

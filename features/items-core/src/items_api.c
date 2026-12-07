@@ -114,7 +114,9 @@ int64_t items_currency_cap(item_def_ref_t ref) {
 void items_register_debug_labels(void) {
     const uint32_t count = items_catalog_internal_item_count();
     for (uint32_t index = 0; index < count; ++index) {
-        const item_id_t id = items_catalog_internal_item_id(index);
-        nt_hash_register_label64((nt_hash64_t){id.value}, items_catalog_internal_def_id(index));
+        /* Item ids are nt_hash64_str(def_id); hashing again records the label when nt_hash keeps labels. */
+        const nt_hash64_t labelled = nt_hash64_str(items_catalog_internal_def_id(index));
+        NT_ASSERT(labelled.value == items_catalog_internal_item_id(index).value);
+        (void)labelled;
     }
 }

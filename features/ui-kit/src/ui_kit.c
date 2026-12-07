@@ -669,9 +669,7 @@ static nt_ui_modal_style_t sheet_style(void) {
     const ui_tokens_t *t = ui_theme_tokens();
     nt_ui_modal_style_t s = nt_ui_modal_style_defaults();
     s.ease_speed = 14.0F;
-    // The scrim token carries its own alpha; the modal wants it as a factor.
-    s.backdrop_alpha = (float)((t->scrim >> 24) & 0xFFU) / 255.0F;
-    s.backdrop_color = t->scrim | 0xFF000000U;
+    s.backdrop_color = t->scrim;
     s.layer = UI_LAYER_SCRIM;
     s.flags = (uint8_t)(NT_UI_MODAL_LISTEN_ESC | NT_UI_MODAL_CLOSE_ON_BACKDROP);
     s.open = (nt_ui_modal_anim_t){.type = NT_UI_MODAL_ANIM_SCALE_POP, .scale_start = 0.92F};
@@ -859,36 +857,37 @@ void ui_kit_dialog_end(nt_ui_context_t *ctx) {
     Clay__CloseElement();
 }
 
-static bool sheet_open(nt_ui_context_t *ctx, const char *id, const char *title, const char *close_label, bool *open,
-                       float w, float h, const ui_kit_dialog_look_t *look) {
+void ui_kit_sheet_open(nt_ui_context_t *ctx, const char *id) { nt_ui_modal_open(ctx, nt_ui_id(id)); }
+
+static bool sheet_begin(nt_ui_context_t *ctx, const char *id, const char *title, const char *close_label, float w,
+                        float h, const ui_kit_dialog_look_t *look) {
     const nt_ui_modal_style_t style = sheet_style();
-    if (!nt_ui_modal_visible(ctx, nt_ui_id(id), &style, open)) {
+    const uint32_t modal = nt_ui_id(id);
+    if (!nt_ui_modal_begin(ctx, modal, &style, NULL)) {
         return false;
     }
     if (dialog_open(ctx, derived_id(id, "panel"), title, close_label, CLAY_SIZING_FIXED(w),
                     h > 0.0F ? CLAY_SIZING_FIXED(h) : CLAY_SIZING_FIT(0), look)) {
-        *open = false;
+        nt_ui_close(ctx, modal);
     }
     return true;
 }
 
-bool ui_kit_sheet_begin(nt_ui_context_t *ctx, const char *id, const char *title, const char *close_label, bool *open,
-                        float w, float h) {
-    return sheet_open(ctx, id, title, close_label, open, w, h, NULL);
+bool ui_kit_sheet_begin(nt_ui_context_t *ctx, const char *id, const char *title, const char *close_label, float w,
+                        float h) {
+    return sheet_begin(ctx, id, title, close_label, w, h, NULL);
 }
 
 bool ui_kit_sheet_begin_styled(nt_ui_context_t *ctx, const char *id, const char *title, const char *close_label,
-                               bool *open, float w, float h, const ui_kit_dialog_look_t *look) {
+                               float w, float h, const ui_kit_dialog_look_t *look) {
     NT_ASSERT(look != NULL && "ui_kit_sheet_begin_styled: look is required");
-    return sheet_open(ctx, id, title, close_label, open, w, h, look);
+    return sheet_begin(ctx, id, title, close_label, w, h, look);
 }
 
 void ui_kit_sheet_end(nt_ui_context_t *ctx) {
     ui_kit_dialog_end(ctx);
     nt_ui_modal_end(ctx);
 }
-
-void ui_kit_sheet_clear(nt_ui_context_t *ctx, const char *id) { nt_ui_modal_clear_state(ctx, nt_ui_id(id)); }
 
 nt_ui_checkbox_style_t *ui_kit_toggle_style(void) {
     NT_ASSERT(ART_PACKED(g_ui_theme.art.slider_fill_sm) && "ui_kit_toggle_style: the shape theme packs no switch art");
@@ -1145,7 +1144,7 @@ bool ui_kit_slider_row(nt_ui_context_t *ctx, const char *id, const char *caption
 // The trigger and the list as kit buttons in `look`; the list is a
 // light-dismiss popup over everything, its first option nearest the trigger.
 static void dropdown_styled(nt_ui_context_t *ctx, const char *id, const char *const *options, int count,
-                            int *selected, bool *open, bool enabled, float list_width,
+                            int *selected, bool enabled, float list_width,
                             const ui_kit_dropdown_look_t *look) {
     const ui_metrics_t m = ui_metrics();
     const char *current = derived_id(id, "current");
@@ -1159,7 +1158,8 @@ static void dropdown_styled(nt_ui_context_t *ctx, const char *id, const char *co
     const nt_ui_label_style_t *text = look->text != NULL ? look->text : &g_ui_theme.button_label;
     nt_atlas_region_ref_t *glyph = ui_kit_icon_ref(UI_ICON_ARROW_DOWN);
     const uint32_t tint = look->arrow_tint != 0U ? look->arrow_tint : ui_theme_tokens()->ink;
-    if (!enabled) { *open = false; }
+    const uint32_t list = nt_ui_child_id(nt_ui_id(id), "list");
+    if (!enabled) { nt_ui_close(ctx, list); }
     CLAY({.id = element_id(current), .layout = {.sizing = {CLAY_SIZING_FIXED(list_width), CLAY_SIZING_FIXED(face_h + lip)}}}) {
         look_button_begin(ctx, trigger, look_motion(ctx, trigger, look->trigger.reach, INFINITY, INFINITY, 0.0F, enabled), &look->trigger.idle,
                           look->trigger.disabled, NULL, enabled);
@@ -1171,7 +1171,7 @@ static void dropdown_styled(nt_ui_context_t *ctx, const char *id, const char *co
                 ui_kit_label(ctx, options[*selected], text);
             }
             // Open, the arrow turns to point the other way.
-            const float turn = *open ? 3.14159265F : 0.0F;
+            const float turn = nt_ui_is_open(ctx, list) ? 3.14159265F : 0.0F;
             if (look->arrow_plate != NULL) {
                 ui_kit_panel_begin_styled(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), look->arrow_plate,
                                           &(Clay_ElementDeclaration){
@@ -1181,7 +1181,9 @@ static void dropdown_styled(nt_ui_context_t *ctx, const char *id, const char *co
             if (glyph->atlas.id != 0U) { ui_kit_icon_rotated(ctx, glyph, arrow, tint, turn); }
             if (look->arrow_plate != NULL) { ui_kit_panel_styled_end(ctx); }
         }
-        if (ui_kit_button_end(ctx)) { *open = !*open; }
+        // While the list is open a press on the trigger lands on its catcher and closes it,
+        // so a click here only ever opens.
+        if (ui_kit_button_end(ctx)) { nt_ui_popup_open(ctx, list); }
     }
 
     nt_ui_popup_style_t popup = nt_ui_popup_style_defaults();
@@ -1195,10 +1197,8 @@ static void dropdown_styled(nt_ui_context_t *ctx, const char *id, const char *co
         anchor.h = at.height;
     }
     // Near the screen's edge the popup flips; the order and the gap follow the side it took.
-    const nt_ui_popup_result_t shown =
-        nt_ui_popup_begin(ctx, nt_ui_child_id(nt_ui_id(id), "list"), &popup, &anchor, *open);
-    if (shown.close_requested) { *open = false; }
-    if (shown.visible) {
+    nt_ui_popup_info_t shown = {0};
+    if (nt_ui_popup_begin(ctx, list, &popup, &anchor, &shown)) {
         const bool above = shown.side == NT_UI_POPUP_ABOVE;
         const float space = m.gap * 0.5F;
         const float row_inset = fmaxf(inset - look->list_pad, 0.0F);
@@ -1236,36 +1236,36 @@ static void dropdown_styled(nt_ui_context_t *ctx, const char *id, const char *co
                 }
                 if (clicked) {
                     *selected = i;
-                    *open = false;
+                    nt_ui_close(ctx, list);
                 }
             }
             ui_kit_panel_styled_end(ctx);
         }
+        nt_ui_popup_end(ctx);
     }
-    nt_ui_popup_end(ctx);
 }
 
 bool ui_kit_dropdown_row_styled(nt_ui_context_t *ctx, const char *id, const char *label, const char *const *options,
-                                int count, int *selected, bool *open, bool enabled, float list_width,
+                                int count, int *selected, bool enabled, float list_width,
                                 const ui_kit_dropdown_look_t *look) {
     NT_ASSERT(look != NULL && "ui_kit_dropdown_row_styled: look is required");
     const ui_metrics_t m = ui_metrics();
     const int before = *selected;
     UI_KIT_ROW(id, &m) {
         row_label(ctx, label, enabled);
-        dropdown_styled(ctx, id, options, count, selected, open, enabled, list_width, look);
+        dropdown_styled(ctx, id, options, count, selected, enabled, list_width, look);
     }
     return *selected != before;
 }
 
 bool ui_kit_dropdown_row(nt_ui_context_t *ctx, const char *id, const char *label, const char *const *options,
-                         int count, int *selected, bool *open, bool enabled, float list_width) {
+                         int count, int *selected, bool enabled, float list_width) {
     static nt_ui_dropdown_style_t style;
     static uint32_t generation;
     const ui_metrics_t m = ui_metrics();
     const ui_tokens_t *t = ui_theme_tokens();
     const uint32_t base = nt_ui_id(id);
-    const uint32_t trigger = nt_ui_child_id(base, "trigger");
+    const uint32_t combo = nt_ui_child_id(base, "trigger");
     const int before = *selected;
     // Without the button art the engine trigger is its flat baseline, which
     // draws nothing here; the kit's button look and down glyph stand in it.
@@ -1280,7 +1280,7 @@ bool ui_kit_dropdown_row(nt_ui_context_t *ctx, const char *id, const char *label
     style.chevron_size = drawn ? 0U : (uint16_t)ui_css((float)g_ui_theme.dropdown.chevron_size);
     style.min_width = (uint16_t)list_width;
     style.max_visible_rows = (uint16_t)count;
-    if (!enabled) { *open = false; }
+    if (!enabled) { nt_ui_close(ctx, combo); }
     UI_KIT_ROW(id, &m) {
         row_label(ctx, label, enabled);
         if (!enabled) {
@@ -1295,9 +1295,9 @@ bool ui_kit_dropdown_row(nt_ui_context_t *ctx, const char *id, const char *label
         // element carries only a hash.
         CLAY({.id = element_id(derived_id(id, "current")),
               .layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)}}}) {
-            nt_ui_combo_preview_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), UI_LAYER_TEXT, trigger, &style, open);
+            nt_ui_combo_preview_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), UI_LAYER_TEXT, combo, &style);
             if (drawn) {
-                const nt_ui_interaction_t in = nt_ui_query_interaction(ctx, trigger);
+                const nt_ui_interaction_t in = nt_ui_query_interaction(ctx, nt_ui_combo_trigger_id(combo));
                 const ui_kit_panel_style_t idle = button_plate(t->tile);
                 const ui_kit_panel_style_t look_now = ui_kit_look_state(
                     &idle, in.pressed && in.hovered ? UI_KIT_LOOK_PRESSED : UI_KIT_LOOK_IDLE, rgb_of(t->off));

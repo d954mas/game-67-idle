@@ -27,11 +27,9 @@ static int s_hand = 1;
 static float s_volume = 0.65F;
 static int s_size = 1;
 static int s_quality;
-static bool s_quality_open;
 
 void scene_looks_leave(nt_ui_context_t *ctx) {
     s_open = true;
-    s_quality_open = false;
     nt_ui_state_clear(ctx, nt_ui_child_id(nt_ui_id("looks/panel"), "scroll"));
 }
 
@@ -152,7 +150,7 @@ void scene_looks_build(nt_ui_context_t *ctx) {
         (void)ui_kit_slider_row(ctx, "looks/volume", "Громкость", volume, &s_volume, true, row_width, NULL);
         (void)ui_kit_choice_row(ctx, "looks/size", "Размер", SIZES, 3, &s_size, true, NULL);
         (void)ui_kit_choice_row(ctx, "looks/locked", "Режим", SIZES, 3, &s_size, false, NULL);
-        (void)ui_kit_dropdown_row(ctx, "looks/quality", "Качество", QUALITY, 3, &s_quality, &s_quality_open, true,
+        (void)ui_kit_dropdown_row(ctx, "looks/quality", "Качество", QUALITY, 3, &s_quality, true,
                                   row_width * 0.56F);
         ui_kit_dialog_end(ctx);
     }

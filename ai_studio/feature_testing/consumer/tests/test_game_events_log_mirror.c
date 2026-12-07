@@ -52,7 +52,6 @@ static void test_mirror_logs_typed_event_without_devapi(void) {
 }
 
 int main(void) {
-    nt_hash_init(&(nt_hash_desc_t){0});
     game_events_log_mirror_register_descs(mini_ev_descs, mini_ev_desc_count);
 
     UNITY_BEGIN();

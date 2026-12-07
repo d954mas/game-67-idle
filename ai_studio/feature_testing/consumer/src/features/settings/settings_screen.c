@@ -26,13 +26,8 @@ static bool s_save_conflict_visible;
 static bool s_save_conflict_remote_available;
 static game_save_choice_t s_save_conflict_choice;
 
-// The open list is game-owned state: closing the panel folds it, so the picker
-// never reopens already unrolled.
-static bool s_language_open;
-
 void settings_open(void)  { (void)game_scenes_show_settings(); }
 void settings_close(void) {
-    s_language_open = false; // the picker never reopens with the panel
     nt_ui_context_t *ctx = ui_runtime_ctx();
     if (ctx != NULL) nt_ui_state_clear(ctx, nt_ui_id("settings/scroll"));
     (void)game_scenes_close_settings();
@@ -111,8 +106,10 @@ static void language_row(nt_ui_context_t *ctx, const ui_metrics_t *m, bool inter
     dropdown.row_height = (uint16_t)m->hit;
     dropdown.pad = (uint16_t)(m->gap * .6F);
     dropdown.max_visible_rows = SETTINGS_STATE_LANGUAGE_COUNT;
+    // The list's open state is the overlay stack's; a panel that stops declaring it folds it.
+    const uint32_t combo = nt_ui_id("settings/language/trigger");
     if (!interactive) {
-        s_language_open = false; // no list left hanging over a frozen panel
+        nt_ui_close(ctx, combo); // no list left hanging over a frozen panel
     }
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                      .layoutDirection = CLAY_LEFT_TO_RIGHT,
@@ -121,8 +118,7 @@ static void language_row(nt_ui_context_t *ctx, const ui_metrics_t *m, bool inter
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
             loc_kit_label(ctx, loc_settings_language(), &g_ui_theme.label);
         }
-        nt_ui_combo_preview_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), UI_LAYER_TEXT,
-                                  nt_ui_id("settings/language/trigger"), &dropdown, &s_language_open);
+        nt_ui_combo_preview_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), UI_LAYER_TEXT, combo, &dropdown);
         CLAY({.id = CLAY_ID("settings/language/current"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
             loc_kit_label(ctx, loc_by_key(LANGUAGE_NAMES[current]), &g_ui_theme.button_label);
         }

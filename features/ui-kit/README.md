@@ -252,7 +252,14 @@ not be replaced with generated art solely because filenames match.
 
 ## Compatibility
 
-Contract version in `feature.json`. Version 5.3 adds `ui_theme_init_core` and
+Contract version in `feature.json`. Version 7.0 follows the engine's overlay
+stack: a sheet or a dropdown list is open while the engine says so, not while a
+caller's bool is set. `ui_kit_sheet_open` opens a sheet, `nt_ui_close(ctx,
+nt_ui_id(id))` closes it; `ui_kit_sheet_begin`, `ui_kit_sheet_begin_styled`,
+`ui_kit_dropdown_row` and `ui_kit_dropdown_row_styled` lose their `bool *open`,
+and `ui_kit_sheet_clear` is gone (an overlay that is not declared closes
+itself). The scrim token's alpha is the sheet backdrop's peak opacity, as
+before. Version 5.3 adds `ui_theme_init_core` and
 `ui_theme_init_forms`, the two halves of `ui_theme_init`, which builds the same
 styles as before. Version 5.1 adds `ui_look.h`, `ui_rgb.h`,
 `ui_ad.h`, `ui_hint.h`, `ui_world_label.h`, `ui_world_project`,

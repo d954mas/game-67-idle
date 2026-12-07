@@ -44,8 +44,8 @@ if(GAME_ANALYTICS_ENABLED)
 endif()
 ```
 
-The template conductor initializes the event spine after `nt_hash_init()` and
-before feature initialization:
+The template conductor initializes the event spine at boot, before feature
+initialization:
 
 ```c
 game_events_init();

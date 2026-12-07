@@ -274,7 +274,6 @@ static void test_overflow_drop_semantics(void) {
 #endif /* GAME_EVENTS_SOFT_OVERFLOW */
 
 int main(void) {
-    nt_hash_init(&(nt_hash_desc_t){0}); /* idempotent-errors on repeat -> call exactly once */
 
     UNITY_BEGIN();
 #ifndef GAME_EVENTS_SOFT_OVERFLOW

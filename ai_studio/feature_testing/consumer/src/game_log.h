@@ -36,8 +36,8 @@ extern const game_event_desc_t game_log_desc;           /* {"log", sizeof(GameLo
 extern const game_event_desc_t *const game_log_descs[]; /* 1-elem table for *_register_descs */
 extern const int game_log_desc_count;                   /* 1 */
 
-/* Register the debug label "log" (effect only under NT_HASH_LABELS). Call once after
-   nt_hash_init. Descriptor registration into the tail/analytics registries is a separate
+/* Register the debug label "log" (effect only under NT_HASH_LABELS). Call once at
+   boot. Descriptor registration into the tail/analytics registries is a separate
    *_register_descs(game_log_descs, ...) call at boot (shell/shell_boot.c). */
 void game_log_register(void);
 

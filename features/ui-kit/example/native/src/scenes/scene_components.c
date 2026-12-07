@@ -20,17 +20,12 @@ static bool s_toggle_on = true;
 static bool s_toggle_off;
 static bool s_check = true;
 static int s_radio = 1;
-static bool s_pick_open;
 static int s_pick = 0;
-static bool s_dialog_open;
 
 static const char *const PICKS[] = {"Маленький", "Средний", "Большой"};
 
 void scene_components_leave(nt_ui_context_t *ctx) {
-    s_pick_open = false;
-    s_dialog_open = false;
     nt_ui_state_clear(ctx, nt_ui_id("components/scroll"));
-    ui_kit_sheet_clear(ctx, "components/dialog");
 }
 
 // Two cells per row on a phone, four across a desk.
@@ -143,7 +138,7 @@ static void controls(nt_ui_context_t *ctx, const ui_metrics_t *m) {
 
 static void picker(nt_ui_context_t *ctx, const ui_metrics_t *m) {
     lab_section(ctx, "Выпадающий список");
-    (void)ui_kit_dropdown_row(ctx, "components/pick", "Размер", PICKS, 3, &s_pick, &s_pick_open, true,
+    (void)ui_kit_dropdown_row(ctx, "components/pick", "Размер", PICKS, 3, &s_pick, true,
                               (m->panel_w - m->pad * 2.0F) * 0.56F);
 }
 
@@ -159,7 +154,7 @@ static void plates(nt_ui_context_t *ctx, const ui_metrics_t *m) {
     ui_kit_label(ctx, "Плитка: ряд списка, карточка, счетчик", &g_ui_theme.row_title);
     ui_kit_tile_end(ctx);
     if (ui_kit_button(ctx, "components/dialog/open", "Открыть окно", UI_KIT_BUTTON_NEUTRAL, true, CLAY_SIZING_GROW(0), ui_kit_hit_height(m))) {
-        s_dialog_open = true;
+        ui_kit_sheet_open(ctx, "components/dialog");
     }
     ui_kit_panel_end(ctx);
 }
@@ -194,10 +189,10 @@ void scene_components_build(nt_ui_context_t *ctx) {
     }
     // The dialog is declared after the scroll closed: a modal never lives
     // inside a clipped container.
-    if (ui_kit_sheet_begin(ctx, "components/dialog", "ОКНО", "×", &s_dialog_open, m.panel_w, 0.0F)) {
+    if (ui_kit_sheet_begin(ctx, "components/dialog", "ОКНО", "×", m.panel_w, 0.0F)) {
         ui_kit_label(ctx, "Модальное окно: подложка гасит клики, Esc и клик мимо закрывают.", &g_ui_theme.label);
         if (ui_kit_button(ctx, "components/dialog/ok", "ПОНЯТНО", UI_KIT_BUTTON_CONFIRM, true, CLAY_SIZING_GROW(0), ui_kit_hit_height(&m))) {
-            s_dialog_open = false;
+            nt_ui_close(ctx, nt_ui_id("components/dialog"));
         }
         ui_kit_sheet_end(ctx);
     }

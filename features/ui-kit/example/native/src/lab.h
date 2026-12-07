@@ -61,7 +61,7 @@ typedef struct {
     float volume_sfx;
     int language;
     lab_upgrade_t upgrades[LAB_UPGRADE_COUNT];
-    bool sheet_open; // the overlay scene's modal; the engine clears it on close
+    bool sheet_open; // the settings scene's panel
 } lab_state_t;
 
 extern lab_state_t g_lab;

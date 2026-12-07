@@ -343,6 +343,11 @@ Run the ctest targets named in `feature.json.registers.ctest_targets`
 `feature.json.version` is exact SemVer. Patch preserves the public contract,
 minor adds backward-compatible surface, and major permits breaking changes.
 Consumers pin both this version and an exact repository revision.
+Version `2.0.0` fills fonts from pack entry bytes, as the engine now does:
+`loc_font_packs_desc_t` names the face's pack (`face_pack`) and the common
+face as a pack and an entry name (`common_pack`, `common_face`) instead of an
+`nt_resource_t`; the common pack's bytes must still be resident when the face
+lands.
 Version `1.8.0` adds `loc_wrap`.
 Version `1.3.0` keeps translated copy in `loc_strings.gen.txt` instead of API
 header comments. C signatures and key indices stay unchanged; grep tools should

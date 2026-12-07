@@ -171,8 +171,8 @@ Optional. Add `${LOCALIZATION_SRC}/loc_font_packs.c` and link `nt_resource`, `nt
 static const char *const k_pack_languages[] = {"ja", "zh", "ko"};
 
 loc_font_packs_init(&(loc_font_packs_desc_t){.languages = k_pack_languages, .count = 3,
-    .font_resource = "game/font_cjk", .fallback = "en", .common_font = font, .common_face = face,
-    .font = {.max_glyphs = 256, .measure_cache_size = 256}});
+    .face_pack = nt_hash32_str("cjk"), .font_resource = "game/font_cjk", .fallback = "en", .common_font = font,
+    .common_pack = nt_hash32_str("game"), .common_face = "game/font", .font = {.max_glyphs = 256, .measure_cache_size = 256}});
 (void)loc_font_packs_set_language(saved_or_device_language);
 ```
 

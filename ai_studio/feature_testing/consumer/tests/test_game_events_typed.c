@@ -204,7 +204,6 @@ static void test_event_order(void) {
 }
 
 int main(void) {
-    nt_hash_init(&(nt_hash_desc_t){0}); /* once: type-hash accessors need hash init */
 
     UNITY_BEGIN();
     RUN_TEST(test_emit_typed_read);

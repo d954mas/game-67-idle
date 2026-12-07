@@ -21,20 +21,22 @@ int loc_lang_from_code(const char *code) {
     }
     return -1;
 }
-nt_resource_t nt_resource_request(nt_hash64_t id, uint8_t type) {
-    (void)id;
-    (void)type;
-    return (nt_resource_t){.id = 7U};
+const uint8_t *nt_resource_entry_bytes(nt_hash32_t pack_id, nt_hash64_t entry_id, uint32_t *out_size) {
+    static const uint8_t face[] = {1U};
+    (void)entry_id;
+    const bool resident = pack_id.value == 2U ? s_ready : true;
+    if (out_size != NULL) { *out_size = resident ? (uint32_t)sizeof face : 0U; }
+    return resident ? face : NULL;
 }
-bool nt_resource_is_ready(nt_resource_t handle) { return handle.id == 7U && s_ready; }
 nt_font_t nt_font_create(const nt_font_create_desc_t *desc) {
     (void)desc;
     ++s_fonts_created;
     return (nt_font_t){.id = 50U + (uint32_t)s_fonts_created};
 }
-void nt_font_add(nt_font_t font, nt_resource_t resource) {
+void nt_font_fill(nt_font_t font, const uint8_t *data, uint32_t size) {
     (void)font;
-    (void)resource;
+    TEST_ASSERT_NOT_NULL(data);
+    TEST_ASSERT_NOT_EQUAL_UINT32(0U, size);
 }
 void nt_font_destroy(nt_font_t font) { (void)font; }
 
@@ -43,8 +45,8 @@ void setUp(void) {
     s_lang = 0;
     s_fonts_created = 0;
     s_ready = false;
-    loc_font_packs_init(&(loc_font_packs_desc_t){.languages = languages, .count = 1, .font_resource = "game/font_cjk",
-        .fallback = "en", .common_font = {.id = 1U}});
+    loc_font_packs_init(&(loc_font_packs_desc_t){.languages = languages, .count = 1, .face_pack = {2U},
+        .font_resource = "game/font_cjk", .fallback = "en", .common_font = {.id = 1U}, .common_pack = {1U}, .common_face = "game/font"});
 }
 void tearDown(void) { loc_font_packs_shutdown(); }
 

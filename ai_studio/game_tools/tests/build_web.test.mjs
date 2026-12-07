@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
-import { createBuildPlan, executeBuildPlan, optionalPackPaths, parseBuildArgs, resolveEmcmakePath } from "../build_web.mjs";
+import { createBuildPlan, emsdkEnvironment, executeBuildPlan, optionalPackPaths, parseBuildArgs, resolveEmcmakePath, resolveEmsdk } from "../build_web.mjs";
 
 const slash = (value) => value.replaceAll("\\", "/").replace(/^[A-Za-z]:/, "");
 
@@ -401,4 +401,43 @@ test("an optional pack the host no longer makes is removed from the staged build
     mkdir: () => {}, exists: () => false, copy: () => assert.fail("nothing to copy"), remove: (path) => events.push(["remove", path]),
   });
   assert.deepEqual(events, [["remove", "bin/music.ntpack"]]);
+});
+
+test("the engine-pinned emsdk wins over a machine-wide EMSDK of another release", () => {
+  const files = {
+    "/studio/external/neotolis-engine/.toolchain-versions": "LLVM_VERSION=1\nEMSDK_VERSION=7.0.0\n",
+    "/global/emsdk/upstream/emscripten/emscripten-version.txt": "\"4.0.19\"\n",
+    "/ci/emsdk/upstream/emscripten/emscripten-version.txt": "\"7.0.0\"\n",
+  };
+  const norm = (path) => path.replace(/\\/g, "/");
+  const fake = (installed) => ({
+    platform: "linux", home: "/home/dev",
+    exists: (path) => norm(path) in files || (installed && norm(path).startsWith("/home/dev/.neotolis/toolchain/emsdk-7.0.0/")),
+    read: (path) => { if (!(norm(path) in files)) throw new Error("missing"); return files[norm(path)]; },
+  });
+  assert.equal(resolveEmsdk({ EMSDK: "/global/emsdk" }, "/studio", fake(true)), "/home/dev/.neotolis/toolchain/emsdk-7.0.0");
+  assert.equal(resolveEmsdk({ EMSDK: "/ci/emsdk" }, "/studio", fake(false)), "/ci/emsdk");
+  assert.equal(resolveEmsdk({ EMSDK: "/global/emsdk", NT_EMSDK: "/explicit/emsdk" }, "/studio", fake(true)), "/explicit/emsdk");
+  assert.throws(() => resolveEmsdk({ EMSDK: "/global/emsdk" }, "/studio", fake(false)), /pins Emscripten 7\.0\.0/);
+});
+
+test("a switched emsdk drops the Python and Node a global activation exported", () => {
+  const env = emsdkEnvironment({ EMSDK: "C:/develop/emsdk", EMSDK_PYTHON: "old.exe", EMSDK_NODE: "old-node.exe", PATH: "p" }, "/pinned/emsdk");
+  assert.equal(env.EMSDK, "/pinned/emsdk");
+  assert.match(env.EM_CONFIG.replace(/\\/g, "/"),/\/pinned\/emsdk\/\.emscripten$/);
+  assert.equal(env.EMSDK_PYTHON, undefined);
+  assert.equal(env.EMSDK_NODE, undefined);
+  assert.equal(emsdkEnvironment({ EMSDK: "/same", EMSDK_PYTHON: "py" }, "/same").EMSDK_PYTHON, "py");
+});
+
+test("a web tree configured with another emsdk is configured afresh", () => {
+  const base = {
+    gameDir: "/repo/templates/template", env: { EMSDK: "/opt/emsdk" }, platform: "linux", toolchainExists: true,
+    nativeConfigured: true, args: { preset: "wasm-debug", target: "local", debugUi: "off" },
+  };
+  const configure = (plan) => plan.steps.find((step) => step.kind === "run" && step.args.includes("-S") && step.args.some((arg) => String(arg).includes("GAME_PUBLISH_TARGET")));
+  const current = "/opt/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake";
+  assert.ok(!configure(createBuildPlan({ ...base, webToolchainRecord: current })).args.includes("--fresh"));
+  assert.ok(!configure(createBuildPlan(base)).args.includes("--fresh"));
+  assert.ok(configure(createBuildPlan({ ...base, webToolchainRecord: "/old/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" })).args.includes("--fresh"));
 });

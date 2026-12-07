@@ -267,7 +267,6 @@ static void test_a_rendering_too_long_for_the_budget_degrades_to_a_named_line(vo
 }
 
 int main(void) {
-    nt_hash_init(&(nt_hash_desc_t){0}); /* once: type-hash accessors + labels need hash init */
 
     UNITY_BEGIN();
     RUN_TEST(test_rich_typed_render);

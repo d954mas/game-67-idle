@@ -91,6 +91,6 @@ extern const game_event_desc_t mini_ev_paid_desc;
 extern const game_event_desc_t *const mini_ev_descs[];
 extern const int mini_ev_desc_count;
 
-void mini_ev_register(void); /* register debug labels; call once after nt_hash_init */
+void mini_ev_register(void); /* register debug labels; call once at boot */
 
 #endif /* MINI_STATE_EVENTS_GEN_H */

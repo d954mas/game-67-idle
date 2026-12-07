@@ -7,7 +7,10 @@
 #include "input/nt_input.h"
 #include "window/nt_window.h"
 #if defined(NT_PLATFORM_WEB) || GAME_MUSIC_PACK_ENABLED
+#include "blob/nt_blob.h"
 #include "http/nt_http.h"
+#include "nt_pack_format.h"
+#include "resource/nt_resource.h"
 #ifndef NT_PLATFORM_WEB
 #include "fs/nt_fs.h"
 #endif
@@ -48,8 +51,10 @@ void shell_boot_init(void) {
 #ifndef NT_PLATFORM_WEB
     nt_fs_init();
 #endif
-    nt_hash_init(&(nt_hash_desc_t){0});
     nt_resource_init(&(nt_resource_desc_t){0});
+    // One slot per BLOB asset (sounds, music, data) across every mounted pack; a full pool asserts.
+    nt_blob_init(1024);
+    nt_resource_register_type(NT_ASSET_BLOB, &(nt_resource_type_desc_t){.activate = nt_blob_activate, .deactivate = nt_blob_deactivate});
 #ifdef NT_PLATFORM_WEB
     s_boot_pack = nt_hash32_str("game");
     s_boot_mounted = startup_pack_open(s_boot_pack, 100, "assets/game.ntpack");
@@ -71,6 +76,7 @@ void shell_boot_shutdown(void) {
     if (s_boot_mounted) { nt_resource_unmount(s_boot_pack); }
 #endif
     nt_resource_shutdown();
+    nt_blob_shutdown();
 #ifndef NT_PLATFORM_WEB
     nt_fs_shutdown();
 #endif

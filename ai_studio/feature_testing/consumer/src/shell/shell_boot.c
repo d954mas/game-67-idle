@@ -2,17 +2,21 @@
 
 #include "app/nt_app.h"
 #include "atlas/nt_atlas.h"
+#include "blob/nt_blob.h"
 #include "color/nt_color.h"
+#include "core/nt_assert.h"
 #include "core/nt_core.h"
 #ifndef NT_PLATFORM_WEB
 #include "fs/nt_fs.h"
 #endif
+#include "font/nt_font.h"
 #include "graphics/nt_gfx.h"
 #include "http/nt_http.h"
 #include "input/nt_input.h"
 #include "memory/nt_mem_scratch.h"
 #include "nt_pack_format.h"
 #include "render/nt_render_defs.h"
+#include "resource/nt_resource.h"
 #include "renderers/nt_text_renderer.h"
 #include "window/nt_window.h"
 
@@ -78,10 +82,19 @@ nt_hash32_t shell_boot_pack_id(void) { return s_pack_id; }
 
 const shell_text_t *shell_boot_text(void) { return &s_text; }
 
+void shell_boot_fill_font(void) {
+    if (s_text.font_filled || nt_resource_pack_state(s_pack_id) != NT_PACK_STATE_READY) { return; }
+    uint32_t size = 0;
+    const uint8_t *bytes = nt_resource_entry_bytes(s_pack_id, rid("game/font"), &size);
+    NT_ASSERT(bytes != NULL && "shell_boot: the boot pack carries no game/font");
+    nt_font_fill(s_text.font, bytes, size);
+    s_text.font_filled = true;
+}
+
 /* Debug labels, the DevAPI tail, analytics and the log mirror each read the
-   same descriptor sets; every set registers after hash init. */
+   same descriptor sets. */
 static void register_events(void) {
-    game_events_init(); // type-hashes/labels need hash init; arena is gfx-independent
+    game_events_init(); // arena is gfx-independent
     game_ev_register();
     items_ev_register();
     progression_ev_register();
@@ -156,9 +169,11 @@ bool shell_boot_init(const shell_options_t *options, World *world) {
 #ifndef NT_PLATFORM_WEB
     nt_fs_init();
 #endif
-    nt_hash_init(&(nt_hash_desc_t){0});
     register_events();
     nt_resource_init(&(nt_resource_desc_t){0});
+    // One slot per BLOB asset (sounds, music, data) across every mounted pack; a full pool asserts.
+    nt_blob_init(1024);
+    nt_resource_register_type(NT_ASSET_BLOB, &(nt_resource_type_desc_t){.activate = nt_blob_activate, .deactivate = nt_blob_deactivate});
     nt_resource_register_type(NT_ASSET_SHADER_CODE, &(nt_resource_type_desc_t){
         .activate = nt_gfx_activate_shader, .deactivate = nt_gfx_deactivate_shader});
     nt_resource_register_type(NT_ASSET_MESH, &(nt_resource_type_desc_t){
@@ -192,7 +207,6 @@ bool shell_boot_init(const shell_options_t *options, World *world) {
 
     s_text_vs = nt_resource_request(rid("assets/shaders/slug_text.vert"), NT_ASSET_SHADER_CODE);
     s_text_fs = nt_resource_request(rid("assets/shaders/slug_text.frag"), NT_ASSET_SHADER_CODE);
-    s_text.font_resource = nt_resource_request(rid("game/font"), NT_ASSET_FONT);
 
     s_text.material = shader_program_material(s_text_vs, s_text_fs, &(nt_material_create_desc_t){
         .blend = nt_blend_alpha_premultiplied(),
@@ -205,7 +219,6 @@ bool shell_boot_init(const shell_options_t *options, World *world) {
         .max_glyphs = 256,
         .measure_cache_size = 256,
     });
-    nt_font_add(s_text.font, s_text.font_resource);
 
     // mesh render system + two sample cubes: a coloured one (mesh_inst) and a
     // textured one (mesh_tex, samples the uv_grid texture). Same cube mesh feeds both.
@@ -220,7 +233,7 @@ bool shell_boot_init(const shell_options_t *options, World *world) {
     render_mesh_spawn_prop(world, s_cube);
 
     // engine UI stack (sprite renderer + slice9 atlas + nt_ui ctx); reuses the font + text material
-    ui_runtime_init(s_text.material, s_text.font, s_text.font_resource);
+    ui_runtime_init(s_text.material, s_text.font, &s_text.font_filled);
 
     g_nt_app.target_dt = 1.0F / 60.0F;
     if (options->time_manual) {
@@ -243,6 +256,7 @@ void shell_boot_shutdown(void) {
     shader_programs_shutdown();
     nt_material_shutdown();
     nt_resource_shutdown();
+    nt_blob_shutdown();
 #ifndef NT_PLATFORM_WEB
     nt_fs_shutdown();
 #endif

@@ -25,7 +25,7 @@ static nt_ui_scale_t s_scale;
 static nt_material_t s_sprite_material;
 static nt_material_t s_text_material;
 static nt_font_t s_font;
-static nt_resource_t s_font_resource;
+static const bool *s_font_filled;
 static nt_resource_t s_atlas;
 static bool s_atlas_bound;
 static bool s_font_bound;
@@ -36,11 +36,11 @@ static bool material_ready(nt_material_t material) {
 }
 
 void lab_ui_runtime_init(nt_material_t sprite_material, nt_material_t text_material, nt_font_t font,
-                         nt_resource_t font_resource, nt_resource_t ui_atlas) {
+                         const bool *font_filled, nt_resource_t ui_atlas) {
     s_sprite_material = sprite_material;
     s_text_material = text_material;
     s_font = font;
-    s_font_resource = font_resource;
+    s_font_filled = font_filled;
     s_atlas = ui_atlas;
 
     nt_ui_module_init();
@@ -63,7 +63,7 @@ static void resolve_bindings(void) {
             s_atlas_bound = true;
         }
     }
-    if (!s_font_bound && nt_resource_is_ready(s_font_resource)) {
+    if (!s_font_bound && *s_font_filled) {
         nt_ui_set_font(s_ctx, 0U, s_font);
         s_font_bound = true;
     }

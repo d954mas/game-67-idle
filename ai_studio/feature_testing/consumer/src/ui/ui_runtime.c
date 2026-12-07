@@ -40,15 +40,15 @@ static nt_resource_t s_sprite_vs, s_sprite_fs, s_atlas;
 static nt_material_t s_sprite_material;
 static nt_material_t s_text_material; // owned by main; reused for UI text
 static nt_font_t s_font;              // owned by main
-static nt_resource_t s_font_resource; // owned by main
+static const bool *s_font_filled;     // owned by main
 static bool s_atlas_bound, s_font_bound;
 
 static nt_hash64_t rid(const char *s) { return nt_hash64_str(s); }
 
-void ui_runtime_init(nt_material_t text_material, nt_font_t font, nt_resource_t font_resource) {
+void ui_runtime_init(nt_material_t text_material, nt_font_t font, const bool *font_filled) {
     s_text_material = text_material;
     s_font = font;
-    s_font_resource = font_resource;
+    s_font_filled = font_filled;
 
     nt_ui_module_init();
     nt_ui_create_desc_t desc = nt_ui_create_desc_defaults();
@@ -88,7 +88,7 @@ static void resolve_runtime_bindings(void) {
             s_atlas_bound = true;
         }
     }
-    if (!s_font_bound && nt_resource_is_ready(s_font_resource)) {
+    if (!s_font_bound && *s_font_filled) {
         nt_ui_set_font(s_ctx, 0U, s_font);
         s_font_bound = true;
     }

@@ -1,6 +1,7 @@
 #include "unity.h"
 
 #include "audio_backend.h"
+#include "blob/nt_blob.h"
 #include "resource/nt_resource.h"
 #include "nt_pack_format.h"
 
@@ -33,13 +34,11 @@ uint8_t nt_resource_get_asset_type(nt_resource_t handle) {
     return s_mode == FAKE_RESOURCE_WRONG_TYPE ? NT_ASSET_TEXTURE : NT_ASSET_BLOB;
 }
 
-const uint8_t *nt_resource_get_blob(nt_resource_t handle, uint32_t *out_size) {
-    if (handle.id == 0 || s_mode == FAKE_RESOURCE_EMPTY_BLOB) {
-        if (out_size != NULL) *out_size = 0;
-        return NULL;
-    }
-    if (out_size != NULL) *out_size = (uint32_t)sizeof(s_bytes);
-    return s_bytes;
+uint32_t nt_resource_get(nt_resource_t handle) { return handle.id; }
+
+nt_blob_view_t nt_blob_read(nt_blob_t blob) {
+    if (blob.id == 0 || s_mode == FAKE_RESOURCE_EMPTY_BLOB) return (nt_blob_view_t){0};
+    return (nt_blob_view_t){s_bytes, (uint32_t)sizeof(s_bytes)};
 }
 
 static uint64_t asset_id(void) { return UINT64_C(0x1234); }

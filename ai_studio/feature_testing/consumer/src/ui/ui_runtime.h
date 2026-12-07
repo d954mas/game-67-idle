@@ -14,7 +14,8 @@
 // frame -> teardown. Reuses boot's text material + font (one glyph atlas).
 //
 //   if (ui_runtime_begin(dt, input)) { game_scenes_build_ui(ui_runtime_ctx()); ui_runtime_end(); }
-void ui_runtime_init(nt_material_t text_material, nt_font_t font, nt_resource_t font_resource);
+/* font_filled is the owner's flag, true once the font holds its face. */
+void ui_runtime_init(nt_material_t text_material, nt_font_t font, const bool *font_filled);
 
 // Binds atlas/font when ready, sets the UI projection, opens the nt_ui frame.
 // Returns false (skip widget build) until the atlas + font + materials are ready.

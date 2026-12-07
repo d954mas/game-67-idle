@@ -15,7 +15,7 @@
 //
 //   if (lab_ui_runtime_begin(dt, pointers, count, primary)) { lab_build(lab_ui_runtime_ctx()); lab_ui_runtime_end(); }
 void lab_ui_runtime_init(nt_material_t sprite_material, nt_material_t text_material, nt_font_t font,
-                         nt_resource_t font_resource, nt_resource_t ui_atlas);
+                         const bool *font_filled, nt_resource_t ui_atlas);
 
 // False until the atlas, its white region, the font and both programs are live.
 bool lab_ui_runtime_ready(void);

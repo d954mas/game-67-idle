@@ -27,12 +27,12 @@
 
 static struct {
     bool started;                                  /* everything below is up */
-    bool fs, hash, resource, material, font_module; /* the modules started so far */
+    bool fs, resource, material, font_module; /* the modules started so far */
     nt_hash32_t pack;
     nt_program_ref_t text_program, panel_program;
     nt_material_t text_material, panel_material;
     nt_font_t font;
-    nt_resource_t font_resource;
+    bool font_filled;
     nt_resource_t panel_atlas;
 } s_text;
 
@@ -44,8 +44,7 @@ static nt_material_t blended(const char *label) {
 bool stand_view_text_init(const char *pack_path) {
     memset(&s_text, 0, sizeof(s_text));
     /* Each module is marked as it starts, so a failure part way unwinds only what started. */
-    if (!(s_text.fs = nt_fs_init() == NT_OK) || !(s_text.hash = nt_hash_init(&(nt_hash_desc_t){0}) == NT_OK) ||
-        !(s_text.resource = nt_resource_init(&(nt_resource_desc_t){0}) == NT_OK)) {
+    if (!(s_text.fs = nt_fs_init() == NT_OK) || !(s_text.resource = nt_resource_init(&(nt_resource_desc_t){0}) == NT_OK)) {
         stand_view_text_shutdown();
         return false;
     }
@@ -73,8 +72,6 @@ bool stand_view_text_init(const char *pack_path) {
     s_text.text_material = blended("stand_view/text");
     s_text.panel_material = blended("stand_view/panel");
     s_text.font = nt_font_create(&(nt_font_create_desc_t){.max_glyphs = 128, .measure_cache_size = 64});
-    s_text.font_resource = nt_resource_request(ASSET_FONT_STAND_VIEW_MONO, NT_ASSET_FONT);
-    nt_font_add(s_text.font, s_text.font_resource);
     s_text.panel_atlas = nt_resource_request(ASSET_ATLAS_STAND_VIEW_PANEL, NT_ASSET_ATLAS);
     nt_resource_set_activate_time_budget(0);
     s_text.started = true;
@@ -103,9 +100,7 @@ void stand_view_text_shutdown(void) {
         nt_resource_step();
         nt_resource_shutdown();
     }
-    if (s_text.hash) {
-        nt_hash_shutdown();
-    }
+    nt_hash_shutdown();
     if (s_text.fs) {
         nt_fs_shutdown();
     }
@@ -118,7 +113,7 @@ static bool material_ready(nt_material_t material) {
 }
 
 static bool ready(void) {
-    return nt_resource_is_ready(s_text.font_resource) && nt_resource_is_ready(s_text.panel_atlas) && material_ready(s_text.text_material) &&
+    return s_text.font_filled && nt_resource_is_ready(s_text.panel_atlas) && material_ready(s_text.text_material) &&
            material_ready(s_text.panel_material);
 }
 
@@ -127,6 +122,14 @@ bool stand_view_text_step(void) {
         return false;
     }
     nt_resource_step();
+    if (!s_text.font_filled && nt_resource_pack_state(s_text.pack) == NT_PACK_STATE_READY) {
+        uint32_t size = 0;
+        const uint8_t *bytes = nt_resource_entry_bytes(s_text.pack, ASSET_FONT_STAND_VIEW_MONO, &size);
+        if (bytes != NULL) {
+            nt_font_fill(s_text.font, bytes, size);
+            s_text.font_filled = true;
+        }
+    }
     if (nt_program_ref_update(&s_text.text_program)) {
         nt_material_set_program(s_text.text_material, s_text.text_program.program);
     }

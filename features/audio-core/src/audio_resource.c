@@ -1,5 +1,6 @@
 #include "audio_backend.h"
 
+#include "blob/nt_blob.h"
 #include "nt_pack_format.h"
 #include "resource/nt_resource.h"
 
@@ -27,11 +28,9 @@ bool audio_core_resource_blob_view(uint64_t asset_id, const void **bytes, uint32
     if (audio_core_resource_state(asset_id) != AUDIO_RESOURCE_READY_BLOB) return false;
 
     const nt_resource_t resource = nt_resource_find((nt_hash64_t){asset_id});
-    const uint8_t *blob = nt_resource_get_blob(resource, size);
-    if (blob == NULL || *size == 0) {
-        *size = 0;
-        return false;
-    }
-    *bytes = blob;
+    const nt_blob_view_t view = nt_blob_read((nt_blob_t){nt_resource_get(resource)});
+    if (view.data == NULL || view.size == 0) return false;
+    *bytes = view.data;
+    *size = view.size;
     return true;
 }

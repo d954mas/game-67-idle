@@ -77,7 +77,7 @@ static nt_material_t s_sprite_material;
 static nt_material_t s_text_material;
 static nt_material_t s_radial_material;
 static nt_resource_t s_atlas;
-static nt_resource_t s_font_resource;
+static bool s_font_filled;
 static nt_font_t s_font;
 static nt_hash32_t s_pack_id;
 static uint32_t s_ready_frames;
@@ -286,9 +286,8 @@ static bool write_ppm(const char *path) {
 }
 
 static void handle_keys(nt_ui_context_t *ctx) {
-    // A sheet takes Esc first; the engine reports last frame's presence, which
-    // is the one-frame gate immediate mode always has.
-    if (nt_ui_modal_active(ctx)) {
+    // An open sheet or list, or a focused field, owns the keys.
+    if (nt_ui_wants_keyboard(ctx)) {
         return;
     }
     static const nt_key_t SCENE_KEYS[LAB_SCENE_COUNT] = {NT_KEY_1, NT_KEY_2, NT_KEY_3, NT_KEY_4, NT_KEY_5, NT_KEY_6, NT_KEY_7};
@@ -310,7 +309,6 @@ static void frame(void) {
     nt_gfx_begin_frame();
     if (g_nt_gfx.context_restored) {
         nt_resource_invalidate(NT_ASSET_TEXTURE);
-        nt_resource_invalidate(NT_ASSET_FONT);
         nt_program_ref_drop(&s_sprite_program);
         nt_program_ref_drop(&s_text_program);
         nt_program_ref_drop(&s_radial_program);
@@ -321,10 +319,16 @@ static void frame(void) {
     nt_arena_reset(&g_nt_mem_scratch);
 
     nt_ui_context_t *ctx = lab_ui_runtime_ctx();
-    handle_keys(ctx);
 
     nt_resource_step();
     link_programs();
+    if (!s_font_filled && nt_resource_pack_state(s_pack_id) == NT_PACK_STATE_READY) {
+        uint32_t size = 0;
+        const uint8_t *bytes = nt_resource_entry_bytes(s_pack_id, ASSET_FONT_UI_LAB_FONT, &size);
+        NT_ASSERT(bytes != NULL && "ui_lab: the pack carries no font");
+        nt_font_fill(s_font, bytes, size);
+        s_font_filled = true;
+    }
     nt_font_step();
 
 
@@ -354,6 +358,7 @@ static void frame(void) {
             memcpy(pointers, g_nt_input.pointers, sizeof pointers);
         }
         if (lab_ui_runtime_begin(g_nt_app.dt, pointers, NT_INPUT_MAX_POINTERS, scripted() ? 0U : g_nt_input.primary)) {
+            handle_keys(ctx);
             lab_build(ctx);
             lab_ui_runtime_end();
             drew = true;
@@ -422,7 +427,6 @@ int main(int argc, char *argv[]) {
 
     nt_http_init();
     nt_fs_init();
-    nt_hash_init(&(nt_hash_desc_t){0});
     nt_resource_init(&(nt_resource_desc_t){0});
     nt_arena_init(&g_nt_mem_scratch, s_scratch_mem, sizeof s_scratch_mem);
     nt_resource_register_type(NT_ASSET_TEXTURE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_texture, .deactivate = nt_gfx_deactivate_texture});
@@ -449,7 +453,6 @@ int main(int argc, char *argv[]) {
     s_radial_program.vs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SPRITE_RADIAL_VERT, NT_ASSET_SHADER_CODE);
     s_radial_program.fs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_RADIAL_FRAG, NT_ASSET_SHADER_CODE);
     s_atlas = nt_resource_request(ASSET_ATLAS_UI, NT_ASSET_ATLAS);
-    s_font_resource = nt_resource_request(ASSET_FONT_UI_LAB_FONT, NT_ASSET_FONT);
 
     // Premultiplied atlas and premultiplied text output: the kit's alpha contract.
     // The sprite renderer binds the atlas page as u_texture on every draw.
@@ -477,10 +480,9 @@ int main(int argc, char *argv[]) {
         .max_glyphs = 256,
         .measure_cache_size = 256,
     });
-    nt_font_add(s_font, s_font_resource);
     nt_resource_set_activate_time_budget(0);
 
-    lab_ui_runtime_init(s_sprite_material, s_text_material, s_font, s_font_resource, s_atlas);
+    lab_ui_runtime_init(s_sprite_material, s_text_material, s_font, &s_font_filled, s_atlas);
     ui_kit_shape_bind(s_sprite_material, s_atlas);
     lab_theme_bind(s_atlas, s_radial_material);
     lab_init();

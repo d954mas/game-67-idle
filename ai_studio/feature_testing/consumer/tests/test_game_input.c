@@ -8,7 +8,7 @@ static inline void feed_key(nt_key_t key, bool down) {
     nt_input_feed((nt_input_event_t){.kind = NT_INPUT_EV_KEY, .key = {(uint8_t)key, down}});
 }
 static inline void feed_mouse(float x, float y, uint8_t buttons) {
-    nt_input_feed((nt_input_event_t){.kind = NT_INPUT_EV_MOUSE_MOVE, .mouse = {x, y, buttons}});
+    nt_input_feed((nt_input_event_t){.kind = NT_INPUT_EV_MOUSE_MOVE, .mouse = {.x = x, .y = y, .buttons = buttons}});
 }
 static inline void feed_wheel(float dx, float dy) {
     nt_input_feed((nt_input_event_t){.kind = NT_INPUT_EV_WHEEL, .wheel = {dx, dy}});

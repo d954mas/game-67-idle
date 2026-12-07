@@ -46,7 +46,7 @@ if(NOT EMSCRIPTEN)
 endif()
 target_link_libraries(${GAME_TARGET} PRIVATE
     nt_core nt_app nt_input nt_window nt_gfx nt_text_renderer nt_font
-    nt_resource nt_material nt_shared nt_render nt_hash nt_log nt_math nt_time
+    nt_resource nt_blob nt_material nt_shared nt_render nt_hash nt_log nt_math nt_time
     nt_mesh_renderer nt_entity nt_transform_comp nt_mesh_comp nt_material_comp nt_drawable_comp
     nt_ui nt_sprite_renderer nt_atlas nt_memory nt_clipboard nt_basisu_transcoder_stub nt_meshwire
 )
@@ -171,10 +171,6 @@ if(EMSCRIPTEN)
                    "${GAME_OUTPUT_DIR}/index.html" @ONLY)
 endif()
 if(GAME_DEVAPI_ENABLED)
-    # E3: readable event type/hash labels for game.events.tail. Consuming-CMake edit
-    # (engine tree untouched); devapi presets only -> no collision with native-debug's
-    # clean nt_hash (each preset has its own build/engine/<preset> tree).
-    target_compile_definitions(nt_hash PRIVATE NT_HASH_LABELS=1)
     if(EMSCRIPTEN)
         set(GAME_DEVAPI_TRANSPORT nt_devapi_web nt_platform_web)
     else()

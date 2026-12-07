@@ -51,8 +51,8 @@ static void hud_text_fitted(nt_font_t font, LocStr text, float x, float y, float
     hud_text_shadowed(font, text, x, y, size, color);
 }
 
-void hud_draw(nt_material_t text_material, nt_resource_t font_resource, nt_font_t font) {
-    if (!nt_material_get_info(text_material) || !nt_resource_is_ready(font_resource)) {
+void hud_draw(nt_material_t text_material, bool font_filled, nt_font_t font) {
+    if (!nt_material_get_info(text_material) || !font_filled) {
         return;
     }
 

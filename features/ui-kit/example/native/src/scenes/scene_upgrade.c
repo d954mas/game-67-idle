@@ -11,16 +11,9 @@
 #include <math.h>
 #include <stdio.h>
 
-void scene_upgrade_enter(nt_ui_context_t *ctx) {
-    (void)ctx;
-    g_lab.sheet_open = true;
-}
+void scene_upgrade_enter(nt_ui_context_t *ctx) { ui_kit_sheet_open(ctx, "upgrade/sheet"); }
 
-void scene_upgrade_leave(nt_ui_context_t *ctx) {
-    g_lab.sheet_open = false;
-    nt_ui_state_clear(ctx, nt_ui_id("upgrade/scroll"));
-    ui_kit_sheet_clear(ctx, "upgrade/sheet");
-}
+void scene_upgrade_leave(nt_ui_context_t *ctx) { nt_ui_state_clear(ctx, nt_ui_id("upgrade/scroll")); }
 
 // One card: what the player buys, what it does now and next, what it costs.
 // The price button is the only interactive part; its state IS the card's state.
@@ -88,7 +81,7 @@ void scene_upgrade_build(nt_ui_context_t *ctx) {
     const ui_metrics_t m = ui_metrics();
     const float available_h = m.view_h - m.safe_t - m.safe_b;
     const float panel_h = fminf(available_h * 0.82F, m.hit * 11.0F);
-    if (ui_kit_sheet_begin(ctx, "upgrade/sheet", "УЛУЧШЕНИЯ", "×", &g_lab.sheet_open, m.panel_w, panel_h)) {
+    if (ui_kit_sheet_begin(ctx, "upgrade/sheet", "УЛУЧШЕНИЯ", "×", m.panel_w, panel_h)) {
         // The list scrolls inside the sheet; the continue action stays outside it.
         nt_ui_scroll_begin(ctx, NULL, nt_ui_id("upgrade/scroll"), ui_kit_scroll_style(),
                            &(Clay_ElementDeclaration){.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)},

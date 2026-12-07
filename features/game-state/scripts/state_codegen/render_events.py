@@ -408,7 +408,7 @@ class EventRenderer:
         parts.append(f"extern const game_event_desc_t *const {self.ns.id}_ev_descs[];")
         parts.append(f"extern const int {self.ns.id}_ev_desc_count;")
         parts.append("")
-        parts.append(f"void {self.ns.id}_ev_register(void); /* register debug labels; call once after nt_hash_init */")
+        parts.append(f"void {self.ns.id}_ev_register(void); /* register debug labels; call once at boot */")
         parts.append("")
         parts.append(f"#endif /* {guard} */")
         parts.append("")

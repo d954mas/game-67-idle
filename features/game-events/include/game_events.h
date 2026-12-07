@@ -162,9 +162,9 @@ uint32_t game_events_ctx_tick(const game_events_ctx_t *ctx);
 uint32_t game_events_ctx_dropped(const game_events_ctx_t *ctx);
 
 /* ---- Type-name registration seam used by generated event code ----
-   Тонкая обёртка над nt_hash_register_label64: в debug-сборках с NT_HASH_LABELS
-   DevAPI/лог показывают "items.txn" вместо хекса. No-op, если nt_hash собран без
-   NT_HASH_LABELS (движковый дефолт). Модуль предоставляет только шов;
+   Хеширует имя через nt_hash64_str: в сборках с NT_HASH_LABELS движок запоминает
+   его как метку, и DevAPI/лог показывают "items.txn" вместо хекса; type обязан
+   быть nt_hash64_str(name). Модуль предоставляет только шов;
    пер-типовую регистрацию из схем делает генератор E2. */
 void game_event_register_type_name(nt_hash64_t type, const char *name);
 

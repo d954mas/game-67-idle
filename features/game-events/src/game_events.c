@@ -192,5 +192,8 @@ uint32_t game_events_ctx_tick(const game_events_ctx_t *ctx) { return ctx->tick; 
 uint32_t game_events_ctx_dropped(const game_events_ctx_t *ctx) { return ctx->dropped; }
 
 void game_event_register_type_name(nt_hash64_t type, const char *name) {
-    nt_hash_register_label64(type, name); /* No-op without NT_HASH_LABELS. */
+    /* Hashing the name records it as this value's label when nt_hash keeps labels. */
+    const nt_hash64_t labelled = nt_hash64_str(name);
+    NT_ASSERT(labelled.value == type.value && "game_event_register_type_name: name does not hash to type");
+    (void)labelled;
 }

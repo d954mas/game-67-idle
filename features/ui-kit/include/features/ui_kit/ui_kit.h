@@ -254,21 +254,22 @@ bool ui_kit_dialog_begin_styled(nt_ui_context_t *ctx, const char *id, const char
 
 // A sheet: the engine modal (backdrop, occluder, Esc and backdrop close,
 // open/close tween) carrying the kit's panel with a title row. Declare it at
-// ROOT level, never inside a scroll or clip. `open` is the caller's bool; the
-// sheet only ever clears it. Returns whether the body is declared this frame;
+// ROOT level, never inside a scroll or clip. The engine's overlay stack holds
+// whether it is open: ui_kit_sheet_open opens it, nt_ui_close(ctx,
+// nt_ui_id(id)) closes it, and Esc, the backdrop and the round close close it
+// too. Returns whether the body is declared this frame (open, or fading out);
 // then emit the body and call ui_kit_sheet_end. `title` NULL = no title row;
 // `close_label` NULL = no round close on the corner (the caller's actions
 // close it).
 // `h` <= 0 fits the content.
-bool ui_kit_sheet_begin(nt_ui_context_t *ctx, const char *id, const char *title, const char *close_label, bool *open,
-                        float w, float h);
+void ui_kit_sheet_open(nt_ui_context_t *ctx, const char *id);
+bool ui_kit_sheet_begin(nt_ui_context_t *ctx, const char *id, const char *title, const char *close_label, float w,
+                        float h);
 void ui_kit_sheet_end(nt_ui_context_t *ctx);
 // The sheet with its dialog in `look` (ui_kit_dialog_begin_styled); close it
 // with ui_kit_sheet_end.
 bool ui_kit_sheet_begin_styled(nt_ui_context_t *ctx, const char *id, const char *title, const char *close_label,
-                               bool *open, float w, float h, const ui_kit_dialog_look_t *look);
-// Drops the sheet's tween state after it closed for good (a screen transition).
-void ui_kit_sheet_clear(nt_ui_context_t *ctx, const char *id);
+                               float w, float h, const ui_kit_dialog_look_t *look);
 
 // The engine toggle, checkbox and radio in the kit's own art (theme fields
 // `toggle`, `checkbox`, `radio`). Pointers, not copies: the engine memoizes
@@ -350,19 +351,20 @@ typedef struct {
 } ui_kit_dropdown_look_t;
 
 // A pick-one row: the label fills the row, the trigger names the current
-// option and opens the list of all of them. `open` is the caller's bool for the
-// list; a disabled row closes it and opens nothing. `list_width` is the
+// option and opens the list of all of them. The list's open state is the
+// engine overlay stack's; a pick, Esc or a press outside closes it, and a
+// disabled row closes it and opens nothing. `list_width` is the
 // trigger's width in UI units. The trigger is named "<id>/current" and row `i`
 // "<id>/<i>" in the ui.tree. Returns true the frame `*selected` changed. The
 // list is the engine's flat combo; under a shape theme without the button art
 // the trigger is the neutral button look with the down glyph.
 bool ui_kit_dropdown_row(nt_ui_context_t *ctx, const char *id, const char *label, const char *const *options,
-                         int count, int *selected, bool *open, bool enabled, float list_width);
+                         int count, int *selected, bool enabled, float list_width);
 // The same in `look`: the trigger and the rows are kit buttons and the list is
 // a light-dismiss popup in `look->list`. A game that only calls this one links
 // none of the engine combo.
 bool ui_kit_dropdown_row_styled(nt_ui_context_t *ctx, const char *id, const char *label, const char *const *options,
-                                int count, int *selected, bool *open, bool enabled, float list_width,
+                                int count, int *selected, bool enabled, float list_width,
                                 const ui_kit_dropdown_look_t *look);
 
 #endif /* FEATURE_UI_KIT_WIDGETS_H */

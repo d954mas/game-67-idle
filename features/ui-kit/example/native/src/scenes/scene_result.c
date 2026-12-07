@@ -7,15 +7,9 @@
 
 #include <stdio.h>
 
-void scene_result_enter(nt_ui_context_t *ctx) {
-    (void)ctx;
-    g_lab.sheet_open = true;
-}
+void scene_result_enter(nt_ui_context_t *ctx) { ui_kit_sheet_open(ctx, "result/sheet"); }
 
-void scene_result_leave(nt_ui_context_t *ctx) {
-    g_lab.sheet_open = false;
-    ui_kit_sheet_clear(ctx, "result/sheet");
-}
+void scene_result_leave(nt_ui_context_t *ctx) { (void)ctx; }
 
 // A reward tile: a big icon with the delta under it, the size of a prize,
 // nothing else.
@@ -44,7 +38,7 @@ void scene_result_build(nt_ui_context_t *ctx) {
     char line[64];
     // No title row: the result names itself in the middle, and there is no
     // close cross because the reward is taken by one of the two actions.
-    if (ui_kit_sheet_begin(ctx, "result/sheet", NULL, NULL, &g_lab.sheet_open, m.panel_w, 0.0F)) {
+    if (ui_kit_sheet_begin(ctx, "result/sheet", NULL, NULL, m.panel_w, 0.0F)) {
         nt_ui_label_style_t title = g_ui_theme.title;
         title.align = CLAY_TEXT_ALIGN_CENTER;
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
@@ -64,13 +58,14 @@ void scene_result_build(nt_ui_context_t *ctx) {
         }
         if (ui_kit_button(ctx, "result/next", "ДАЛЬШЕ", UI_KIT_BUTTON_CONFIRM, true, CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(m.hit * 1.2F))) {
             lab_claim_result();
-            g_lab.sheet_open = false;
+            nt_ui_close(ctx, nt_ui_id("result/sheet"));
         }
         if (ui_kit_button(ctx, "result/retry", "ПОВТОР", UI_KIT_BUTTON_NEUTRAL, true, CLAY_SIZING_GROW(0), ui_kit_hit_height(&m))) {
-            g_lab.sheet_open = false;
+            nt_ui_close(ctx, nt_ui_id("result/sheet"));
         }
         ui_kit_sheet_end(ctx);
-    } else if (!g_lab.sheet_open) {
+    } else {
+        // Closed and faded out.
         lab_goto(LAB_SCENE_HUD);
     }
 }

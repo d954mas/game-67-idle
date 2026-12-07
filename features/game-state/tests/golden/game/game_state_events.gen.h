@@ -46,6 +46,6 @@ extern const game_event_desc_t game_ev_login_tap_desc;
 extern const game_event_desc_t *const game_ev_descs[];
 extern const int game_ev_desc_count;
 
-void game_ev_register(void); /* register debug labels; call once after nt_hash_init */
+void game_ev_register(void); /* register debug labels; call once at boot */
 
 #endif /* GAME_STATE_EVENTS_GEN_H */
