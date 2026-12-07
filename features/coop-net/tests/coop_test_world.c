@@ -9,7 +9,14 @@ void coop_world_open(coop_world_t *world, uint64_t seed, uint32_t max_guests, co
     net_link_sim_config_t sim_config = config ? *config : (net_link_sim_config_t){0};
     sim_config.seed = seed;
     sim_config.max_guests = max_guests;
+    /* The session's lanes, then any extra lanes the config names after them. */
+    const net_link_lanes_t asked = sim_config.lanes;
     sim_config.lanes = coop_session_lanes();
+    for (uint8_t lane = COOP_LANE_COUNT; lane < asked.count && lane < NET_LINK_LANES_MAX; lane++) {
+        sim_config.lanes.priority[lane] = asked.priority[lane];
+        sim_config.lanes.weight[lane] = asked.weight[lane];
+        sim_config.lanes.count = (uint8_t)(lane + 1);
+    }
     if (sim_config.reliable_queue_bytes == 0) {
         sim_config.reliable_queue_bytes = 1U << 17;
     }
@@ -53,6 +60,7 @@ static coop_session_config_t session_config(net_link_t *link, const coop_side_co
         .record_hold_max = side->record_hold_max,
         .silence_timeout_s = side->silence_timeout_s,
         .state_per_tick_max = side->state_per_tick_max,
+        .extra_lanes = side->extra_lanes,
     };
 }
 

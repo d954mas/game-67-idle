@@ -12,7 +12,8 @@
    Input: one byte of setup (bit 0: the attacker is the host), then steps of an operation byte
    and, for a send, a two-byte size (little-endian, at most what the link carries) and that
    many bytes:
-     op % 4 == 0..1  the attacker sends the bytes on lane op >> 2 & 3 (reliable: op bit 4)
+     op % 4 == 0..1  the attacker sends the bytes on lane op >> 2 & 3 (reliable: op bit 4); lane 3
+                     is the sessions' one extra lane, passed through as EXTRA from a seated peer
      op % 4 == 2     a tick of 1/60 s: everyone polls, the sessions send, the network moves
      op % 4 == 3     the honest sessions send a record, a state and (host) a baseline */
 
@@ -87,7 +88,7 @@ static void check_event(run_t *r, int which, const coop_session_t *session, cons
     watch_t *w = &r->watch[which];
     bool host = coop_session_is_host(session);
     FUZZ_CHECK(!w->closed);
-    FUZZ_CHECK(e->type >= COOP_EVENT_WELCOME && e->type <= COOP_EVENT_BASELINE);
+    FUZZ_CHECK(e->type >= COOP_EVENT_WELCOME && e->type <= COOP_EVENT_EXTRA);
     uint32_t seats = coop_session_seats(session);
     FUZZ_CHECK(seats <= COOP_SEATS_MAX);
     /* The bytes are readable for their whole size. */
@@ -126,7 +127,7 @@ static void check_event(run_t *r, int which, const coop_session_t *session, cons
     default:
         break;
     }
-    /* SEAT_JOINED, SEAT_LEFT, STATE, RECORD: another seat of this session. */
+    /* SEAT_JOINED, SEAT_LEFT, STATE, RECORD, EXTRA: another seat of this session. */
     FUZZ_CHECK(host || w->welcomed);
     FUZZ_CHECK(e->seat < COOP_SEATS_MAX && e->seat < seats && e->seat != (host ? COOP_SEAT_HOST : w->own));
     uint8_t s = e->seat;
@@ -160,6 +161,11 @@ static void check_event(run_t *r, int which, const coop_session_t *session, cons
             FUZZ_CHECK(count < SENDS_MAX && !(w->states_seen[s][count / 8] & (1u << (count % 8))));
             w->states_seen[s][count / 8] |= (uint8_t)(1u << (count % 8));
         }
+        break;
+    case COOP_EVENT_EXTRA:
+        /* Only from a seated peer, on the extra lane; a guest hears only the host, once its seat
+           joined. */
+        FUZZ_CHECK(w->joined[s] && (host || s == COOP_SEAT_HOST) && e->lane == COOP_LANE_COUNT && e->size > 0);
         break;
     default:
         break;
@@ -260,6 +266,8 @@ static bool open_run(run_t *r, uint8_t setup) {
     memset(r, 0, sizeof(*r));
     r->attacker_hosts = attacker_hosts;
     net_link_sim_config_t config = {.seed = 7u + setup, .max_guests = 4, .lanes = coop_session_lanes()};
+    config.lanes.count = COOP_LANE_COUNT + 1;
+    config.lanes.weight[COOP_LANE_COUNT] = COOP_LANE_WEIGHT_EXTRA;
     if (setup & SETUP_SMALL_LINK) {
         config.max_reliable_bytes = SMALL_RELIABLE;
     }
@@ -269,7 +277,7 @@ static bool open_run(run_t *r, uint8_t setup) {
         r->attacker.link = net_link_sim_host(r->sim, HOST_ID, 4);
         r->guest_link = net_link_sim_guest(r->sim, HONEST_ID);
         FUZZ_CHECK(r->attacker.link && r->guest_link);
-        coop_session_config_t g = {.link = r->guest_link, .build_key = BUILD, .player_key = 3, .baseline_max = BASELINE_MAX};
+        coop_session_config_t g = {.link = r->guest_link, .build_key = BUILD, .extra_lanes = 1, .player_key = 3, .baseline_max = BASELINE_MAX};
         r->guest = coop_session_join(&g);
         FUZZ_CHECK(r->guest);
     } else {
@@ -277,11 +285,11 @@ static bool open_run(run_t *r, uint8_t setup) {
         r->guest_link = net_link_sim_guest(r->sim, HONEST_ID);
         r->attacker.link = net_link_sim_guest(r->sim, ATTACKER_ID);
         FUZZ_CHECK(r->host_link && r->guest_link && r->attacker.link);
-        coop_session_config_t h = {.link = r->host_link, .seats = SEATS, .build_key = BUILD, .world_key = WORLD_KEY, .world_key_size = sizeof(WORLD_KEY),
+        coop_session_config_t h = {.link = r->host_link, .seats = SEATS, .build_key = BUILD, .extra_lanes = 1, .world_key = WORLD_KEY, .world_key_size = sizeof(WORLD_KEY),
                                    .baseline_max = BASELINE_MAX, .tick_hz = 60};
         r->host = coop_session_host(&h);
         /* Room for every record an honest host sends in one run, so only a defect fills it. */
-        coop_session_config_t g = {.link = r->guest_link, .build_key = BUILD, .player_key = 3, .baseline_max = BASELINE_MAX,
+        coop_session_config_t g = {.link = r->guest_link, .build_key = BUILD, .extra_lanes = 1, .player_key = 3, .baseline_max = BASELINE_MAX,
                                    .record_hold_max = HONEST_HOLD};
         r->guest = coop_session_join(&g);
         FUZZ_CHECK(r->host && r->guest);

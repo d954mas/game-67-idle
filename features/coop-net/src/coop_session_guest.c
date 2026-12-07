@@ -270,6 +270,14 @@ void coop_guest_handle(coop_session_t *session, const net_link_event_t *event) {
         }
         return;
     case NET_LINK_EVENT_MESSAGE:
+        if (event->peer == session->host_peer && coop_session_extra_lane(session, event)) {
+            /* Before the host's seat joined the game knows nobody to hear it from. */
+            if (host_joined(session)) {
+                coop_event_t extra = {.type = COOP_EVENT_EXTRA, .seat = COOP_SEAT_HOST, .lane = event->lane, .data = event->data, .size = event->size};
+                coop_session_push(session, &extra);
+            }
+            return;
+        }
         if (event->peer == session->host_peer) {
             /* After the message: the welcome resets the host's path, and it counts on it as the
                host counts it on its side. */

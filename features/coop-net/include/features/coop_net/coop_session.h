@@ -73,13 +73,18 @@ enum {
     COOP_LANE_WEIGHT_STATE = 1,
     COOP_LANE_WEIGHT_RECORDS = 7,
     COOP_LANE_WEIGHT_BASELINE = 1,
+    /* Each of config.extra_lanes: the game's own traffic beside the session's (voice). */
+    COOP_LANE_WEIGHT_EXTRA = 1,
 };
+/* The session's lanes. A game with config.extra_lanes appends them after these, each at
+   priority 0 and weight COOP_LANE_WEIGHT_EXTRA: coop_session_stall_rate_min counts them so. */
 net_link_lanes_t coop_session_lanes(void);
 
 struct coop_pace;
 /* The slowest path, in bytes a second, on which a sustained record burst leaves a state sender
    paced by `pace` (initialised by coop_pace_init) its stall guarantee. The larger of two: the
-   state lane's share, COOP_LANE_WEIGHT_STATE of COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS,
+   state lane's share, COOP_LANE_WEIGHT_STATE of COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS
+   + COOP_LANE_WEIGHT_EXTRA per extra lane (all at priority 0, all assumed busy),
    must carry the pace's slowest state, (budget_min + the state header) bytes every interval_max
    ticks with the heartbeats inside it; and the records' share must carry the session's largest
    reliable message (at most COOP_RELIABLE_CAP) within COOP_HEARTBEAT_S, since a link that sends
@@ -184,6 +189,12 @@ typedef struct coop_session_config {
        allows raises a bounded number of events and is never closed for it. Zero:
        COOP_STATE_PER_TICK_DEFAULT. */
     uint32_t state_per_tick_max;
+    /* Lanes of the game's own after the session's, 0..NET_LINK_LANES_MAX - COOP_LANE_COUNT: the
+       link has COOP_LANE_COUNT + extra_lanes lanes. The session never sends on them; what
+       arrives on them comes out as COOP_EVENT_EXTRA from a seated peer and is otherwise dropped
+       silently. They never count as hearing from the peer: liveness stays the session's own
+       traffic. Both sides must agree, so fold the count into build_key. */
+    uint32_t extra_lanes;
 } coop_session_config_t;
 
 /* NULL when the config is valid for that role, else a short English reason: what
@@ -316,6 +327,12 @@ typedef enum coop_event_type {
        the next one replaces it, and the records between the two cuts, inside the newer one,
        are dropped as they come, never held. */
     COOP_EVENT_BASELINE,
+    /* One message on an extra lane (config.extra_lanes), as the link delivered it: `lane`,
+       `data` and `size`. The host gets it from seated guests only; a guest gets it from the host
+       only once the host's seat joined, so it never overtakes WELCOME or the host's SEAT_JOINED,
+       and it bypasses the hold behind a baseline. `seat` is the sender's. The bytes are the
+       game's and untrusted; the session never reads them. */
+    COOP_EVENT_EXTRA,
 } coop_event_type_t;
 
 typedef struct coop_event {
@@ -328,6 +345,7 @@ typedef struct coop_event {
     const uint8_t *data; /* readable until the next coop_session_poll */
     uint32_t size;
     bool kept;           /* SEAT_LEFT on the host: the seat is kept for this player, see coop_session_free_seat */
+    uint8_t lane;        /* EXTRA */
 } coop_event_t;
 
 /* The next event, or false when none waits. A seat's events come in the order they happened;

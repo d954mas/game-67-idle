@@ -226,6 +226,15 @@ void coop_host_handle(coop_session_t *session, const net_link_event_t *event) {
         }
         return;
     case NET_LINK_EVENT_MESSAGE:
+        if (coop_session_extra_lane(session, event)) {
+            /* Uncounted, so it never keeps a silent peer seated; a peer still greeting has no
+               seat to speak from. */
+            if (seat != COOP_SEAT_NONE) {
+                coop_event_t extra = {.type = COOP_EVENT_EXTRA, .seat = seat, .lane = event->lane, .data = event->data, .size = event->size};
+                coop_session_push(session, &extra);
+            }
+            return;
+        }
         if (seat != COOP_SEAT_NONE) {
             coop_session_count_in(session, event);
             seated_message(session, seat, event);

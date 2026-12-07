@@ -65,9 +65,11 @@ typedef struct coop_side_config {
     uint32_t record_hold_max;
     float silence_timeout_s;
     uint32_t state_per_tick_max;
+    uint32_t extra_lanes;
 } coop_side_config_t;
 
-/* `config` may be NULL for defaults; its lanes are always the session's. */
+/* `config` may be NULL for defaults; its lanes are always the session's, followed by any lanes
+   past COOP_LANE_COUNT that `config` names (extra lanes). */
 void coop_world_open(coop_world_t *world, uint64_t seed, uint32_t max_guests, const net_link_sim_config_t *config);
 void coop_world_close(coop_world_t *world);
 coop_session_t *coop_world_host(coop_world_t *world, const coop_side_config_t *side);

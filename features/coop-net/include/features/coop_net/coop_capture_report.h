@@ -14,10 +14,11 @@
    messages, its headers included and the transport's framing not.
 
    A capture is a file like any other, damaged in two ways. A record the link's own format
-   allows but the session does not (a tag past COOP_SEATS_MAX, a lane past the session's, a stamp
-   past 2^51 microseconds) is refused, counted,
+   allows but the session does not (a tag past COOP_SEATS_MAX, a stamp past 2^51 microseconds)
+   is refused, counted,
    and the read goes on. A record the link's reader refuses (cut short, a time going back, a lane
-   past NET_LINK_LANES_MAX) ends the read with `cut` set: what came before it stands. */
+   past NET_LINK_LANES_MAX) ends the read with `cut` set: what came before it stands. Lanes past
+   COOP_LANE_COUNT are the game's extra lanes (coop_session_config_t.extra_lanes). */
 
 /* The window's range in seconds: below the minimum a rate's division leaves the doubles' range
    for nothing a capture's microsecond stamps can show; above it the worst window says nothing. */
@@ -25,12 +26,12 @@
 #define COOP_CAPTURE_WINDOW_MAX_S 3600.0
 
 typedef struct coop_capture_flow {
-    uint64_t bytes[COOP_LANE_COUNT]; /* saturate at UINT64_MAX */
+    uint64_t bytes[NET_LINK_LANES_MAX]; /* saturate at UINT64_MAX */
     uint64_t messages;
     double mean_bytes_per_s;  /* all lanes over the recording's span */
     double worst_bytes_per_s; /* all lanes, the fullest window */
-    double mean_lane_bytes_per_s[COOP_LANE_COUNT];
-    double worst_lane_bytes_per_s[COOP_LANE_COUNT]; /* each lane's own fullest window */
+    double mean_lane_bytes_per_s[NET_LINK_LANES_MAX];
+    double worst_lane_bytes_per_s[NET_LINK_LANES_MAX]; /* each lane's own fullest window */
 } coop_capture_flow_t;
 
 typedef struct coop_capture_report {

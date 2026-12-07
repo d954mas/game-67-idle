@@ -262,16 +262,17 @@ static void test_capture_report_bounds_its_window_arithmetic(void) {
     remove(CAPTURE_FILE);
 }
 
-/* The two kinds of foreign damage: a lane the link knows but the session does not is refused,
-   counted, and the read goes on; a time going back breaks the link's own format and cuts it. */
-static void test_capture_report_refuses_a_lane_and_cuts_at_a_backward_time(void) {
+/* A lane past the session's own is an extra lane, counted like the others; a time going back
+   breaks the link's own format and cuts the read. */
+static void test_capture_report_counts_an_extra_lane_and_cuts_at_a_backward_time(void) {
     const raw_record_t lane[] = {{1000000, 100, 0, 0, 0}, {1100000, 100, 0, 0, 5}, {1200000, 100, 1, 1, 1}};
     write_capture(lane, 3);
     static coop_capture_report_t report;
     TEST_ASSERT_TRUE(coop_capture_report_read(CAPTURE_FILE, 1.0, &report));
     TEST_ASSERT_FALSE(report.cut);
-    TEST_ASSERT_EQUAL_UINT64(1, report.refused);
-    TEST_ASSERT_EQUAL_UINT64(2, report.records);
+    TEST_ASSERT_EQUAL_UINT64(0, report.refused);
+    TEST_ASSERT_EQUAL_UINT64(3, report.records);
+    TEST_ASSERT_EQUAL_UINT64(100, report.up[0].bytes[5]);
     TEST_ASSERT_TRUE(report.seen[1]);
     const raw_record_t back[] = {{2000000, 100, 0, 0, 0}, {1000000, 100, 0, 0, 0}, {3000000, 100, 0, 0, 0}};
     write_capture(back, 3);
@@ -403,7 +404,7 @@ int main(void) {
     RUN_TEST(test_capture_report_matches_the_sessions);
     RUN_TEST(test_capture_report_refuses_what_it_cannot_trust);
     RUN_TEST(test_capture_report_bounds_its_window_arithmetic);
-    RUN_TEST(test_capture_report_refuses_a_lane_and_cuts_at_a_backward_time);
+    RUN_TEST(test_capture_report_counts_an_extra_lane_and_cuts_at_a_backward_time);
     RUN_TEST(test_capture_report_places_windows_on_whole_microseconds);
     RUN_TEST(test_capture_report_prints_each_lanes_bytes_and_mean);
     RUN_TEST(test_unknown_values_print_as_a_dash);

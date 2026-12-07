@@ -137,6 +137,7 @@ struct coop_session {
     uint32_t state_per_tick_max;
     bool open;
     bool keep_seats;
+    uint8_t extra_lanes; /* config.extra_lanes: lanes COOP_LANE_COUNT.. carry the game's own traffic */
     uint8_t *scratch;
     uint32_t scratch_size;
     uint32_t reliable_max; /* the link's reliable limit, capped at COOP_RELIABLE_CAP */
@@ -183,6 +184,11 @@ struct coop_session {
 };
 
 void coop_session_push(coop_session_t *session, const coop_event_t *event);
+/* True when `event` is a message on an extra lane: the caller passes it on or drops it, and
+   the session's parser never sees it. */
+static inline bool coop_session_extra_lane(const coop_session_t *session, const net_link_event_t *event) {
+    return event->type == NET_LINK_EVENT_MESSAGE && event->lane >= COOP_LANE_COUNT && event->lane < COOP_LANE_COUNT + session->extra_lanes;
+}
 /* net_link_send that counts what the link took on the path of `peer`. */
 net_link_send_result_t coop_session_link_send(coop_session_t *session, net_link_peer_t peer, uint8_t lane, uint32_t flags, const void *data,
                                               uint32_t size);

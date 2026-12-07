@@ -2252,6 +2252,8 @@ static void poll_events(body_sync_stand_t *st, endpoint_t *ep) {
             }
             table_taken(st, ep);
             break;
+        case COOP_EVENT_EXTRA:
+            break; /* the stand opens no extra lanes */
         }
     }
 }

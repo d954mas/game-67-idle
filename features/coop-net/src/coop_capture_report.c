@@ -28,13 +28,13 @@ static uint64_t add_saturated(uint64_t a, uint64_t b) { return a > UINT64_MAX - 
 typedef struct window {
     uint64_t index;
     uint64_t bytes;
-    uint64_t lane[COOP_LANE_COUNT];
+    uint64_t lane[NET_LINK_LANES_MAX];
 } window_t;
 
 static void close_window(coop_capture_flow_t *flow, const window_t *w, double window_s) {
     double all = (double)w->bytes / window_s;
     flow->worst_bytes_per_s = all > flow->worst_bytes_per_s ? all : flow->worst_bytes_per_s;
-    for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
+    for (int lane = 0; lane < NET_LINK_LANES_MAX; lane++) {
         double r = (double)w->lane[lane] / window_s;
         flow->worst_lane_bytes_per_s[lane] = r > flow->worst_lane_bytes_per_s[lane] ? r : flow->worst_lane_bytes_per_s[lane];
     }
@@ -63,7 +63,7 @@ bool coop_capture_report_read(const char *path, double window_s, coop_capture_re
     while (net_link_capture_reader_next(reader, &r)) {
         bool sent = r.direction == NET_LINK_CAPTURE_OUT;
         uint64_t us = 0;
-        if (r.tag >= COOP_SEATS_MAX || r.lane >= COOP_LANE_COUNT || r.direction > NET_LINK_CAPTURE_IN || !stamp_us(r.time_s, &us) ||
+        if (r.tag >= COOP_SEATS_MAX || r.lane >= NET_LINK_LANES_MAX || r.direction > NET_LINK_CAPTURE_IN || !stamp_us(r.time_s, &us) ||
             (out->has_first && us < last_us)) {
             out->refused = add_saturated(out->refused, 1);
             continue;
@@ -97,7 +97,7 @@ bool coop_capture_report_read(const char *path, double window_s, coop_capture_re
             coop_capture_flow_t *flow = dir == 0 ? &out->up[tag] : &out->down[tag];
             close_window(flow, &open[tag][dir], out->window_s);
             uint64_t all = 0;
-            for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
+            for (int lane = 0; lane < NET_LINK_LANES_MAX; lane++) {
                 all = add_saturated(all, flow->bytes[lane]);
                 flow->mean_lane_bytes_per_s[lane] = (double)flow->bytes[lane] / span;
             }
@@ -136,7 +136,7 @@ uint32_t coop_capture_report_format(char *out, uint32_t capacity, const coop_cap
     }
     put(out, capacity, &length, "capture %.2f s, window %.3f s, %llu records, %llu refused%s\n", report->has_first ? report->last_s - report->first_s : 0.0,
         report->window_s, (unsigned long long)report->records, (unsigned long long)report->refused, report->cut ? ", cut short by a damaged record" : "");
-    static const char *const lane_label[COOP_LANE_COUNT] = {"state", "rec", "base"};
+    static const char *const lane_label[NET_LINK_LANES_MAX] = {"state", "rec", "base", "x3", "x4", "x5", "x6", "x7"};
     for (int tag = 0; tag < COOP_SEATS_MAX; tag++) {
         if (!report->seen[tag]) {
             continue;
@@ -147,7 +147,10 @@ uint32_t coop_capture_report_format(char *out, uint32_t capacity, const coop_cap
             (void)snprintf(label, sizeof(label), tag == 0 ? "host" : "g%d", tag);
             put(out, capacity, &length, "%s %s mean %.1f KB/s worst %.1f KB/s messages %llu\n", label, dir == 0 ? "up" : "down", f->mean_bytes_per_s / 1000.0,
                 f->worst_bytes_per_s / 1000.0, (unsigned long long)f->messages);
-            for (int lane = 0; lane < COOP_LANE_COUNT; lane++) {
+            for (int lane = 0; lane < NET_LINK_LANES_MAX; lane++) {
+                if (lane >= COOP_LANE_COUNT && f->bytes[lane] == 0) {
+                    continue; /* an extra lane shows only when it carried something */
+                }
                 put(out, capacity, &length, "%s %s %llu B mean %.1f worst %.1f KB/s", lane == 0 ? " " : " |", lane_label[lane],
                     (unsigned long long)f->bytes[lane], f->mean_lane_bytes_per_s[lane] / 1000.0, f->worst_lane_bytes_per_s[lane] / 1000.0);
             }

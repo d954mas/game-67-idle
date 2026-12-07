@@ -28,22 +28,24 @@ uint32_t coop_session_stall_rate_min(const coop_session_t *session, const struct
     }
     /* One cycle of the slowest pace: one paced packet, plus the heartbeats the clock inserts when
        the cycle is longer than a heartbeat, which go on whole ticks. */
+    /* Every priority-0 lane busy at once: the extra lanes take their weight of the path too. */
+    const double shared = (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) + (double)session->extra_lanes * (double)COOP_LANE_WEIGHT_EXTRA;
     const double tick_hz = (double)pace->config.tick_hz;
     const double cycle_ticks = (double)pace->config.interval_max;
     const double beat_ticks = ceil((double)COOP_HEARTBEAT_S * tick_hz);
     const double beats = beat_ticks >= 1.0 ? floor((cycle_ticks - 1.0) / beat_ticks) : 0.0;
     const double cycle_bytes = (double)pace->config.budget_min + (double)COOP_WIRE_STATE_BYTES + beats * (double)COOP_WIRE_STATE_BYTES;
     const double state_per_s = cycle_bytes * tick_hz / cycle_ticks;
-    const double paced = ceil(state_per_s * (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) / (double)COOP_LANE_WEIGHT_STATE);
+    const double paced = ceil(state_per_s * shared / (double)COOP_LANE_WEIGHT_STATE);
     /* A link that sends a record whole holds the state behind all of it: one largest reliable
        message a heartbeat at the records' share. */
-    const double record = ceil((double)session->reliable_max / (double)COOP_HEARTBEAT_S * (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) /
+    const double record = ceil((double)session->reliable_max / (double)COOP_HEARTBEAT_S * shared /
                                (double)COOP_LANE_WEIGHT_RECORDS);
     /* The state packets the queue cap admits (the cap and the one that crosses it) carry one old
        acknowledgement, and the fresh one waits behind them: they must drain within a heartbeat at
        the state's share. */
     const double held = (double)coop_session_state_queue_max(session) + (double)net_link_max_unreliable(session->link);
-    const double queued = ceil(held / (double)COOP_HEARTBEAT_S * (double)(COOP_LANE_WEIGHT_STATE + COOP_LANE_WEIGHT_RECORDS) / (double)COOP_LANE_WEIGHT_STATE);
+    const double queued = ceil(held / (double)COOP_HEARTBEAT_S * shared / (double)COOP_LANE_WEIGHT_STATE);
     double path = paced > record ? paced : record;
     path = queued > path ? queued : path;
     return path >= (double)UINT32_MAX ? UINT32_MAX : (uint32_t)path;
@@ -99,8 +101,11 @@ const char *coop_session_config_error(const coop_session_config_t *config, bool 
     if (!config || !config->link) {
         return "no config or no link";
     }
-    if (net_link_lane_count(config->link) != COOP_LANE_COUNT) {
-        return "the link does not have the session's lanes";
+    if (config->extra_lanes > NET_LINK_LANES_MAX - COOP_LANE_COUNT) {
+        return "extra_lanes out of range";
+    }
+    if (net_link_lane_count(config->link) != COOP_LANE_COUNT + config->extra_lanes) {
+        return "the link does not have the session's lanes and extra_lanes";
     }
     if (host && (config->tick_hz < 1 || config->tick_hz > COOP_WIRE_TICK_HZ_MAX)) {
         return "tick_hz out of range";
@@ -164,6 +169,7 @@ static coop_session_t *create(const coop_session_config_t *config, bool host, ui
     session->silence_timeout_s = config->silence_timeout_s > 0.0F ? (double)config->silence_timeout_s : (double)COOP_SILENCE_TIMEOUT_DEFAULT_S;
     session->state_per_tick_max = config->state_per_tick_max > 0 ? config->state_per_tick_max : (uint32_t)COOP_STATE_PER_TICK_DEFAULT;
     session->open = true;
+    session->extra_lanes = (uint8_t)config->extra_lanes;
     session->own_seat = COOP_SEAT_NONE;
     session->handshake_rtt_s = -1.0;
     uint32_t reliable = net_link_max_reliable(config->link);

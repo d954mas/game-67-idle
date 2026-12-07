@@ -26,11 +26,11 @@ Depends on `net-link` (public) and `net-bits` (private) only.
 
 | Group | Calls |
 |---|---|
-| Create | `coop_session_lanes` (open the link with these), `coop_session_host`, `coop_session_join`, `coop_session_destroy`; `coop_session_stall_rate_min` (the slowest path a paced sender's stall guarantee holds on) |
+| Create | `coop_session_lanes` (open the link with these, then any `config.extra_lanes`), `coop_session_host`, `coop_session_join`, `coop_session_destroy`; `coop_session_stall_rate_min` (the slowest path a paced sender's stall guarantee holds on) |
 | Measurements | `coop_session_seat_stats`, `coop_session_stats`, `coop_session_stats_format`, `coop_session_peer`; `coop_capture_report_read` and `_format` in `coop_capture_report.h` |
 | Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_set_world_key` (host) |
 | Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks`, `_peer_tick` |
-| Events | `coop_session_poll`: `WELCOME`, `SEAT_JOINED`, `SEAT_LEFT`, `CLOSED`, `STATE`, `RECORD`, `BASELINE` (records keep their side of its cut) |
+| Events | `coop_session_poll`: `WELCOME`, `SEAT_JOINED`, `SEAT_LEFT`, `CLOSED`, `STATE`, `RECORD`, `BASELINE` (records keep their side of its cut), `EXTRA` (a message on an extra lane, with its `lane`) |
 | Sending | `coop_session_send_state` (unreliable, numbered), `_send_record` (reliable, ordered), `_send_baseline` (host), `_baseline_progress`, `_state_max`, `_record_max`, `_packet_fate` |
 | Measures | `coop_session_seat_stats` (RTT, its deviation, loss, counters), `coop_session_peer` (for `net_link_stats`) |
 | Reasons | `COOP_CLOSE_*` app codes, `coop_close_name` |
@@ -40,6 +40,7 @@ Depends on `net-link` (public) and `net-bits` (private) only.
 | 0 `COOP_LANE_STATE` | unreliable | state packets, the common traffic: Steam adds a small overhead to every message on a lane other than 0 | first, sharing it with records: weight 1 (`COOP_LANE_WEIGHT_STATE`) |
 | 1 `COOP_LANE_RECORDS` | reliable | handshake, seat notices, records, baseline cuts | first, sharing it with state: weight 7 (`COOP_LANE_WEIGHT_RECORDS`) |
 | 2 `COOP_LANE_BASELINE` | reliable | baseline pieces | last |
+| 3.. extra (`config.extra_lanes`) | the game's | the game's own traffic beside the session (voice); the session never sends or reads it | first, weight 1 each (`COOP_LANE_WEIGHT_EXTRA`) |
 
 State and records share the wire because a burst of records ahead of the state
 would hold every state packet, and with it every acknowledgement, behind the
@@ -47,6 +48,30 @@ whole burst: a burst longer on the wire than the timeout would close a guest
 that reads. By bytes, records take seven parts of a short path and the state
 one: enough for acknowledgements and heartbeats, while records keep most of
 the wire.
+
+Extra lanes. A game that needs traffic of its own on the session's connection
+(voice) sets `config.extra_lanes` (0 by default, at most `NET_LINK_LANES_MAX -
+COOP_LANE_COUNT`) and opens its link with `coop_session_lanes()` followed by
+that many lanes at priority 0 and weight `COOP_LANE_WEIGHT_EXTRA`; the link must
+have exactly that many lanes. It sends on them with `net_link_send` to
+`coop_session_peer(seat)` and reads them as `COOP_EVENT_EXTRA {seat, lane, data,
+size}`, one event per message:
+
+- the host passes on messages from seated guests only; a peer still greeting,
+  or anyone without a seat, is dropped silently, never closed;
+- a guest passes on the host's only once the host's seat joined, so an extra
+  message never overtakes `WELCOME` or the host's `SEAT_JOINED`; it is never
+  held behind a baseline;
+- extra traffic never counts as hearing from the peer: a peer whose session
+  stopped while its extra lane talks on still times out;
+- a lane past `COOP_LANE_COUNT + extra_lanes` still breaks the protocol
+  (`FORMAT`);
+- `coop_session_stall_rate_min` counts each extra lane's weight in the shared
+  priority-0 total, as if all of them were busy;
+- both sides must agree on the count: fold it into `build_key`.
+
+The bytes are the game's and untrusted. With `extra_lanes` at 0 nothing on the
+wire or in the session changes.
 
 Results a caller can rely on:
 
@@ -527,8 +552,10 @@ endpoint's bytes per second up and down, mean over the recording and worst
 over a window, per lane; `coop_capture_report_format` prints it, and the
 `coop_capture_report <capture> [window_s]` tool does both. The capture is
 untrusted input, damaged in two ways. A record the link's format allows but
-the session does not (a tag past the seats, a lane past the session's three,
-a stamp past 2^51 microseconds) is refused, counted, and the read goes on. A
+the session does not (a tag past the seats, a stamp past 2^51 microseconds)
+is refused, counted, and the read goes on; a lane past the session's three is
+a game's extra lane, counted per lane like the others and printed when it
+carried bytes. A
 record the link's reader refuses (cut short, a time going back, a lane past
 `NET_LINK_LANES_MAX`) ends the read with `cut`; what came before it stands.
 Windows run from 0.001 s to 3600 s in whole microseconds, and records fall
@@ -586,6 +613,15 @@ All four suites run on `net_link_sim` in virtual time, label `core`:
   flowing; records sent before and after a baseline's cut keep their side of it
   though the later ones overtake it, and progress; a baseline of a leaving seat
   dropped.
+- `test_coop_extra_lanes`: messages on an extra lane pass both ways between
+  seated peers, byte for byte with their lane; a peer still greeting is
+  dropped, not closed, and heard once seated; a guest drops the host's extra
+  messages until the host's seat joined, and gets one ahead of a record held
+  behind a baseline; a guest whose session stopped while its extra lane talks
+  on is closed `TIMEOUT` or `STALLED`, its `heard_s` never moving; a lane past
+  the extra ones closes with `FORMAT` on both roles; the capture report counts
+  the extra lane and prints it; the stall rate grows by the extra weight;
+  configs whose lanes do not match `extra_lanes` are refused.
 - `test_coop_hostile`: a raw link throws garbage, cut packets and well-formed
   illegal ones at a host (before and after its handshake) and at a guest (from
   a raw host link); each offender is closed with `FORMAT`, the session goes on
@@ -627,7 +663,9 @@ FUZZ_SEED_DIR=corpus/fuzz_coop_wire ~/g67-fuzz/coop-net/fuzz_coop_wire
   sends; the first byte also picks the honest guest's path (clean, or loss with
   jitter, delay and reorder, which meets cuts and baselines in both orders and
   replaces baselines) and the link's reliable limit (baselines in one piece or
-  several). A shadow of every seat holds the session to `coop_session.h`: seats
+  several). The sessions run with one extra lane (lane 3), so the attacker's
+  sends on it reach the session as `EXTRA`, which the shadow accepts only from
+  a seated peer (on a guest, only the host once its seat joined). A shadow of every seat holds the session to `coop_session.h`: seats
   and sizes in range, WELCOME first with a seat in 1..seats-1, SEAT_JOINED
   before anything from a seat and SEAT_LEFT its last, nothing after CLOSED, an
   honest seat's records once and in order and its states never twice, each
@@ -652,6 +690,6 @@ different protocols refuse each other with `VERSION`.
 
 A game chooses the transport, the seats, whether and how long seats are kept, its close codes
 (`COOP_CLOSE_GAME_FIRST..LAST`), the build key (content hash mixed with its
-net-bits table hashes and tick rate), the world key, the baseline size and the
-handshake timeout, and decides what to forward between guests, what to put in
+net-bits table hashes and tick rate), the world key, the baseline size, the
+handshake timeout and the extra lanes for its own traffic, and decides what to forward between guests, what to put in
 each state packet and what to do with a fate. Install: [INSTALL.md](INSTALL.md).
