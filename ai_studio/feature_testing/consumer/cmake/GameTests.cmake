@@ -312,6 +312,23 @@ if(NOT EMSCRIPTEN)
     add_test(NAME test_audio_backend_native COMMAND test_audio_backend_native)
     set_tests_properties(test_audio_backend_native PROPERTIES LABELS "core")
 
+    # The push-PCM feeds, rendered through lockstep capture; the stress test needs a thread.
+    find_package(Threads REQUIRED)
+    add_executable(test_audio_backend_native_feed
+        "${AUDIO_CORE_TESTS}/test_audio_backend_native_feed.c"
+        "${AUDIO_CORE_SRC}/audio_backend_miniaudio.c"
+        "${AUDIO_CORE_SRC}/audio_miniaudio_impl.c")
+    target_link_libraries(test_audio_backend_native_feed PRIVATE audio_unity Threads::Threads)
+    target_include_directories(test_audio_backend_native_feed PRIVATE "${AUDIO_CORE_SRC}" "${AUDIO_CORE_VENDOR}" "${AUDIO_CORE_INC}")
+    target_compile_definitions(test_audio_backend_native_feed PRIVATE
+        AUDIO_MINIAUDIO_TEST_NO_DEVICE=1 AUDIO_CORE_CAPTURE_ENABLED=1 AUDIO_CORE_FEED_ENABLED=1 _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(test_audio_backend_native_feed PRIVATE -UUNITY_EXCLUDE_FLOAT)
+    audio_core_link_native_systems(test_audio_backend_native_feed)
+    nt_set_warning_flags(test_audio_backend_native_feed)
+    set_target_properties(test_audio_backend_native_feed PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    add_test(NAME test_audio_backend_native_feed COMMAND test_audio_backend_native_feed)
+    set_tests_properties(test_audio_backend_native_feed PROPERTIES LABELS "core")
+
     add_executable(test_game_audio tests/test_game_audio.c src/game_audio.c src/game_asset_paths.c)
     target_link_libraries(test_game_audio PRIVATE audio_unity nt_ui_interface nt_shared nt_log nt_hash)
     target_include_directories(test_game_audio PRIVATE

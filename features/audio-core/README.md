@@ -40,6 +40,38 @@ then, so the track follows the steps whatever the wall clock does. Unlocked
 playback does not wait for the device meanwhile. `audio_capture_end` ends it
 and restarts the device if playback should run.
 
+## Native push-PCM feeds
+
+`AUDIO_CORE_FEED_ENABLED=1` adds `features/audio/feed.h` to the native
+miniaudio backend: up to `AUDIO_MAX_FEEDS` (8, overridable) mono int16 feeds
+at the mixer's 48 kHz, written by the game thread and played on the audio
+thread, for PCM the game makes itself, such as a remote player's voice. Each
+feed is a lock-free ring of `AUDIO_FEED_FRAMES` (16384) whose start
+threshold, start deadline and latency cap are the jitter buffer:
+
+- waiting, it starts once `start_frames` are queued, or once its oldest frame
+  has waited `start_frames` of output, so a spurt shorter than the threshold
+  still plays at most one threshold late;
+- playing, a queue past `max_frames` drops its oldest frames down to
+  `start_frames`: clock drift and a burst after a stall never add latency;
+- run dry, it fades out over 5 ms, counts an underrun and waits again.
+
+Gain (0..4) and pan (-1..1, the far ear keeps 1 - |pan|) ramp across each
+audio block. `audio_feed_clear` drops exactly what was written before it. A
+write keeps what fits and returns the count; a caller with more keeps the
+newest. Feeds mix into the master: master volume, enable and pause apply, the
+music and SFX buses do not.
+
+Every feed's sound is created at audio init, so open, write and close never
+allocate; open claims a free one atomically against the audio thread, and a
+handle goes stale at close and at shutdown (calls then do nothing and answer
+0). Open answers `AUDIO_FEED_INVALID` with no device or every feed taken. The
+flag is off by default and has no web implementation; a build without it
+keeps its previous playback path.
+
+The engine pulls a feed in reads of up to 512 frames (about 11 ms), so a start
+or a cap lands on a read: a feed's latency is its queue plus up to one read.
+
 ## Streamed clips
 
 `audio_clip_load` decodes a clip whole: right for short cues, which then start
@@ -174,6 +206,11 @@ speculative shared switch.
 See `INSTALL.md` for wiring, validation, and removal.
 
 ## Version history
+
+- `1.5.0`: optional native push-PCM feeds (`AUDIO_CORE_FEED_ENABLED`,
+  `features/audio/feed.h`): fixed slots created at init, start threshold and
+  deadline, latency cap keeping the newest frames, gain and pan ramps,
+  underrun count. Builds without the flag are unchanged.
 
 - `1.4.0`: `audio_capture_begin_lockstep` and `audio_capture_render` capture a
   take on a game clock: the device stops and the main thread mixes the frames

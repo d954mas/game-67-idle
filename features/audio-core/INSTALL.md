@@ -39,6 +39,13 @@ Check every lifecycle result and `audio_capture_failed`. Use a presentation
 timestamp matching the drained PCM and validate drift. Do not compile this flag
 into production or web builds.
 
+For PCM the game produces itself (a remote voice), define
+`AUDIO_CORE_FEED_ENABLED=1` on the audio library and its consuming host and
+include `features/audio/feed.h`. Open a feed per source after `audio_init`
+with its start and cap in 48 kHz frames, write mono int16 from the game thread
+every frame, and close it when the source goes. Native only: a web build must
+not define the flag. Link a thread library only if your own tests need one.
+
 A take on a game clock (MANUAL time) uses `audio_capture_begin_lockstep`
 instead: call `audio_capture_render` once per game step for exactly the frames
 that step covers, then `audio_capture_end`. No tail drain is needed.

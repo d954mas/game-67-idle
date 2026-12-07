@@ -7,9 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(AUDIO_CORE_CAPTURE_ENABLED) && AUDIO_CORE_CAPTURE_ENABLED
+#if (defined(AUDIO_CORE_CAPTURE_ENABLED) && AUDIO_CORE_CAPTURE_ENABLED) || (defined(AUDIO_CORE_FEED_ENABLED) && AUDIO_CORE_FEED_ENABLED)
 #include <stdatomic.h>
+#endif
+#if defined(AUDIO_CORE_CAPTURE_ENABLED) && AUDIO_CORE_CAPTURE_ENABLED
 #include "features/audio/capture.h"
+#endif
+#if defined(AUDIO_CORE_FEED_ENABLED) && AUDIO_CORE_FEED_ENABLED
+#include "features/audio/feed.h"
 #endif
 
 #define AUDIO_NATIVE_CLIPS 64u
@@ -292,6 +297,279 @@ uint32_t audio_capture_read(float *stereo, uint32_t capacity_frames) {
 bool audio_capture_failed(void) { return atomic_load_explicit(&s_capture_overflow, memory_order_acquire); }
 #endif
 
+#if defined(AUDIO_CORE_FEED_ENABLED) && AUDIO_CORE_FEED_ENABLED
+// #region feeds
+#define AUDIO_FEED_FADE_FRAMES 240u /* 5 ms at 48 kHz */
+#define AUDIO_FEED_GENERATION_MASK 0xFFFFFFu
+_Static_assert((AUDIO_FEED_FRAMES & (AUDIO_FEED_FRAMES - 1u)) == 0u, "the ring indexes by mask");
+_Static_assert(AUDIO_MAX_FEEDS >= 1 && AUDIO_MAX_FEEDS <= 255, "a handle keeps its slot in 8 bits");
+_Static_assert(AUDIO_FEED_RATE == AUDIO_NATIVE_SAMPLE_RATE, "a feed never resamples");
+
+/* One feed: `base` first, as miniaudio reaches the source through it. The game thread owns
+   the fields up to `closing`, the audio thread those from `clear_seen`; the atomics between
+   are the only meeting point. */
+typedef struct audio_feed_slot_t {
+    ma_data_source_base base;
+    ma_sound sound;
+    ma_bool32 base_initialized;
+    ma_bool32 sound_initialized;
+    uint32_t generation; /* the open handle's; 0 while free */
+    bool open;
+    uint32_t start_frames;
+    uint32_t max_frames;
+    uint32_t cleared_at; /* write cursor at the last clear: queued counts from it until the audio thread jumps */
+    uint32_t close_epoch;
+    bool closing; /* closed while a read ran: reusable once `epoch` moves on */
+    atomic_bool active;
+    atomic_uint epoch; /* odd while the audio thread reads this feed */
+    atomic_uint write; /* frames written, wrapping */
+    atomic_uint read;  /* frames played or dropped, wrapping; only the audio thread moves it */
+    atomic_uint clear_to;
+    atomic_uint clear_seq;
+    atomic_uint gain_bits;
+    atomic_uint pan_bits;
+    atomic_uint underruns;
+    uint32_t clear_seen;
+    bool playing;
+    uint32_t waited; /* frames of output the oldest queued frame has waited while not playing */
+    uint32_t fade_in;
+    float gain_l;
+    float gain_r;
+    int16_t ring[AUDIO_FEED_FRAMES];
+} audio_feed_slot_t;
+
+static audio_feed_slot_t s_feeds[AUDIO_MAX_FEEDS];
+static uint32_t s_feed_generation; /* never reset: a handle from before a shutdown stays stale */
+
+static uint32_t float_bits(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static float bits_float(uint32_t bits) {
+    float value;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+/* Audio thread. Starts, caps and plays out the queue into `pcm`, which holds silence. */
+static void feed_mix(audio_feed_slot_t *slot, float *pcm, uint32_t frames) {
+    uint32_t read = atomic_load_explicit(&slot->read, memory_order_relaxed);
+    const uint32_t seq = atomic_load_explicit(&slot->clear_seq, memory_order_acquire);
+    if (seq != slot->clear_seen) {
+        slot->clear_seen = seq;
+        const uint32_t target = atomic_load_explicit(&slot->clear_to, memory_order_relaxed);
+        if ((int32_t)(target - read) > 0) read = target; /* a later clear's target may already be behind a cap skip */
+        slot->playing = false;
+        slot->waited = 0;
+    }
+    const uint32_t write = atomic_load_explicit(&slot->write, memory_order_acquire);
+    uint32_t queued = write - read;
+    if (!slot->playing) {
+        if (queued == 0u) {
+            slot->waited = 0;
+        } else if (queued >= slot->start_frames || slot->waited >= slot->start_frames) {
+            slot->playing = true;
+            slot->fade_in = 0;
+        } else {
+            slot->waited += frames;
+        }
+    }
+    const float gain = bits_float(atomic_load_explicit(&slot->gain_bits, memory_order_relaxed));
+    const float pan = bits_float(atomic_load_explicit(&slot->pan_bits, memory_order_relaxed));
+    const float target_l = gain * (pan > 0.0f ? 1.0f - pan : 1.0f);
+    const float target_r = gain * (pan < 0.0f ? 1.0f + pan : 1.0f);
+    if (slot->playing) {
+        if (queued > slot->max_frames) {
+            read = write - slot->start_frames;
+            queued = slot->start_frames;
+        }
+        const bool dry = queued <= frames;
+        const uint32_t take = dry ? queued : frames;
+        const uint32_t fade_out = take < AUDIO_FEED_FADE_FRAMES ? take : AUDIO_FEED_FADE_FRAMES;
+        const float step_l = (target_l - slot->gain_l) / (float)frames;
+        const float step_r = (target_r - slot->gain_r) / (float)frames;
+        for (uint32_t i = 0; i < take; ++i) {
+            float envelope = 1.0f;
+            if (slot->fade_in < AUDIO_FEED_FADE_FRAMES) envelope = (float)++slot->fade_in / (float)AUDIO_FEED_FADE_FRAMES;
+            if (dry && i + fade_out >= take) envelope *= (float)(take - i) / (float)(fade_out + 1u);
+            const float sample = (float)slot->ring[(read + i) & (AUDIO_FEED_FRAMES - 1u)] * (envelope / 32768.0f);
+            pcm[i * 2u] = sample * (slot->gain_l + step_l * (float)(i + 1u));
+            pcm[i * 2u + 1u] = sample * (slot->gain_r + step_r * (float)(i + 1u));
+        }
+        read += take;
+        if (dry) {
+            slot->playing = false;
+            slot->waited = 0;
+            atomic_fetch_add_explicit(&slot->underruns, 1u, memory_order_relaxed);
+        }
+    }
+    atomic_store_explicit(&slot->read, read, memory_order_release);
+    slot->gain_l = target_l;
+    slot->gain_r = target_r;
+}
+
+static ma_result feed_read(ma_data_source *source, void *out, ma_uint64 frame_count, ma_uint64 *frames_read) {
+    audio_feed_slot_t *slot = (audio_feed_slot_t *)source;
+    memset(out, 0, (size_t)frame_count * AUDIO_NATIVE_CHANNELS * sizeof(float));
+    /* Paired with the close's store of `active` and load of `epoch` (both sequentially
+       consistent): either this read sees the feed closed, or the close sees the read running. */
+    atomic_fetch_add(&slot->epoch, 1u);
+    if (atomic_load(&slot->active)) feed_mix(slot, (float *)out, (uint32_t)frame_count);
+    atomic_fetch_add_explicit(&slot->epoch, 1u, memory_order_release);
+    if (frames_read != NULL) *frames_read = frame_count; /* never at its end: the sound plays for good */
+    return MA_SUCCESS;
+}
+
+static ma_result feed_format(ma_data_source *source, ma_format *format, ma_uint32 *channels, ma_uint32 *rate, ma_channel *map, size_t map_capacity) {
+    (void)source;
+    *format = ma_format_f32;
+    *channels = AUDIO_NATIVE_CHANNELS;
+    *rate = AUDIO_FEED_RATE;
+    ma_channel_map_init_standard(ma_standard_channel_map_default, map, map_capacity, AUDIO_NATIVE_CHANNELS);
+    return MA_SUCCESS;
+}
+
+static const ma_data_source_vtable s_feed_vtable = {feed_read, NULL, feed_format, NULL, NULL, NULL, 0};
+
+static bool feeds_init(void) {
+    for (uint32_t i = 0; i < AUDIO_MAX_FEEDS; ++i) {
+        audio_feed_slot_t *slot = &s_feeds[i];
+        ma_data_source_config config = ma_data_source_config_init();
+        config.vtable = &s_feed_vtable;
+        if (ma_data_source_init(&config, &slot->base) != MA_SUCCESS) return false;
+        slot->base_initialized = MA_TRUE;
+        if (ma_sound_init_from_data_source(&s_engine, (ma_data_source *)&slot->base, MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_PITCH, NULL,
+                &slot->sound) != MA_SUCCESS) {
+            return false;
+        }
+        slot->sound_initialized = MA_TRUE;
+        if (ma_sound_start(&slot->sound) != MA_SUCCESS) return false;
+    }
+    return true;
+}
+
+static void feeds_cleanup(void) {
+    for (uint32_t i = 0; i < AUDIO_MAX_FEEDS; ++i) {
+        audio_feed_slot_t *slot = &s_feeds[i];
+        atomic_store(&slot->active, false);
+        if (slot->sound_initialized) ma_sound_uninit(&slot->sound);
+        if (slot->base_initialized) ma_data_source_uninit(&slot->base);
+        slot->sound_initialized = MA_FALSE;
+        slot->base_initialized = MA_FALSE;
+        slot->open = false;
+        slot->generation = 0;
+        slot->closing = false;
+    }
+}
+
+static audio_feed_slot_t *feed_slot(audio_feed_t feed) {
+    const uint32_t index = feed.value & 0xFFu;
+    if (index == 0u || index > AUDIO_MAX_FEEDS) return NULL;
+    audio_feed_slot_t *slot = &s_feeds[index - 1u];
+    return slot->open && slot->generation == (feed.value >> 8) ? slot : NULL;
+}
+
+audio_feed_t audio_feed_open(const audio_feed_config_t *config) {
+    if (!s_available || config == NULL) return AUDIO_FEED_INVALID;
+    for (uint32_t i = 0; i < AUDIO_MAX_FEEDS; ++i) {
+        audio_feed_slot_t *slot = &s_feeds[i];
+        if (slot->open || !slot->sound_initialized) continue;
+        if (slot->closing && atomic_load(&slot->epoch) == slot->close_epoch) continue; /* its last read still runs */
+        slot->closing = false;
+        uint32_t max = config->max_frames < AUDIO_FEED_FRAMES ? config->max_frames : AUDIO_FEED_FRAMES;
+        uint32_t start = config->start_frames < 1u ? 1u : config->start_frames;
+        if (max < start) max = start < AUDIO_FEED_FRAMES ? start : AUDIO_FEED_FRAMES;
+        slot->start_frames = start < max ? start : max;
+        slot->max_frames = max;
+        slot->cleared_at = 0;
+        atomic_store_explicit(&slot->write, 0u, memory_order_relaxed);
+        atomic_store_explicit(&slot->read, 0u, memory_order_relaxed);
+        atomic_store_explicit(&slot->clear_to, 0u, memory_order_relaxed);
+        atomic_store_explicit(&slot->clear_seq, 0u, memory_order_relaxed);
+        atomic_store_explicit(&slot->gain_bits, float_bits(1.0f), memory_order_relaxed);
+        atomic_store_explicit(&slot->pan_bits, float_bits(0.0f), memory_order_relaxed);
+        atomic_store_explicit(&slot->underruns, 0u, memory_order_relaxed);
+        slot->clear_seen = 0;
+        slot->playing = false;
+        slot->waited = 0;
+        slot->fade_in = 0;
+        slot->gain_l = 1.0f;
+        slot->gain_r = 1.0f;
+        s_feed_generation = (s_feed_generation + 1u) & AUDIO_FEED_GENERATION_MASK;
+        if (s_feed_generation == 0u) s_feed_generation = 1u;
+        slot->generation = s_feed_generation;
+        slot->open = true;
+        atomic_store(&slot->active, true); /* publishes the reset above to the audio thread */
+        return (audio_feed_t){(slot->generation << 8) | (i + 1u)};
+    }
+    return AUDIO_FEED_INVALID;
+}
+
+void audio_feed_close(audio_feed_t feed) {
+    audio_feed_slot_t *slot = feed_slot(feed);
+    if (slot == NULL) return;
+    slot->open = false;
+    slot->generation = 0;
+    atomic_store(&slot->active, false);
+    slot->close_epoch = atomic_load(&slot->epoch);
+    slot->closing = (slot->close_epoch & 1u) != 0u;
+}
+
+uint32_t audio_feed_write(audio_feed_t feed, const int16_t *mono, uint32_t frames) {
+    audio_feed_slot_t *slot = feed_slot(feed);
+    if (slot == NULL || mono == NULL) return 0;
+    const uint32_t write = atomic_load_explicit(&slot->write, memory_order_relaxed);
+    const uint32_t read = atomic_load_explicit(&slot->read, memory_order_acquire);
+    const uint32_t room = AUDIO_FEED_FRAMES - (write - read);
+    const uint32_t take = frames < room ? frames : room;
+    const uint32_t at = write & (AUDIO_FEED_FRAMES - 1u);
+    const uint32_t first = take < AUDIO_FEED_FRAMES - at ? take : AUDIO_FEED_FRAMES - at;
+    memcpy(&slot->ring[at], mono, (size_t)first * sizeof(int16_t));
+    memcpy(&slot->ring[0], mono + first, (size_t)(take - first) * sizeof(int16_t));
+    atomic_store_explicit(&slot->write, write + take, memory_order_release);
+    return take;
+}
+
+uint32_t audio_feed_queued(audio_feed_t feed) {
+    audio_feed_slot_t *slot = feed_slot(feed);
+    if (slot == NULL) return 0;
+    const uint32_t write = atomic_load_explicit(&slot->write, memory_order_relaxed);
+    uint32_t from = atomic_load_explicit(&slot->read, memory_order_acquire);
+    if ((int32_t)(slot->cleared_at - from) > 0) from = slot->cleared_at;
+    return write - from;
+}
+
+void audio_feed_clear(audio_feed_t feed) {
+    audio_feed_slot_t *slot = feed_slot(feed);
+    if (slot == NULL) return;
+    slot->cleared_at = atomic_load_explicit(&slot->write, memory_order_relaxed);
+    atomic_store_explicit(&slot->clear_to, slot->cleared_at, memory_order_relaxed);
+    atomic_fetch_add_explicit(&slot->clear_seq, 1u, memory_order_release);
+}
+
+void audio_feed_set_gain(audio_feed_t feed, float gain) {
+    audio_feed_slot_t *slot = feed_slot(feed);
+    if (slot == NULL) return;
+    gain = gain > 0.0f ? (gain < AUDIO_FEED_GAIN_MAX ? gain : AUDIO_FEED_GAIN_MAX) : 0.0f; /* NaN reads 0 */
+    atomic_store_explicit(&slot->gain_bits, float_bits(gain), memory_order_relaxed);
+}
+
+void audio_feed_set_pan(audio_feed_t feed, float pan) {
+    audio_feed_slot_t *slot = feed_slot(feed);
+    if (slot == NULL) return;
+    pan = pan > -1.0f ? (pan < 1.0f ? pan : 1.0f) : (pan <= -1.0f ? -1.0f : 0.0f);
+    atomic_store_explicit(&slot->pan_bits, float_bits(pan), memory_order_relaxed);
+}
+
+uint32_t audio_feed_underruns(audio_feed_t feed) {
+    audio_feed_slot_t *slot = feed_slot(feed);
+    return slot != NULL ? atomic_load_explicit(&slot->underruns, memory_order_relaxed) : 0u;
+}
+// #endregion
+#endif
+
 static void backend_reset(void) {
 #if defined(AUDIO_CORE_CAPTURE_ENABLED) && AUDIO_CORE_CAPTURE_ENABLED
     s_capture_active = false;
@@ -318,6 +596,9 @@ static void backend_reset(void) {
 }
 
 static void backend_cleanup(void) {
+#if defined(AUDIO_CORE_FEED_ENABLED) && AUDIO_CORE_FEED_ENABLED
+    feeds_cleanup(); /* before the engine goes; every open handle is stale after */
+#endif
     for (ma_uint32 i = 0; i < AUDIO_NATIVE_VOICES; ++i) voice_uninit(&s_voices[i]);
     for (ma_uint32 i = 0; i < AUDIO_NATIVE_CLIPS; ++i) clip_destroy(&s_clips[i]);
     if (s_started && s_engine_initialized) (void)ma_engine_stop(&s_engine);
@@ -368,6 +649,9 @@ static ma_bool32 engine_and_groups_init(ma_context *context, ma_bool32 no_device
         }
         voice->sound_initialized = MA_TRUE;
     }
+#if defined(AUDIO_CORE_FEED_ENABLED) && AUDIO_CORE_FEED_ENABLED
+    if (!feeds_init()) return MA_FALSE;
+#endif
     return MA_TRUE;
 }
 

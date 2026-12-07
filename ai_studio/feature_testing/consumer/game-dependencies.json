@@ -8,8 +8,8 @@
     {
       "id": "audio-core",
       "source": "features/audio-core",
-      "version": "1.4.1",
-      "compatibility": "Native DevAPI post-mix capture; validation is recorded in README.md."
+      "version": "1.5.0",
+      "compatibility": "Native DevAPI post-mix capture and push-PCM feeds; validation is recorded in README.md."
     },
     {
       "id": "game-events",
