@@ -21,6 +21,7 @@ behind the same seam.
 | `include/features/voice_chat/voice_chat.h` | `voice_chat_open/close`, `peer_add/remove`, `update` (every render frame), `receive` (untrusted bytes), mic mode, push-to-talk, gate, mic test, volumes, mute, spatial gain and pan, polled status, peer status, stats. |
 | `include/features/voice_chat/voice_backend.h` | `voice_backend_ops_t`: record, capture (one whole encoded packet), decode (mono 48 kHz), status, blocked, transmitting hint, destroy; codec ids. |
 | `include/features/voice_chat/voice_backend_local.h` | PCM16 mono 48 kHz in 10 ms packets from a looped clip or pushed PCM, on a manual or wall clock; fakes no-mic, restricted and blocked. No microphone. |
+| `include/features/voice_chat/voice_backend_steam.h` | `voice_backend_steam_open`: Steam Voice (record, encode, decode at 48 kHz, Ignored/IgnoredFriend as blocked, `SetInGameVoiceSpeaking` as the hint); one instance per process; NULL without the SDK or before `steam_platform_ready()`. Compiled, not yet run against a live client or a microphone. |
 | `include/features/voice_chat/voice_falloff.h` | `voice_falloff_eval`: distance to gain (linear in dB down to a floor) and side to pan (growing with distance, capped). |
 | `voice_chat.cmake` | `voice_chat_attach(<host> [<audio_target>])`. |
 

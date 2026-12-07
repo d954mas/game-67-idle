@@ -8,8 +8,13 @@
   "summary": "Native in-game voice for up to eight players in a host-relayed star over a transport the game supplies: session core, 4-byte wire, platform backend seam with a contract suite, a local PCM backend, falloff helper; each speaker plays through an audio-core feed.",
   "copy_model": "in-place",
   "layer": "L2",
-  "owners": ["features/voice-chat"],
-  "dependencies": ["features/audio-core 1.5.0 feeds", "features/coop-net 0.9.0 extra lanes and features/net-link 0.5.0 NO_DELAY when voice rides a coop session"],
+  "owners": [
+    "features/voice-chat"
+  ],
+  "dependencies": [
+    "features/audio-core 1.5.0 feeds",
+    "features/coop-net 0.9.0 extra lanes and features/net-link 0.5.0 NO_DELAY when voice rides a coop session"
+  ],
   "provides": [
     "voice_chat_open / close / peer_add / peer_remove / update / receive: a voice session in a host-relayed star",
     "mic modes, push-to-talk, voice-activation gate with pre-roll and hangover, mic test with optional playback",
@@ -17,17 +22,31 @@
     "voice_chat_status / peer_status / stats: polled state for a HUD and an overlay",
     "voice_backend_ops_t and voice_backend_contract: the platform seam and its cases",
     "voice_backend_local: PCM16 48 kHz from a looped clip or pushed PCM",
+    "voice_backend_steam_open: Steam Voice behind the seam when steam-platform has the SDK (compiled; not yet run live)",
     "voice_falloff_eval: distance and side to gain and pan",
     "voice_chat_attach: CMake wiring that turns on audio-core feeds"
   ],
-  "manuals": {"contract": "features/voice-chat/README.md", "install": "features/voice-chat/INSTALL.md"},
+  "manuals": {
+    "contract": "features/voice-chat/README.md",
+    "install": "features/voice-chat/INSTALL.md"
+  },
   "commands": {
     "owner": "node ai_studio/feature_testing/run.mjs",
     "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R voice --output-on-failure"
   },
   "registers": {
-    "target_sources": ["features/voice-chat/src/voice_chat.c", "features/voice-chat/src/voice_backend_local.c"],
-    "include_dirs": ["features/voice-chat/include"],
-    "ctest_targets": ["test_voice_chat", "test_voice_chat_sim", "test_voice_wire_format"]
+    "target_sources": [
+      "features/voice-chat/src/voice_chat.c",
+      "features/voice-chat/src/voice_backend_local.c",
+      "features/voice-chat/src/voice_backend_steam.cpp (Steam SDK) or voice_backend_steam_stub.c"
+    ],
+    "include_dirs": [
+      "features/voice-chat/include"
+    ],
+    "ctest_targets": [
+      "test_voice_chat",
+      "test_voice_chat_sim",
+      "test_voice_wire_format"
+    ]
   }
 }

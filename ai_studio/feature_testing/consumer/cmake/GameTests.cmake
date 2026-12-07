@@ -128,9 +128,6 @@ if(NOT EMSCRIPTEN)
     # The stand's window, never built by default and never in CTest.
     add_subdirectory("${BODY_SYNC_DIR}/example" "${CMAKE_BINARY_DIR}/_body_sync_example")
 
-    # Voice on a coop session's extra lane, played through audio-core feeds; after coop-net.
-    add_subdirectory("${GAME_REPO_ROOT}/features/voice-chat/tests" "${CMAKE_BINARY_DIR}/_voice_chat_tests")
-
     # Without STEAMWORKS_SDK_DIR this builds the stub and its test; with it, also the live
     # probe and the overlay example (never built by default).
     set(STEAM_PLATFORM_DIR "${GAME_REPO_ROOT}/features/steam-platform")
@@ -140,6 +137,10 @@ if(NOT EMSCRIPTEN)
     add_subdirectory("${STEAM_PLATFORM_DIR}" "${CMAKE_BINARY_DIR}/_steam_platform")
     add_subdirectory("${STEAM_PLATFORM_DIR}/tests" "${CMAKE_BINARY_DIR}/_steam_platform_tests")
     add_subdirectory("${STEAM_PLATFORM_DIR}/example" "${CMAKE_BINARY_DIR}/_steam_platform_example")
+
+    # Voice on a coop session's extra lane, played through audio-core feeds; after coop-net, and
+    # after steam-platform so an SDK build compiles the Steam backend.
+    add_subdirectory("${GAME_REPO_ROOT}/features/voice-chat/tests" "${CMAKE_BINARY_DIR}/_voice_chat_tests")
 
     set(TEST_GOLDENS_DIR "${GAME_REPO_ROOT}/features/test-goldens")
     set(TEST_GOLDENS_INC "${TEST_GOLDENS_DIR}/include")

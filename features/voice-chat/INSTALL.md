@@ -6,7 +6,10 @@ Native builds only.
    `voice_chat_attach(<game target> [<audio target>])`. The second argument is
    the target that compiles audio-core's sources when it is not the game target;
    both get `AUDIO_CORE_FEED_ENABLED=1`. A game that raises `AUDIO_MAX_FEEDS`
-   (at least `VOICE_CHAT_PEERS_MAX`) defines it on both alike.
+   (at least `VOICE_CHAT_PEERS_MAX`) defines it on both alike. Attach after
+   steam-platform is added: with its SDK the Steam backend
+   (`voice_backend_steam.h`) is compiled and linked, otherwise a stub whose open
+   answers NULL.
 2. Transport: on a coop session, give the link one extra lane after
    `coop_session_lanes()` (priority 0, weight `COOP_LANE_WEIGHT_EXTRA`,
    unreliable) and set `config.extra_lanes = 1`. Check at open that
