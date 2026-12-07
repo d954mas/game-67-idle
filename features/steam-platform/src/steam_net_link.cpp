@@ -360,7 +360,10 @@ net_link_send_result_t link_send(net_link_t *base, net_link_peer_t handle, uint8
     }
     memcpy(msg->m_pData, data, size);
     msg->m_conn = p->conn;
-    msg->m_nFlags = reliable ? k_nSteamNetworkingSend_Reliable : k_nSteamNetworkingSend_Unreliable;
+    /* NoDelay alone, not UnreliableNoDelay: that one also turns Nagle off, and Nagle lets the
+       tick's small unreliable sends to one peer share packets. */
+    msg->m_nFlags = reliable ? k_nSteamNetworkingSend_Reliable
+                             : k_nSteamNetworkingSend_Unreliable | ((flags & NET_LINK_SEND_NO_DELAY) != 0 ? k_nSteamNetworkingSend_NoDelay : 0);
     msg->m_idxLane = lane;
     int64 result = 0;
     sockets()->SendMessages(1, &msg, &result, true);
@@ -370,9 +373,11 @@ net_link_send_result_t link_send(net_link_t *base, net_link_peer_t handle, uint8
         }
         return NET_LINK_SEND_OK;
     }
-    /* No room in the send buffer is the peer not keeping up; anything else is a connection
-       Steam already ended, whose callback this side has not read yet. */
-    if (static_cast<EResult>(-result) == k_EResultLimitExceeded) {
+    /* No room in the send buffer is the peer not keeping up, and Ignored is a NoDelay message
+       Steam could not send soon; anything else is a connection Steam already ended, whose
+       callback this side has not read yet. */
+    const EResult why = static_cast<EResult>(-result);
+    if (why == k_EResultLimitExceeded || why == k_EResultIgnored) {
         return reliable ? NET_LINK_SEND_FULL : NET_LINK_SEND_DROPPED;
     }
     return NET_LINK_SEND_NO_PEER;

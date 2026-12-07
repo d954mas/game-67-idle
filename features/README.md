@@ -220,13 +220,13 @@ possibility, not a feature.
   grid within half a step, smallest-three rotations with a stated error bound,
   and record tables whose hash names the wire format for a session handshake.
   [Install](net-bits/INSTALL.md).
-- [Net link](net-link/README.md) (`L0`, `0.2.1`, opt-in): a message transport
+- [Net link](net-link/README.md) (`L0`, `0.5.0`, opt-in): a message transport
   contract shaped like `ISteamNetworkingSockets` (peers, lanes, reliable and
   unreliable sends, close reasons, stats), a seeded in-process network
   simulator with per-direction delay, jitter, loss, duplicates, reorder, rate
   and cuts, a capture file for any transport, and a contract suite a new
   transport runs unchanged. [Install](net-link/INSTALL.md).
-- [Steam platform](steam-platform/README.md) (`L0`, `0.4.0`, opt-in): the
+- [Steam platform](steam-platform/README.md) (`L0`, `0.5.0`, opt-in): the
   process's connection to Steam behind a pure C header: start with an optional
   restart through Steam, a per-frame pump with manual callback dispatch, an
   overlay event and the overlay call, the signed-in SteamID, and native

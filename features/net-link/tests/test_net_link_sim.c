@@ -1017,6 +1017,42 @@ static void test_unreliable_traffic_obeys_the_rate(void) {
     world_close(&w);
 }
 
+static void test_no_delay_drops_what_the_rate_would_hold_too_long(void) {
+    world_t w;
+    const net_link_sim_config_t config = config_of(15, 1, 2);
+    world_open(&w, &config, 1);
+    net_link_sim_set_conditions(w.sim, w.guest[0], NET_LINK_SIM_TO_GUEST, &(net_link_conditions_t){.rate_bytes_per_s = 20000});
+    const uint32_t no_delay = NET_LINK_SEND_UNRELIABLE | NET_LINK_SEND_NO_DELAY;
+    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, no_delay, 1, 0, 500));
+    /* 250 ms of the rate waits ahead on the same lane: past the limit. */
+    for (uint32_t k = 0; k < 9; k++) {
+        TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, NET_LINK_SEND_UNRELIABLE, 2, k, 500));
+    }
+    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_DROPPED, send_tagged(w.host, w.at_host[0], 0, no_delay, 1, 1, 500));
+    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, NET_LINK_SEND_UNRELIABLE, 2, 9, 500));
+    /* A lower priority's backlog does not hold a higher priority lane. */
+    for (uint32_t k = 0; k < 20; k++) {
+        TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 1, NET_LINK_SEND_RELIABLE, 3, k, 500));
+    }
+    net_link_flush(w.host);
+    for (uint32_t step = 0; step < 20; step++) {
+        net_link_sim_advance(w.sim, 0.01);
+        net_link_flush(w.host);
+    }
+    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_OK, send_tagged(w.host, w.at_host[0], 0, no_delay, 1, 2, 500));
+    net_link_flush(w.host);
+    net_link_sim_advance(w.sim, 0.1);
+    net_link_event_t events[BATCH];
+    uint32_t n, no_delay_in = 0;
+    while ((n = net_link_poll(w.guest[0], events, BATCH)) > 0) {
+        for (uint32_t e = 0; e < n; e++) {
+            no_delay_in += events[e].type == NET_LINK_EVENT_MESSAGE && events[e].lane == 0 && events[e].data[0] == 1;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(2, no_delay_in);
+    world_close(&w);
+}
+
 static void test_reliable_that_overtakes_the_accept_waits_for_connected(void) {
     net_link_sim_config_t config = config_of(15, 1, 2);
     net_link_sim_t *sim = net_link_sim_create(&config);
@@ -1339,6 +1375,7 @@ int main(void) {
     RUN_TEST(test_stats_follow_the_conditions_and_stay_finite);
     RUN_TEST(test_handles_are_never_handed_out_twice);
     RUN_TEST(test_unreliable_traffic_obeys_the_rate);
+    RUN_TEST(test_no_delay_drops_what_the_rate_would_hold_too_long);
     RUN_TEST(test_a_rate_change_keeps_the_debt_of_what_left);
     RUN_TEST(test_reliable_that_overtakes_the_accept_waits_for_connected);
     RUN_TEST(test_a_guest_that_closed_hears_nothing_more);

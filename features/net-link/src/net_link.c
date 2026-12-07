@@ -14,10 +14,11 @@ void net_link_init(net_link_t *link, const net_link_ops_t *ops, uint8_t lane_cou
 }
 
 net_link_send_result_t net_link_send(net_link_t *link, net_link_peer_t peer, uint8_t lane, uint32_t flags, const void *data, uint32_t size) {
-    if (!link || lane >= link->lane_count || (flags & ~(uint32_t)NET_LINK_SEND_RELIABLE) != 0 || !data || size == 0) {
+    const bool reliable = (flags & NET_LINK_SEND_RELIABLE) != 0;
+    if (!link || lane >= link->lane_count || (flags & ~(uint32_t)(NET_LINK_SEND_RELIABLE | NET_LINK_SEND_NO_DELAY)) != 0 ||
+        (reliable && (flags & NET_LINK_SEND_NO_DELAY) != 0) || !data || size == 0) {
         return NET_LINK_SEND_INVALID;
     }
-    const bool reliable = (flags & NET_LINK_SEND_RELIABLE) != 0;
     if (size > (reliable ? link->max_reliable : link->max_unreliable)) {
         return NET_LINK_SEND_TOO_LARGE;
     }

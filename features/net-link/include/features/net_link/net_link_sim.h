@@ -23,6 +23,10 @@ typedef struct net_link_sim net_link_sim_t;
 
 enum { NET_LINK_SIM_GUESTS_MAX = 16 };
 
+/* A NET_LINK_SEND_NO_DELAY message the rate would hold longer than this is DROPPED at the send,
+   as Steam drops one it cannot send "very soon". */
+enum { NET_LINK_SIM_NO_DELAY_US = 200000 };
+
 /* What one direction of a path does to packets. Values out of range are clamped. */
 typedef struct net_link_conditions {
     float delay_ms;  /* one way */

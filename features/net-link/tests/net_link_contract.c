@@ -321,6 +321,32 @@ static void contract_unreliable_arrives_whole_or_not_at_all(void) {
     case_end();
 }
 
+static void contract_no_delay_sends_on_an_idle_path(void) {
+    case_begin();
+    connect_pair(2);
+    enum { COUNT = 10 };
+    for (uint32_t seq = 0; seq < COUNT; seq++) {
+        send_ok(host_t->link, peer_of(host_t), 0, NET_LINK_SEND_UNRELIABLE | NET_LINK_SEND_NO_DELAY, 9, seq);
+        send_ok(guest_t->link, peer_of(guest_t), 0, NET_LINK_SEND_UNRELIABLE | NET_LINK_SEND_NO_DELAY, 9, seq);
+    }
+    tick_for(quiet_s());
+    const tracked_t *ends[2] = {host_t, guest_t};
+    for (int side = 0; side < 2; side++) {
+        uint32_t in = 0;
+        for (uint32_t i = 0; i < ends[side]->count; i++) {
+            const logged_t *e = &ends[side]->log[i];
+            if (e->type == NET_LINK_EVENT_MESSAGE) {
+                TEST_ASSERT_FALSE(e->reliable);
+                TEST_ASSERT_EQUAL_UINT32(9, e->tag);
+                in++;
+            }
+        }
+        TEST_ASSERT_TRUE(in <= COUNT * 2U);
+        TEST_ASSERT_TRUE(in >= COUNT || !env->unreliable_arrives);
+    }
+    case_end();
+}
+
 static void contract_size_limits_hold_for_each_kind(void) {
     case_begin();
     connect_pair(2);
@@ -358,7 +384,8 @@ static void contract_bad_arguments_are_refused_without_harm(void) {
     const uint8_t lanes = net_link_lane_count(host);
     TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_INVALID, net_link_send(host, to_guest, lanes, NET_LINK_SEND_RELIABLE, payload, 8));
     TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_INVALID, net_link_send(host, to_guest, 255, NET_LINK_SEND_UNRELIABLE, payload, 8));
-    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_INVALID, net_link_send(host, to_guest, 0, 1U << 1, payload, 8));
+    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_INVALID, net_link_send(host, to_guest, 0, 1U << 2, payload, 8));
+    TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_INVALID, net_link_send(host, to_guest, 0, NET_LINK_SEND_RELIABLE | NET_LINK_SEND_NO_DELAY, payload, 8));
     TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_INVALID, net_link_send(host, to_guest, 0, NET_LINK_SEND_RELIABLE, NULL, 8));
     TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_INVALID, net_link_send(host, to_guest, 0, NET_LINK_SEND_RELIABLE, payload, 0));
     TEST_ASSERT_EQUAL_INT(NET_LINK_SEND_NO_PEER, net_link_send(host, NET_LINK_PEER_NONE, 0, NET_LINK_SEND_RELIABLE, payload, 8));
@@ -709,6 +736,7 @@ void net_link_contract_run_matching(const char *name_part) {
     RUN_CASE(contract_connect_reports_identities_on_both_ends);
     RUN_CASE(contract_reliable_lanes_keep_order_and_arrive_once);
     RUN_CASE(contract_unreliable_arrives_whole_or_not_at_all);
+    RUN_CASE(contract_no_delay_sends_on_an_idle_path);
     RUN_CASE(contract_size_limits_hold_for_each_kind);
     RUN_CASE(contract_bad_arguments_are_refused_without_harm);
     RUN_CASE(contract_close_delivers_reliable_first_then_the_reason);

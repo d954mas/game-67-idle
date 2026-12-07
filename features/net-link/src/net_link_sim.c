@@ -763,9 +763,42 @@ static void dir_close(net_link_sim_t *sim, sim_dir_t *dir, uint32_t reason) {
     memcpy(dir->close_barrier, dir->next_send_seq, sizeof(dir->close_barrier));
 }
 
-static net_link_send_result_t dir_send(net_link_sim_t *sim, sim_dir_t *dir, uint8_t lane, bool reliable, const void *data, uint32_t size) {
+/* How long a message sent now on `lane` would wait for the rate: the bucket's debt plus every
+   byte not yet on the wire on lanes of its priority number or lower. Weights are ignored, so
+   the wait is an upper bound among equal priorities. */
+static int64_t departure_wait_us(const net_link_sim_t *sim, const sim_dir_t *dir, uint8_t lane) {
+    const uint32_t rate = dir->conditions.rate_bytes_per_s;
+    if (rate == 0) {
+        return 0;
+    }
+    const uint8_t priority = sim->config.lanes.priority[lane];
+    uint64_t ahead = 0;
+    for (uint32_t index = dir->unflushed_head; index != SIM_NONE; index = dir->records[index].next) {
+        const sim_record_t *record = &dir->records[index];
+        if (record->kind != KIND_CONTROL && sim->config.lanes.priority[record->lane] <= priority) {
+            ahead += record->size;
+        }
+    }
+    for (uint32_t other = 0; other < NET_LINK_LANES_MAX; other++) {
+        if (sim->config.lanes.priority[other] > priority) {
+            continue;
+        }
+        for (uint32_t index = dir->backlog_head[other]; index != SIM_NONE; index = dir->records[index].next) {
+            ahead += dir->records[index].size;
+        }
+    }
+    const int64_t ready = sim_bucket_ready_us(&dir->bucket, rate);
+    const int64_t debt = ready > sim->now_us ? ready - sim->now_us : 0;
+    return debt + (int64_t)(ahead * 1000000U / rate);
+}
+
+static net_link_send_result_t dir_send(net_link_sim_t *sim, sim_dir_t *dir, uint8_t lane, uint32_t flags, const void *data, uint32_t size) {
     if (dir->receiver_gone) {
         return NET_LINK_SEND_OK; /* the peer is leaving and will be told; the message is lost with it */
+    }
+    const bool reliable = (flags & NET_LINK_SEND_RELIABLE) != 0;
+    if ((flags & NET_LINK_SEND_NO_DELAY) != 0 && departure_wait_us(sim, dir, lane) > NET_LINK_SIM_NO_DELAY_US) {
+        return NET_LINK_SEND_DROPPED;
     }
     const uint32_t budget = reliable ? sim->config.reliable_queue_bytes : sim->config.unreliable_queue_bytes;
     const uint32_t chunk_count = (size + SIM_CHUNK - 1) / SIM_CHUNK;
@@ -878,7 +911,7 @@ static net_link_send_result_t host_send(net_link_t *link, net_link_peer_t handle
     if (peer->guest == SIM_NONE) {
         return NET_LINK_SEND_OK; /* the guest link is gone and its DISCONNECTED is on the way */
     }
-    return dir_send(sim, &sim->guests[peer->guest].dir[NET_LINK_SIM_TO_GUEST], lane, (flags & NET_LINK_SEND_RELIABLE) != 0, data, size);
+    return dir_send(sim, &sim->guests[peer->guest].dir[NET_LINK_SIM_TO_GUEST], lane, flags, data, size);
 }
 
 static uint32_t host_poll(net_link_t *link, net_link_event_t *events, uint32_t capacity) {
@@ -1021,7 +1054,7 @@ static net_link_send_result_t guest_send(net_link_t *link, net_link_peer_t handl
     if (handle == NET_LINK_PEER_NONE || handle != guest->handle || !guest_alive(guest->sim, guest)) {
         return NET_LINK_SEND_NO_PEER;
     }
-    return dir_send(guest->sim, &guest->dir[NET_LINK_SIM_TO_HOST], lane, (flags & NET_LINK_SEND_RELIABLE) != 0, data, size);
+    return dir_send(guest->sim, &guest->dir[NET_LINK_SIM_TO_HOST], lane, flags, data, size);
 }
 
 static uint32_t guest_poll(net_link_t *link, net_link_event_t *events, uint32_t capacity) {

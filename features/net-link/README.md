@@ -44,6 +44,11 @@ Behaviour every transport keeps:
   packet on its own. A transport that packs several messages into packets may
   still split one that shares a flush with others (Steam does), so a sender
   that cares about loss keeps its packets below the limit.
+- `NET_LINK_SEND_NO_DELAY` (unreliable only; with `RELIABLE` the send is
+  `INVALID`) asks for drop rather than queue: a message the path cannot carry
+  soon is `DROPPED` at the send instead of waiting behind the rate, so a live
+  stream (voice) never plays stale frames. Batching with the tick's other
+  sends stays on. A transport without a send queue of its own ignores it.
 - `net_link_destroy` does not linger for peers it was not asked to close.
 - A peer handle is never handed out twice by a link; a stale or foreign handle
   gives `NO_PEER`, `false` or `0`.
@@ -79,6 +84,10 @@ What it models, per direction of each host-guest path:
 - back-pressure: queues count what was sent and not yet polled; past them an
   unreliable send is `DROPPED` and a reliable one `FULL`. The reliable queue's
   size is the link's `net_link_reliable_capacity`;
+- `NO_DELAY`: under a rate, a message that would wait more than
+  `NET_LINK_SIM_NO_DELAY_US` (200 ms) for the rate is `DROPPED` at the send.
+  The wait counts the bucket's debt and every byte not yet on the wire on
+  lanes of its priority number or lower, ignoring weights (an upper bound);
 - stats: `pending_reliable_bytes` is what the receiver has not polled yet,
   plus, under a rate, the part of the reliable messages that left whole whose
   time on the wire at that rate has not passed yet (falling at the rate, as a
@@ -121,6 +130,8 @@ Simulator rules a test may rely on, and a game must not:
 
 `test_net_link_sim` runs the contract suite twice on the simulator (clean, and
 40 ms delay with 25 ms jitter), then the simulator cases: lane independence,
+`NO_DELAY` dropping what the rate would hold past 200 ms (and not what a lower
+priority lane holds),
 exactly-once reliable delivery under 30% loss with jitter, duplicates, reorder
 and a cut, loss share within a band, one seed one trace, flush, delay bounds
 for copies and held packets, jitter spread, rate and priority for both kinds,

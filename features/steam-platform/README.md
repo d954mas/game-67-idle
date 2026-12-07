@@ -288,7 +288,8 @@ How it maps, all measured on SDK 1.65 against a running client:
 | identity | the SteamID the peer presents, proven by Steam's certificate. Two windows of one account see the same SteamID. Unproven (and so only claimed) under `local_without_proof`; zero for UNREACHABLE. For REFUSED (or a host's app code before CONNECTED) it is what Steam reports of the host: zero over IP, where a refusing host tells the guest nothing about itself, and the host's SteamID over P2P, which the guest dialled by it |
 | close reason | app codes 1001..1999 unchanged; anything else is sent as 1000 and read as REMOTE_CLOSE, as is Steam's shutdown code 2999; a full host refuses with 2001 (REFUSED); a rule-breaking peer is closed with 2002 (TRANSPORT); Steam's own timeouts read TIMEOUT, or UNREACHABLE before the connect; everything else of Steam's reads TRANSPORT |
 | `max_unreliable` | Steam's `MTU_DataSize`, 1200: the largest message that goes in one packet when it is sent alone. Steam's own packet trace showed a message alone in its flush staying in one UDP packet up to 1220 bytes on lane 0 and 1218 on lanes 1..7 (8 lanes), also with acknowledgements flowing back. Steam packs the messages of one flush, so a message behind other data may be split and is then lost when either packet is: under 30 % fake loss a 1200-byte message arrived 0.72 of the time alone and 0.47 behind a 400-byte one (400 tries each; the square of 0.7 is 0.49). A larger unreliable message is refused at send |
-| send results | `k_EResultLimitExceeded` is FULL for reliable, DROPPED for unreliable; a dead or unknown peer is NO_PEER |
+| send results | `k_EResultLimitExceeded` is FULL for reliable, DROPPED for unreliable; `k_EResultIgnored` (a NoDelay message Steam could not send soon) is DROPPED; a dead or unknown peer is NO_PEER |
+| `NET_LINK_SEND_NO_DELAY` | `k_nSteamNetworkingSend_Unreliable \| k_nSteamNetworkingSend_NoDelay`, never `UnreliableNoDelay`: that also turns Nagle off, and Nagle lets one tick's small unreliable sends to a peer share packets until the end-of-tick flush |
 | timeout | Steam's `TimeoutConnected` counts only while reliable data waits for an acknowledgement; an idle connection was seen to notice silence after Steam's ten-second keepalive plus the timeout (13 s for 3 s). Each end therefore sends an empty reliable message, on its lane that goes first, after a quarter of the timeout without reliable traffic; the other end consumes an empty reliable message on any of net-link's lanes, also one it does not have itself (a host with lanes [1, 1, 0] sends it on lane 2, and a one-lane guest stays connected). A cut is then read within the timeout plus about half a second (2.1 s for 1.5 s); an idle link sent a couple of packets in 2 s at a 10 s timeout |
 | close | see above: closed once acknowledged, then a short hold, `close_wait_s` at most for the acknowledgement. A destroyed host keeps its listen socket while a close on it is in hand and turns newcomers away at once (UNREACHABLE, 0.03 s in the probe). Hosting again on the same address and port closes those closes at once (the old guest read its code in 0.01 s, with what it had) and closes the socket. Another address on that port does not end the wait. Steam frees a port a moment after its listen socket closes: an open right after a destroy was refused, one 3 ms later took the port, so an open that follows a close of this module retries for up to 250 ms |
 | first connect | a fresh process needs Steam's certificate and keys, one to two seconds after start; a guest waits for them inside `connect_timeout_s` before it dials, as a connect without them fails on the certificate (`Remote_BadCert`). A deadline that passes during that wait reads TRANSPORT (this side could not even try); a certificate that comes inside the deadline is followed by a dial with what is left, which reads UNREACHABLE when nobody answers in time. A fresh process with a 0.25 s deadline whose certificate came later read TRANSPORT after 0.25 s. With `local_without_proof` on both ends a fresh process connected while its certificate was not current |
@@ -372,7 +373,7 @@ nothing of ours per message or event. Steam allocates its own messages.
   SteamID rule against the SDK's own `CSteamID::IsValid`, every field at and
   around each edge in every combination.
 - `steam_net_link_contract` (only with the SDK, `slow`, exit 77 skips): the
-  16 cases of net-link's contract suite on this transport, host and guests in
+  17 cases of net-link's contract suite on this transport, host and guests in
   one process over 127.0.0.1, with the cut done by Steam's fake loss.
   `steam_net_link_contract_p2p` is the same executable with `--p2p`: the
   host opens with `steam_net_link_host_p2p` in the contract's block of virtual
@@ -383,7 +384,7 @@ nothing of ours per message or event. Steam allocates its own messages.
   hands out must have the mode's route: DIRECT over 127.0.0.1, LOCAL over P2P.
   Steam joins a P2P connect to this account inside the process (route LOCAL),
   past the packet layer, and that is a known limit of this check: its fake loss
-  cannot cut such a connection, so the two cut cases are skipped (14 of 16
+  cannot cut such a connection, so the two cut cases are skipped (15 of 17
   run); the linger cases finish on the first tick, as nothing waits on a
   network; and the size and unreliable cases never meet a packet. Forcing the
   relay through the test hook still reads LOCAL. The two-account check at the

@@ -44,6 +44,11 @@ enum {
     NET_LINK_SEND_UNRELIABLE = 0U,
     /* Arrives once and in the order sent on its lane, or the peer disconnects. */
     NET_LINK_SEND_RELIABLE = 1U << 0,
+    /* Unreliable only: drop rather than queue. A message the path cannot carry soon (rate
+       limit, a connection still negotiating) is DROPPED at the send, so a stale frame of a live
+       stream never waits behind its successors. Batching with the tick's other sends stays on.
+       A transport without a send queue of its own ignores it. */
+    NET_LINK_SEND_NO_DELAY = 1U << 1,
 };
 
 typedef enum net_link_send_result {
@@ -52,7 +57,7 @@ typedef enum net_link_send_result {
     NET_LINK_SEND_FULL,      /* reliable and the queue is full: not taken, the peer is not keeping up */
     NET_LINK_SEND_TOO_LARGE, /* over the limit of its kind */
     NET_LINK_SEND_NO_PEER,   /* the handle is not a connected peer of this link */
-    NET_LINK_SEND_INVALID,   /* lane out of range, no bytes, or an unknown flag */
+    NET_LINK_SEND_INVALID,   /* lane out of range, no bytes, an unknown flag, or NO_DELAY with RELIABLE */
 } net_link_send_result_t;
 
 /* Why a peer left. A session closes with a code of its own in the app range and the other
