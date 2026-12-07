@@ -19,7 +19,7 @@ behind the same seam.
 | Header | What |
 |---|---|
 | `include/features/voice_chat/voice_chat.h` | `voice_chat_open/close`, `peer_add/remove`, `update` (every render frame), `receive` (untrusted bytes), mic mode, push-to-talk, gate, mic test, volumes, mute, spatial gain and pan, polled status, peer status, stats. |
-| `include/features/voice_chat/voice_backend.h` | `voice_backend_ops_t`: record, capture (one whole encoded packet), decode (mono 48 kHz), status, blocked, transmitting hint, destroy; codec ids. |
+| `include/features/voice_chat/voice_backend.h` | `voice_backend_ops_t`: record, capture (one whole encoded packet), decode (mono 48 kHz), status, blocked, transmitting hint, destroy, and `tail_pending` for a backend whose stop tail comes late; codec ids. |
 | `include/features/voice_chat/voice_backend_local.h` | PCM16 mono 48 kHz in 10 ms packets from a looped clip or pushed PCM, on a manual or wall clock; fakes no-mic, restricted and blocked. No microphone. |
 | `include/features/voice_chat/voice_backend_steam.h` | `voice_backend_steam_open`: Steam Voice (record, encode, decode at 48 kHz, Ignored/IgnoredFriend as blocked, `SetInGameVoiceSpeaking` as the hint); one instance per process; NULL without the SDK or before `steam_platform_ready()`. Compiled, not yet run against a live client or a microphone. |
 | `include/features/voice_chat/voice_falloff.h` | `voice_falloff_eval`: distance to gain (linear in dB down to a floor) and side to pan (growing with distance, capped). |
@@ -44,11 +44,15 @@ Behaviour:
   reorder window: one connection per hop does not reorder.
 - **Mic**: modes OFF (default; self-mute), push-to-talk, voice-activated. The
   gate opens at its level, closes 300 ms below 0.7 of it, and sends the packet
-  before the opening first. A push-to-talk release sends the recorded tail; OFF,
-  a mic test or leaving the room drop it. The platform's speaking hint follows
+  before the opening first; a mic-test packet never becomes that pre-roll. A
+  push-to-talk release sends the recorded tail, even of a tap released before
+  its first packet; OFF, a mic test, a lost microphone or leaving the room drop
+  it. A backend with `tail_pending` is read until its tail is out, one second at
+  most. The platform's speaking hint follows
   `transmitting` and drops on every exit, close included. A mic test records and
   meters, never sends, and plays the own voice back only when asked.
-- **Playback**: muting or a platform block drops what is queued at once; the hub
+- **Playback**: muting or a platform block drops what is queued at once and keeps
+  the speaker's sequence, so an old packet never plays or relays again; the hub
   still relays a speaker it muted. A decoded block that does not fit the feed
   keeps its newest frames. Feed gain is volume x peer volume x spatial gain.
 - **Memory**: one allocation at open (about 110 KiB); none after. Without an
@@ -58,8 +62,9 @@ Behaviour:
 
 - `test_voice_chat` (`core`): wire read-back and refusals, garbage counted and
   never played, sequences that never rewind, wrap, and reset on re-add, the gate's
-  pre-roll, hysteresis and hangover, the push-to-talk tail and its drop on OFF and
-  mic test, the hint dropped on every exit, the hub's stamp on a copy and no
+  pre-roll, hysteresis and hangover, no mic-test packet as pre-roll, the
+  push-to-talk tail (a tap before its first packet, a late tail, a stuck one) and
+  its drop on OFF and mic test, mute and block keeping the sequence, the hint dropped on every exit, the hub's stamp on a copy and no
   echo, the hub's own voice to every guest, mute while relaying, block and its
   re-query, mic test playback, no audio device, bad configs, falloff invariants;
   then the backend contract on the local backend.

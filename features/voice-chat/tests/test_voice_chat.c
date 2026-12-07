@@ -456,6 +456,129 @@ void test_bad_configs_and_empty_slots_are_refused(void) {
 }
 // #endregion
 
+// #region transitions
+void test_a_mic_test_packet_never_goes_out_as_the_pre_roll(void) {
+    open_star(2, true);
+    voice_chat_t *guest = s_ends[1].vc;
+    voice_chat_set_mic_mode(guest, VOICE_MIC_VOICE_ACTIVATED);
+    voice_chat_set_gate(guest, 0.1f);
+    voice_chat_set_mic_test(guest, true, false);
+    step();
+    speak(1, 0.03f, PACKET);
+    step();
+    voice_chat_set_mic_test(guest, false, false); /* recording goes on: voice activation still wants it */
+    speak(1, 0.5f, PACKET);
+    step();
+    TEST_ASSERT_EQUAL_UINT32(1, stats_of(1).sent);
+    TEST_ASSERT_EQUAL_INT16((int16_t)(0.5f * 32767.0f), first_sample(&s_mail[0]));
+}
+
+void test_mute_and_block_keep_the_sequence_while_present(void) {
+    open_star(3, true);
+    uint8_t packet[VOICE_WIRE_PACKET_MAX];
+    voice_chat_t *guest = s_ends[1].vc;
+    voice_chat_receive(guest, 0, packet, make_packet(packet, 2, 100, 1000));
+    voice_chat_peer_set_muted(guest, 2, true);
+    voice_chat_peer_set_muted(guest, 2, false);
+    voice_chat_receive(guest, 0, packet, make_packet(packet, 2, 99, 1000));
+    TEST_ASSERT_EQUAL_UINT32(1, stats_of(1).received);
+    TEST_ASSERT_EQUAL_UINT32(1, stats_of(1).stale);
+
+    voice_chat_t *hub = s_ends[0].vc;
+    voice_chat_receive(hub, 1, packet, make_packet(packet, 1, 50, 1000));
+    const uint32_t relayed = stats_of(0).relayed;
+    voice_backend_local_set_blocked(s_ends[0].mic, 101, true);
+    for (int i = 0; i < 210; ++i) voice_chat_update(hub, STEP_S);
+    voice_peer_status_t status;
+    TEST_ASSERT_TRUE(voice_chat_peer_status(hub, 1, &status) && status.blocked);
+    voice_chat_receive(hub, 1, packet, make_packet(packet, 1, 49, 1000));
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(relayed, stats_of(0).relayed, "an old packet is not relayed again after a block");
+}
+
+void test_a_push_to_talk_tap_released_before_its_first_packet_still_goes_out(void) {
+    open_star(2, true);
+    voice_chat_t *guest = s_ends[1].vc;
+    voice_chat_set_mic_mode(guest, VOICE_MIC_PUSH_TO_TALK);
+    voice_chat_set_talk_held(guest, true);
+    step(); /* recording starts; the microphone has nothing yet */
+    speak(1, 0.2f, PACKET * 2u);
+    voice_chat_set_talk_held(guest, false);
+    for (int i = 0; i < 3; ++i) step();
+    TEST_ASSERT_EQUAL_UINT32(2, stats_of(1).sent);
+    TEST_ASSERT_FALSE(voice_backend_local_transmitting(s_ends[1].mic));
+}
+
+/* A stop whose tail comes a few captures late, as Steam's does: empty answers until it comes. */
+typedef struct late_tail {
+    voice_backend_t base;
+    voice_backend_t *inner;
+    uint32_t lag;
+    bool pending;
+} late_tail_t;
+
+static void late_record(voice_backend_t *b, bool on) {
+    late_tail_t *late = (late_tail_t *)b;
+    late->inner->ops->record(late->inner, on);
+    late->pending = !on;
+}
+
+static uint32_t late_capture(voice_backend_t *b, uint8_t *out, uint32_t capacity) {
+    late_tail_t *late = (late_tail_t *)b;
+    if (!late->pending) return late->inner->ops->capture(late->inner, out, capacity);
+    if (late->lag > 0u) {
+        late->lag--;
+        return 0;
+    }
+    const uint32_t size = late->inner->ops->capture(late->inner, out, capacity);
+    late->pending = size != 0u;
+    return size;
+}
+
+static uint32_t late_decode(voice_backend_t *b, const uint8_t *data, uint32_t size, int16_t *pcm, uint32_t capacity) {
+    late_tail_t *late = (late_tail_t *)b;
+    return late->inner->ops->decode(late->inner, data, size, pcm, capacity);
+}
+
+static voice_backend_status_t late_status(voice_backend_t *b) { return ((late_tail_t *)b)->inner->ops->status(((late_tail_t *)b)->inner); }
+
+static void late_destroy(voice_backend_t *b) { (void)b; }
+
+static bool late_pending(voice_backend_t *b) { return ((late_tail_t *)b)->pending; }
+
+static const voice_backend_ops_t s_late_ops = {late_record, late_capture, late_decode, late_status, NULL, NULL, late_destroy, late_pending};
+
+void test_a_late_tail_is_waited_for_and_a_stuck_one_is_not(void) {
+    voice_backend_t *mic = voice_backend_local_open(&(voice_backend_local_config_t){.source = VOICE_LOCAL_PUSH});
+    late_tail_t late = {{&s_late_ops, VOICE_CODEC_LOCAL_PCM16}, mic, 0, false};
+    s_ends[1] = (end_t){NULL, mic, 1};
+    s_ends[1].vc = voice_chat_open(&(voice_chat_config_t){.backend = &late.base, .self = 1, .hub = 0, .send = mail_send, .context = &s_ends[1]});
+    voice_chat_t *vc = s_ends[1].vc;
+    voice_chat_set_mic_mode(vc, VOICE_MIC_PUSH_TO_TALK);
+    voice_chat_set_talk_held(vc, true);
+    voice_chat_update(vc, STEP_S);
+    speak(1, 0.2f, PACKET * 3u);
+    late.lag = 3;
+    voice_chat_set_talk_held(vc, false);
+    for (int i = 0; i < 3; ++i) voice_chat_update(vc, STEP_S);
+    TEST_ASSERT_EQUAL_UINT32(0, stats_of(1).sent);
+    TEST_ASSERT_TRUE_MESSAGE(voice_chat_status(vc).recording, "still waiting for the tail");
+    for (int i = 0; i < 3; ++i) voice_chat_update(vc, STEP_S);
+    TEST_ASSERT_EQUAL_UINT32(3, stats_of(1).sent);
+    TEST_ASSERT_FALSE(voice_chat_status(vc).recording);
+
+    voice_chat_set_talk_held(vc, true);
+    voice_chat_update(vc, STEP_S);
+    late.lag = 1000000u; /* a tail that never ends */
+    voice_chat_set_talk_held(vc, false);
+    for (int i = 0; i < 90; ++i) voice_chat_update(vc, STEP_S);
+    TEST_ASSERT_TRUE(voice_chat_status(vc).recording);
+    for (int i = 0; i < 20; ++i) voice_chat_update(vc, STEP_S);
+    TEST_ASSERT_FALSE_MESSAGE(voice_chat_status(vc).recording, "a tail is waited for one second at most");
+    voice_chat_close(vc); /* before `late` leaves scope */
+    s_ends[1].vc = NULL;
+}
+// #endregion
+
 // #region falloff
 void test_falloff_falls_monotonically_inside_its_floor_and_pans_by_side(void) {
     const voice_falloff_t curve = {8.0f, 40.0f, 0.3f, 2.0f, 0.6f, false};
@@ -514,6 +637,10 @@ int main(void) {
     RUN_TEST(test_a_mic_test_never_sends_and_plays_back_only_when_asked);
     RUN_TEST(test_without_an_audio_device_voice_still_travels);
     RUN_TEST(test_bad_configs_and_empty_slots_are_refused);
+    RUN_TEST(test_a_mic_test_packet_never_goes_out_as_the_pre_roll);
+    RUN_TEST(test_mute_and_block_keep_the_sequence_while_present);
+    RUN_TEST(test_a_push_to_talk_tap_released_before_its_first_packet_still_goes_out);
+    RUN_TEST(test_a_late_tail_is_waited_for_and_a_stuck_one_is_not);
     RUN_TEST(test_falloff_falls_monotonically_inside_its_floor_and_pans_by_side);
     voice_backend_contract_use(&(voice_backend_contract_env_t){.open = local_open, .speak = local_speak, .settle_s = 0.05});
     voice_backend_contract_run_all();

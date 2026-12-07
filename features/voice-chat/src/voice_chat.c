@@ -22,6 +22,7 @@ enum { VOICE_CAPTURE_PER_UPDATE = 4 };
 #define VOICE_GATE_CLOSE 0.7f
 #define VOICE_SPEAKING_FLOOR 0.01f
 #define VOICE_BLOCKED_REQUERY_S 2.0
+#define VOICE_TAIL_MAX_S 1.0 /* a backend still reporting a tail after this long is not waited for */
 
 typedef struct voice_peer {
     bool present;
@@ -54,6 +55,8 @@ struct voice_chat {
     bool tail_sends; /* a push-to-talk release: the tail goes out */
     bool gate_open;
     bool transmitting; /* as last told to the backend */
+    bool ptt_spoke;    /* push-to-talk was held during this recording: its tail is speech */
+    double tail_s;     /* left of VOICE_TAIL_MAX_S while draining */
     float gate;
     float volume;
     float level;
@@ -86,12 +89,18 @@ static void feed_write_newest(audio_feed_t feed, const int16_t *pcm, uint32_t fr
     (void)audio_feed_write(feed, pcm, frames);
 }
 
-static void peer_reset(voice_peer_t *peer) {
-    peer->sequenced = false;
+/* Mute and block silence a peer; only a new identity or a removal forgets its sequence, so an
+   old packet never plays or relays again while the peer stays. */
+static void peer_silence(voice_peer_t *peer) {
     peer->speaking_s = 0.0;
-    peer->relay_s = 0.0;
     peer->level = 0.0f;
     audio_feed_clear(peer->feed);
+}
+
+static void peer_reset(voice_peer_t *peer) {
+    peer_silence(peer);
+    peer->sequenced = false;
+    peer->relay_s = 0.0;
 }
 
 static void set_transmitting(voice_chat_t *vc, bool on) {
@@ -198,7 +207,7 @@ static bool packet_goes_out(voice_chat_t *vc, float level, uint32_t frames) {
     return vc->gate_open;
 }
 
-static void mic_update(voice_chat_t *vc) {
+static void mic_update(voice_chat_t *vc, double dt_s) {
     const voice_backend_ops_t *ops = vc->backend->ops;
     const voice_backend_status_t status = ops->status(vc->backend);
     vc->mic = status == VOICE_BACKEND_READY ? VOICE_MIC_READY : (status == VOICE_BACKEND_RESTRICTED ? VOICE_MIC_RESTRICTED : VOICE_MIC_UNAVAILABLE);
@@ -209,18 +218,24 @@ static void mic_update(voice_chat_t *vc) {
         vc->draining = false;
         vc->gate_open = false;
         vc->preroll_size = 0;
+        vc->ptt_spoke = false;
     } else if (!want && vc->recording) {
         ops->record(vc->backend, false);
         vc->recording = false;
         vc->draining = true;
-        vc->tail_sends = vc->transmitting && vc->mode == VOICE_MIC_PUSH_TO_TALK && !vc->mic_test && vc->mic == VOICE_MIC_READY;
+        vc->tail_s = VOICE_TAIL_MAX_S;
+        vc->tail_sends = vc->ptt_spoke;
     }
-    if (vc->draining && (vc->mode != VOICE_MIC_PUSH_TO_TALK || vc->mic_test)) vc->tail_sends = false; /* OFF or a mic test drops the tail */
+    if (vc->recording && vc->mode == VOICE_MIC_PUSH_TO_TALK && vc->talk_held && !vc->mic_test) vc->ptt_spoke = true;
+    /* OFF, a mic test, a lost microphone or no transport drop the tail */
+    if (vc->draining && (vc->mode != VOICE_MIC_PUSH_TO_TALK || vc->mic_test || vc->mic != VOICE_MIC_READY || vc->config.send == NULL)) vc->tail_sends = false;
+    if (vc->draining) vc->tail_s -= dt_s;
     uint8_t *payload = vc->packet + VOICE_WIRE_HEADER;
     for (uint32_t n = 0; n < VOICE_CAPTURE_PER_UPDATE && (vc->recording || vc->draining); ++n) {
         const uint32_t size = ops->capture(vc->backend, payload, VOICE_WIRE_PAYLOAD_MAX);
         if (size == 0u || size > VOICE_WIRE_PAYLOAD_MAX) {
-            vc->draining = false;
+            /* An empty capture is only "nothing now" for a backend whose tail comes late. */
+            if (vc->draining && (size != 0u || ops->tail_pending == NULL || !ops->tail_pending(vc->backend) || vc->tail_s <= 0.0)) vc->draining = false;
             break;
         }
         const uint32_t frames = ops->decode(vc->backend, payload, size, vc->pcm, VOICE_BACKEND_DECODE_FRAMES);
@@ -237,7 +252,7 @@ static void mic_update(voice_chat_t *vc) {
                 send_own(vc, payload, size);
             }
             vc->preroll_size = 0;
-        } else {
+        } else if (!vc->mic_test && vc->mode == VOICE_MIC_VOICE_ACTIVATED) {
             memcpy(vc->preroll, payload, size);
             vc->preroll_size = size;
         }
@@ -255,7 +270,7 @@ static void mic_update(voice_chat_t *vc) {
 void voice_chat_update(voice_chat_t *vc, double dt_s) {
     if (vc == NULL) return;
     if (!(dt_s >= 0.0)) dt_s = 0.0;
-    mic_update(vc);
+    mic_update(vc, dt_s);
     for (uint8_t slot = 0; slot < VOICE_CHAT_PEERS_MAX; ++slot) {
         voice_peer_t *peer = &vc->peers[slot];
         if (!peer->present) continue;
@@ -266,7 +281,7 @@ void voice_chat_update(voice_chat_t *vc, double dt_s) {
         if (peer->blocked_query_s <= 0.0) {
             peer->blocked_query_s = VOICE_BLOCKED_REQUERY_S;
             const bool blocked = vc->backend->ops->blocked != NULL && vc->backend->ops->blocked(vc->backend, peer->identity);
-            if (blocked && !peer->blocked) peer_reset(peer);
+            if (blocked && !peer->blocked) peer_silence(peer);
             peer->blocked = blocked;
         }
         audio_feed_set_gain(peer->feed, vc->volume * peer->volume * peer->spatial_gain);
@@ -335,7 +350,7 @@ void voice_chat_receive(voice_chat_t *vc, uint8_t from, const void *data, uint32
 
 // #region settings and status
 void voice_chat_set_mic_mode(voice_chat_t *vc, voice_mic_mode_t mode) {
-    if (vc != NULL && mode >= VOICE_MIC_OFF && mode <= VOICE_MIC_VOICE_ACTIVATED) vc->mode = mode;
+    if (vc != NULL && (unsigned)mode <= (unsigned)VOICE_MIC_VOICE_ACTIVATED) vc->mode = mode;
 }
 
 void voice_chat_set_talk_held(voice_chat_t *vc, bool held) {
@@ -349,6 +364,10 @@ void voice_chat_set_gate(voice_chat_t *vc, float level) {
 void voice_chat_set_mic_test(voice_chat_t *vc, bool on, bool hear_self) {
     if (vc == NULL) return;
     if (!(on && hear_self)) audio_feed_clear(vc->peers[vc->config.self].feed);
+    if (on != vc->mic_test) {
+        vc->preroll_size = 0; /* a test packet never opens the gate's way out */
+        vc->gate_open = false;
+    }
     vc->mic_test = on;
     vc->hear_self = hear_self;
 }
@@ -364,7 +383,7 @@ void voice_chat_peer_set_volume(voice_chat_t *vc, uint8_t slot, float gain) {
 void voice_chat_peer_set_muted(voice_chat_t *vc, uint8_t slot, bool muted) {
     if (vc == NULL || slot >= VOICE_CHAT_PEERS_MAX) return;
     voice_peer_t *peer = &vc->peers[slot];
-    if (muted && !peer->muted) peer_reset(peer);
+    if (muted && !peer->muted) peer_silence(peer);
     peer->muted = muted;
 }
 

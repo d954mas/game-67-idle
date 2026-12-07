@@ -113,7 +113,7 @@ static void local_transmitting(voice_backend_t *backend, bool on) { ((local_back
 
 static void local_destroy(voice_backend_t *backend) { free(backend); }
 
-static const voice_backend_ops_t s_local_ops = {local_record, local_capture, local_decode, local_status, local_blocked, local_transmitting, local_destroy};
+static const voice_backend_ops_t s_local_ops = {local_record, local_capture, local_decode, local_status, local_blocked, local_transmitting, local_destroy, NULL};
 
 voice_backend_t *voice_backend_local_open(const voice_backend_local_config_t *config) {
     if (config == NULL || (config->source != VOICE_LOCAL_LOOP && config->source != VOICE_LOCAL_PUSH)) return NULL;

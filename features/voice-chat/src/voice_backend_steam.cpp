@@ -17,11 +17,15 @@ constexpr uint32 kDecodeRate = 48000; /* the mixer's rate: no resampling after S
 struct steam_backend {
     voice_backend_t base; /* first: the seam hands out this pointer */
     bool recording;
+    bool tail; /* stopped; GetVoice still answers until NotRecording */
     voice_backend_status_t status;
     uint8 drain[kOversizeDrain];
 };
 
 bool s_live;
+
+/* Every call checks: a game that stops Steam before closing voice must not crash on the way out. */
+bool live() { return steam_platform_ready() && SteamUser() != nullptr && SteamFriends() != nullptr; }
 
 void note(steam_backend *b, EVoiceResult result) {
     if (result == k_EVoiceResultRestricted) b->status = VOICE_BACKEND_RESTRICTED;
@@ -30,8 +34,9 @@ void note(steam_backend *b, EVoiceResult result) {
 
 void steam_record(voice_backend_t *backend, bool on) {
     steam_backend *b = reinterpret_cast<steam_backend *>(backend);
-    if (on == b->recording) return;
+    if (on == b->recording || !live()) return;
     b->recording = on;
+    b->tail = !on;
     if (on) {
         SteamUser()->StartVoiceRecording();
     } else {
@@ -41,9 +46,14 @@ void steam_record(voice_backend_t *backend, bool on) {
 
 uint32_t steam_capture(voice_backend_t *backend, uint8_t *out, uint32_t capacity) {
     steam_backend *b = reinterpret_cast<steam_backend *>(backend);
+    if (!live()) {
+        b->tail = false;
+        return 0;
+    }
     uint32 available = 0;
     EVoiceResult result = SteamUser()->GetAvailableVoice(&available);
     note(b, result);
+    if (result == k_EVoiceResultNotRecording || result == k_EVoiceResultRestricted || result == k_EVoiceResultNotInitialized) b->tail = false;
     if (result != k_EVoiceResultOK || available == 0) return 0;
     uint32 written = 0;
     result = SteamUser()->GetVoice(true, out, capacity, &written);
@@ -60,6 +70,7 @@ uint32_t steam_capture(voice_backend_t *backend, uint8_t *out, uint32_t capacity
 
 uint32_t steam_decode(voice_backend_t *backend, const uint8_t *data, uint32_t size, int16_t *pcm, uint32_t capacity_frames) {
     (void)backend;
+    if (!live()) return 0;
     uint32 written = 0;
     const EVoiceResult result = SteamUser()->DecompressVoice(data, size, pcm, capacity_frames * 2u, &written, kDecodeRate);
     return result == k_EVoiceResultOK ? written / 2u : 0u;
@@ -69,28 +80,32 @@ voice_backend_status_t steam_status(voice_backend_t *backend) { return reinterpr
 
 bool steam_blocked(voice_backend_t *backend, uint64_t identity) {
     (void)backend;
+    if (!live()) return false;
     const EFriendRelationship relation = SteamFriends()->GetFriendRelationship(CSteamID(static_cast<uint64>(identity)));
     return relation == k_EFriendRelationshipIgnored || relation == k_EFriendRelationshipIgnoredFriend;
 }
 
 void steam_transmitting(voice_backend_t *backend, bool on) {
     (void)backend;
+    if (!live()) return;
     SteamFriends()->SetInGameVoiceSpeaking(SteamUser()->GetSteamID(), on);
 }
 
 void steam_destroy(voice_backend_t *backend) {
     steam_backend *b = reinterpret_cast<steam_backend *>(backend);
-    if (b->recording) SteamUser()->StopVoiceRecording();
+    if (b->recording && live()) SteamUser()->StopVoiceRecording();
     s_live = false;
     free(b);
 }
 
-const voice_backend_ops_t kSteamOps = {steam_record, steam_capture, steam_decode, steam_status, steam_blocked, steam_transmitting, steam_destroy};
+bool steam_tail_pending(voice_backend_t *backend) { return reinterpret_cast<steam_backend *>(backend)->tail; }
+
+const voice_backend_ops_t kSteamOps = {steam_record, steam_capture, steam_decode, steam_status, steam_blocked, steam_transmitting, steam_destroy, steam_tail_pending};
 
 } // namespace
 
 extern "C" voice_backend_t *voice_backend_steam_open(void) {
-    if (s_live || !steam_platform_ready() || SteamUser() == nullptr || SteamFriends() == nullptr) return nullptr;
+    if (s_live || !live()) return nullptr;
     steam_backend *b = static_cast<steam_backend *>(calloc(1, sizeof(steam_backend)));
     if (b == nullptr) return nullptr;
     b->base.ops = &kSteamOps;

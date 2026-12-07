@@ -85,7 +85,7 @@ static uint32_t marked_decode(voice_backend_t *b, const uint8_t *data, uint32_t 
     return frames;
 }
 
-static const voice_backend_ops_t s_marked_ops = {inner_record, inner_capture, marked_decode, inner_status, NULL, inner_transmitting, inner_destroy};
+static const voice_backend_ops_t s_marked_ops = {inner_record, inner_capture, marked_decode, inner_status, NULL, inner_transmitting, inner_destroy, NULL};
 
 static void push_marked(side_t *side, uint32_t frames) {
     for (uint32_t i = 0; i < frames; ++i) s_pcm[i] = (int16_t)(((uint32_t)side->slot << 12) | (((side->pushed + i) / VOICE_LOCAL_PACKET_FRAMES) & 0xFFFu));
@@ -356,7 +356,7 @@ static void steamish_transmitting(voice_backend_t *b, bool on) { ((steamish_t *)
 
 static void steamish_destroy(voice_backend_t *b) { (void)b; }
 
-static const voice_backend_ops_t s_steamish_ops = {steamish_record, steamish_capture, steamish_decode, steamish_status, NULL, steamish_transmitting, steamish_destroy};
+static const voice_backend_ops_t s_steamish_ops = {steamish_record, steamish_capture, steamish_decode, steamish_status, NULL, steamish_transmitting, steamish_destroy, NULL};
 static steamish_t s_steamish[SIDES];
 
 static voice_backend_t *steamish_open(uint8_t slot) {

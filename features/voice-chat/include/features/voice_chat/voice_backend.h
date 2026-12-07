@@ -34,7 +34,7 @@ typedef enum voice_backend_status {
 } voice_backend_status_t;
 
 typedef struct voice_backend_ops {
-    /* Off: capture keeps answering until the recorded tail is out. */
+    /* Off: capture keeps handing out the recorded tail; see tail_pending. */
     void (*record)(voice_backend_t *backend, bool on);
     /* One whole packet of at most `capacity` bytes; 0: none now. */
     uint32_t (*capture)(voice_backend_t *backend, uint8_t *out, uint32_t capacity);
@@ -44,6 +44,9 @@ typedef struct voice_backend_ops {
     bool (*blocked)(voice_backend_t *backend, uint64_t identity); /* NULL: nobody is blocked */
     void (*transmitting)(voice_backend_t *backend, bool on);      /* NULL: no platform hint */
     void (*destroy)(voice_backend_t *backend);
+    /* After a stop: true while the tail is still coming, so an empty capture means "not yet".
+       NULL: the tail is out at the first empty capture. */
+    bool (*tail_pending)(voice_backend_t *backend);
 } voice_backend_ops_t;
 
 struct voice_backend {
