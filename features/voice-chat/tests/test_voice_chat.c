@@ -67,11 +67,14 @@ static uint32_t mail_to(uint8_t to) {
     return count;
 }
 
-static void open_star(uint32_t count, bool with_send) {
+enum { NO_MIC_SLOT = 0xFF };
+
+/* `mic_slot` records from the injected microphone; every other slot speaks pushed PCM. */
+static void open_star_with(uint32_t count, bool with_send, uint8_t mic_slot) {
     for (uint8_t slot = 0; slot < count; ++slot) {
         end_t *end = &s_ends[slot];
         end->slot = slot;
-        end->mic = voice_backend_local_open(&(voice_backend_local_config_t){.source = VOICE_LOCAL_PUSH});
+        end->mic = voice_backend_local_open(&(voice_backend_local_config_t){.source = slot == mic_slot ? VOICE_LOCAL_MIC : VOICE_LOCAL_PUSH});
         TEST_ASSERT_NOT_NULL(end->mic);
         end->vc = voice_chat_open(&(voice_chat_config_t){
             .backend = end->mic, .self = slot, .hub = 0, .relay = slot == 0, .send = with_send ? mail_send : NULL, .context = end});
@@ -81,6 +84,8 @@ static void open_star(uint32_t count, bool with_send) {
         for (uint8_t b = 0; b < count; ++b) voice_chat_peer_add(s_ends[a].vc, b, 100u + b);
     }
 }
+
+static void open_star(uint32_t count, bool with_send) { open_star_with(count, with_send, NO_MIC_SLOT); }
 
 static void close_star(void) {
     for (uint32_t i = 0; i < ENDS; ++i) {
@@ -607,6 +612,109 @@ void test_falloff_falls_monotonically_inside_its_floor_and_pans_by_side(void) {
 }
 // #endregion
 
+// #region the microphone source
+static void mic_say(int16_t value, uint32_t frames) {
+    for (uint32_t i = 0; i < frames; ++i) s_pcm[i] = value;
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_deliver(s_pcm, frames));
+}
+
+static uint32_t frames_sent_by(uint8_t slot, int16_t value) {
+    uint32_t frames = 0;
+    for (uint32_t i = 0; i < s_mail_count; ++i) {
+        const mail_t *mail = &s_mail[i];
+        if (mail->from != slot) continue;
+        for (uint32_t at = VOICE_WIRE_HEADER; at + 1u < mail->size; at += 2u) {
+            TEST_ASSERT_EQUAL_INT16(value, (int16_t)(uint16_t)(mail->bytes[at] | (mail->bytes[at + 1u] << 8)));
+            frames++;
+        }
+    }
+    return frames;
+}
+
+static void test_push_to_talk_opens_the_microphone_only_while_held(void) {
+    open_star_with(2, true, 1);
+    voice_chat_set_mic_mode(s_ends[1].vc, VOICE_MIC_PUSH_TO_TALK);
+    step();
+    TEST_ASSERT_FALSE(audio_miniaudio_test_mic_running());
+    TEST_ASSERT_EQUAL_UINT32(0, audio_miniaudio_test_mic_opens());
+
+    voice_chat_set_talk_held(s_ends[1].vc, true);
+    step();
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_running());
+    mic_say(9000, 2u * PACKET + 40u);
+    step();
+    TEST_ASSERT_EQUAL_UINT32(2u * PACKET, frames_sent_by(1, 9000));
+
+    voice_chat_set_talk_held(s_ends[1].vc, false);
+    step();
+    TEST_ASSERT_FALSE(audio_miniaudio_test_mic_running());
+    TEST_ASSERT_EQUAL_UINT32(2u * PACKET + 40u, frames_sent_by(1, 9000)); /* the tail, short packet included */
+    TEST_ASSERT_EQUAL_UINT32(1, audio_miniaudio_test_mic_opens());
+    TEST_ASSERT_EQUAL_INT(VOICE_MIC_READY, voice_chat_status(s_ends[1].vc).mic);
+}
+
+static void test_a_missing_or_lost_microphone_reads_unavailable_until_one_is_back(void) {
+    audio_miniaudio_test_mic_set_devices(0);
+    open_star_with(2, true, 1);
+    voice_chat_set_mic_mode(s_ends[1].vc, VOICE_MIC_VOICE_ACTIVATED);
+    step();
+    step();
+    TEST_ASSERT_EQUAL_INT(VOICE_MIC_UNAVAILABLE, voice_chat_status(s_ends[1].vc).mic);
+    TEST_ASSERT_FALSE(voice_chat_status(s_ends[1].vc).recording);
+    voice_backend_local_advance(s_ends[1].mic, 2.0);
+    step();
+    TEST_ASSERT_EQUAL_INT(VOICE_MIC_UNAVAILABLE, voice_chat_status(s_ends[1].vc).mic); /* still none listed */
+
+    audio_miniaudio_test_mic_set_devices(1);
+    step();
+    TEST_ASSERT_FALSE(audio_miniaudio_test_mic_running()); /* not before the retry is due */
+    voice_backend_local_advance(s_ends[1].mic, 2.0);
+    step();
+    TEST_ASSERT_EQUAL_INT(VOICE_MIC_READY, voice_chat_status(s_ends[1].vc).mic);
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_running());
+
+    audio_miniaudio_test_mic_lose();
+    step();
+    step();
+    TEST_ASSERT_EQUAL_INT(VOICE_MIC_UNAVAILABLE, voice_chat_status(s_ends[1].vc).mic);
+    voice_backend_local_advance(s_ends[1].mic, 2.0);
+    step();
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_running());
+    TEST_ASSERT_EQUAL_UINT32(2, audio_miniaudio_test_mic_opens());
+}
+
+static void test_a_refused_microphone_stays_unavailable_and_is_never_reopened(void) {
+    audio_miniaudio_test_mic_set_outcome(AUDIO_MIC_DENIED);
+    open_star_with(2, true, 1);
+    voice_chat_set_mic_mode(s_ends[1].vc, VOICE_MIC_VOICE_ACTIVATED);
+    step();
+    step();
+    TEST_ASSERT_EQUAL_INT(VOICE_MIC_UNAVAILABLE, voice_chat_status(s_ends[1].vc).mic);
+    audio_miniaudio_test_mic_set_outcome(AUDIO_MIC_RECORDING);
+    voice_backend_local_advance(s_ends[1].mic, 10.0);
+    step();
+    TEST_ASSERT_EQUAL_INT(VOICE_MIC_UNAVAILABLE, voice_chat_status(s_ends[1].vc).mic);
+    TEST_ASSERT_EQUAL_UINT32(0, audio_miniaudio_test_mic_opens());
+}
+
+static void test_a_microphone_backlog_keeps_only_the_newest_200_ms(void) {
+    voice_backend_t *mic = voice_backend_local_open(&(voice_backend_local_config_t){.source = VOICE_LOCAL_MIC});
+    TEST_ASSERT_NOT_NULL(mic);
+    mic->ops->record(mic, true);
+    for (uint32_t i = 0; i < 48000u; ++i) s_pcm[i] = (int16_t)(i / PACKET);
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_deliver(s_pcm, 48000u));
+    uint8_t packet[VOICE_BACKEND_PACKET_MAX];
+    uint32_t packets = 0;
+    for (uint32_t size; (size = mic->ops->capture(mic, packet, sizeof(packet))) != 0u; ++packets) {
+        TEST_ASSERT_EQUAL_UINT32(PACKET * 2u, size);
+        TEST_ASSERT_EQUAL_INT16((int16_t)(80u + packets), (int16_t)(uint16_t)(packet[0] | (packet[1] << 8)));
+    }
+    TEST_ASSERT_EQUAL_UINT32(20, packets); /* 9600 frames */
+    mic->ops->destroy(mic);
+    TEST_ASSERT_FALSE(audio_miniaudio_test_mic_running()); /* destroy closes it */
+}
+// #endregion
+
 // #region contract on the local backend
 static const int16_t s_clip[2400] = {1000, -1000, 2000};
 
@@ -617,6 +725,20 @@ static voice_backend_t *local_open(void *context) {
 
 static void local_speak(void *context, voice_backend_t *backend, double seconds) {
     (void)context;
+    voice_backend_local_advance(backend, seconds);
+}
+
+static voice_backend_t *mic_open(void *context) {
+    (void)context;
+    return voice_backend_local_open(&(voice_backend_local_config_t){.source = VOICE_LOCAL_MIC});
+}
+
+/* The injected device delivers while open; closed, the sound goes nowhere, as a real one's does. */
+static void mic_speak(void *context, voice_backend_t *backend, double seconds) {
+    (void)context;
+    const uint32_t frames = (uint32_t)(seconds * 48000.0 + 0.5);
+    for (uint32_t i = 0; i < frames; ++i) s_pcm[i] = (int16_t)(i % 2u == 0u ? 3000 : -3000);
+    (void)audio_miniaudio_test_mic_deliver(s_pcm, frames);
     voice_backend_local_advance(backend, seconds);
 }
 // #endregion
@@ -642,7 +764,13 @@ int main(void) {
     RUN_TEST(test_a_push_to_talk_tap_released_before_its_first_packet_still_goes_out);
     RUN_TEST(test_a_late_tail_is_waited_for_and_a_stuck_one_is_not);
     RUN_TEST(test_falloff_falls_monotonically_inside_its_floor_and_pans_by_side);
+    RUN_TEST(test_push_to_talk_opens_the_microphone_only_while_held);
+    RUN_TEST(test_a_missing_or_lost_microphone_reads_unavailable_until_one_is_back);
+    RUN_TEST(test_a_refused_microphone_stays_unavailable_and_is_never_reopened);
+    RUN_TEST(test_a_microphone_backlog_keeps_only_the_newest_200_ms);
     voice_backend_contract_use(&(voice_backend_contract_env_t){.open = local_open, .speak = local_speak, .settle_s = 0.05});
+    voice_backend_contract_run_all();
+    voice_backend_contract_use(&(voice_backend_contract_env_t){.open = mic_open, .speak = mic_speak, .settle_s = 0.05});
     voice_backend_contract_run_all();
     return UNITY_END();
 }

@@ -20,7 +20,7 @@ behind the same seam.
 |---|---|
 | `include/features/voice_chat/voice_chat.h` | `voice_chat_open/close`, `peer_add/remove`, `update` (every render frame), `receive` (untrusted bytes), mic mode, push-to-talk, gate, mic test, volumes, mute, spatial gain and pan, polled status, peer status, stats. |
 | `include/features/voice_chat/voice_backend.h` | `voice_backend_ops_t`: record, capture (one whole encoded packet), decode (mono 48 kHz), status, blocked, transmitting hint, destroy, and `tail_pending` for a backend whose stop tail comes late; codec ids. |
-| `include/features/voice_chat/voice_backend_local.h` | PCM16 mono 48 kHz in 10 ms packets from a looped clip or pushed PCM, on a manual or wall clock; fakes no-mic, restricted and blocked. No microphone. |
+| `include/features/voice_chat/voice_backend_local.h` | PCM16 mono 48 kHz in 10 ms packets from the real microphone (`VOICE_LOCAL_MIC`, audio-core `mic.h`, open only while recording), a looped clip or pushed PCM, on a manual or wall clock; fakes no-mic, restricted and blocked. |
 | `include/features/voice_chat/voice_backend_steam.h` | `voice_backend_steam_open`: Steam Voice (record, encode, decode at 48 kHz, Ignored/IgnoredFriend as blocked, `SetInGameVoiceSpeaking` as the hint); one instance per process; NULL without the SDK or before `steam_platform_ready()`. Compiled, not yet run against a live client or a microphone. |
 | `include/features/voice_chat/voice_falloff.h` | `voice_falloff_eval`: distance to gain (linear in dB down to a floor) and side to pan (growing with distance, capped). |
 | `voice_chat.cmake` | `voice_chat_attach(<host> [<audio_target>])`. |
@@ -67,7 +67,11 @@ Behaviour:
   its drop on OFF and mic test, mute and block keeping the sequence, the hint dropped on every exit, the hub's stamp on a copy and no
   echo, the hub's own voice to every guest, mute while relaying, block and its
   re-query, mic test playback, no audio device, bad configs, falloff invariants;
-  then the backend contract on the local backend.
+  the microphone source on an injected device (push-to-talk opens it only while
+  held and sends the tail; a missing or lost device reads unavailable and is
+  found again; a refused one is never reopened; a backlog keeps the newest
+  200 ms); then the backend contract on the local backend's looped clip and on
+  its microphone source.
 - `test_voice_chat_sim` (`core`): a host and three guests seated by coop-net on
   `net_link_sim`, voice on the extra lane as a game wires it, audio built with 32
   feeds and mixed in lockstep. Over loss, duplicates, reorder and a cut path, each
@@ -99,7 +103,7 @@ mandatory SemVer:
 - MAJOR: breaking public API, wire, seam or observable behaviour changes.
 
 The wire carries its own version; a change to the layout bumps
-`VOICE_WIRE_VERSION` and the golden. Needs audio-core 1.5.0 feeds, and coop-net
+`VOICE_WIRE_VERSION` and the golden. Needs audio-core 1.6.0 feeds and microphone, and coop-net
 0.9.0 extra lanes and net-link 0.5.0 `NET_LINK_SEND_NO_DELAY` when voice rides a
 coop session. Native only: no web backend and no web feeds.
 
@@ -115,3 +119,15 @@ coop session. Native only: no web backend and no web feeds.
   its own curve), settings, UI and copy.
 
 See `INSTALL.md` for wiring.
+
+## Version history
+
+- `0.2.0`: the local backend records the real microphone (`VOICE_LOCAL_MIC`,
+  `mic_device`) through audio-core 1.6.0 `mic.h`: the device runs only while
+  recording, speech older than 200 ms is dropped, a missing or lost device
+  reads `NO_MIC` and is looked for again every 2 s of the backend's clock, a
+  refused one stays `NO_MIC` until the backend is reopened.
+  `voice_chat_attach` turns on `AUDIO_CORE_MIC_ENABLED`; MANUAL
+  `voice_backend_local_advance` now moves the clock for every source.
+- `0.1.0`: session core, wire, backend seam and contract, local and Steam
+  backends, falloff helper.

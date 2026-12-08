@@ -255,8 +255,8 @@ possibility, not a feature.
   stand: up to four worlds in one process over `net_link_sim`, scenes as data,
   text scenarios of actions and network conditions, metrics as JSON and
   end-of-run invariants. [Install](body-sync/INSTALL.md).
-- [Voice chat](voice-chat/README.md) (`L2`, `0.1.0`, opt-in, native only, depends
-  on `audio-core` feeds; on a coop session, `coop-net` extra lanes and `net-link`
+- [Voice chat](voice-chat/README.md) (`L2`, `0.2.0`, opt-in, native only, depends
+  on `audio-core` feeds and microphone; on a coop session, `coop-net` extra lanes and `net-link`
   `NO_DELAY`): in-game voice for up to eight players in a host-relayed star over a
   transport the game supplies. Session core with gate, push-to-talk tail, mute,
   block and polled status; 4-byte wire; a platform backend seam with a contract

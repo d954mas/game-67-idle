@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "voice-chat",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "title": "Voice chat",
   "status": "opt-in",
   "kind": "gameplay-infrastructure",
@@ -12,7 +12,7 @@
     "features/voice-chat"
   ],
   "dependencies": [
-    "features/audio-core 1.5.0 feeds",
+    "features/audio-core 1.6.0 feeds and microphone",
     "features/coop-net 0.9.0 extra lanes and features/net-link 0.5.0 NO_DELAY when voice rides a coop session"
   ],
   "provides": [
@@ -21,10 +21,10 @@
     "volume, per-peer volume, mute, platform block, spatial gain and pan per speaker",
     "voice_chat_status / peer_status / stats: polled state for a HUD and an overlay",
     "voice_backend_ops_t and voice_backend_contract: the platform seam and its cases",
-    "voice_backend_local: PCM16 48 kHz from a looped clip or pushed PCM",
+    "voice_backend_local: PCM16 48 kHz from the real microphone (audio-core mic.h), a looped clip or pushed PCM",
     "voice_backend_steam_open: Steam Voice behind the seam when steam-platform has the SDK (compiled; not yet run live)",
     "voice_falloff_eval: distance and side to gain and pan",
-    "voice_chat_attach: CMake wiring that turns on audio-core feeds"
+    "voice_chat_attach: CMake wiring that turns on audio-core feeds and microphone"
   ],
   "manuals": {
     "contract": "features/voice-chat/README.md",

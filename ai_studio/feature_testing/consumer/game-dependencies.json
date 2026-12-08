@@ -98,8 +98,8 @@
     {
       "id": "voice-chat",
       "source": "features/voice-chat",
-      "version": "0.1.0",
-      "compatibility": "validated in the consumer's native build and on the simulator: wire refusals and its golden, sequence order, gate, push-to-talk tail, platform hint on every exit, relay stamp and no echo, mute and block, mic test, no audio device; four endpoints on a coop session's extra lane over loss, duplicates, reorder and a cut path play each speaker in order within the cap, replay from a seed, play a 50 ms tap, and hold no more state than paint alone on a 48 KB/s path; the backend contract on the local backend."
+      "version": "0.2.0",
+      "compatibility": "validated in the consumer's native build and on the simulator: wire refusals and its golden, sequence order, gate, push-to-talk tail, platform hint on every exit, relay stamp and no echo, mute and block, mic test, no audio device; four endpoints on a coop session's extra lane over loss, duplicates, reorder and a cut path play each speaker in order within the cap, replay from a seed, play a 50 ms tap, and hold no more state than paint alone on a 48 KB/s path; the microphone source on an injected device (open only while recording, tail, missing, lost and refused devices, 200 ms backlog); the backend contract on the local backend's looped clip and microphone source."
     },
     {
       "id": "body-sync",

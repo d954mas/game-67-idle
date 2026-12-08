@@ -1,5 +1,7 @@
 #include "features/voice_chat/voice_backend_local.h"
 
+#include "features/audio/mic.h"
+
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -9,8 +11,11 @@ enum {
     LOCAL_PACKET_BYTES = VOICE_LOCAL_PACKET_FRAMES * 2,
     LOCAL_WAITING_MAX = LOCAL_RATE / VOICE_LOCAL_PACKET_FRAMES, /* one second of packets */
     LOCAL_PUSH_FRAMES = 65536,                                  /* power of two, over one second */
+    LOCAL_MIC_BACKLOG = LOCAL_RATE / 5,                         /* 200 ms: older speech is stale */
 };
+#define LOCAL_MIC_RETRY_S 2.0
 _Static_assert(LOCAL_PACKET_BYTES <= VOICE_BACKEND_PACKET_MAX, "a packet fits the seam");
+_Static_assert(AUDIO_MIC_RATE == LOCAL_RATE, "mic frames are packet frames");
 
 typedef struct local_backend {
     voice_backend_t base; /* first: the seam hands out this pointer */
@@ -26,6 +31,9 @@ typedef struct local_backend {
     double wall_s;
     uint32_t push_read; /* PUSH: ring cursors, wrapping */
     uint32_t push_write;
+    double clock_s;                  /* MANUAL: time advanced so far */
+    audio_mic_status_t mic_failure;  /* MIC: why the device last failed; CLOSED while it is fine */
+    double mic_retry_at;             /* MIC: when a missing device is looked for again */
     int16_t push[LOCAL_PUSH_FRAMES];
 } local_backend_t;
 
@@ -54,10 +62,41 @@ static void put_le16(uint8_t *out, int16_t value) {
     out[1] = (uint8_t)((uint16_t)value >> 8);
 }
 
+static double backend_now(const local_backend_t *b) { return b->config.clock == VOICE_LOCAL_WALL ? wall_now() : b->clock_s; }
+
+static void mic_failed(local_backend_t *b, audio_mic_status_t status) {
+    if (b->mic_failure != AUDIO_MIC_CLOSED) return;
+    b->mic_failure = status;
+    b->mic_retry_at = backend_now(b) + LOCAL_MIC_RETRY_S;
+}
+
+static uint32_t mic_capture(local_backend_t *b, uint8_t *out) {
+    if (b->recording) {
+        const audio_mic_status_t status = audio_mic_status();
+        if (status != AUDIO_MIC_RECORDING) mic_failed(b, status);
+        const uint32_t queued = audio_mic_queued();
+        if (queued > LOCAL_MIC_BACKLOG) (void)audio_mic_skip(queued - LOCAL_MIC_BACKLOG);
+    }
+    const uint32_t queued = audio_mic_queued();
+    if (b->recording && queued < VOICE_LOCAL_PACKET_FRAMES) return 0; /* only a stop flushes a short packet */
+    int16_t pcm[VOICE_LOCAL_PACKET_FRAMES];
+    const uint32_t frames = audio_mic_read(pcm, VOICE_LOCAL_PACKET_FRAMES);
+    for (uint32_t i = 0; i < frames; ++i) put_le16(out + i * 2u, pcm[i]);
+    return frames * 2u;
+}
+
 static void local_record(voice_backend_t *backend, bool on) {
     local_backend_t *b = (local_backend_t *)backend;
     if (on == b->recording) return;
     b->recording = on;
+    if (b->config.source == VOICE_LOCAL_MIC) {
+        if (!on) {
+            audio_mic_close(); /* what it recorded stays readable: the tail */
+        } else {
+            const audio_mic_status_t status = audio_mic_open(b->config.mic_device);
+            if (status != AUDIO_MIC_RECORDING) mic_failed(b, status);
+        }
+    }
     if (!on) return;
     b->unpacked_s = 0.0;
     b->loop_at = 0;
@@ -68,6 +107,7 @@ static void local_record(voice_backend_t *backend, bool on) {
 static uint32_t local_capture(voice_backend_t *backend, uint8_t *out, uint32_t capacity) {
     local_backend_t *b = (local_backend_t *)backend;
     if (out == NULL || capacity < LOCAL_PACKET_BYTES) return 0;
+    if (b->config.source == VOICE_LOCAL_MIC) return mic_capture(b, out);
     if (b->config.source == VOICE_LOCAL_PUSH) {
         const uint32_t queued = b->push_write - b->push_read;
         uint32_t frames = queued < VOICE_LOCAL_PACKET_FRAMES ? queued : VOICE_LOCAL_PACKET_FRAMES;
@@ -99,7 +139,25 @@ static uint32_t local_decode(voice_backend_t *backend, const uint8_t *data, uint
     return frames;
 }
 
-static voice_backend_status_t local_status(voice_backend_t *backend) { return ((local_backend_t *)backend)->status; }
+static voice_backend_status_t local_status(voice_backend_t *backend) {
+    local_backend_t *b = (local_backend_t *)backend;
+    if (b->status != VOICE_BACKEND_READY || b->config.source != VOICE_LOCAL_MIC) return b->status;
+    if (b->recording) {
+        const audio_mic_status_t status = audio_mic_status();
+        if (status != AUDIO_MIC_RECORDING) mic_failed(b, status);
+    }
+    if (b->mic_failure == AUDIO_MIC_CLOSED) return VOICE_BACKEND_READY;
+    /* Listing devices never opens one, so looking again is private; a refusal waits for the
+       player to change the OS setting and reopen voice. */
+    if (!b->recording && b->mic_failure != AUDIO_MIC_DENIED && backend_now(b) >= b->mic_retry_at) {
+        if (audio_mic_devices(NULL, 0) > 0u) {
+            b->mic_failure = AUDIO_MIC_CLOSED;
+            return VOICE_BACKEND_READY;
+        }
+        b->mic_retry_at = backend_now(b) + LOCAL_MIC_RETRY_S;
+    }
+    return VOICE_BACKEND_NO_MIC;
+}
 
 static bool local_blocked(voice_backend_t *backend, uint64_t identity) {
     const local_backend_t *b = (const local_backend_t *)backend;
@@ -111,12 +169,16 @@ static bool local_blocked(voice_backend_t *backend, uint64_t identity) {
 
 static void local_transmitting(voice_backend_t *backend, bool on) { ((local_backend_t *)backend)->hint = on; }
 
-static void local_destroy(voice_backend_t *backend) { free(backend); }
+static void local_destroy(voice_backend_t *backend) {
+    const local_backend_t *b = (const local_backend_t *)backend;
+    if (b->config.source == VOICE_LOCAL_MIC && b->recording) audio_mic_close();
+    free(backend);
+}
 
 static const voice_backend_ops_t s_local_ops = {local_record, local_capture, local_decode, local_status, local_blocked, local_transmitting, local_destroy, NULL};
 
 voice_backend_t *voice_backend_local_open(const voice_backend_local_config_t *config) {
-    if (config == NULL || (config->source != VOICE_LOCAL_LOOP && config->source != VOICE_LOCAL_PUSH)) return NULL;
+    if (config == NULL || (config->source != VOICE_LOCAL_LOOP && config->source != VOICE_LOCAL_PUSH && config->source != VOICE_LOCAL_MIC)) return NULL;
     if (config->clock != VOICE_LOCAL_MANUAL && config->clock != VOICE_LOCAL_WALL) return NULL;
     if (config->source == VOICE_LOCAL_LOOP && (config->loop == NULL || config->loop_frames == 0u)) return NULL;
     local_backend_t *b = (local_backend_t *)calloc(1, sizeof(*b));
@@ -139,7 +201,9 @@ uint32_t voice_backend_local_push(voice_backend_t *backend, const int16_t *pcm, 
 
 void voice_backend_local_advance(voice_backend_t *backend, double seconds) {
     local_backend_t *b = (local_backend_t *)backend;
-    if (b != NULL && b->config.source == VOICE_LOCAL_LOOP && b->config.clock == VOICE_LOCAL_MANUAL) loop_pass(b, seconds);
+    if (b == NULL || b->config.clock != VOICE_LOCAL_MANUAL || !(seconds > 0.0)) return;
+    b->clock_s += seconds;
+    if (b->config.source == VOICE_LOCAL_LOOP) loop_pass(b, seconds);
 }
 
 void voice_backend_local_set_status(voice_backend_t *backend, voice_backend_status_t status) {
