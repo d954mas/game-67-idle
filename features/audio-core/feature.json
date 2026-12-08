@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "audio-core",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "title": "Audio Core",
   "status": "reusable",
   "kind": "gameplay-infrastructure",
@@ -18,7 +18,7 @@
   ],
   "commands": {
     "test_web": "node --test features/audio-core/tests/test_audio_web_library.mjs",
-    "test_native": "cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_audio_core test_audio_resource test_audio_backend_native test_audio_backend_native_feed test_game_audio",
+    "test_native": "cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_audio_core test_audio_resource test_audio_backend_native test_audio_backend_native_feed test_audio_backend_native_mic test_game_audio",
     "test_browser": "powershell -NoProfile -Command \"$env:AUDIO_SMOKE_HEADED='1'; $env:AUDIO_SMOKE_BROWSER_CHANNEL='chrome'; node features/audio-core/tests/browser_smoke.mjs ai_studio/feature_testing/consumer/build/wasm-audio-smoke/bin\""
   },
   "provides": [
@@ -30,7 +30,8 @@
     "replaceable private native and web backend boundary",
     "optional native development post-mix PCM capture with bounded queue and overflow reporting",
     "lockstep offline capture mixed on the main thread per game step",
-    "optional native push-PCM feeds with jitter-buffer start, latency cap, gain and pan ramps"
+    "optional native push-PCM feeds with jitter-buffer start, latency cap, gain and pan ramps",
+    "optional native microphone input: default or listed device, mono int16 48 kHz lock-free ring, meter, status codes"
   ],
   "manuals": {
     "contract": "features/audio-core/README.md",
@@ -52,6 +53,7 @@
       "test_audio_resource",
       "test_audio_backend_native",
       "test_audio_backend_native_feed",
+      "test_audio_backend_native_mic",
       "test_game_audio",
       "test_audio_web_library"
     ]

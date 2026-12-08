@@ -72,6 +72,39 @@ keeps its previous playback path.
 The engine pulls a feed in reads of up to 512 frames (about 11 ms), so a start
 or a cap lands on a read: a feed's latency is its queue plus up to one read.
 
+## Native microphone
+
+`AUDIO_CORE_MIC_ENABLED=1` adds `features/audio/mic.h` to the native miniaudio
+backend: one input device at a time (the system default, followed when it
+changes, or an entry of `audio_mic_devices`), delivered as mono int16 at
+48 kHz, the feed rate. The device thread converts, copies into a fixed
+lock-free ring of `AUDIO_MIC_FRAMES` (65536, 1.37 s) and updates the meter;
+it never allocates or blocks. The game thread reads whole frames
+(`audio_mic_read`, `audio_mic_skip`, `audio_mic_queued`), and
+`audio_mic_meter` gives the RMS of the last device block and the peak since
+the previous call, both 0..1.
+
+The device runs only between `audio_mic_open` and `audio_mic_close`, so the OS
+microphone indicator tells the truth. Open allocates and may take tens of
+milliseconds; it empties the ring, meter and dropped count. Close keeps what
+was recorded readable until the next open, for the tail. A full ring keeps
+the oldest frames and counts the rest in `audio_mic_dropped`. Status codes:
+`CLOSED`, `RECORDING`, `NO_DEVICE`, `DENIED` (OS privacy refusal), `LOST` (the
+device stopped by itself, e.g. unplugged) and `FAILED` (no audio, or the device
+would not start). Audio shutdown closes the microphone.
+
+Native only: `mic.h` refuses an Emscripten build with the flag; a web
+microphone (getUserMedia and an AudioWorklet) is not written yet. Tests use an
+injected device (`audio_miniaudio_test_mic_*` in no-device builds), never a
+real input. `examples/mic_check` is the hand-run check against a real
+microphone; it opens the device, so no test lane builds or runs it:
+
+```powershell
+cmake -S features/audio-core/examples/mic_check -B tmp/mic_check -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_BUILD_TYPE=Release
+cmake --build tmp/mic_check
+tmp/mic_check/mic_check.exe --seconds 3 --wav tmp/mic_check/take.wav
+```
+
 ## Streamed clips
 
 `audio_clip_load` decodes a clip whole: right for short cues, which then start
@@ -207,6 +240,11 @@ See `INSTALL.md` for wiring, validation, and removal.
 
 ## Version history
 
+- `1.6.0`: optional native microphone (`AUDIO_CORE_MIC_ENABLED`,
+  `features/audio/mic.h`): default or listed input device, mono int16 48 kHz
+  lock-free ring, read/skip/queued, RMS and peak meter, dropped count, status
+  codes for no device, refusal, loss and failure; `examples/mic_check` for a
+  real device by hand. Builds without the flag are unchanged.
 - `1.5.0`: optional native push-PCM feeds (`AUDIO_CORE_FEED_ENABLED`,
   `features/audio/feed.h`): fixed slots created at init, start threshold and
   deadline, latency cap keeping the newest frames, gain and pan ramps,

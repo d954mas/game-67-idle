@@ -58,6 +58,20 @@ bool audio_miniaudio_test_stream_parked(uint32_t voice);
 uint64_t audio_miniaudio_test_stream_cursor(uint32_t voice);
 /* Reads a streamed voice's own decoder at its source format, loop included. */
 uint64_t audio_miniaudio_test_stream_read(uint32_t voice, float *frames_out, uint64_t frames);
+#if defined(AUDIO_CORE_MIC_ENABLED) && AUDIO_CORE_MIC_ENABLED
+#include "features/audio/mic.h"
+/* The injected microphone; audio init resets it to one device that opens. */
+void audio_miniaudio_test_mic_set_devices(uint32_t count);
+/* What the next open meets: AUDIO_MIC_RECORDING, or the failure it reports. */
+void audio_miniaudio_test_mic_set_outcome(audio_mic_status_t outcome);
+/* Runs the device thread's push; false while the device is not running. */
+bool audio_miniaudio_test_mic_deliver(const int16_t *pcm, uint32_t frames);
+/* The device stops by itself, as an unplugged one does. */
+void audio_miniaudio_test_mic_lose(void);
+bool audio_miniaudio_test_mic_running(void);
+/* Opens that started the device since audio init. */
+uint32_t audio_miniaudio_test_mic_opens(void);
+#endif
 #endif
 
 #endif

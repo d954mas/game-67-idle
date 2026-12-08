@@ -332,6 +332,22 @@ if(NOT EMSCRIPTEN)
     add_test(NAME test_audio_backend_native_feed COMMAND test_audio_backend_native_feed)
     set_tests_properties(test_audio_backend_native_feed PROPERTIES LABELS "core")
 
+    # Microphone ring, meter and status through an injected device; never a real input.
+    add_executable(test_audio_backend_native_mic
+        "${AUDIO_CORE_TESTS}/test_audio_backend_native_mic.c"
+        "${AUDIO_CORE_SRC}/audio_backend_miniaudio.c"
+        "${AUDIO_CORE_SRC}/audio_miniaudio_impl.c")
+    target_link_libraries(test_audio_backend_native_mic PRIVATE audio_unity)
+    target_include_directories(test_audio_backend_native_mic PRIVATE "${AUDIO_CORE_SRC}" "${AUDIO_CORE_VENDOR}" "${AUDIO_CORE_INC}")
+    target_compile_definitions(test_audio_backend_native_mic PRIVATE
+        AUDIO_MINIAUDIO_TEST_NO_DEVICE=1 AUDIO_CORE_MIC_ENABLED=1 _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(test_audio_backend_native_mic PRIVATE -UUNITY_EXCLUDE_FLOAT)
+    audio_core_link_native_systems(test_audio_backend_native_mic)
+    nt_set_warning_flags(test_audio_backend_native_mic)
+    set_target_properties(test_audio_backend_native_mic PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    add_test(NAME test_audio_backend_native_mic COMMAND test_audio_backend_native_mic)
+    set_tests_properties(test_audio_backend_native_mic PROPERTIES LABELS "core")
+
     add_executable(test_game_audio tests/test_game_audio.c src/game_audio.c src/game_asset_paths.c)
     target_link_libraries(test_game_audio PRIVATE audio_unity nt_ui_interface nt_shared nt_log nt_hash)
     target_include_directories(test_game_audio PRIVATE

@@ -7,8 +7,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if (defined(AUDIO_CORE_CAPTURE_ENABLED) && AUDIO_CORE_CAPTURE_ENABLED) || (defined(AUDIO_CORE_FEED_ENABLED) && AUDIO_CORE_FEED_ENABLED)
+#if (defined(AUDIO_CORE_CAPTURE_ENABLED) && AUDIO_CORE_CAPTURE_ENABLED) || (defined(AUDIO_CORE_FEED_ENABLED) && AUDIO_CORE_FEED_ENABLED) || \
+    (defined(AUDIO_CORE_MIC_ENABLED) && AUDIO_CORE_MIC_ENABLED)
 #include <stdatomic.h>
+#endif
+#if defined(AUDIO_CORE_MIC_ENABLED) && AUDIO_CORE_MIC_ENABLED
+#include <math.h>
+#include <stdio.h>
+
+#include "features/audio/mic.h"
 #endif
 #if defined(AUDIO_CORE_CAPTURE_ENABLED) && AUDIO_CORE_CAPTURE_ENABLED
 #include "features/audio/capture.h"
@@ -585,6 +592,240 @@ uint32_t audio_feed_underruns(audio_feed_t feed) {
 // #endregion
 #endif
 
+#if defined(AUDIO_CORE_MIC_ENABLED) && AUDIO_CORE_MIC_ENABLED
+// #region mic
+_Static_assert((AUDIO_MIC_FRAMES & (AUDIO_MIC_FRAMES - 1u)) == 0u, "the ring indexes by mask");
+_Static_assert(AUDIO_MIC_RATE == AUDIO_NATIVE_SAMPLE_RATE, "the mic delivers at the mixer rate");
+
+/* SPSC ring: the device thread moves `write`, the game thread `read`. Open resets both while
+   no device runs, so the reset needs no fence beyond the device start. */
+static int16_t s_mic_ring[AUDIO_MIC_FRAMES];
+static atomic_uint s_mic_write;
+static atomic_uint s_mic_read;
+static atomic_uint s_mic_dropped;
+static atomic_uint s_mic_peak;        /* |sample| 0..32768 since the last meter call */
+static atomic_uint s_mic_square_bits; /* mean square of the last block, float bits */
+static audio_mic_status_t s_mic_status;
+#if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
+/* The injected device: what the next open meets and whether it delivers. */
+static uint32_t s_mic_fake_devices = 1u;
+static audio_mic_status_t s_mic_fake_outcome = AUDIO_MIC_RECORDING;
+static bool s_mic_fake_running;
+static uint32_t s_mic_fake_opens;
+#else
+static ma_device s_mic_device;
+static bool s_mic_device_initialized;
+static ma_device_id s_mic_ids[AUDIO_MIC_DEVICES_MAX];
+static uint32_t s_mic_id_count;
+#endif
+
+/* Device thread. Keeps what fits: the reader fell behind, and the newest frames can only be
+   kept by moving the reader's cursor, which this thread does not own. */
+static void mic_push(const int16_t *pcm, uint32_t frames) {
+    if (frames == 0u) return;
+    const uint32_t write = atomic_load_explicit(&s_mic_write, memory_order_relaxed);
+    const uint32_t read = atomic_load_explicit(&s_mic_read, memory_order_acquire);
+    const uint32_t room = AUDIO_MIC_FRAMES - (write - read);
+    const uint32_t take = frames < room ? frames : room;
+    const uint32_t at = write & (AUDIO_MIC_FRAMES - 1u);
+    const uint32_t first = take < AUDIO_MIC_FRAMES - at ? take : AUDIO_MIC_FRAMES - at;
+    memcpy(&s_mic_ring[at], pcm, (size_t)first * sizeof(int16_t));
+    memcpy(&s_mic_ring[0], pcm + first, (size_t)(take - first) * sizeof(int16_t));
+    atomic_store_explicit(&s_mic_write, write + take, memory_order_release);
+    if (take < frames) atomic_fetch_add_explicit(&s_mic_dropped, frames - take, memory_order_relaxed);
+
+    float square = 0.0f;
+    uint32_t peak = 0;
+    for (uint32_t i = 0; i < frames; ++i) {
+        const int32_t sample = pcm[i];
+        const uint32_t magnitude = (uint32_t)(sample < 0 ? -sample : sample);
+        if (magnitude > peak) peak = magnitude;
+        square += (float)(sample * sample);
+    }
+    square /= (float)frames * 32768.0f * 32768.0f;
+    uint32_t bits;
+    memcpy(&bits, &square, sizeof(bits));
+    atomic_store_explicit(&s_mic_square_bits, bits, memory_order_relaxed);
+    uint32_t held = atomic_load_explicit(&s_mic_peak, memory_order_relaxed);
+    while (peak > held && !atomic_compare_exchange_weak_explicit(&s_mic_peak, &held, peak, memory_order_relaxed, memory_order_relaxed)) {
+    }
+}
+
+static void mic_reset(void) {
+    atomic_store_explicit(&s_mic_write, 0u, memory_order_relaxed);
+    atomic_store_explicit(&s_mic_read, 0u, memory_order_relaxed);
+    atomic_store_explicit(&s_mic_dropped, 0u, memory_order_relaxed);
+    atomic_store_explicit(&s_mic_peak, 0u, memory_order_relaxed);
+    atomic_store_explicit(&s_mic_square_bits, 0u, memory_order_relaxed);
+}
+
+#if !defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
+static void mic_callback(ma_device *device, void *output, const void *input, ma_uint32 count) {
+    (void)device;
+    (void)output;
+    if (input != NULL) mic_push((const int16_t *)input, count);
+}
+
+static audio_mic_status_t mic_status_from(ma_result result) {
+    switch (result) {
+        case MA_ACCESS_DENIED: return AUDIO_MIC_DENIED;
+        case MA_NO_DEVICE:
+        case MA_DOES_NOT_EXIST: return AUDIO_MIC_NO_DEVICE;
+        default: return AUDIO_MIC_FAILED;
+    }
+}
+#endif
+
+static void mic_copy_name(char *out, const char *name) {
+    size_t length = strlen(name);
+    if (length >= AUDIO_MIC_NAME_BYTES) {
+        length = AUDIO_MIC_NAME_BYTES - 1u;
+        /* Cut before the character the limit splits, never inside its UTF-8 bytes. */
+        while (length > 0u && ((unsigned char)name[length] & 0xC0u) == 0x80u) --length;
+    }
+    memcpy(out, name, length);
+    out[length] = '\0';
+}
+
+uint32_t audio_mic_devices(audio_mic_device_t *out, uint32_t capacity) {
+    if (!s_available) return 0;
+#if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
+    const uint32_t count = s_mic_fake_devices < AUDIO_MIC_DEVICES_MAX ? s_mic_fake_devices : AUDIO_MIC_DEVICES_MAX;
+    for (uint32_t i = 0; out != NULL && i < count && i < capacity; ++i) {
+        char name[32];
+        (void)snprintf(name, sizeof(name), "Fake microphone %u", (unsigned)(i + 1u));
+        mic_copy_name(out[i].name, name);
+        out[i].is_default = i == 0u;
+    }
+    return count;
+#else
+    ma_device_info *infos = NULL;
+    ma_uint32 found = 0;
+    if (ma_context_get_devices(&s_context, NULL, NULL, &infos, &found) != MA_SUCCESS) return 0;
+    const uint32_t count = found < AUDIO_MIC_DEVICES_MAX ? (uint32_t)found : AUDIO_MIC_DEVICES_MAX;
+    for (uint32_t i = 0; i < count; ++i) {
+        s_mic_ids[i] = infos[i].id;
+        if (out == NULL || i >= capacity) continue;
+        mic_copy_name(out[i].name, infos[i].name);
+        out[i].is_default = infos[i].isDefault != MA_FALSE;
+    }
+    s_mic_id_count = count;
+    return count;
+#endif
+}
+
+void audio_mic_close(void) {
+#if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
+    s_mic_fake_running = false;
+#else
+    /* Uninit stops the device and joins its thread: no push runs after this. */
+    if (s_mic_device_initialized) ma_device_uninit(&s_mic_device);
+    s_mic_device_initialized = false;
+#endif
+    s_mic_status = AUDIO_MIC_CLOSED;
+}
+
+audio_mic_status_t audio_mic_open(uint32_t device) {
+    audio_mic_close();
+    mic_reset();
+    if (!s_available) return s_mic_status = AUDIO_MIC_FAILED;
+#if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
+    if (s_mic_fake_devices == 0u || device > s_mic_fake_devices) return s_mic_status = AUDIO_MIC_NO_DEVICE;
+    s_mic_status = s_mic_fake_outcome;
+    s_mic_fake_running = s_mic_status == AUDIO_MIC_RECORDING;
+    if (s_mic_fake_running) s_mic_fake_opens++;
+    return s_mic_status;
+#else
+    const ma_device_id *id = NULL;
+    if (device == AUDIO_MIC_DEFAULT_DEVICE) {
+        if (audio_mic_devices(NULL, 0) == 0u) return s_mic_status = AUDIO_MIC_NO_DEVICE;
+    } else {
+        if (device > s_mic_id_count) return s_mic_status = AUDIO_MIC_NO_DEVICE;
+        id = &s_mic_ids[device - 1u];
+    }
+    ma_device_config config = ma_device_config_init(ma_device_type_capture);
+    config.capture.pDeviceID = id;
+    config.capture.format = ma_format_s16;
+    config.capture.channels = 1;
+    config.capture.shareMode = ma_share_mode_shared;
+    config.sampleRate = AUDIO_MIC_RATE;
+    config.periodSizeInMilliseconds = 10;
+    config.dataCallback = mic_callback;
+    ma_result result = ma_device_init(&s_context, &config, &s_mic_device);
+    if (result != MA_SUCCESS) return s_mic_status = mic_status_from(result);
+    s_mic_device_initialized = true;
+    result = ma_device_start(&s_mic_device);
+    if (result != MA_SUCCESS) {
+        audio_mic_close();
+        return s_mic_status = mic_status_from(result);
+    }
+    return s_mic_status = AUDIO_MIC_RECORDING;
+#endif
+}
+
+audio_mic_status_t audio_mic_status(void) {
+    if (s_mic_status != AUDIO_MIC_RECORDING) return s_mic_status;
+#if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
+    const bool running = s_mic_fake_running;
+#else
+    /* miniaudio stops a device whose endpoint went away; a default-device switch reroutes and
+       keeps it started. */
+    const bool running = ma_device_get_state(&s_mic_device) == ma_device_state_started;
+#endif
+    if (!running) s_mic_status = AUDIO_MIC_LOST;
+    return s_mic_status;
+}
+
+uint32_t audio_mic_queued(void) {
+    return atomic_load_explicit(&s_mic_write, memory_order_acquire) - atomic_load_explicit(&s_mic_read, memory_order_relaxed);
+}
+
+uint32_t audio_mic_read(int16_t *mono, uint32_t capacity_frames) {
+    if (mono == NULL) return 0;
+    const uint32_t read = atomic_load_explicit(&s_mic_read, memory_order_relaxed);
+    const uint32_t write = atomic_load_explicit(&s_mic_write, memory_order_acquire);
+    const uint32_t take = capacity_frames < write - read ? capacity_frames : write - read;
+    const uint32_t at = read & (AUDIO_MIC_FRAMES - 1u);
+    const uint32_t first = take < AUDIO_MIC_FRAMES - at ? take : AUDIO_MIC_FRAMES - at;
+    memcpy(mono, &s_mic_ring[at], (size_t)first * sizeof(int16_t));
+    memcpy(mono + first, &s_mic_ring[0], (size_t)(take - first) * sizeof(int16_t));
+    atomic_store_explicit(&s_mic_read, read + take, memory_order_release);
+    return take;
+}
+
+uint32_t audio_mic_skip(uint32_t frames) {
+    const uint32_t read = atomic_load_explicit(&s_mic_read, memory_order_relaxed);
+    const uint32_t write = atomic_load_explicit(&s_mic_write, memory_order_acquire);
+    const uint32_t take = frames < write - read ? frames : write - read;
+    atomic_store_explicit(&s_mic_read, read + take, memory_order_release);
+    return take;
+}
+
+audio_mic_meter_t audio_mic_meter(void) {
+    const uint32_t bits = atomic_load_explicit(&s_mic_square_bits, memory_order_relaxed);
+    float square;
+    memcpy(&square, &bits, sizeof(square));
+    const uint32_t peak = atomic_exchange_explicit(&s_mic_peak, 0u, memory_order_relaxed);
+    return (audio_mic_meter_t){.rms = sqrtf(square > 0.0f ? square : 0.0f), .peak = (float)peak / 32768.0f};
+}
+
+uint32_t audio_mic_dropped(void) { return atomic_load_explicit(&s_mic_dropped, memory_order_relaxed); }
+
+#if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
+void audio_miniaudio_test_mic_set_devices(uint32_t count) { s_mic_fake_devices = count; }
+void audio_miniaudio_test_mic_set_outcome(audio_mic_status_t outcome) { s_mic_fake_outcome = outcome; }
+bool audio_miniaudio_test_mic_deliver(const int16_t *pcm, uint32_t frames) {
+    if (!s_mic_fake_running || pcm == NULL) return false;
+    mic_push(pcm, frames);
+    return true;
+}
+void audio_miniaudio_test_mic_lose(void) { s_mic_fake_running = false; }
+bool audio_miniaudio_test_mic_running(void) { return s_mic_fake_running; }
+uint32_t audio_miniaudio_test_mic_opens(void) { return s_mic_fake_opens; }
+#endif
+// #endregion
+#endif
+
 static void backend_reset(void) {
 #if defined(AUDIO_CORE_CAPTURE_ENABLED) && AUDIO_CORE_CAPTURE_ENABLED
     s_capture_active = false;
@@ -592,6 +833,16 @@ static void backend_reset(void) {
     atomic_store_explicit(&s_capture_read, 0u, memory_order_relaxed);
     atomic_store_explicit(&s_capture_write, 0u, memory_order_relaxed);
     atomic_store_explicit(&s_capture_overflow, false, memory_order_relaxed);
+#endif
+#if defined(AUDIO_CORE_MIC_ENABLED) && AUDIO_CORE_MIC_ENABLED
+    mic_reset();
+    s_mic_status = AUDIO_MIC_CLOSED;
+#if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
+    s_mic_fake_devices = 1u;
+    s_mic_fake_outcome = AUDIO_MIC_RECORDING;
+    s_mic_fake_running = false;
+    s_mic_fake_opens = 0;
+#endif
 #endif
     memset(s_clips, 0, sizeof(s_clips));
     memset(s_voices, 0, sizeof(s_voices));
@@ -611,6 +862,9 @@ static void backend_reset(void) {
 }
 
 static void backend_cleanup(void) {
+#if defined(AUDIO_CORE_MIC_ENABLED) && AUDIO_CORE_MIC_ENABLED
+    audio_mic_close(); /* its device lives on the context */
+#endif
 #if defined(AUDIO_CORE_FEED_ENABLED) && AUDIO_CORE_FEED_ENABLED
     feeds_cleanup(); /* before the engine goes; every open handle is stale after */
 #endif

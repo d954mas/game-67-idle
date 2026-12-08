@@ -46,6 +46,12 @@ with its start and cap in 48 kHz frames, write mono int16 from the game thread
 every frame, and close it when the source goes. Native only: a web build must
 not define the flag. Link a thread library only if your own tests need one.
 
+For microphone input define `AUDIO_CORE_MIC_ENABLED=1` on the audio library
+and its consuming host and include `features/audio/mic.h`. After `audio_init`,
+open the device when the player means to be heard and close it when not; read
+mono int16 48 kHz frames on the game thread every frame and drain the tail
+after close. Native only: a web build must not define the flag.
+
 A take on a game clock (MANUAL time) uses `audio_capture_begin_lockstep`
 instead: call `audio_capture_render` once per game step for exactly the frames
 that step covers, then `audio_capture_end`. No tail drain is needed.
