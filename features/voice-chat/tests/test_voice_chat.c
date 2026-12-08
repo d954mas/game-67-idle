@@ -713,6 +713,111 @@ static void test_a_microphone_backlog_keeps_only_the_newest_200_ms(void) {
     mic->ops->destroy(mic);
     TEST_ASSERT_FALSE(audio_miniaudio_test_mic_running()); /* destroy closes it */
 }
+
+static voice_backend_t *mic_backend(uint32_t device) {
+    voice_backend_t *mic = voice_backend_local_open(&(voice_backend_local_config_t){.source = VOICE_LOCAL_MIC, .mic_device = device});
+    TEST_ASSERT_NOT_NULL(mic);
+    return mic;
+}
+
+/* Packets until capture runs dry; `first` gets the first sample of the first one. */
+static uint32_t drain_packets(voice_backend_t *mic, int16_t *first) {
+    uint8_t packet[VOICE_BACKEND_PACKET_MAX];
+    uint32_t packets = 0;
+    for (uint32_t size; (size = mic->ops->capture(mic, packet, sizeof(packet))) != 0u; ++packets) {
+        if (packets == 0u && first != NULL) *first = (int16_t)(uint16_t)(packet[0] | (packet[1] << 8));
+    }
+    return packets;
+}
+
+static void test_speech_queued_before_an_overflow_is_dropped_as_stale(void) {
+    voice_backend_t *mic = mic_backend(AUDIO_MIC_DEFAULT_DEVICE);
+    mic->ops->record(mic, true);
+    for (uint32_t i = 0; i < 48000u; ++i) s_pcm[i] = 1;
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_deliver(s_pcm, 48000u));
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_deliver(s_pcm, 48000u)); /* the game stalled: the ring overflowed */
+    for (uint32_t i = 0; i < 960u; ++i) s_pcm[i] = 2;
+    int16_t first = 0;
+    TEST_ASSERT_EQUAL_UINT32(0, drain_packets(mic, &first)); /* everything queued is older than the drop */
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_deliver(s_pcm, 960u));
+    TEST_ASSERT_EQUAL_UINT32(2, drain_packets(mic, &first));
+    TEST_ASSERT_EQUAL_INT16(2, first);
+    mic->ops->destroy(mic);
+}
+
+static void test_a_stopped_tail_keeps_only_the_newest_200_ms(void) {
+    voice_backend_t *mic = mic_backend(AUDIO_MIC_DEFAULT_DEVICE);
+    mic->ops->record(mic, true);
+    for (uint32_t i = 0; i < 48000u; ++i) s_pcm[i] = (int16_t)(i / PACKET);
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_deliver(s_pcm, 48000u));
+    mic->ops->record(mic, false);
+    int16_t first = 0;
+    TEST_ASSERT_EQUAL_UINT32(20, drain_packets(mic, &first));
+    TEST_ASSERT_EQUAL_INT16(80, first);
+    mic->ops->destroy(mic);
+}
+
+static void test_a_backend_never_hands_out_audio_it_did_not_record(void) {
+    voice_backend_t *earlier = mic_backend(AUDIO_MIC_DEFAULT_DEVICE);
+    earlier->ops->record(earlier, true);
+    for (uint32_t i = 0; i < 960u; ++i) s_pcm[i] = 5;
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_deliver(s_pcm, 960u));
+    earlier->ops->destroy(earlier); /* its tail stays in the shared ring */
+    voice_backend_t *mic = mic_backend(AUDIO_MIC_DEFAULT_DEVICE);
+    TEST_ASSERT_EQUAL_UINT32(0, drain_packets(mic, NULL));
+    mic->ops->destroy(mic);
+}
+
+static void test_record_never_reopens_a_failed_microphone_before_its_retry(void) {
+    voice_backend_t *mic = mic_backend(AUDIO_MIC_DEFAULT_DEVICE);
+    audio_miniaudio_test_mic_set_outcome(AUDIO_MIC_DENIED);
+    mic->ops->record(mic, true);
+    mic->ops->record(mic, false);
+    audio_miniaudio_test_mic_set_outcome(AUDIO_MIC_RECORDING);
+    mic->ops->record(mic, true);
+    TEST_ASSERT_FALSE(audio_miniaudio_test_mic_running());
+    TEST_ASSERT_EQUAL_INT(VOICE_BACKEND_NO_MIC, mic->ops->status(mic));
+    mic->ops->record(mic, false);
+    mic->ops->destroy(mic);
+
+    mic = mic_backend(AUDIO_MIC_DEFAULT_DEVICE);
+    audio_miniaudio_test_mic_set_devices(0);
+    mic->ops->record(mic, true);
+    mic->ops->record(mic, false);
+    audio_miniaudio_test_mic_set_devices(1);
+    mic->ops->record(mic, true); /* the retry is not due */
+    TEST_ASSERT_FALSE(audio_miniaudio_test_mic_running());
+    mic->ops->record(mic, false);
+    voice_backend_local_advance(mic, 2.0);
+    TEST_ASSERT_EQUAL_INT(VOICE_BACKEND_READY, mic->ops->status(mic));
+    mic->ops->record(mic, true);
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_running());
+    TEST_ASSERT_EQUAL_INT(VOICE_BACKEND_READY, mic->ops->status(mic));
+    mic->ops->destroy(mic);
+}
+
+static void test_a_chosen_device_is_looked_for_itself_not_any_device(void) {
+    audio_miniaudio_test_mic_set_devices(1);
+    voice_backend_t *mic = mic_backend(2);
+    mic->ops->record(mic, true);
+    mic->ops->record(mic, false);
+    voice_backend_local_advance(mic, 2.0);
+    TEST_ASSERT_EQUAL_INT(VOICE_BACKEND_NO_MIC, mic->ops->status(mic)); /* only device 1 is listed */
+    audio_miniaudio_test_mic_set_devices(2);
+    voice_backend_local_advance(mic, 2.0);
+    TEST_ASSERT_EQUAL_INT(VOICE_BACKEND_READY, mic->ops->status(mic));
+    mic->ops->destroy(mic);
+}
+
+static void test_a_microphone_closed_under_a_recording_backend_reads_unavailable(void) {
+    voice_backend_t *mic = mic_backend(AUDIO_MIC_DEFAULT_DEVICE);
+    mic->ops->record(mic, true);
+    TEST_ASSERT_EQUAL_INT(VOICE_BACKEND_READY, mic->ops->status(mic));
+    audio_mic_close(); /* someone else, or an audio restart */
+    TEST_ASSERT_EQUAL_INT(VOICE_BACKEND_NO_MIC, mic->ops->status(mic));
+    mic->ops->record(mic, false);
+    mic->ops->destroy(mic);
+}
 // #endregion
 
 // #region contract on the local backend
@@ -768,6 +873,12 @@ int main(void) {
     RUN_TEST(test_a_missing_or_lost_microphone_reads_unavailable_until_one_is_back);
     RUN_TEST(test_a_refused_microphone_stays_unavailable_and_is_never_reopened);
     RUN_TEST(test_a_microphone_backlog_keeps_only_the_newest_200_ms);
+    RUN_TEST(test_speech_queued_before_an_overflow_is_dropped_as_stale);
+    RUN_TEST(test_a_stopped_tail_keeps_only_the_newest_200_ms);
+    RUN_TEST(test_a_backend_never_hands_out_audio_it_did_not_record);
+    RUN_TEST(test_record_never_reopens_a_failed_microphone_before_its_retry);
+    RUN_TEST(test_a_chosen_device_is_looked_for_itself_not_any_device);
+    RUN_TEST(test_a_microphone_closed_under_a_recording_backend_reads_unavailable);
     voice_backend_contract_use(&(voice_backend_contract_env_t){.open = local_open, .speak = local_speak, .settle_s = 0.05});
     voice_backend_contract_run_all();
     voice_backend_contract_use(&(voice_backend_contract_env_t){.open = mic_open, .speak = mic_speak, .settle_s = 0.05});

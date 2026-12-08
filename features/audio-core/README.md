@@ -75,8 +75,8 @@ or a cap lands on a read: a feed's latency is its queue plus up to one read.
 ## Native microphone
 
 `AUDIO_CORE_MIC_ENABLED=1` adds `features/audio/mic.h` to the native miniaudio
-backend: one input device at a time (the system default, followed when it
-changes, or an entry of `audio_mic_devices`), delivered as mono int16 at
+backend: one input device at a time (the system default at open, or an entry
+of `audio_mic_devices`), delivered as mono int16 at
 48 kHz, the feed rate. The device thread converts, copies into a fixed
 lock-free ring of `AUDIO_MIC_FRAMES` (65536, 1.37 s) and updates the meter;
 it never allocates or blocks. The game thread reads whole frames
@@ -92,6 +92,12 @@ the oldest frames and counts the rest in `audio_mic_dropped`. Status codes:
 `CLOSED`, `RECORDING`, `NO_DEVICE`, `DENIED` (OS privacy refusal), `LOST` (the
 device stopped by itself, e.g. unplugged) and `FAILED` (no audio, or the device
 would not start). Audio shutdown closes the microphone.
+
+An open device never follows a default-device switch: miniaudio's automatic
+routing is off, because it stops and restarts the device on a COM thread that
+would race the game thread's status read and close. A switch applies at the
+next open; an unplugged device reads `LOST`, and the caller closes and opens
+again on the new default.
 
 Native only: `mic.h` refuses an Emscripten build with the flag; a web
 microphone (getUserMedia and an AudioWorklet) is not written yet. Tests use an
@@ -243,8 +249,9 @@ See `INSTALL.md` for wiring, validation, and removal.
 - `1.6.0`: optional native microphone (`AUDIO_CORE_MIC_ENABLED`,
   `features/audio/mic.h`): default or listed input device, mono int16 48 kHz
   lock-free ring, read/skip/queued, RMS and peak meter, dropped count, status
-  codes for no device, refusal, loss and failure; `examples/mic_check` for a
-  real device by hand. Builds without the flag are unchanged.
+  codes for no device, refusal, loss and failure; no automatic default-device
+  routing, so only the game thread tears the device down;
+  `examples/mic_check` for a real device by hand. Builds without the flag are unchanged.
 - `1.5.0`: optional native push-PCM feeds (`AUDIO_CORE_FEED_ENABLED`,
   `features/audio/feed.h`): fixed slots created at init, start threshold and
   deadline, latency cap keeping the newest frames, gain and pan ramps,

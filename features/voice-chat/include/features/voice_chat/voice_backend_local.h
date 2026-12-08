@@ -19,10 +19,12 @@ typedef enum voice_local_source {
     VOICE_LOCAL_PUSH,     /* voice_backend_local_push; a stop flushes a short last packet */
     /* audio-core's microphone: open while recording, so the OS indicator shows exactly that.
        Needs audio_init and AUDIO_CORE_MIC_ENABLED (voice_chat_attach sets it). The microphone is
-       one per process: one MIC backend records at a time. Speech older than 200 ms is dropped
-       so a slow frame rate never adds latency; a stop flushes a short last packet. A device
-       that is missing or lost reads NO_MIC and is tried again every 2 s of the clock; a refused
-       one (OS privacy) stays NO_MIC until the backend is reopened. */
+       one per process: one MIC backend records at a time. Speech older than 200 ms is dropped,
+       the stopped tail included, and so is everything queued before a ring overflow, so a slow
+       frame rate never adds latency; a stop flushes a short last packet. A device that is
+       missing or lost reads NO_MIC and is looked for again every 2 s of the clock (a chosen
+       device must be listed itself); record does not reopen it meanwhile. A refused one (OS
+       privacy) stays NO_MIC until the backend is reopened. */
     VOICE_LOCAL_MIC,
 } voice_local_source_t;
 

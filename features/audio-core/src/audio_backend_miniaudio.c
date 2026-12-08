@@ -610,7 +610,7 @@ static audio_mic_status_t s_mic_status;
 /* The injected device: what the next open meets and whether it delivers. */
 static uint32_t s_mic_fake_devices = 1u;
 static audio_mic_status_t s_mic_fake_outcome = AUDIO_MIC_RECORDING;
-static bool s_mic_fake_running;
+static atomic_bool s_mic_fake_running; /* the test's device thread reads it */
 static uint32_t s_mic_fake_opens;
 #else
 static ma_device s_mic_device;
@@ -716,7 +716,7 @@ uint32_t audio_mic_devices(audio_mic_device_t *out, uint32_t capacity) {
 
 void audio_mic_close(void) {
 #if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
-    s_mic_fake_running = false;
+    atomic_store(&s_mic_fake_running, false);
 #else
     /* Uninit stops the device and joins its thread: no push runs after this. */
     if (s_mic_device_initialized) ma_device_uninit(&s_mic_device);
@@ -732,8 +732,8 @@ audio_mic_status_t audio_mic_open(uint32_t device) {
 #if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
     if (s_mic_fake_devices == 0u || device > s_mic_fake_devices) return s_mic_status = AUDIO_MIC_NO_DEVICE;
     s_mic_status = s_mic_fake_outcome;
-    s_mic_fake_running = s_mic_status == AUDIO_MIC_RECORDING;
-    if (s_mic_fake_running) s_mic_fake_opens++;
+    atomic_store(&s_mic_fake_running, s_mic_status == AUDIO_MIC_RECORDING);
+    if (s_mic_status == AUDIO_MIC_RECORDING) s_mic_fake_opens++;
     return s_mic_status;
 #else
     const ma_device_id *id = NULL;
@@ -751,6 +751,10 @@ audio_mic_status_t audio_mic_open(uint32_t device) {
     config.sampleRate = AUDIO_MIC_RATE;
     config.periodSizeInMilliseconds = 10;
     config.dataCallback = mic_callback;
+    /* miniaudio's routing stops, reinitialises and restarts the device on a COM thread, which
+       races this thread's status read and uninit. Without it only the device's own worker
+       stops it (an unplug), and uninit joins that worker. */
+    config.wasapi.noAutoStreamRouting = MA_TRUE;
     ma_result result = ma_device_init(&s_context, &config, &s_mic_device);
     if (result != MA_SUCCESS) return s_mic_status = mic_status_from(result);
     s_mic_device_initialized = true;
@@ -766,11 +770,10 @@ audio_mic_status_t audio_mic_open(uint32_t device) {
 audio_mic_status_t audio_mic_status(void) {
     if (s_mic_status != AUDIO_MIC_RECORDING) return s_mic_status;
 #if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
-    const bool running = s_mic_fake_running;
+    const bool running = atomic_load(&s_mic_fake_running);
 #else
-    /* miniaudio stops a device whose endpoint went away; a default-device switch reroutes and
-       keeps it started. */
-    const bool running = ma_device_get_state(&s_mic_device) == ma_device_state_started;
+    /* Only the device's worker can stop it behind this thread's back: its endpoint went away. */
+    const bool running = ma_device_get_state(&s_mic_device) != ma_device_state_stopped;
 #endif
     if (!running) s_mic_status = AUDIO_MIC_LOST;
     return s_mic_status;
@@ -815,12 +818,12 @@ uint32_t audio_mic_dropped(void) { return atomic_load_explicit(&s_mic_dropped, m
 void audio_miniaudio_test_mic_set_devices(uint32_t count) { s_mic_fake_devices = count; }
 void audio_miniaudio_test_mic_set_outcome(audio_mic_status_t outcome) { s_mic_fake_outcome = outcome; }
 bool audio_miniaudio_test_mic_deliver(const int16_t *pcm, uint32_t frames) {
-    if (!s_mic_fake_running || pcm == NULL) return false;
+    if (!atomic_load(&s_mic_fake_running) || pcm == NULL) return false;
     mic_push(pcm, frames);
     return true;
 }
-void audio_miniaudio_test_mic_lose(void) { s_mic_fake_running = false; }
-bool audio_miniaudio_test_mic_running(void) { return s_mic_fake_running; }
+void audio_miniaudio_test_mic_lose(void) { atomic_store(&s_mic_fake_running, false); }
+bool audio_miniaudio_test_mic_running(void) { return atomic_load(&s_mic_fake_running); }
 uint32_t audio_miniaudio_test_mic_opens(void) { return s_mic_fake_opens; }
 #endif
 // #endregion
@@ -840,8 +843,10 @@ static void backend_reset(void) {
 #if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
     s_mic_fake_devices = 1u;
     s_mic_fake_outcome = AUDIO_MIC_RECORDING;
-    s_mic_fake_running = false;
+    atomic_store(&s_mic_fake_running, false);
     s_mic_fake_opens = 0;
+#else
+    s_mic_id_count = 0; /* ids belong to the context being torn down */
 #endif
 #endif
     memset(s_clips, 0, sizeof(s_clips));

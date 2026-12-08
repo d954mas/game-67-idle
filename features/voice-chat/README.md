@@ -69,8 +69,11 @@ Behaviour:
   re-query, mic test playback, no audio device, bad configs, falloff invariants;
   the microphone source on an injected device (push-to-talk opens it only while
   held and sends the tail; a missing or lost device reads unavailable and is
-  found again; a refused one is never reopened; a backlog keeps the newest
-  200 ms); then the backend contract on the local backend's looped clip and on
+  found again; a refused one is never reopened; record never reopens a failed
+  one before its retry; a chosen device is looked for itself; a device closed
+  under a recording backend reads unavailable; a backlog and a stopped tail keep
+  the newest 200 ms; speech queued before an overflow is dropped; no audio from
+  another backend's tail); then the backend contract on the local backend's looped clip and on
   its microphone source.
 - `test_voice_chat_sim` (`core`): a host and three guests seated by coop-net on
   `net_link_sim`, voice on the extra lane as a game wires it, audio built with 32
@@ -124,9 +127,12 @@ See `INSTALL.md` for wiring.
 
 - `0.2.0`: the local backend records the real microphone (`VOICE_LOCAL_MIC`,
   `mic_device`) through audio-core 1.6.0 `mic.h`: the device runs only while
-  recording, speech older than 200 ms is dropped, a missing or lost device
-  reads `NO_MIC` and is looked for again every 2 s of the backend's clock, a
-  refused one stays `NO_MIC` until the backend is reopened.
+  recording, speech older than 200 ms is dropped (the stopped tail too, and
+  everything queued before a ring overflow), a backend never hands out audio it
+  did not record, a missing or lost device reads `NO_MIC` and is looked for
+  again every 2 s of the backend's clock (a chosen device must be listed
+  itself) while record does not reopen it, a refused one stays `NO_MIC` until
+  the backend is reopened.
   `voice_chat_attach` turns on `AUDIO_CORE_MIC_ENABLED`; MANUAL
   `voice_backend_local_advance` now moves the clock for every source.
 - `0.1.0`: session core, wire, backend seam and contract, local and Steam

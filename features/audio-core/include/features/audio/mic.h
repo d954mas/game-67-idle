@@ -25,7 +25,7 @@
 #define AUDIO_MIC_FRAMES 65536u      /* ring: 1.37 s at 48 kHz, 128 KiB */
 #define AUDIO_MIC_DEVICES_MAX 16u
 #define AUDIO_MIC_NAME_BYTES 128u    /* UTF-8, NUL-terminated, a longer name cut between characters */
-#define AUDIO_MIC_DEFAULT_DEVICE 0u  /* the system's default input, followed when it changes */
+#define AUDIO_MIC_DEFAULT_DEVICE 0u  /* the system's default input at open; a switch applies at the next open */
 
 typedef enum audio_mic_status {
     AUDIO_MIC_CLOSED = 0, /* never opened, or closed */

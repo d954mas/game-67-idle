@@ -32,8 +32,12 @@ typedef struct local_backend {
     uint32_t push_read; /* PUSH: ring cursors, wrapping */
     uint32_t push_write;
     double clock_s;                  /* MANUAL: time advanced so far */
-    audio_mic_status_t mic_failure;  /* MIC: why the device last failed; CLOSED while it is fine */
+    bool mic_open;                   /* MIC: this backend opened the device and has not closed it */
+    bool mic_tail;                   /* MIC: the shared ring holds what this backend recorded */
+    bool mic_down;                   /* MIC: the device failed; mic_failure says how */
+    audio_mic_status_t mic_failure;
     double mic_retry_at;             /* MIC: when a missing device is looked for again */
+    uint32_t mic_dropped_seen;       /* MIC: audio_mic_dropped at the last capture */
     int16_t push[LOCAL_PUSH_FRAMES];
 } local_backend_t;
 
@@ -65,38 +69,62 @@ static void put_le16(uint8_t *out, int16_t value) {
 static double backend_now(const local_backend_t *b) { return b->config.clock == VOICE_LOCAL_WALL ? wall_now() : b->clock_s; }
 
 static void mic_failed(local_backend_t *b, audio_mic_status_t status) {
-    if (b->mic_failure != AUDIO_MIC_CLOSED) return;
-    b->mic_failure = status;
+    if (b->mic_down) return;
+    b->mic_down = true;
+    /* Closed under a recording backend (an audio restart) is a loss like any other. */
+    b->mic_failure = status == AUDIO_MIC_CLOSED || status == AUDIO_MIC_RECORDING ? AUDIO_MIC_LOST : status;
     b->mic_retry_at = backend_now(b) + LOCAL_MIC_RETRY_S;
 }
 
+static void mic_check(local_backend_t *b) {
+    if (!b->recording || !b->mic_open) return;
+    const audio_mic_status_t status = audio_mic_status();
+    if (status != AUDIO_MIC_RECORDING) mic_failed(b, status);
+}
+
 static uint32_t mic_capture(local_backend_t *b, uint8_t *out) {
-    if (b->recording) {
-        const audio_mic_status_t status = audio_mic_status();
-        if (status != AUDIO_MIC_RECORDING) mic_failed(b, status);
-        const uint32_t queued = audio_mic_queued();
-        if (queued > LOCAL_MIC_BACKLOG) (void)audio_mic_skip(queued - LOCAL_MIC_BACKLOG);
+    mic_check(b);
+    if (!b->mic_tail) return 0;
+    /* A full ring kept its oldest frames and dropped newer ones: what waits predates a gap, so
+       none of it is the newest speech. */
+    const uint32_t dropped = audio_mic_dropped();
+    if (dropped != b->mic_dropped_seen) {
+        b->mic_dropped_seen = dropped;
+        (void)audio_mic_skip(audio_mic_queued());
     }
     const uint32_t queued = audio_mic_queued();
-    if (b->recording && queued < VOICE_LOCAL_PACKET_FRAMES) return 0; /* only a stop flushes a short packet */
+    if (queued > LOCAL_MIC_BACKLOG) (void)audio_mic_skip(queued - LOCAL_MIC_BACKLOG);
+    if (b->recording && audio_mic_queued() < VOICE_LOCAL_PACKET_FRAMES) return 0; /* only a stop flushes a short packet */
     int16_t pcm[VOICE_LOCAL_PACKET_FRAMES];
     const uint32_t frames = audio_mic_read(pcm, VOICE_LOCAL_PACKET_FRAMES);
+    if (!b->recording && frames == 0u) b->mic_tail = false;
     for (uint32_t i = 0; i < frames; ++i) put_le16(out + i * 2u, pcm[i]);
     return frames * 2u;
+}
+
+static void mic_record(local_backend_t *b, bool on) {
+    if (!on) {
+        if (b->mic_open) audio_mic_close(); /* what it recorded stays readable: the tail */
+        b->mic_open = false;
+        return;
+    }
+    b->mic_tail = false;
+    if (b->mic_down) return; /* only the status retry brings a failed device back */
+    const audio_mic_status_t status = audio_mic_open(b->config.mic_device);
+    if (status != AUDIO_MIC_RECORDING) {
+        mic_failed(b, status);
+        return;
+    }
+    b->mic_open = true;
+    b->mic_tail = true;
+    b->mic_dropped_seen = 0; /* open zeroes the count */
 }
 
 static void local_record(voice_backend_t *backend, bool on) {
     local_backend_t *b = (local_backend_t *)backend;
     if (on == b->recording) return;
     b->recording = on;
-    if (b->config.source == VOICE_LOCAL_MIC) {
-        if (!on) {
-            audio_mic_close(); /* what it recorded stays readable: the tail */
-        } else {
-            const audio_mic_status_t status = audio_mic_open(b->config.mic_device);
-            if (status != AUDIO_MIC_RECORDING) mic_failed(b, status);
-        }
-    }
+    if (b->config.source == VOICE_LOCAL_MIC) mic_record(b, on);
     if (!on) return;
     b->unpacked_s = 0.0;
     b->loop_at = 0;
@@ -142,16 +170,14 @@ static uint32_t local_decode(voice_backend_t *backend, const uint8_t *data, uint
 static voice_backend_status_t local_status(voice_backend_t *backend) {
     local_backend_t *b = (local_backend_t *)backend;
     if (b->status != VOICE_BACKEND_READY || b->config.source != VOICE_LOCAL_MIC) return b->status;
-    if (b->recording) {
-        const audio_mic_status_t status = audio_mic_status();
-        if (status != AUDIO_MIC_RECORDING) mic_failed(b, status);
-    }
-    if (b->mic_failure == AUDIO_MIC_CLOSED) return VOICE_BACKEND_READY;
+    mic_check(b);
+    if (!b->mic_down) return VOICE_BACKEND_READY;
     /* Listing devices never opens one, so looking again is private; a refusal waits for the
-       player to change the OS setting and reopen voice. */
+       player to change the OS setting and reopen voice. A chosen device must be listed itself. */
     if (!b->recording && b->mic_failure != AUDIO_MIC_DENIED && backend_now(b) >= b->mic_retry_at) {
-        if (audio_mic_devices(NULL, 0) > 0u) {
-            b->mic_failure = AUDIO_MIC_CLOSED;
+        const uint32_t needed = b->config.mic_device == AUDIO_MIC_DEFAULT_DEVICE ? 1u : b->config.mic_device;
+        if (audio_mic_devices(NULL, 0) >= needed) {
+            b->mic_down = false;
             return VOICE_BACKEND_READY;
         }
         b->mic_retry_at = backend_now(b) + LOCAL_MIC_RETRY_S;
@@ -171,7 +197,7 @@ static void local_transmitting(voice_backend_t *backend, bool on) { ((local_back
 
 static void local_destroy(voice_backend_t *backend) {
     const local_backend_t *b = (const local_backend_t *)backend;
-    if (b->config.source == VOICE_LOCAL_MIC && b->recording) audio_mic_close();
+    if (b->config.source == VOICE_LOCAL_MIC && b->mic_open) audio_mic_close();
     free(backend);
 }
 

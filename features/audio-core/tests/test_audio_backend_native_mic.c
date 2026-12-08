@@ -207,6 +207,7 @@ static void test_delivery_and_reads_allocate_nothing(void) {
 /* The device thread for real: blocks of an odd size while the game thread reads others. */
 enum { RACE_FRAMES = 2000000, RACE_BLOCK = 441 };
 static atomic_bool s_race_failed;
+static atomic_bool s_race_stop; /* the reader gave up: the device must not wait on it */
 
 #if defined(_WIN32)
 static DWORD WINAPI device_thread(LPVOID unused) {
@@ -215,8 +216,8 @@ static void *device_thread(void *unused) {
 #endif
     (void)unused;
     static int16_t block[RACE_BLOCK];
-    for (uint32_t sent = 0; sent < RACE_FRAMES; sent += RACE_BLOCK) {
-        while (audio_mic_queued() > AUDIO_MIC_FRAMES - RACE_BLOCK) {
+    for (uint32_t sent = 0; sent < RACE_FRAMES && !atomic_load(&s_race_stop); sent += RACE_BLOCK) {
+        while (audio_mic_queued() > AUDIO_MIC_FRAMES - RACE_BLOCK && !atomic_load(&s_race_stop)) {
         }
         for (uint32_t i = 0; i < RACE_BLOCK; ++i) block[i] = (int16_t)(uint16_t)(sent + i);
         if (!audio_miniaudio_test_mic_deliver(block, RACE_BLOCK)) atomic_store(&s_race_failed, true);
@@ -227,6 +228,7 @@ static void *device_thread(void *unused) {
 static void test_the_device_thread_and_reader_race_without_a_lost_frame(void) {
     TEST_ASSERT_EQUAL_INT(AUDIO_MIC_RECORDING, audio_mic_open(AUDIO_MIC_DEFAULT_DEVICE));
     atomic_store(&s_race_failed, false);
+    atomic_store(&s_race_stop, false);
 #if defined(_WIN32)
     HANDLE thread = CreateThread(NULL, 0, device_thread, NULL, 0, NULL);
     TEST_ASSERT_NOT_NULL(thread);
@@ -242,6 +244,7 @@ static void test_the_device_thread_and_reader_race_without_a_lost_frame(void) {
         for (uint32_t i = 0; i < got; ++i) in_order = in_order && s_out[i] == (int16_t)(uint16_t)(read + i);
         read += got;
     }
+    atomic_store(&s_race_stop, true);
 #if defined(_WIN32)
     WaitForSingleObject(thread, INFINITE);
     CloseHandle(thread);
