@@ -82,7 +82,8 @@ lock-free ring of `AUDIO_MIC_FRAMES` (65536, 1.37 s) and updates the meter;
 it never allocates or blocks. The game thread reads whole frames
 (`audio_mic_read`, `audio_mic_skip`, `audio_mic_queued`), and
 `audio_mic_meter` gives the RMS of the last device block and the peak since
-the previous call, both 0..1.
+the previous call, both 0..1. `audio_mic_generation` moves at every open that
+starts recording, so a caller can tell its own tail from a later recording.
 
 The device runs only between `audio_mic_open` and `audio_mic_close`, so the OS
 microphone indicator tells the truth. Open allocates and may take tens of
@@ -249,7 +250,7 @@ See `INSTALL.md` for wiring, validation, and removal.
 - `1.6.0`: optional native microphone (`AUDIO_CORE_MIC_ENABLED`,
   `features/audio/mic.h`): default or listed input device, mono int16 48 kHz
   lock-free ring, read/skip/queued, RMS and peak meter, dropped count, status
-  codes for no device, refusal, loss and failure; no automatic default-device
+  codes for no device, refusal, loss and failure; an open generation; no automatic default-device
   routing, so only the game thread tears the device down;
   `examples/mic_check` for a real device by hand. Builds without the flag are unchanged.
 - `1.5.0`: optional native push-PCM feeds (`AUDIO_CORE_FEED_ENABLED`,

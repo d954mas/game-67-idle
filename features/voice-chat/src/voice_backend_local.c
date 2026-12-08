@@ -34,6 +34,7 @@ typedef struct local_backend {
     double clock_s;                  /* MANUAL: time advanced so far */
     bool mic_open;                   /* MIC: this backend opened the device and has not closed it */
     bool mic_tail;                   /* MIC: the shared ring holds what this backend recorded */
+    uint32_t mic_generation;         /* MIC: audio_mic_generation of this backend's open */
     bool mic_down;                   /* MIC: the device failed; mic_failure says how */
     audio_mic_status_t mic_failure;
     double mic_retry_at;             /* MIC: when a missing device is looked for again */
@@ -84,6 +85,7 @@ static void mic_check(local_backend_t *b) {
 
 static uint32_t mic_capture(local_backend_t *b, uint8_t *out) {
     mic_check(b);
+    if (b->mic_tail && audio_mic_generation() != b->mic_generation) b->mic_tail = false; /* reopened by another */
     if (!b->mic_tail) return 0;
     /* A full ring kept its oldest frames and dropped newer ones: what waits predates a gap, so
        none of it is the newest speech. */
@@ -117,6 +119,7 @@ static void mic_record(local_backend_t *b, bool on) {
     }
     b->mic_open = true;
     b->mic_tail = true;
+    b->mic_generation = audio_mic_generation();
     b->mic_dropped_seen = 0; /* open zeroes the count */
 }
 

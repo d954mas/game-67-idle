@@ -63,6 +63,9 @@ uint32_t audio_mic_skip(uint32_t frames);
 audio_mic_meter_t audio_mic_meter(void);
 /* Frames the device delivered while the ring was full, since open: the reader fell behind. */
 uint32_t audio_mic_dropped(void);
+/* Moves at every open that starts recording; never 0 after one. A caller that keeps the value it
+   opened with knows the ring still holds its own recording while the two match. */
+uint32_t audio_mic_generation(void);
 #endif
 
 #endif

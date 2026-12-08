@@ -166,6 +166,20 @@ static void test_a_device_that_stops_by_itself_reads_lost(void) {
     TEST_ASSERT_EQUAL_INT(AUDIO_MIC_RECORDING, audio_mic_open(AUDIO_MIC_DEFAULT_DEVICE));
 }
 
+static void test_the_generation_moves_only_when_recording_starts(void) {
+    TEST_ASSERT_EQUAL_INT(AUDIO_MIC_RECORDING, audio_mic_open(AUDIO_MIC_DEFAULT_DEVICE));
+    const uint32_t first = audio_mic_generation();
+    TEST_ASSERT_NOT_EQUAL_UINT32(0, first);
+    audio_mic_close();
+    TEST_ASSERT_EQUAL_UINT32(first, audio_mic_generation());
+    audio_miniaudio_test_mic_set_outcome(AUDIO_MIC_DENIED);
+    TEST_ASSERT_EQUAL_INT(AUDIO_MIC_DENIED, audio_mic_open(AUDIO_MIC_DEFAULT_DEVICE));
+    TEST_ASSERT_EQUAL_UINT32(first, audio_mic_generation());
+    audio_miniaudio_test_mic_set_outcome(AUDIO_MIC_RECORDING);
+    TEST_ASSERT_EQUAL_INT(AUDIO_MIC_RECORDING, audio_mic_open(AUDIO_MIC_DEFAULT_DEVICE));
+    TEST_ASSERT_NOT_EQUAL_UINT32(first, audio_mic_generation());
+}
+
 static void test_the_listing_counts_all_and_fills_what_fits(void) {
     audio_mic_device_t devices[3];
     memset(devices, 0x5A, sizeof(devices));
@@ -268,6 +282,7 @@ int main(void) {
     RUN_TEST(test_close_keeps_the_tail_and_open_empties_it);
     RUN_TEST(test_failures_report_their_status_and_record_nothing);
     RUN_TEST(test_a_device_that_stops_by_itself_reads_lost);
+    RUN_TEST(test_the_generation_moves_only_when_recording_starts);
     RUN_TEST(test_the_listing_counts_all_and_fills_what_fits);
     RUN_TEST(test_shutdown_closes_and_without_audio_open_fails);
     RUN_TEST(test_delivery_and_reads_allocate_nothing);

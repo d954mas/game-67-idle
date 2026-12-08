@@ -768,6 +768,25 @@ static void test_a_backend_never_hands_out_audio_it_did_not_record(void) {
     mic->ops->destroy(mic);
 }
 
+static void test_a_stopped_tail_is_gone_once_another_backend_reopens_the_microphone(void) {
+    voice_backend_t *a = mic_backend(AUDIO_MIC_DEFAULT_DEVICE);
+    voice_backend_t *b = mic_backend(AUDIO_MIC_DEFAULT_DEVICE);
+    a->ops->record(a, true);
+    for (uint32_t i = 0; i < 960u; ++i) s_pcm[i] = 1;
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_deliver(s_pcm, 960u));
+    a->ops->record(a, false); /* a's tail waits in the shared ring */
+    b->ops->record(b, true);
+    for (uint32_t i = 0; i < 960u; ++i) s_pcm[i] = 2;
+    TEST_ASSERT_TRUE(audio_miniaudio_test_mic_deliver(s_pcm, 960u));
+    TEST_ASSERT_EQUAL_UINT32(0, drain_packets(a, NULL)); /* b's speech is not a's tail */
+    int16_t first = 0;
+    TEST_ASSERT_EQUAL_UINT32(2, drain_packets(b, &first));
+    TEST_ASSERT_EQUAL_INT16(2, first);
+    b->ops->record(b, false);
+    a->ops->destroy(a);
+    b->ops->destroy(b);
+}
+
 static void test_record_never_reopens_a_failed_microphone_before_its_retry(void) {
     voice_backend_t *mic = mic_backend(AUDIO_MIC_DEFAULT_DEVICE);
     audio_miniaudio_test_mic_set_outcome(AUDIO_MIC_DENIED);
@@ -876,6 +895,7 @@ int main(void) {
     RUN_TEST(test_speech_queued_before_an_overflow_is_dropped_as_stale);
     RUN_TEST(test_a_stopped_tail_keeps_only_the_newest_200_ms);
     RUN_TEST(test_a_backend_never_hands_out_audio_it_did_not_record);
+    RUN_TEST(test_a_stopped_tail_is_gone_once_another_backend_reopens_the_microphone);
     RUN_TEST(test_record_never_reopens_a_failed_microphone_before_its_retry);
     RUN_TEST(test_a_chosen_device_is_looked_for_itself_not_any_device);
     RUN_TEST(test_a_microphone_closed_under_a_recording_backend_reads_unavailable);

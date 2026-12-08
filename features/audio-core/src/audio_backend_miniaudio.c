@@ -606,6 +606,7 @@ static atomic_uint s_mic_dropped;
 static atomic_uint s_mic_peak;        /* |sample| 0..32768 since the last meter call */
 static atomic_uint s_mic_square_bits; /* mean square of the last block, float bits */
 static audio_mic_status_t s_mic_status;
+static uint32_t s_mic_generation; /* never reset: a value from before a shutdown stays stale */
 #if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
 /* The injected device: what the next open meets and whether it delivers. */
 static uint32_t s_mic_fake_devices = 1u;
@@ -733,7 +734,10 @@ audio_mic_status_t audio_mic_open(uint32_t device) {
     if (s_mic_fake_devices == 0u || device > s_mic_fake_devices) return s_mic_status = AUDIO_MIC_NO_DEVICE;
     s_mic_status = s_mic_fake_outcome;
     atomic_store(&s_mic_fake_running, s_mic_status == AUDIO_MIC_RECORDING);
-    if (s_mic_status == AUDIO_MIC_RECORDING) s_mic_fake_opens++;
+    if (s_mic_status == AUDIO_MIC_RECORDING) {
+        s_mic_fake_opens++;
+        if (++s_mic_generation == 0u) s_mic_generation = 1u;
+    }
     return s_mic_status;
 #else
     const ma_device_id *id = NULL;
@@ -763,6 +767,7 @@ audio_mic_status_t audio_mic_open(uint32_t device) {
         audio_mic_close();
         return s_mic_status = mic_status_from(result);
     }
+    if (++s_mic_generation == 0u) s_mic_generation = 1u;
     return s_mic_status = AUDIO_MIC_RECORDING;
 #endif
 }
@@ -813,6 +818,8 @@ audio_mic_meter_t audio_mic_meter(void) {
 }
 
 uint32_t audio_mic_dropped(void) { return atomic_load_explicit(&s_mic_dropped, memory_order_relaxed); }
+
+uint32_t audio_mic_generation(void) { return s_mic_generation; }
 
 #if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
 void audio_miniaudio_test_mic_set_devices(uint32_t count) { s_mic_fake_devices = count; }
