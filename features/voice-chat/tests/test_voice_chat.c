@@ -478,6 +478,73 @@ void test_a_mic_test_packet_never_goes_out_as_the_pre_roll(void) {
     TEST_ASSERT_EQUAL_INT16((int16_t)(0.5f * 32767.0f), first_sample(&s_mail[0]));
 }
 
+void test_audio_queued_across_a_mic_test_edge_never_goes_out(void) {
+    open_star(2, true);
+    voice_chat_t *guest = s_ends[1].vc;
+    voice_chat_set_mic_mode(guest, VOICE_MIC_PUSH_TO_TALK);
+    voice_chat_set_talk_held(guest, true);
+    step();
+    speak(1, 0.2f, PACKET);
+    step();
+    TEST_ASSERT_EQUAL_UINT32(1, stats_of(1).sent);
+    voice_chat_set_mic_test(guest, true, false); /* opened while still holding the key */
+    speak(1, 0.4f, PACKET * 10u);
+    step();
+    voice_chat_set_talk_held(guest, false);
+    voice_chat_set_mic_test(guest, false, false);
+    for (int i = 0; i < 10; ++i) step();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, stats_of(1).sent, "test audio is no push-to-talk tail");
+    TEST_ASSERT_FALSE(voice_backend_local_transmitting(s_ends[1].mic));
+
+    voice_chat_set_mic_mode(guest, VOICE_MIC_VOICE_ACTIVATED);
+    voice_chat_set_gate(guest, 0.1f);
+    voice_chat_set_mic_test(guest, true, false);
+    step();
+    speak(1, 0.5f, PACKET * 10u);
+    step();
+    voice_chat_set_mic_test(guest, false, false); /* recording goes on: voice activation still wants it */
+    for (int i = 0; i < 10; ++i) step();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, stats_of(1).sent, "loud test audio still queued never opens the gate");
+
+    speak(1, 0.5f, PACKET * 10u);
+    step();
+    voice_chat_set_mic_mode(guest, VOICE_MIC_PUSH_TO_TALK);
+    voice_chat_set_talk_held(guest, true);
+    for (int i = 0; i < 10; ++i) step();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(5, stats_of(1).sent, "a mode change drops what the old mode queued");
+}
+
+/* Steam hands out nothing while the player is silent: the session's clock, not packets, ends speech. */
+void test_silence_without_packets_ends_transmitting_and_empties_the_meter(void) {
+    open_star(2, true);
+    voice_chat_t *guest = s_ends[1].vc;
+    voice_chat_set_mic_mode(guest, VOICE_MIC_VOICE_ACTIVATED);
+    voice_chat_set_gate(guest, 0.1f);
+    step();
+    speak(1, 0.5f, PACKET);
+    step();
+    TEST_ASSERT_TRUE(voice_chat_status(guest).transmitting);
+    TEST_ASSERT_TRUE(voice_chat_status(guest).level > 0.4f);
+    for (int i = 0; i < 20; ++i) step();
+    TEST_ASSERT_TRUE_MESSAGE(voice_chat_status(guest).transmitting, "a short gap is inside the hangover");
+    for (int i = 0; i < 15; ++i) step();
+    TEST_ASSERT_FALSE(voice_chat_status(guest).transmitting);
+    TEST_ASSERT_FALSE(voice_backend_local_transmitting(s_ends[1].mic));
+    TEST_ASSERT_TRUE(voice_chat_status(guest).level == 0.0f);
+    TEST_ASSERT_TRUE(voice_chat_status(guest).recording);
+    speak(1, 0.5f, PACKET);
+    step();
+    TEST_ASSERT_TRUE(voice_chat_status(guest).transmitting);
+
+    voice_chat_set_mic_test(guest, true, false);
+    step();
+    speak(1, 0.5f, PACKET);
+    step();
+    TEST_ASSERT_TRUE(voice_chat_status(guest).level > 0.4f);
+    for (int i = 0; i < 35; ++i) step();
+    TEST_ASSERT_TRUE_MESSAGE(voice_chat_status(guest).level == 0.0f, "the mic-test meter falls in silence");
+}
+
 void test_mute_and_block_keep_the_sequence_while_present(void) {
     open_star(3, true);
     uint8_t packet[VOICE_WIRE_PACKET_MAX];
@@ -884,6 +951,8 @@ int main(void) {
     RUN_TEST(test_without_an_audio_device_voice_still_travels);
     RUN_TEST(test_bad_configs_and_empty_slots_are_refused);
     RUN_TEST(test_a_mic_test_packet_never_goes_out_as_the_pre_roll);
+    RUN_TEST(test_audio_queued_across_a_mic_test_edge_never_goes_out);
+    RUN_TEST(test_silence_without_packets_ends_transmitting_and_empties_the_meter);
     RUN_TEST(test_mute_and_block_keep_the_sequence_while_present);
     RUN_TEST(test_a_push_to_talk_tap_released_before_its_first_packet_still_goes_out);
     RUN_TEST(test_a_late_tail_is_waited_for_and_a_stuck_one_is_not);

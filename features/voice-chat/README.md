@@ -44,7 +44,10 @@ Behaviour:
   reorder window: one connection per hop does not reorder.
 - **Mic**: modes OFF (default; self-mute), push-to-talk, voice-activated. The
   gate opens at its level, closes 300 ms below 0.7 of it, and sends the packet
-  before the opening first; a mic-test packet never becomes that pre-roll. A
+  before the opening first; a mic-test packet never becomes that pre-roll. With
+  no packets at all (Steam in silence) the gate closes and the level falls to 0
+  after the same 300 ms. Starting or ending a mic test and changing the mode drop
+  what the backend still holds, the pre-roll, the gate and the push-to-talk tail. A
   push-to-talk release sends the recorded tail, even of a tap released before
   its first packet; OFF, a mic test, a lost microphone or leaving the room drop
   it. A backend with `tail_pending` is read until its tail is out, one second at
@@ -62,8 +65,9 @@ Behaviour:
 
 - `test_voice_chat` (`core`): wire read-back and refusals, garbage counted and
   never played, sequences that never rewind, wrap, and reset on re-add, the gate's
-  pre-roll, hysteresis and hangover, no mic-test packet as pre-roll, the
-  push-to-talk tail (a tap before its first packet, a late tail, a stuck one) and
+  pre-roll, hysteresis and hangover, no mic-test packet as pre-roll, queued
+  capture dropped at a mic-test edge or a mode change, silence without packets
+  ending `transmitting` and the level, the push-to-talk tail (a tap before its first packet, a late tail, a stuck one) and
   its drop on OFF and mic test, mute and block keeping the sequence, the hint dropped on every exit, the hub's stamp on a copy and no
   echo, the hub's own voice to every guest, mute while relaying, block and its
   re-query, mic test playback, no audio device, bad configs, falloff invariants;
@@ -125,6 +129,12 @@ See `INSTALL.md` for wiring.
 
 ## Version history
 
+- `0.2.1`: silence that brings no packets (Steam) runs out the gate's hangover
+  and empties the level, so `transmitting` and the mic-test meter fall back; a
+  mic-test edge or a mode change drops queued capture, the pre-roll, the gate and
+  the push-to-talk tail; the Steam backend tries a `NO_MIC` microphone again
+  every 2 s instead of keeping it until restart, and the session re-reads the
+  status after capture so a failed retry never shows `READY`.
 - `0.2.0`: the local backend records the real microphone (`VOICE_LOCAL_MIC`,
   `mic_device`) through audio-core 1.6.0 `mic.h`: the device runs only while
   recording, speech older than 200 ms is dropped (the stopped tail too, and

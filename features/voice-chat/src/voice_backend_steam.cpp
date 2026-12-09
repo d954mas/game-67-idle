@@ -7,18 +7,25 @@
 
 #include <stdlib.h>
 
+#include <chrono>
+
 namespace {
 
 /* A packet bigger than the session's buffer is read into this and dropped; one bigger still
    means Steam has piled up more than a stall's worth, and a restart empties it. */
 constexpr uint32 kOversizeDrain = 8192;
 constexpr uint32 kDecodeRate = 48000; /* the mixer's rate: no resampling after Steam */
+/* Steam cannot list devices, so a missing microphone is tried again by recording once more. */
+constexpr std::chrono::seconds kNoMicRetry{2};
+
+using clock_type = std::chrono::steady_clock;
 
 struct steam_backend {
     voice_backend_t base; /* first: the seam hands out this pointer */
     bool recording;
     bool tail; /* stopped; GetVoice still answers until NotRecording */
     voice_backend_status_t status;
+    clock_type::time_point no_mic_retry_at;
     uint8 drain[kOversizeDrain];
 };
 
@@ -29,7 +36,10 @@ bool live() { return steam_platform_ready() && SteamUser() != nullptr && SteamFr
 
 void note(steam_backend *b, EVoiceResult result) {
     if (result == k_EVoiceResultRestricted) b->status = VOICE_BACKEND_RESTRICTED;
-    if (result == k_EVoiceResultNotInitialized) b->status = VOICE_BACKEND_NO_MIC;
+    if (result == k_EVoiceResultNotInitialized && b->status == VOICE_BACKEND_READY) {
+        b->status = VOICE_BACKEND_NO_MIC;
+        b->no_mic_retry_at = clock_type::now() + kNoMicRetry;
+    }
 }
 
 void steam_record(voice_backend_t *backend, bool on) {
@@ -76,7 +86,11 @@ uint32_t steam_decode(voice_backend_t *backend, const uint8_t *data, uint32_t si
     return result == k_EVoiceResultOK ? written / 2u : 0u;
 }
 
-voice_backend_status_t steam_status(voice_backend_t *backend) { return reinterpret_cast<steam_backend *>(backend)->status; }
+voice_backend_status_t steam_status(voice_backend_t *backend) {
+    steam_backend *b = reinterpret_cast<steam_backend *>(backend);
+    if (b->status == VOICE_BACKEND_NO_MIC && clock_type::now() >= b->no_mic_retry_at) b->status = VOICE_BACKEND_READY;
+    return b->status;
+}
 
 bool steam_blocked(voice_backend_t *backend, uint64_t identity) {
     (void)backend;

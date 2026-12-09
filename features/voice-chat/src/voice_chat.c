@@ -17,7 +17,7 @@ _Static_assert(VOICE_CHAT_PEERS_MAX >= 2 && VOICE_CHAT_PEERS_MAX <= 32, "a slot 
 _Static_assert(VOICE_BACKEND_PACKET_MAX == VOICE_WIRE_PAYLOAD_MAX, "a captured packet is one wire payload");
 _Static_assert(AUDIO_FEED_RATE == 48000u, "decode produces 48 kHz");
 
-enum { VOICE_CAPTURE_PER_UPDATE = 4 };
+enum { VOICE_CAPTURE_PER_UPDATE = 4, VOICE_FLUSH_MAX = 64 };
 #define VOICE_HOLD_S 0.3 /* speaking, gate hangover, relay window */
 #define VOICE_GATE_CLOSE 0.7f
 #define VOICE_SPEAKING_FLOOR 0.01f
@@ -61,6 +61,7 @@ struct voice_chat {
     float volume;
     float level;
     double hangover_s;
+    double quiet_s; /* since the last captured packet: Steam sends nothing during silence */
     uint16_t sequence;
     uint32_t preroll_size;
     voice_chat_stats_t stats;
@@ -101,6 +102,10 @@ static void peer_reset(voice_peer_t *peer) {
     peer_silence(peer);
     peer->sequenced = false;
     peer->relay_s = 0.0;
+}
+
+static voice_mic_state_t mic_state(voice_backend_status_t status) {
+    return status == VOICE_BACKEND_READY ? VOICE_MIC_READY : (status == VOICE_BACKEND_RESTRICTED ? VOICE_MIC_RESTRICTED : VOICE_MIC_UNAVAILABLE);
 }
 
 static void set_transmitting(voice_chat_t *vc, bool on) {
@@ -207,10 +212,23 @@ static bool packet_goes_out(voice_chat_t *vc, float level, uint32_t frames) {
     return vc->gate_open;
 }
 
+/* A mic test or a mode change starts the microphone's story over: nothing recorded under the
+   old one goes out under the new one, so what the backend still holds is read and dropped. */
+static void mic_restart(voice_chat_t *vc) {
+    vc->ptt_spoke = false;
+    vc->tail_sends = false;
+    vc->gate_open = false;
+    vc->hangover_s = 0.0;
+    vc->preroll_size = 0;
+    if (!vc->recording && !vc->draining) return;
+    uint8_t *payload = vc->packet + VOICE_WIRE_HEADER;
+    for (uint32_t n = 0; n < VOICE_FLUSH_MAX && vc->backend->ops->capture(vc->backend, payload, VOICE_WIRE_PAYLOAD_MAX) != 0u; ++n) {
+    }
+}
+
 static void mic_update(voice_chat_t *vc, double dt_s) {
     const voice_backend_ops_t *ops = vc->backend->ops;
-    const voice_backend_status_t status = ops->status(vc->backend);
-    vc->mic = status == VOICE_BACKEND_READY ? VOICE_MIC_READY : (status == VOICE_BACKEND_RESTRICTED ? VOICE_MIC_RESTRICTED : VOICE_MIC_UNAVAILABLE);
+    vc->mic = mic_state(ops->status(vc->backend));
     const bool want = mic_wanted(vc);
     if (want && !vc->recording) {
         ops->record(vc->backend, true);
@@ -219,6 +237,7 @@ static void mic_update(voice_chat_t *vc, double dt_s) {
         vc->gate_open = false;
         vc->preroll_size = 0;
         vc->ptt_spoke = false;
+        vc->quiet_s = 0.0;
     } else if (!want && vc->recording) {
         ops->record(vc->backend, false);
         vc->recording = false;
@@ -231,6 +250,7 @@ static void mic_update(voice_chat_t *vc, double dt_s) {
     if (vc->draining && (vc->mode != VOICE_MIC_PUSH_TO_TALK || vc->mic_test || vc->mic != VOICE_MIC_READY || vc->config.send == NULL)) vc->tail_sends = false;
     if (vc->draining) vc->tail_s -= dt_s;
     uint8_t *payload = vc->packet + VOICE_WIRE_HEADER;
+    bool captured = false;
     for (uint32_t n = 0; n < VOICE_CAPTURE_PER_UPDATE && (vc->recording || vc->draining); ++n) {
         const uint32_t size = ops->capture(vc->backend, payload, VOICE_WIRE_PAYLOAD_MAX);
         if (size == 0u || size > VOICE_WIRE_PAYLOAD_MAX) {
@@ -238,6 +258,8 @@ static void mic_update(voice_chat_t *vc, double dt_s) {
             if (vc->draining && (size != 0u || ops->tail_pending == NULL || !ops->tail_pending(vc->backend) || vc->tail_s <= 0.0)) vc->draining = false;
             break;
         }
+        captured = true;
+        vc->quiet_s = 0.0;
         const uint32_t frames = ops->decode(vc->backend, payload, size, vc->pcm, VOICE_BACKEND_DECODE_FRAMES);
         vc->level = rms(vc->pcm, frames);
         const bool was_open = vc->gate_open;
@@ -258,7 +280,17 @@ static void mic_update(voice_chat_t *vc, double dt_s) {
         }
         if (vc->mic_test && vc->hear_self) feed_write_newest(vc->peers[vc->config.self].feed, vc->pcm, frames);
     }
+    if (!captured && (vc->recording || vc->draining)) {
+        /* Silence that sends no packets still runs the hangover out and empties the meter. */
+        vc->quiet_s += dt_s;
+        if (vc->gate_open && vc->quiet_s >= vc->hangover_s) vc->gate_open = false;
+        if (vc->quiet_s >= VOICE_HOLD_S) {
+            vc->level = 0.0f;
+            vc->preroll_size = 0; /* not the packet just before speech any more */
+        }
+    }
     if (!vc->recording && !vc->draining) vc->level = 0.0f;
+    vc->mic = mic_state(ops->status(vc->backend)); /* a retry that failed at once never shows READY */
     const bool keeps = vc->config.send != NULL && !vc->mic_test &&
                        ((vc->recording && ((vc->mode == VOICE_MIC_PUSH_TO_TALK && vc->talk_held) || (vc->mode == VOICE_MIC_VOICE_ACTIVATED && vc->gate_open))) ||
                            (vc->draining && vc->tail_sends));
@@ -350,7 +382,9 @@ void voice_chat_receive(voice_chat_t *vc, uint8_t from, const void *data, uint32
 
 // #region settings and status
 void voice_chat_set_mic_mode(voice_chat_t *vc, voice_mic_mode_t mode) {
-    if (vc != NULL && (unsigned)mode <= (unsigned)VOICE_MIC_VOICE_ACTIVATED) vc->mode = mode;
+    if (vc == NULL || (unsigned)mode > (unsigned)VOICE_MIC_VOICE_ACTIVATED || mode == vc->mode) return;
+    mic_restart(vc);
+    vc->mode = mode;
 }
 
 void voice_chat_set_talk_held(voice_chat_t *vc, bool held) {
@@ -364,10 +398,7 @@ void voice_chat_set_gate(voice_chat_t *vc, float level) {
 void voice_chat_set_mic_test(voice_chat_t *vc, bool on, bool hear_self) {
     if (vc == NULL) return;
     if (!(on && hear_self)) audio_feed_clear(vc->peers[vc->config.self].feed);
-    if (on != vc->mic_test) {
-        vc->preroll_size = 0; /* a test packet never opens the gate's way out */
-        vc->gate_open = false;
-    }
+    if (on != vc->mic_test) mic_restart(vc);
     vc->mic_test = on;
     vc->hear_self = hear_self;
 }
