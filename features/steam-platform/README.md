@@ -61,6 +61,9 @@ passes its `sdk` folder (the one that holds `public/` and
 cmake -S <game> -B <game>/build/steam ... -DSTEAMWORKS_SDK_DIR=C:/develop/steamworks_sdk_165/sdk
 ```
 
+A game's `native --steam` command finds the SDK itself (`--steam-sdk`, then
+`NT_STEAMWORKS_SDK`, then `C:/develop` or `~/develop`); see `INSTALL.md`.
+
 Do not set the environment variable `STEAMWORKS_SDK_DIR` globally. The cache
 variable defaults from it, so every fresh tree, the standard one too, would
 then become the SDK variant, and the stub would no longer be built or tested

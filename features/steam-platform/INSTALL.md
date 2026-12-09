@@ -4,11 +4,54 @@
 
 Download the Steamworks SDK from partner.steamgames.com, Downloads (it needs a
 Steamworks login), version 1.58 or newer, and unpack it outside every
-repository. Pass its `sdk` folder to a build tree of its own with
+repository, by convention to `C:/develop/steamworks_sdk_<version>/` on Windows
+or `~/develop/steamworks_sdk_<version>/` anywhere; the archive's top folder is
+`sdk`. Never copy SDK headers, import libraries or the archive into a
+repository.
+
+A Steam build is a build tree of its own configured with
 `-DSTEAMWORKS_SDK_DIR=<unpacked>/sdk`. Do not set the environment variable of
-that name globally: every fresh tree, the standard one too, would then build
-the SDK variant, and the stub would no longer be exercised. Never copy SDK
-headers, import libraries or the archive into a repository.
+that name globally: the cache variable defaults from it, so every fresh tree,
+the standard one too, would then build the SDK variant, and the stub would no
+longer be exercised.
+
+## Build from the game CLI
+
+`ai_studio/game_tools/steam_sdk.mjs` finds the SDK for a game's `native`
+command, in this order:
+
+1. `--steam-sdk <dir>`, the `sdk` folder itself;
+2. the environment variable `NT_STEAMWORKS_SDK`, set for one shell or one
+   command; its name differs from `STEAMWORKS_SDK_DIR` so plain CMake trees
+   stay stub builds;
+3. the newest `steamworks_sdk_<version>/sdk` (1.58 or newer) under
+   `C:/develop` (Windows) and `~/develop`.
+
+It checks `public/steam/steam_api.h` and this platform's runtime (and import
+library on Windows). A named folder that fails the check is an error, not a
+fallback to discovery; no SDK at all is one error naming where to unpack it.
+
+A game adopts it in its `tools/game.mjs` `native()` command:
+
+```js
+const {steamBuildOptions} = await import(pathToFileURL(join(studioTools, "steam_sdk.mjs")).href);
+
+function native(args) {
+  // Takes --steam / --steam-sdk <dir> out of args.
+  const {args: options, cmakeFlags, buildDirPrefix} = steamBuildOptions(args);
+  // ... parse --release / --devapi from options as before ...
+  const buildDir = join(GAME_DIR, "build", `${buildDirPrefix}${variant}`);
+  // pass ...cmakeFlags to the cmake configure step
+}
+```
+
+`cmakeFlags` is `-DSTEAMWORKS_SDK_DIR=<sdk>` for a Steam build and an empty
+`-DSTEAMWORKS_SDK_DIR=` otherwise, so a stray environment variable cannot turn
+the standard tree into the SDK variant. `buildDirPrefix` is `steam-` for a
+Steam build, so `native --release --steam` builds into
+`build/steam-native-release` beside the standard `build/native-release`. The
+game's CMake still links the feature as below, and a packager that ships the
+Steam build reads `steam_api64.dll` from that folder.
 
 ## Link
 

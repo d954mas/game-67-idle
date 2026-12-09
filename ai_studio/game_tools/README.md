@@ -54,6 +54,10 @@ sit in, so loading the CLI from the same checkout adds no new coupling.
   input steps, no DevAPI; see "Screenshots from a package" below. Its driver is
   `lib/web_page_plan.mjs`.
 - `web_memory_soak.mjs`: a 30-60 minute memory soak; see "Memory soak" below.
+- `steam_sdk.mjs`: finds the Steamworks SDK for a game's `native --steam`
+  build (`--steam-sdk`, `NT_STEAMWORKS_SDK`, newest `steamworks_sdk_*/sdk` under
+  `C:/develop` or `~/develop`) and returns the CMake flag and build-folder
+  prefix; adoption is in `features/steam-platform/INSTALL.md`.
 - `lib/runtime_build.mjs`: runtime source and build records. For a game without
   copied tooling the record includes a `tooling` input: the files here that
   change artifact bytes (`build_web`, `inject_asset_bytes`, `minify_web_release`).
