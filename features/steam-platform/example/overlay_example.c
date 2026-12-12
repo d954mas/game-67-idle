@@ -64,7 +64,7 @@ static void frame(void) {
         nt_app_quit();
     }
 
-    nt_gfx_begin_frame();
+    nt_gfx_begin_frame(g_nt_window.fb_width, g_nt_window.fb_height);
     nt_gfx_begin_pass(&(nt_pass_desc_t){.clear_color = {0.10F, 0.16F, 0.24F, 1.0F}, .clear_depth = 1.0F});
     nt_gfx_end_pass();
     nt_gfx_end_frame();

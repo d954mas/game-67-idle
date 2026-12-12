@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  EMSDK_VERSION: '4.0.10'
+  EMSDK_VERSION: '7.0.0'
 
 jobs:
   verify:

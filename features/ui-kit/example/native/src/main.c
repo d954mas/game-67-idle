@@ -306,7 +306,7 @@ static void handle_keys(nt_ui_context_t *ctx) {
 
 static void frame(void) {
     nt_window_poll();
-    nt_gfx_begin_frame();
+    nt_gfx_begin_frame(g_nt_window.fb_width, g_nt_window.fb_height);
     if (g_nt_gfx.context_restored) {
         nt_resource_invalidate(NT_ASSET_TEXTURE);
         nt_program_ref_drop(&s_sprite_program);

@@ -319,7 +319,7 @@ void shell_platform_frame_begin(game_input_frame_t *input) {
     nt_window_poll();
     // DevAPI handlers run between frames, where every gfx call (timing toggle included) is allowed.
     devapi_update_frame();
-    nt_gfx_begin_frame();
+    nt_gfx_begin_frame(g_nt_window.fb_width, g_nt_window.fb_height);
     nt_input_poll();
     game_input_capture(input);
     focus_prompt_ui_update(input);

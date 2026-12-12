@@ -129,7 +129,7 @@ bool shell_platform_frame_begin(game_input_frame_t *input) {
 #ifdef NT_PLATFORM_WEB
     if (!shell_boot_step_pack()) { return false; }
 #endif
-    nt_gfx_begin_frame();
+    nt_gfx_begin_frame(g_nt_window.fb_width, g_nt_window.fb_height);
     game_input_capture(input);
 #ifndef NT_PLATFORM_WEB
     if (nt_window_should_close() || input->escape_pressed) {

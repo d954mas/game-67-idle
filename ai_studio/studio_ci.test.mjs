@@ -66,7 +66,7 @@ test("Studio CI is a Windows Ubuntu matrix with pinned current setup contracts",
   assert.match(workflow, /New-Item -ItemType Junction -Path \.toolchains\/cmake -Target \$cmakeRoot/);
   assert.doesNotMatch(workflow, /Copy-Item -Recurse/);
   assert.match(workflow, /GITHUB_PATH/);
-  assert.match(workflow, /EMSDK_VERSION: ['"]4\.0\.10['"]/);
+  assert.match(workflow, /EMSDK_VERSION: ['"]7\.0\.0['"]/);
   assert.match(workflow, /uses: actions\/cache@v5/);
   assert.match(workflow, /id: emsdk-cache[\s\S]*path: \.toolchains\/emsdk[\s\S]*key: \$\{\{ runner\.os \}\}-emsdk-\$\{\{ env\.EMSDK_VERSION \}\}/);
   assert.match(workflow, /steps\.emsdk-cache\.outputs\.cache-hit != ['"]true['"]/);

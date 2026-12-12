@@ -418,7 +418,7 @@ static bool tick_once(view_t *v) {
 }
 
 static void wait_ready(view_t *v) {
-    nt_gfx_begin_frame();
+    nt_gfx_begin_frame(g_nt_window.fb_width, g_nt_window.fb_height);
     clear_pass();
     nt_gfx_end_pass();
     nt_gfx_end_frame();
@@ -495,7 +495,7 @@ static void frame(void) {
         frame_scene(v);
     }
 
-    nt_gfx_begin_frame();
+    nt_gfx_begin_frame(g_nt_window.fb_width, g_nt_window.fb_height);
     int w = (int)g_nt_window.fb_width, h = (int)g_nt_window.fb_height;
     body_sync_view_frame_t f;
     camera(v, (uint32_t)w, (uint32_t)h, (float)ran * STEP, &f);
