@@ -751,7 +751,7 @@ export const webglRecoveryScript = (timeoutMs) => `new Promise((resolve) => {
     requestAnimationFrame(waitForReadyFrame);
   }, { once: true });
   canvas.addEventListener("webglcontextlost", markProbeLoss, { capture: true, once: true });
-  try { extension.loseContext(); }
+  try { window.__platformDiagnostics?.intentionalLoss?.(); extension.loseContext(); }
   catch (error) { fail(error); }
 })`;
 

@@ -25,7 +25,7 @@ import {
 
 const FINGERPRINT = "1".repeat(64);
 
-test("only the injected loss is marked at event delivery before diagnostics", async () => {
+test("the injected loss marker is renewed at event delivery before diagnostics", async () => {
   let marked = 0;
   const listeners = new Map();
   const extension = { loseContext() {}, restoreContext() {} };
@@ -44,9 +44,9 @@ test("only the injected loss is marked at event delivery before diagnostics", as
     __clearRuntimeRecovery() {},
     setTimeout(fn) { expire = fn; }, clearTimeout() {},
   });
-  assert.equal(marked, 0);
-  listeners.get("webglcontextlosttrue")();
   assert.equal(marked, 1);
+  listeners.get("webglcontextlosttrue")();
+  assert.equal(marked, 2);
   expire();
   assert.equal((await probe).failure, "recovery timed out");
   assert.equal(listeners.has("webglcontextlosttrue"), false);
