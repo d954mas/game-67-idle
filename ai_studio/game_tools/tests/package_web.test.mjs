@@ -978,6 +978,31 @@ test("release bundling rejects duplicate and unsupported platform SDK bootstraps
   }
 });
 
+test("Emscripten 7 can inline the linked loader in an invoked async function", (t) => {
+  const game = fixture(t);
+  const path = join(game.artifactDir, "game.js");
+  const helpers = readFileSync(path, "utf8").split("async function createWasm")[0];
+  const init = "wasmBinaryFile ??= findWasmBinary();";
+  const load = "var result = await instantiateAsync(wasmBinaryFile, {});";
+  const inline = `(async function(){${init}${load}})().then(()=>run());`;
+  write(path, helpers + inline);
+  assert.doesNotThrow(() => validateWebArtifact({ ...game, studioRoot }));
+  for (const invalid of [
+    inline.replace("})()", "})"),
+    "false && " + inline,
+    inline.replace("wasmBinaryFile, {}", "'other.wasm', {}"),
+    inline.replace("wasmBinaryFile, {}", "'wasmBinaryFile', {}"),
+    inline.replace(load, "return;" + load),
+    inline.replace(load, "false && instantiateAsync(wasmBinaryFile, {});"),
+    inline.replace(load, "wasmBinaryFile = 'other.wasm';" + load),
+    inline.replace(init + load, load + init),
+    inline.replace(init + load, init + "})();(async function(){" + load),
+  ]) {
+    write(path, helpers + invalid);
+    assert.throws(() => validateWebArtifact({ ...game, studioRoot }), /linked executable/);
+  }
+});
+
 test("game.js must be an executable Emscripten-like loader before packaging and after ZIP reopen", (t) => {
   const placeholder = fixture(t);
   write(join(placeholder.artifactDir, "game.js"), "console.log('placeholder');\n");

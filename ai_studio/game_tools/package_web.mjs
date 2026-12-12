@@ -685,10 +685,49 @@ function helperInstantiatesPath(definition, pathParam, definitions, visited = ne
   }
   for (const call of callsIn(tokens)) {
     if (call.dead) continue;
-    const argument = call.args.findIndex((part) => part.length === 1 && part[0].value === pathParam);
+    const argument = pathArgument(call, pathParam);
     const child = definitions.get(call.name);
     if (argument !== -1 && child?.params[argument]
         && helperInstantiatesPath(child, child.params[argument], definitions, visited)) return true;
+  }
+  return false;
+}
+
+function pathArgument(call, name) {
+  return call.args.findIndex((part) => part.length === 1 && part[0].type === "identifier" && part[0].value === name);
+}
+
+function instantiatesGame(body, definitions) {
+  const init = liveTopLevelSequenceOffset(body, ["wasmBinaryFile"]);
+  if (init === -1 || body[init].type !== "identifier") return false;
+  const assignment = tokenValuesAt(body, init + 1, ["?", "?"]) ? init + 3 : init + 1;
+  if (!tokenValuesAt(body, assignment, ["=", "findWasmBinary", "(", ")", ";"])) return false;
+  // A second statement could replace the path or skip the instantiation.
+  const next = assignment + 5;
+  let start = next;
+  if (body[next]?.value === "return") start += 1;
+  else if (["var", "let", "const"].includes(body[next]?.value)
+      && body[next + 1]?.type === "identifier" && body[next + 2]?.value === "=") start += 3;
+  if (body[start]?.value === "await") start += 1;
+  return callsIn(body).some((call) => {
+    if (call.start !== start || call.path.length !== 0 || call.dead) return false;
+    const argument = pathArgument(call, "wasmBinaryFile");
+    const helper = definitions.get(call.name);
+    return argument !== -1 && helper?.params[argument]
+      && helperInstantiatesPath(helper, helper.params[argument], definitions);
+  });
+}
+
+function inlineGameLoader(tokens, definitions) {
+  // Emscripten 7 inlines createWasm into a top-level async IIFE.
+  const dead = deadTokenOffsets(tokens);
+  for (const open of immediatelyInvokedFunctionBlocks(tokens)) {
+    if (!tokenValuesAt(tokens, open - 5, ["(", "async", "function", "(", ")"]) || dead.has(open - 5)) continue;
+    const previous = tokens[open - 6]?.value;
+    if (previous !== undefined && previous !== ";" && previous !== "}") continue;
+    const close = matchingDelimiter(tokens, open, "{", "}");
+    if (tokenValuesAt(tokens, close + 1, [")", "(", ")"])
+        && instantiatesGame(tokens.slice(open + 1, close), definitions)) return true;
   }
   return false;
 }
@@ -700,23 +739,13 @@ function validateGameLoader(input, label = "game.js") {
   const creator = definitions.get("createWasm");
   const finderReturnsGame = finder
     && liveTopLevelSequenceOffset(finder.body, ["return", "locateFile", "(", "game.wasm", ")"]) !== -1;
-  const initializesPath = creator && (
-    liveTopLevelSequenceOffset(creator.body, ["wasmBinaryFile", "?", "?", "=", "findWasmBinary", "(", ")", ";"]) !== -1
-    || liveTopLevelSequenceOffset(creator.body, ["wasmBinaryFile", "=", "findWasmBinary", "(", ")", ";"]) !== -1
-  );
-  const linkedInstantiation = creator && callsIn(creator.body).some((call) => {
-    if (call.path.length !== 0 || call.dead) return false;
-    const argument = call.args.findIndex((part) => part.length === 1 && part[0].value === "wasmBinaryFile");
-    const helper = definitions.get(call.name);
-    return argument !== -1 && helper?.params[argument]
-      && helperInstantiatesPath(helper, helper.params[argument], definitions);
-  });
-  const topLevelInvocation = callsIn(tokens).some((call) => {
+  const namedInvocation = creator && callsIn(tokens).some((call) => {
     if (call.name !== "createWasm" || call.args.length !== 0 || call.path.length !== 0 || call.dead) return false;
     const previous = tokens[call.start - 1]?.value;
     return previous === undefined || previous === ";" || previous === "}";
   });
-  if (!finderReturnsGame || !initializesPath || !linkedInstantiation || !topLevelInvocation) {
+  const namedLoader = namedInvocation && instantiatesGame(creator.body, definitions);
+  if (!finderReturnsGame || (!namedLoader && !inlineGameLoader(tokens, definitions))) {
     throw new Error(`${label} is not a linked executable Emscripten game.wasm loader`);
   }
 }
