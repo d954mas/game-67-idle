@@ -60,6 +60,7 @@ jobs:
         shell: bash
         run: echo "engine_revision=$(git -C external/neotolis-engine rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Restore native compiler cache
+        if: runner.os == 'Linux'
         uses: hendrikmuhs/ccache-action@v1.2.23
         with:
           key: ${{ runner.os }}-${{ matrix.group.name }}-${{ steps.native-cache-key.outputs.engine_revision }}-${{ hashFiles('templates/template/CMakeLists.txt') }}
@@ -133,12 +134,6 @@ jobs:
           cmake -S templates/template -B templates/template/build/native-debug -G Ninja
           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_EXE_LINKER_FLAGS_DEBUG=-fsanitize=address,undefined
-          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-      - name: Configure native compiler cache (Windows)
-        if: runner.os == 'Windows'
-        run: >-
-          cmake -S templates/template -B templates/template/build/native-debug -G Ninja
-          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
       - name: Blocking Studio verification
         run: node ai_studio/studio.mjs verify --domain "${{ matrix.group.domains }}"

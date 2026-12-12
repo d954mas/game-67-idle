@@ -20,7 +20,8 @@ Use `--generator <approved-adapter.py>` only with a compatible, verified adapter
 or use the available official native/tool batch capability. `--dry-run` only
 prints planned commands and does not establish that an adapter is approved.
 
-For completed source sheets, `scripts/slice_pack.py --jobs <jobs.json>` prepares
+For completed source sheets, run
+`node ai_studio/dev_environment/python_run.mjs .codex/skills/nt-asset-image-generation/scripts/slice_pack.py --jobs <jobs.json>` from the Studio root. It prepares
 axis-named outputs through bg_fix, region detection and slicing. Preserve the
 hard region-count gate: merged or missing cells can silently mislabel assets.
 Use distinct jobs/output paths when configs share a directory.

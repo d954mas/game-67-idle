@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   assetIndexPath,
+  ensureAssetIndex,
   listIndexedPacks,
   queryIndexedAssets,
   rebuildAssetIndex,
@@ -80,6 +81,32 @@ function source(library) {
 function scanSource(path) {
   return { id: "template", type: "template", label: "Template", path };
 }
+
+test("cold viewer queries share the database created by the initial scan", async (t) => {
+  const { root, library } = tempLibrary();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const [initial, viewer, packs] = await Promise.all([
+    rebuildAssetIndex(root, source(library)),
+    ensureAssetIndex(root, source(library)),
+    listIndexedPacks(root, source(library)),
+  ]);
+  assert.equal(initial.rebuiltAt, viewer.rebuiltAt);
+  assert.equal(packs.length, 1);
+  assert.equal(packs[0].count, initial.assetCount);
+});
+
+test("a queued read rechecks the source behind a reused library ID", async (t) => {
+  const { root, library } = tempLibrary();
+  const empty = join(root, "empty");
+  mkdirSync(join(empty, "packs"), { recursive: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const [initial, next] = await Promise.all([
+    rebuildAssetIndex(root, source(library)),
+    ensureAssetIndex(root, source(empty)),
+  ]);
+  assert.ok(initial.assetCount > 0);
+  assert.equal(next.assetCount, 0);
+});
 
 test("rebuildAssetIndex persists pack manifest assets and pack summaries", async (t) => {
   const { root, library } = tempLibrary();

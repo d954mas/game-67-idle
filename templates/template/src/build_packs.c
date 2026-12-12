@@ -6,12 +6,12 @@
 #include <string.h>
 
 static bool add_music(NtBuilderContext *ctx, const char *path) {
-    static const char prefix[] = "assets/audio/music/";
+    static const char directory[] = "assets/audio/music";
     static const char suffix[] = ".mp3";
     char id[512];
     const size_t path_length = strlen(path);
-    if (path_length < sizeof prefix + sizeof suffix - 1U || path_length - 11U >= sizeof id ||
-        strncmp(path, prefix, sizeof prefix - 1U) != 0 ||
+    if (path_length < sizeof directory + sizeof suffix || path_length - 11U >= sizeof id ||
+        strncmp(path, directory, sizeof directory - 1U) != 0 || path[sizeof directory - 1U] != '/' ||
         strcmp(path + path_length - 4U, ".mp3") != 0) { return false; }
     FILE *file = fopen(path, "rb");
     if (file == NULL) { return false; }

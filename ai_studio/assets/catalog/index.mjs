@@ -49,7 +49,23 @@ function searchText(record, sourceName) {
   ].join(" ");
 }
 
+// Opening SQLite creates an empty database before the asynchronous scan ends.
+// A concurrent viewer must wait for that scan instead of replacing its file.
+const rebuilding = new Map();
+
 export async function rebuildAssetIndex(root, source, options = {}) {
+  const path = assetIndexPath(root, source);
+  while (rebuilding.has(path)) await rebuilding.get(path);
+  const work = buildIndex(root, source, options);
+  rebuilding.set(path, work);
+  try {
+    return await work;
+  } finally {
+    rebuilding.delete(path);
+  }
+}
+
+async function buildIndex(root, source, options) {
   const profile = process.env.AI_STUDIO_ASSET_INDEX_PROFILE === "1";
   const timings = [];
   let lastTiming = Date.now();
@@ -273,6 +289,7 @@ export async function reindexAssetRecord(root, source, assetId) {
 
 export async function refreshAssetIndex(root, source) {
   const dbPath = assetIndexPath(root, source);
+  while (rebuilding.has(dbPath)) await rebuilding.get(dbPath);
   if (!existsSync(dbPath)) return rebuildAssetIndex(root, source);
   const db = openIndex(root, source);
   initSchema(db);
@@ -313,6 +330,7 @@ export async function refreshAssetIndex(root, source) {
 
 export async function ensureAssetIndex(root, source) {
   const dbPath = assetIndexPath(root, source);
+  while (rebuilding.has(dbPath)) await rebuilding.get(dbPath);
   if (!existsSync(dbPath)) return rebuildAssetIndex(root, source);
   const db = openIndex(root, source);
   initSchema(db);

@@ -676,7 +676,7 @@ const PAGE_STATE = `(() => {
   };
 })()`;
 
-const webglRecoveryScript = (timeoutMs) => `new Promise((resolve) => {
+export const webglRecoveryScript = (timeoutMs) => `new Promise((resolve) => {
   const canvas = document.getElementById("canvas");
   const overlay = document.getElementById("runtime-overlay");
   const gl = canvas?.getContext("webgl2");
@@ -697,10 +697,13 @@ const webglRecoveryScript = (timeoutMs) => `new Promise((resolve) => {
   let wrappedClearRuntimeRecovery = null;
   let finished = false;
   let timeout = 0;
+  // SwiftShader can queue the event longer than the diagnostics marker lives.
+  const markProbeLoss = () => window.__platformDiagnostics?.intentionalLoss?.();
   const finish = () => {
     if (finished) return;
     finished = true;
     clearTimeout(timeout);
+    canvas?.removeEventListener("webglcontextlost", markProbeLoss, true);
     if (wrappedClearRuntimeRecovery
         && globalThis.__clearRuntimeRecovery === wrappedClearRuntimeRecovery) {
       globalThis.__clearRuntimeRecovery = clearRuntimeRecovery;
@@ -747,9 +750,8 @@ const webglRecoveryScript = (timeoutMs) => `new Promise((resolve) => {
     };
     requestAnimationFrame(waitForReadyFrame);
   }, { once: true });
-  // The loss is the probe's own: without the mark the page reports it to the
-  // platform as a real GPU failure.
-  try { window.__platformDiagnostics?.intentionalLoss?.(); extension.loseContext(); }
+  canvas.addEventListener("webglcontextlost", markProbeLoss, { capture: true, once: true });
+  try { extension.loseContext(); }
   catch (error) { fail(error); }
 })`;
 
@@ -1157,13 +1159,13 @@ export async function smokePackagedWebArtifact({
   zipPath,
   expectedTarget,
   chromePath,
-  timeoutMs = 60000,
+  timeoutMs = process.env.GITHUB_ACTIONS === "true" ? 300000 : 60000,
   probe = defaultBrowserProbe,
   profileRoot = PROFILE_ROOT,
   mode = "full",
   frameExpectation = "rendered",
   allowedRemoteUrls = [],
-  webglRecoveryTimeoutMs = 10000,
+  webglRecoveryTimeoutMs = process.env.GITHUB_ACTIONS === "true" ? 60000 : 10000,
   chromeArgs = [],
   requiredEntries = [],
   live = null,

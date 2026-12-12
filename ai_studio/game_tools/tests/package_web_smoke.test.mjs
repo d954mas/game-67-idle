@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { deflateSync } from "node:zlib";
 
 import { crc32, createStoreZip, createZip } from "../../core_harness/tool_lib/zip_store.mjs";
@@ -19,9 +20,37 @@ import {
   serveSites,
   smokeProbePlan,
   smokePackagedWebArtifact,
+  webglRecoveryScript,
 } from "../package_web_smoke.mjs";
 
 const FINGERPRINT = "1".repeat(64);
+
+test("only the injected loss is marked at event delivery before diagnostics", async () => {
+  let marked = 0;
+  const listeners = new Map();
+  const extension = { loseContext() {}, restoreContext() {} };
+  const gl = { getExtension: () => extension, isContextLost: () => true };
+  const canvas = {
+    getContext: () => gl,
+    addEventListener(name, fn, options) { listeners.set(name + Boolean(options.capture), fn); },
+    removeEventListener(name, fn, capture) {
+      if (listeners.get(name + capture) === fn) listeners.delete(name + capture);
+    },
+  };
+  let expire;
+  const probe = runInNewContext(webglRecoveryScript(60000), {
+    window: { __platformDiagnostics: { intentionalLoss() { marked++; } } },
+    document: { getElementById: () => canvas },
+    __clearRuntimeRecovery() {},
+    setTimeout(fn) { expire = fn; }, clearTimeout() {},
+  });
+  assert.equal(marked, 0);
+  listeners.get("webglcontextlosttrue")();
+  assert.equal(marked, 1);
+  expire();
+  assert.equal((await probe).failure, "recovery timed out");
+  assert.equal(listeners.has("webglcontextlosttrue"), false);
+});
 
 function passingRecoveryCycle(variance) {
   return {
