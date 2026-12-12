@@ -472,13 +472,16 @@ export async function runOwnedDomain(domain, options = {}) {
     }
   }
 
-  const nodeTests = [...new Set(selectedChecks.flatMap((check) => nodeTestsForCheck(root, check)))];
+  const nodeTests = new Set(selectedChecks.flatMap((check) => nodeTestsForCheck(root, check)));
   const nodeSteps = [];
   const pythonSteps = [];
   const commandSteps = [];
-  if (nodeTests.length) {
+  // The network integration build can starve Chrome startup and real-time RTT samples on hosted runners.
+  const timed = [NETWORK_INTEGRATION_TEST, NETPROXY_TEST].filter((path) => nodeTests.delete(path));
+  if (nodeTests.size) {
     nodeSteps.push({ owner: domain.id, command: process.execPath, args: ["--test", `--test-concurrency=${NODE_TEST_CONCURRENCY}`, ...nodeTests] });
   }
+  if (timed.length) commandSteps.push({ owner: domain.id, command: process.execPath, args: ["--test", "--test-concurrency=1", ...timed] });
   for (const check of selectedChecks) {
     const pythonTests = pythonTestsForCheck(root, check);
     for (const [command, ...args] of pythonCommands(pythonTests, { batchUnittest: check.batchPythonUnittest })) {

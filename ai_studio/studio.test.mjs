@@ -178,6 +178,24 @@ test("runtime domain declares platform release proof without exposing command in
   assert.deepEqual(Object.keys(runtime).sort(), ["checks", "id", "releaseProof"]);
 });
 
+test("timed network checks run serially after ordinary feature tests", async () => {
+  const calls = [];
+  const result = await runOwnedDomain({
+    id: "features", checks: ["features.node", "features.network-integration", "features.online-room-netproxy"],
+  }, {
+    includeRelease: true,
+    runCommand: async (command, args) => { calls.push(args); return { status: 0, tail: "" }; },
+  });
+  assert.equal(result.status, 0);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].includes("features/network-core/tests/web_order.test.mjs"));
+  assert.ok(calls[1].includes("--test-concurrency=1"));
+  for (const file of ["features/network-core/tests/integration.test.mjs", "features/online-room/tools/netproxy/netproxy.test.mjs"]) {
+    assert.ok(!calls[0].includes(file));
+    assert.ok(calls[1].includes(file));
+  }
+});
+
 test("features domain keeps the strict Linux audio runner as release-only proof", async () => {
   const calls = [];
   const result = await runOwnedDomain({ id: "features", checks: ["features.audio.linux"] }, {
