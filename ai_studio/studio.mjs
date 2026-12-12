@@ -364,16 +364,52 @@ function suiteOwnsTest(suite, path) {
 }
 
 function cmakeSourceCorpus(root, trackedPaths) {
-  return trackedPaths
+  const read = (path) => readFileSync(resolve(root, path), "utf8").replace(/#.*$/gm, "");
+  const common = trackedPaths
     .filter((path) => /^(?:(?:templates|features)\/[^/]+|ai_studio\/feature_testing\/consumer)\/(?:CMakeLists\.txt|cmake\/.+\.cmake)$/.test(path))
     .filter((path) => existsSync(resolve(root, path)))
-    .map((path) => readFileSync(resolve(root, path), "utf8").replace(/#.*$/gm, ""))
+    .map(read)
     .join("\n");
+  const suites = new Map();
+  for (const path of trackedPaths) {
+    const feature = /^features\/([a-z0-9-]+)\/tests\/CMakeLists\.txt$/.exec(path)?.[1];
+    if (!feature || !existsSync(resolve(root, path))) continue;
+    const dir = feature.toUpperCase().replaceAll("-", "_") + "_DIR";
+    const source = "${GAME_REPO_ROOT}/features/" + feature;
+    if (!common.includes('add_subdirectory("' + source + '/tests"')
+        && !(common.includes('set(' + dir + ' "' + source + '")')
+          && common.includes('add_subdirectory("${' + dir + '}/tests"'))) continue;
+    suites.set(feature, read(path));
+  }
+  return { common, suites };
 }
 
-function cmakeMentionsNativeTest(cmakeSources, testPath) {
+function cmakeMentionsNativeTest({ common, suites }, testPath) {
   const escaped = basename(testPath).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|[^A-Za-z0-9_.-])${escaped}(?:$|[^A-Za-z0-9_.-])`).test(cmakeSources);
+  const literal = new RegExp(`(?:^|[^A-Za-z0-9_.-])${escaped}(?:$|[^A-Za-z0-9_.-])`);
+  if (literal.test(common)) return true;
+  const suite = suites.get(/^features\/([^/]+)\//.exec(testPath)?.[1]);
+  if (!suite) return false;
+  const commands = testPath.endsWith(".py") ? /\badd_test\([^)]*\)/g : /\b(?:add_executable|target_sources)\([^)]*\)/g;
+  if (suite.match(commands)?.some((command) => literal.test(command))) return true;
+  if (!testPath.endsWith(".c")) return false;
+  // Some suites expand the executable name into its source file in CMake.
+  const name = basename(testPath, ".c");
+  if (!/^test_\w+$/.test(name)) return false;
+  const buildsSource = (body, variable) => {
+    const param = "${" + variable + "}";
+    return body.match(commands)?.some((command) =>
+      command.startsWith("add_executable(" + param + " ") && command.slice(0, -1).split(/\s+/).includes(param + ".c"));
+  };
+  for (const [, variable, names, body] of suite.matchAll(/foreach\((\w+)\s+([^)]+)\)([\s\S]*?)endforeach\(/g)) {
+    if (/^IN\s+(?!ITEMS\b)/.test(names)) continue;
+    if (names.split(/\s+/).includes(name) && buildsSource(body, variable)) return true;
+  }
+  for (const [, helper, variable, body] of suite.matchAll(/function\((\w+)\s+(\w+)\)([\s\S]*?)endfunction\(/g)) {
+    if (buildsSource(body, variable)
+        && new RegExp(`^\\s*${helper}\\(${name}(?:\\s|\\))`, "m").test(suite)) return true;
+  }
+  return false;
 }
 
 export function unassignedDeterministicTests(root = ROOT) {

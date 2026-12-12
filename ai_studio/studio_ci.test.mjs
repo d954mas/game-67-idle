@@ -33,7 +33,7 @@ test("documentation-only and taskboard-state changes skip Studio CI without hidi
 });
 
 test("Studio CI is a Windows Ubuntu matrix with pinned current setup contracts", () => {
-  assert.match(workflow, /matrix:\s*[\s\S]*os:\s*\[ubuntu-latest, windows-latest\]/);
+  assert.match(workflow, /matrix:\s*[\s\S]*os:\s*\[ubuntu-latest, windows-2022\]/);
   assert.match(workflow, /uses: actions\/checkout@v7/);
   assert.match(workflow, /submodules: recursive/);
   assert.match(workflow, /fetch-depth: 1/);

@@ -74,6 +74,78 @@
                 "coverage": "subtree"
               },
               {
+                "id": "feature-character-controls",
+                "title": "Character controls",
+                "kind": "module",
+                "path": "features/character-controls",
+                "owner": "Input Feature Owner",
+                "description": "Camera-relative motion, touch contacts and action input across devices.",
+                "entry": "features/character-controls/README.md",
+                "contract": "features/character-controls/feature.json",
+                "verifyDomain": "features",
+                "coverage": "subtree"
+              },
+              {
+                "id": "feature-game-recording",
+                "title": "Game recording",
+                "kind": "module",
+                "path": "features/game-recording",
+                "owner": "Runtime Feature Owner",
+                "description": "Development capture of presented frames and mixed audio to MP4.",
+                "entry": "features/game-recording/README.md",
+                "contract": "features/game-recording/feature.json",
+                "verifyDomain": "features",
+                "coverage": "subtree"
+              },
+              {
+                "id": "feature-garment-cloth",
+                "title": "Garment cloth",
+                "kind": "module",
+                "path": "features/garment-cloth",
+                "owner": "Physics Feature Owner",
+                "description": "Skinned cloth simulation, garment asset preparation and debug rendering.",
+                "entry": "features/garment-cloth/README.md",
+                "contract": "features/garment-cloth/feature.json",
+                "verifyDomain": "features",
+                "coverage": "subtree"
+              },
+              {
+                "id": "feature-startup-pack",
+                "title": "Startup pack",
+                "kind": "module",
+                "path": "features/startup-pack",
+                "owner": "Runtime Feature Owner",
+                "description": "Loading and timeout handling for the required game pack at startup.",
+                "entry": "features/startup-pack/README.md",
+                "contract": "features/startup-pack/feature.json",
+                "verifyDomain": "features",
+                "coverage": "subtree"
+              },
+              {
+                "id": "feature-steam-coop-lobby",
+                "title": "Steam co-op lobby",
+                "kind": "module",
+                "path": "features/steam-coop-lobby",
+                "owner": "Network Feature Owner",
+                "description": "Steam lobby membership and invitation events for co-op sessions.",
+                "entry": "features/steam-coop-lobby/README.md",
+                "contract": "features/steam-coop-lobby/feature.json",
+                "verifyDomain": "features",
+                "coverage": "subtree"
+              },
+              {
+                "id": "feature-voice-chat",
+                "title": "Voice chat",
+                "kind": "module",
+                "path": "features/voice-chat",
+                "owner": "Audio Feature Owner",
+                "description": "Voice capture, transport and playback for multiplayer sessions.",
+                "entry": "features/voice-chat/README.md",
+                "contract": "features/voice-chat/feature.json",
+                "verifyDomain": "features",
+                "coverage": "subtree"
+              },
+              {
                 "id": "feature-box3d",
                 "title": "Box3D",
                 "kind": "module",

@@ -540,6 +540,41 @@ test("new tracked native tests fail closed until wired into CMake, without a Stu
   }
 });
 
+test("feature tests must be mounted and expand to executable sources", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "studio-feature-tests-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = "features/example/tests";
+  const consumer = "ai_studio/feature_testing/consumer/CMakeLists.txt";
+  mkdirSync(join(root, dir), { recursive: true });
+  mkdirSync(join(root, "ai_studio/feature_testing/consumer"), { recursive: true });
+  const paths = ["test_direct", "test_loop", "test_wrapped", "test_unused"].map((name) => dir + "/" + name + ".c");
+  for (const path of paths) writeFileSync(join(root, path), "");
+  writeFileSync(join(root, consumer), "");
+  writeFileSync(join(root, dir, "CMakeLists.txt"), [
+    "add_executable(test_direct test_direct.c)",
+    "foreach(item test_loop)",
+    "  add_executable(${item} ${item}.c)",
+    "endforeach()",
+    "function(register name)",
+    "  add_executable(${name} ${name}.c)",
+    "endfunction()",
+    "register(test_wrapped)",
+    "# register(test_unused)",
+    "message(STATUS test_unused.c)",
+    "foreach(item test_unused)",
+    "  add_executable(${item} ${item}.c.disabled)",
+    "endforeach()",
+    "foreach(item IN LISTS test_unused)",
+    "  add_executable(${item} ${item}.c)",
+    "endforeach()",
+  ].join("\n"));
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: root }).status, 0);
+  assert.equal(spawnSync("git", ["add", "."], { cwd: root }).status, 0);
+  assert.deepEqual(unassignedDeterministicTests(root), [...paths].sort());
+  writeFileSync(join(root, consumer), 'add_subdirectory("${GAME_REPO_ROOT}/features/example/tests" tests)');
+  assert.deepEqual(unassignedDeterministicTests(root), [paths.at(-1)]);
+});
+
 test("no changed files is a successful hard-zero plan", async () => {
   const result = await verifyStudio({ mode: "changed", paths: ["games/example/main.c"] }, {
     runDomain: async () => { throw new Error("must not run"); },

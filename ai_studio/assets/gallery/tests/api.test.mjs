@@ -327,7 +327,8 @@ test("asset review only accepts same-origin JSON requests", async () => {
 
     assert.match((await call({ "content-type": "text/plain" })).body.error, /JSON request/);
     assert.match((await call({ "content-type": "application/json", origin: "https://evil.test" })).body.error, /same-origin/);
-    assert.equal((await call({ "content-type": "application/json", origin: "http://127.0.0.1:8765" })).status, 200);
+    const accepted = await call({ "content-type": "application/json", origin: "http://127.0.0.1:8765" });
+    assert.equal(accepted.status, 200, accepted.body.error);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

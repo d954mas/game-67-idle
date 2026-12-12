@@ -234,8 +234,9 @@ if(NOT EMSCRIPTEN)
             "${SCENES_CORE_TESTS}/test_scene_manager_devapi.c"
             "${SCENES_CORE_SRC}/scene_manager.c"
             "${SCENES_CORE_SRC}/scene_manager_devapi.c")
+        # Static linkers need the DevAPI clock reference before its stub provider.
         target_link_libraries(test_scenes_core_devapi PRIVATE
-            unity cjson nt_devapi_default nt_app_stub)
+            unity cjson nt_devapi_default nt_devapi nt_app_stub)
         target_include_directories(test_scenes_core_devapi PRIVATE
             "${SCENES_CORE_INC}")
         target_compile_definitions(test_scenes_core_devapi PRIVATE
@@ -1323,7 +1324,7 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(test_template_composition PRIVATE cjson unity nt_hash nt_log nt_core nt_ui_interface nt_memory)
     if(GAME_DEVAPI_ENABLED)
         target_sources(test_template_composition PRIVATE "${GAME_STATE_SRC}/game_save_devapi.c")
-        target_link_libraries(test_template_composition PRIVATE nt_devapi_default nt_app_stub)
+        target_link_libraries(test_template_composition PRIVATE nt_devapi_default nt_devapi nt_app_stub)
         target_compile_definitions(test_template_composition PRIVATE NT_DEVAPI_ENABLED=1)
     else()
         target_compile_definitions(test_template_composition PRIVATE NT_DEVAPI_ENABLED=0)

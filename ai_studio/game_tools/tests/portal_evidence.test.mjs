@@ -19,6 +19,7 @@ import { spawn, spawnSync } from "node:child_process";
 import test from "node:test";
 
 import { packageWebArtifact } from "../package_web.mjs";
+import { retainWasmSymbols } from "../lib/wasm_symbol_artifact.mjs";
 import { createPortalEvidence, publishPortalEvidenceReport } from "../portal_evidence.mjs";
 import { findStudioRoot } from "../lib/studio_root.mjs";
 import { runtimeBuildWitness } from "../lib/runtime_build.mjs";
@@ -96,6 +97,10 @@ function fixture(t) {
     "",
   ].join("\n"));
   write(join(artifactDir, "game.wasm"), runtimeBoundWasm(runtimeBuild));
+  const emittedPath = join(artifactDir, "game.js.symbols");
+  write(emittedPath, "0:main\n");
+  retainWasmSymbols({ emittedPath, retainedPath: join(dirname(artifactDir), "game.js.symbols"),
+    wasmPath: join(artifactDir, "game.wasm"), digestPath: join(dirname(artifactDir), "game.js.symbols.wasm.sha256") });
   write(join(artifactDir, "assets", "game.ntpack"), Buffer.from("pack"));
   write(join(artifactDir, "runtime-build.json"), `${JSON.stringify(runtimeBuild, null, 2)}\n`);
   for (const [from, to] of [
@@ -257,9 +262,9 @@ test("local mock observation cannot change between validation and report publica
 
 test("the Studio reporter records the exact package when run from a games/<id> root", (t) => {
   const item = fixture(t);
-  for (const rel of ["portal_evidence.mjs", "package_web.mjs", "lib/studio_root.mjs", "lib/runtime_build.mjs", "lib/runtime_hash_tree.cjs", "lib/copied_tooling.mjs"]) {
+  for (const rel of ["portal_evidence.mjs", "package_web.mjs", "lib"]) {
     mkdirSync(dirname(join(item.root, "ai_studio", "game_tools", ...rel.split("/"))), { recursive: true });
-    cpSync(join(dirname(reporterScript), ...rel.split("/")), join(item.root, "ai_studio", "game_tools", ...rel.split("/")));
+    cpSync(join(dirname(reporterScript), rel), join(item.root, "ai_studio", "game_tools", rel), { recursive: true });
   }
   cpSync(join(studioRoot, "ai_studio", "core_harness", "tool_lib"), join(item.root, "ai_studio", "core_harness", "tool_lib"), { recursive: true });
   cpSync(join(studioRoot, "features", "platform-sdk"), join(item.root, "features", "platform-sdk"), { recursive: true });

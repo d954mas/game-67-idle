@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-2022]
         # Every Studio domain exactly once (studio.test.mjs checks); each group
         # gets its own runner so the slow domains stop sharing four cores.
         group:
