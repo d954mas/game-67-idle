@@ -1356,6 +1356,7 @@ if(NOT EMSCRIPTEN)
     # executable that can link them must carry the matching runtime at link time.
     set(GAME_NATIVE_TEST_TARGETS
         test_audio_core test_audio_resource test_audio_backend_native test_game_audio
+        test_audio_backend_native_feed test_audio_backend_native_mic test_loc_font_packs
         test_game_state_json test_game_state_nested test_game_storage
         test_game_storage_write_modes
         test_game_storage_quarantine

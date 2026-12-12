@@ -9,7 +9,7 @@ trap 'rm -rf -- "$build"' EXIT
 
 cc="${CC:-clang}"
 cflags=(
-  -std=c17 -O2 -DNDEBUG -DNT_ASSERT_MODE=1 -DNT_INTROSPECT_ENABLED=0
+  -std=c17 -O2 -DNDEBUG -DNT_ASSERT_MODE=1 -DNT_INTROSPECT_ENABLED=0 -DNT_HASH_LABELS=0
   -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wdouble-promotion
   -Wformat=2 -Wundef -Wno-unused-parameter -Werror
   "-I$audio/include" "-I$audio/src" "-I$audio/tests"
