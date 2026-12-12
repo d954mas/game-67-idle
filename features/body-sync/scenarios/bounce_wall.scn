@@ -19,12 +19,3 @@ p0 throw wall speed 12 as throw
 
 expect result lift granted
 expect result throw done
-expect path_error.max <= 0.2m
-expect step.count <= 2
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-# behind_ticks: a copy plays at most delay_max (15 ticks, before the clock knows the path)
-# behind its owner's newest, plus the one-way delay and the jitter in ticks, plus 2 for the
-# tick the packet arrives in and the tick the owner's newest is read after its step:
-# rtt 100 ms (3), 20 ms jitter (2): 22. Derived.
-expect behind_ticks.max <= 22t

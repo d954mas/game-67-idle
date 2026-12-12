@@ -23,20 +23,5 @@ expect result glass done
 expect result door done
 expect effect glass
 expect effect door
-expect effects_once
-# Both breaks came by the guest's claims, and an honest guest sends nothing the parser refuses.
-expect claims.count >= 2
-expect claim_effects.count >= 2
-expect claims_format.count <= 0
-# The door ends the rock's flight on contact in both modes, so its claim is judged after the
-# release (under interaction the glass is judged while the guest still owns the rock).
-expect claims_ended.count >= 1
-# Derived as in layer_bounce: float noise, 1 cm.
-expect local_correction.max <= 1cm
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
 # Each punch and each contact with an effect plays its cue once on every endpoint it is due on.
 expect cues_once

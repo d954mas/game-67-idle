@@ -1,0 +1,24 @@
+# The host's path to the guest rises from 50 ms to 250 ms at 10 % loss while the host walks.
+# The guest's buffer runs dry once: the twelve ticks the rise holds back less the six of its
+# delay. Then its offset follows the slower path at once and the slow pace rebuilds the delay
+# within a second, so no later loss empties the buffer again.
+# Bounds, derived: stall.count is the one dry spell, about six ticks of the walking character,
+# with as much again for losses around it: 12.
+scenario latency_rise
+scene two_chars_item
+seed 7
+guests 1
+settle 3s
+
+net g1 rtt 100ms loss 10%
+at 5s net g1 to_guest delay 250ms
+
+at 4s p0 walk 2 1 as a
+p0 walk -2 0 as b
+p0 walk 2 -1 as c
+p0 walk -2 1 as d
+p0 walk 2 0 as e
+p0 walk -2 -1 as f
+
+expect result f done
+expect stall.count <= 12

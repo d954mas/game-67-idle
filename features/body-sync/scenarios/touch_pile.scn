@@ -1,0 +1,17 @@
+# A guest walks through the host's pile of sixty light boxes. Her character takes each box it is
+# about to meet before the step (body_sync_claim_touched), and those boxes take what they touch,
+# so on her screen the pile gives way in the tick she reaches it, as in a solo world; the host
+# grants every claim of a free box of its own and shows the pile her way.
+scenario touch_pile
+scene pile60
+seed 31
+guests 1
+settle 10s
+
+net g1 rtt 100ms jitter 10ms loss 1%
+
+p1 walk 3.6 0.1 speed 2.5 as push
+
+expect result push done
+expect touch_claims.min >= 4
+expect moved pile10 >= 0.05m

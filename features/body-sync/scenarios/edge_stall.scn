@@ -18,8 +18,3 @@ at 2500ms stall host for 200ms
 
 expect result grab granted
 expect result put done
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck

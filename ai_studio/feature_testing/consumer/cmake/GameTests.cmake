@@ -141,6 +141,10 @@ if(NOT EMSCRIPTEN)
     # Voice on a coop session's extra lane, played through audio-core feeds; after coop-net, and
     # after steam-platform so an SDK build compiles the Steam backend.
     add_subdirectory("${GAME_REPO_ROOT}/features/voice-chat/tests" "${CMAKE_BINARY_DIR}/_voice_chat_tests")
+    # The Steam lobby binding of coop-net's flow, after both it composes.
+    set(STEAM_COOP_LOBBY_DIR "${GAME_REPO_ROOT}/features/steam-coop-lobby")
+    add_subdirectory("${STEAM_COOP_LOBBY_DIR}" "${CMAKE_BINARY_DIR}/_steam_coop_lobby")
+    add_subdirectory("${STEAM_COOP_LOBBY_DIR}/tests" "${CMAKE_BINARY_DIR}/_steam_coop_lobby_tests")
 
     set(TEST_GOLDENS_DIR "${GAME_REPO_ROOT}/features/test-goldens")
     set(TEST_GOLDENS_INC "${TEST_GOLDENS_DIR}/include")

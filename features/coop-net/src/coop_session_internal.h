@@ -4,7 +4,6 @@
 #include "features/coop_net/coop_session.h"
 
 #include "coop_acks.h"
-#include "coop_clock.h"
 #include "coop_hold.h"
 #include "coop_pending.h"
 #include "coop_slots.h"
@@ -62,7 +61,6 @@ typedef struct coop_seat {
     coop_send_window_t send;
     coop_recv_window_t recv;
     coop_rtt_t rtt;
-    coop_clock_t clock;
     bool state_this_tick; /* a state packet of the game's went on this path this tick */
     uint32_t idle;        /* ticks since this side last sent a state packet on this path */
     double state_sent_s;  /* when it last did: a heartbeat goes at least every COOP_HEARTBEAT_S */
@@ -198,16 +196,15 @@ void coop_session_count_in(coop_session_t *session, const net_link_event_t *even
    has no room or earlier ones wait; false only when the outbox is full. */
 bool coop_session_send_session(coop_session_t *session, coop_seat_t *path, const coop_wire_msg_t *msg);
 /* Sends what the outboxes hold, in order, while their links take it. */
-void coop_session_flush_outboxes(coop_session_t *session);
+void coop_session_flush_outboxes(coop_session_t *session, bool beat);
 /* Sends one session message; false when the link did not take it. */
 bool coop_session_send_wire(coop_session_t *session, net_link_peer_t peer, const coop_wire_msg_t *msg);
 void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz);
-/* One state packet on a path: its acknowledgements and round-trip sample, the sender's tick
-   for the clock, then the packet for the game unless it is empty, came before or is too old
-   to place. */
 /* Unreliable bytes held back to a peer past which the session sends that peer no state packet:
    two largest state packets. */
 enum { COOP_STATE_QUEUE_PACKETS = 2 };
+/* One state packet on a path: its acknowledgements and round-trip sample, then the packet for
+   the game unless it is empty, came before or is too old to place. */
 void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop_wire_msg_t *msg, uint8_t seat_index);
 
 void coop_host_handle(coop_session_t *session, const net_link_event_t *event);

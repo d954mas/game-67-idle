@@ -40,6 +40,10 @@ stand_limits_t stand_limits_of(const body_sync_scene_t *scene);
 /* Slack the host grants a claim measured on its own, older, world: it shows a guest's
    character one way plus the playback delay late, and 1 m is 280 ms at walking speed. */
 #define STAND_CLAIM_SLACK_M 1.0f
+/* A guest takes by touch what lies within this of a moving body of hers, at most this many a tick
+   (body_sync_claim_touched): a pile in contact, not the room. */
+#define STAND_TOUCH_MARGIN_M 0.03f
+#define STAND_TOUCH_MAX 32u
 
 /* ---- random draws (splitmix64: tiny, seedable, the same on every platform) ---- */
 
@@ -139,8 +143,7 @@ typedef struct stand_hand {
 } stand_hand_t;
 /* A catch's target: a throw in flight, from its thrower's release until its first contact or rest
    (a hold until settled, which the seam ends there), no holder, under an ownership the host granted
-   as a grab. A body owned by interaction is pushed, not thrown; a catch claimed as anything but a
-   grab is granted into a hand the host does not know, so that owner's flight of it is never caught. */
+   as a grab. A catch claimed as anything but a grab is granted into a hand the host does not know, so that owner's flight of it is never caught. */
 bool stand_rules_in_throw_flight(const stand_hand_t *hand, const body_sync_authority_t *now);
 /* A hit claim from a punch at `origin`: accepted when the target is live and within range plus
    slack; the effect says what the host does. A knocked mannequin or a static body is rejected. */
@@ -150,17 +153,12 @@ bool stand_rules_hit(const stand_target_t *target, const float origin[3], float 
    same rule judges on the owner (whether to claim) and on the host (what to apply). */
 stand_effect_t stand_rules_impact(const stand_target_t *target, float speed);
 
-/* The host's acceptance of a guest's impact claim beyond the seam's verdict: stand policy, not
-   the seam's contract (a game sets its own). The host measures on its late world, so the claimed
-   approach may exceed what it saw by a quarter plus 0.5 m/s, a hit event's approach against the
-   sampled speeds of the states; the gap must lie within the reach the seam derives. */
-#define STAND_IMPACT_SPEED_SCALE 1.25f
 /* The oldest contact an impact claim may name, ticks before the record's own stamp: a claim waits
-   behind its tick's seam records a tick or two; one this old names a contact the host's evidence
-   (12 states) no longer holds. A contact after the stamp never happened. */
+   behind its tick's records, or for its agent's claim to be confirmed. A contact after the stamp
+   never happened. */
 #define STAND_CONTACT_AGE_MAX_TICKS 120u
-#define STAND_IMPACT_SPEED_SLACK 0.5f
-bool stand_impact_accepts(float gap, float reach, float approach_max, float claimed_speed);
+/* Impact claims a guest keeps while their agent's claim waits. */
+enum { STAND_HELD_IMPACTS = 16 };
 
 /* Claim keys already sent or judged: (seat, agent, number, target). One flight of one owner
    names one number, so a body bouncing on a target claims it once, and a new throw (a new
@@ -190,15 +188,13 @@ void stand_rules_content(const body_sync_body_desc_t *content, const float posit
 
 /* First byte of every reliable record the stand sends: whose record it is. */
 /* BLOB: a scenario's `send`, opaque game data the receiver checks byte by byte (stand_runner.c). */
-enum { STAND_FAMILY_SEAM = 1, STAND_FAMILY_STAND = 2, STAND_FAMILY_BLOB = 3 };
+enum { STAND_FAMILY_STAND = 2, STAND_FAMILY_BLOB = 3 };
 enum { STAND_RECORD_MAX = 96 };
 
 typedef enum stand_record_type {
     STAND_REC_HIT = 1, /* guest to host */
     STAND_REC_IMPACT,  /* guest to host */
     STAND_REC_VERDICT, /* host to the claimant */
-    STAND_REC_SPAWN,   /* host to every guest */
-    STAND_REC_REMOVE,  /* host to every guest */
     STAND_REC_CUE,     /* host to every guest, the cue's origin among them */
 } stand_record_type_t;
 
@@ -210,22 +206,17 @@ typedef enum stand_cue_kind {
 
 typedef struct stand_record {
     stand_record_type_t type;
-    uint32_t target;   /* HIT, IMPACT, VERDICT, REMOVE, SPAWN: a body_sync_id_t */
+    uint32_t target;   /* HIT, IMPACT, VERDICT: a body_sync_id_t */
     uint32_t body;     /* IMPACT: the flying body, the claim's agent */
-    uint16_t number;   /* IMPACT: the agent's authority number at the contact (body_sync_contact_number) */
+    uint16_t number;   /* IMPACT: the agent's epoch at the contact (body_sync_contact_epoch) */
     uint16_t action;   /* HIT, VERDICT: the claimant's action index */
     uint8_t accepted;  /* VERDICT */
-    uint8_t source;    /* SPAWN: template index */
     float origin[3];   /* HIT */
     float speed;       /* IMPACT */
     uint32_t tick;     /* HIT, IMPACT: the sender's tick of the event, the one its states are stamped with; CUE: its origin's */
     uint16_t cue;      /* HIT, IMPACT: the claimant's cue sequence (body_sync_cues.h), 0 for a claim with none; CUE: the cue's, never 0 */
     uint8_t cue_origin; /* CUE: the seat that made it */
     uint8_t cue_kind;  /* CUE: stand_cue_kind_t */
-    float position[3]; /* SPAWN */
-    float rotation[4];
-    float velocity[3];
-    float angular[3];
 } stand_record_t;
 
 /* Writes the family byte and the record; returns the size, 0 when `capacity` is short. */
@@ -241,39 +232,19 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
                          char *error, size_t error_size);
 body_sync_stand_kind_t stand_record_kind(stand_record_type_t type);
 
-/* ---- a rest's end ---- */
-
-/* A copy rests with its host body: slower than the run's rest (`slow`), drawn where its physics
-   is (`shown`: no render offset still decaying) and drawn within `near_m` of its host body. */
-bool stand_copy_rests(bool slow, bool shown, float host_gap_m, float near_m);
-/* The owner's exact path, oldest first, moved by the seam's test of a move (sync_soft_owner_rests):
-   at some tick it was more than `step_m` from where it was `ticks` before. */
-bool stand_path_moved(const float (*path)[3], uint32_t count, float step_m, uint32_t ticks);
-/* ...and its rotations, oldest first: at some tick it had turned more than `step_rad` from its
-   rotation `ticks` before. */
-bool stand_turns_moved(const float (*turns)[4], uint32_t count, float step_rad, uint32_t ticks);
-/* A copy that does not rest while its host body rests ends the world's rest by this guest's doing,
-   unless the host body's own path at the owner ticks the copy showed moved (`host_moved_at_play`):
-   the seam takes a copy of an owner moving that fast out of the rest hold and pulls it after, so
-   the copy's move is the host's physics (a host wake). The host body's speed now is no test: the
-   copy shows it a playback delay late, and an owner creeping between the seam's creep bound and the
-   run's rest speed is a move to the seam and a rest to the stand. */
-bool stand_copy_breaks(bool host_rests, bool copy_rests, bool host_moved_at_play);
-
 /* ---- a driven body's rest ---- */
 
 /* A driven (kinematic) body has no motion of its own: its velocity is what the last drive asked
    of one step, and a copy of a still or creeping owner moves by the copy grid, up to a step (a
    cell's diagonal, 3.4 mm; 0.0195 rad) in one tick, 0.2 m/s and 1.2 rad/s, now and then. Its rest
    is judged by its mean speed and spin over the last STAND_DRIVE_TICKS ticks. Window: an owner
-   creeping at c (in the rest hold at most the seam's creep bound, a step an eighth of a second,
-   27 mm/s: a faster owner takes its copy out of the hold, stand_copy_breaks; nothing bounds a host
-   body's own creep, which the stand has seen reach 48 mm/s) and one step of rounding move a copy c*T + 3.4 mm over
+   creeping at c (nothing bounds a host body's own creep, which the stand has seen reach 48 mm/s)
+   and one step of rounding move a copy c*T + 3.4 mm over
    T, under the rest speed (5 cm/s) for T > 0.15 s; 15 ticks (0.25 s) bound the path at 12.5 mm
    against 10.2 mm at the creep bound, 7.2 mm at the sweep's creep. A tick's move past
-   STAND_DRIVE_STEP_M or STAND_DRIVE_STEP_RAD counts at its own speed: the rest hold lets a copy
-   trail its owner by a step and close it in one tick while the owner's record moves a step more
-   (twice a step); a centimetre's snap is no rounding. */
+   STAND_DRIVE_STEP_M or STAND_DRIVE_STEP_RAD counts at its own speed: a copy may trail its owner
+   by a step and close it in one tick while the owner's record moves a step more (twice a step); a
+   centimetre's snap is no rounding. */
 enum { STAND_DRIVE_TICKS = 15 };
 #define STAND_DRIVE_STEP_M 0.0068f
 #define STAND_DRIVE_STEP_RAD 0.039f
@@ -328,7 +299,7 @@ typedef struct stand_metrics {
     float series_div_mean[BODY_SYNC_GUESTS_MAX][BODY_SYNC_STAND_TICKS_MAX];
     float series_jerk_max[BODY_SYNC_GUESTS_MAX][BODY_SYNC_STAND_TICKS_MAX];
     stand_hist_t lag[BODY_SYNC_GUESTS_MAX], path[BODY_SYNC_GUESTS_MAX], behind[BODY_SYNC_GUESTS_MAX];
-    uint32_t steps[BODY_SYNC_GUESTS_MAX], offset_steps[BODY_SYNC_GUESTS_MAX], snaps[BODY_SYNC_GUESTS_MAX];
+    uint32_t steps[BODY_SYNC_GUESTS_MAX], offset_steps[BODY_SYNC_GUESTS_MAX], snaps[BODY_SYNC_GUESTS_MAX], stalls[BODY_SYNC_GUESTS_MAX];
     double jump_max[BODY_SYNC_GUESTS_MAX];
     /* Returns to the host: each window's largest jump, by picture (STAND_PICTURE_*), and how many
        windows; the host's switch of a body it simulated to a guest's copy, likewise. */
@@ -337,26 +308,20 @@ typedef struct stand_metrics {
     uint32_t return_unsettled[BODY_SYNC_GUESTS_MAX];
     double switch_jump[BODY_SYNC_GUESTS_MAX];
     uint32_t switch_jumps[BODY_SYNC_GUESTS_MAX];
-    stand_hist_t aligned[BODY_SYNC_GUESTS_MAX], prediction[BODY_SYNC_GUESTS_MAX], flight_pause[BODY_SYNC_GUESTS_MAX];
+    stand_hist_t aligned[BODY_SYNC_GUESTS_MAX];
     double local_correction[BODY_SYNC_GUESTS_MAX];
     double local_turn_deg[BODY_SYNC_GUESTS_MAX];
     uint32_t local_samples[BODY_SYNC_GUESTS_MAX];
     uint32_t lost_takes[BODY_SYNC_GUESTS_MAX];
     double lost_take_max[BODY_SYNC_GUESTS_MAX];
-    stand_hist_t response[BODY_SYNC_GUESTS_MAX];
-    double rest_jitter[BODY_SYNC_GUESTS_MAX], copy_speed[BODY_SYNC_GUESTS_MAX], pause_divergence[BODY_SYNC_GUESTS_MAX];
-    uint32_t first_hit[BODY_SYNC_GUESTS_MAX]; /* tick + 1 of the first hit answered or missed; 0 none */
-    uint32_t rest_wakes[BODY_SYNC_GUESTS_MAX], rest_breaks[BODY_SYNC_GUESTS_MAX], rest_ticks[BODY_SYNC_GUESTS_MAX], response_misses[BODY_SYNC_GUESTS_MAX];
-    uint32_t rest_lag[BODY_SYNC_GUESTS_MAX], soft_places[BODY_SYNC_GUESTS_MAX], host_wakes[BODY_SYNC_GUESTS_MAX];
     uint32_t catchup[BODY_SYNC_GUESTS_MAX];
-    uint32_t aligned_predicted[BODY_SYNC_GUESTS_MAX], pause_window[BODY_SYNC_GUESTS_MAX];
-    double creep[BODY_SYNC_GUESTS_MAX];
     double carry_gap[BODY_SYNC_GUESTS_MAX];
     uint32_t carry_ticks[BODY_SYNC_GUESTS_MAX];
     double join_drift[BODY_SYNC_GUESTS_MAX];
     uint32_t join_ticks[BODY_SYNC_GUESTS_MAX];
     uint32_t bytes_second[BODY_SYNC_GUESTS_MAX][2][BODY_SYNC_KINDS_ALL][BODY_SYNC_TIME_MAX_S];
-    uint16_t state_ticks_second[BODY_SYNC_GUESTS_MAX][BODY_SYNC_TIME_MAX_S]; /* host ticks with a state packet to the guest */
+    uint16_t state_ticks_second[BODY_SYNC_GUESTS_MAX][BODY_SYNC_TIME_MAX_S]; /* host ticks with a state packet to the guest the link took */
+    uint16_t state_tried_second[BODY_SYNC_GUESTS_MAX][BODY_SYNC_TIME_MAX_S]; /* host ticks that tried a state packet to the guest */
     uint32_t state_flooded[BODY_SYNC_GUESTS_MAX];
     uint64_t bytes_total[BODY_SYNC_GUESTS_MAX][2][BODY_SYNC_KINDS_ALL];
     double link_rate_sum[BODY_SYNC_GUESTS_MAX][2];
@@ -378,6 +343,8 @@ void stand_metrics_playback(stand_metrics_t *metrics, uint32_t guest, double lag
 /* A drawn move no owner's move explains (a predicted copy's correction, a copy's move the tick its
    owner changes): into jump.max, or a snap past STAND_SNAP_M. */
 void stand_metrics_correction(stand_metrics_t *metrics, uint32_t guest, double correction_m);
+/* A copy whose playback stood still a tick while its owner moved on from the pose it shows. */
+void stand_metrics_stall(stand_metrics_t *metrics, uint32_t guest);
 /* Who draws a returned body: the host, the guest that owned it, or another guest. */
 typedef enum stand_picture {
     STAND_PICTURE_HOST = 0,
@@ -391,42 +358,24 @@ void stand_metrics_return_unsettled(stand_metrics_t *metrics, uint32_t guest);
 /* The host's picture at the tick a body it simulated turns into this guest's copy. */
 void stand_metrics_switch_jump(stand_metrics_t *metrics, uint32_t guest, double jump_m);
 /* One sample of the lag-aligned gap (body_sync_metrics.h), `predicted` of a copy the layer predicts. */
-void stand_metrics_aligned(stand_metrics_t *metrics, uint32_t guest, double gap_m, bool predicted);
-/* The most paused ticks one copy of this guest's had in a pause window so far. */
-void stand_metrics_pause_window(stand_metrics_t *metrics, uint32_t guest, uint32_t ticks);
-/* A prediction in a pause from rest against the host's answer at the guest's moment: reported only. */
-void stand_metrics_prediction(stand_metrics_t *metrics, uint32_t guest, double gap_m);
-/* A prediction in a pause with no shared moment against its owner at the playback tick: reported only. */
-void stand_metrics_flight_pause(stand_metrics_t *metrics, uint32_t guest, double gap_m);
+void stand_metrics_aligned(stand_metrics_t *metrics, uint32_t guest, double gap_m);
 /* A body the guest simulates moved and turned by the seam, not by its own step: into
    local_correction.max and local_turn.max. */
 void stand_metrics_local_correction(stand_metrics_t *metrics, uint32_t guest, double correction_m, double correction_deg);
 /* A take of the guest's that lost, its drawn pose handed back `hand_back_m` from the winner's. */
 void stand_metrics_lost_take(stand_metrics_t *metrics, uint32_t guest, double hand_back_m);
 void stand_metrics_end_tick(stand_metrics_t *metrics);
-/* The second layer's measures (body_sync_metrics.h "local response", "rest"). */
-void stand_metrics_response(stand_metrics_t *metrics, uint32_t guest, double ticks);
-void stand_metrics_response_miss(stand_metrics_t *metrics, uint32_t guest);
-void stand_metrics_rest(stand_metrics_t *metrics, uint32_t guest, double jitter_m, bool wake);
 /* A tick the host shows a body this guest's character carries, `gap_m` from its hold point. */
 void stand_metrics_carry(stand_metrics_t *metrics, uint32_t guest, double gap_m);
 /* A late joiner's copy of a body the host held at the join, `drift_m` from its table pose, in a
    tick before it played its owner's first state. */
 void stand_metrics_join_drift(stand_metrics_t *metrics, uint32_t guest, double drift_m);
-/* A guest's world at rest stopped resting: a break of its own, or a host wake (`host`: only host
-   bodies moved). */
-void stand_metrics_rest_break(stand_metrics_t *metrics, uint32_t guest, bool host);
-/* An awake host body's speed while the guest's world rests (m/s). */
-void stand_metrics_creep(stand_metrics_t *metrics, uint32_t guest, double speed);
-void stand_metrics_rest_lag(stand_metrics_t *metrics, uint32_t guest, uint32_t ticks);
-void stand_metrics_soft_place(stand_metrics_t *metrics, uint32_t guest, uint32_t places);
 /* A body's current run of ticks drawn off its physics by its render offset (catchup_ticks). */
 void stand_metrics_catchup(stand_metrics_t *metrics, uint32_t guest, uint32_t ticks);
-void stand_metrics_copy_speed(stand_metrics_t *metrics, uint32_t guest, double speed);
-void stand_metrics_layer_hit(stand_metrics_t *metrics, uint32_t guest, uint32_t tick, double pause_divergence);
 void stand_metrics_bytes(stand_metrics_t *metrics, uint32_t guest, int direction, uint32_t kind, uint64_t bytes, uint32_t tick);
-/* The host sent `guest` a state packet in `tick`; once a tick at most. */
-void stand_metrics_state_tick(stand_metrics_t *metrics, uint32_t guest, uint32_t tick);
+/* The host tried a state packet to `guest` in `tick`, `admitted` when the session took one;
+   once a tick at most. */
+void stand_metrics_state_tick(stand_metrics_t *metrics, uint32_t guest, uint32_t tick, bool admitted);
 void stand_metrics_link(stand_metrics_t *metrics, uint32_t guest, int direction, double bytes_per_s);
 void stand_metrics_closed(stand_metrics_t *metrics, uint8_t seat, uint32_t tick, uint32_t reason, const char *reason_name);
 /* Fills the guests' summaries of the report from what was sampled. */

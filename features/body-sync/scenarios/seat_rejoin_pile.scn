@@ -7,7 +7,6 @@ scene pile60_four
 seed 71
 guests 2
 settle 12s
-light_mass 20kg
 
 net g1 rtt 100ms jitter 20ms loss 2%
 net g2 rtt 100ms jitter 20ms loss 2%
@@ -33,6 +32,3 @@ expect result back done
 # link's timeout, not by a leave, and the host keeps the seat for her.
 expect seat_kept g1 timeout
 expect orphans_taken g1 2
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once

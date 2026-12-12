@@ -19,7 +19,7 @@ typedef struct parser {
     body_sync_scenario_t *out;
     body_sync_error_t *error;
     uint32_t line;
-    bool seen_scenario, seen_scene, seen_seed, seen_guests, seen_settle, seen_end;
+    bool seen_scenario, seen_scene, seen_seed, seen_guests, seen_settle, seen_end, seen_touch;
     uint32_t guests_line;
     uint32_t rate_line[1 + BODY_SYNC_GUESTS_MAX];
     uint32_t settle_line;
@@ -684,36 +684,28 @@ static bool expect(parser_t *p, const line_words_t *w) {
         return refuse(p, "expect needs a check%s", "");
     }
     const char *what = w->word[1];
-    if (strcmp(what, "agree_at_rest") == 0) {
-        e.kind = BODY_SYNC_EXPECT_AGREE_AT_REST;
-        if (w->count < 3 || w->count > 4) {
-            return refuse(p, "agree_at_rest needs <length> [<angle>]%s", "");
-        }
-        e.tolerance_deg = -1.0f;
-        if (!length_word(p, w->word[2], &e.tolerance_m) || (w->count == 4 && !angle_word(p, w->word[3], &e.tolerance_deg))) {
-            return false;
-        }
-    } else if (strcmp(what, "no_stuck") == 0 || strcmp(what, "effects_once") == 0 || strcmp(what, "cues_once") == 0) {
-        e.kind = strcmp(what, "no_stuck") == 0       ? BODY_SYNC_EXPECT_NO_STUCK
-                 : strcmp(what, "cues_once") == 0    ? BODY_SYNC_EXPECT_CUES_ONCE
-                                                     : BODY_SYNC_EXPECT_EFFECTS_ONCE;
+    if (strcmp(what, "cues_once") == 0) {
+        e.kind = BODY_SYNC_EXPECT_CUES_ONCE;
         if (w->count != 2) {
             return refuse(p, "%s takes nothing more", what);
         }
     } else if (strcmp(what, "moved") == 0) {
         e.kind = BODY_SYNC_EXPECT_MOVED;
-        e.solo = (w->count == 6 || (w->count == 8 && strcmp(w->word[6], "interaction") == 0)) && strcmp(w->word[4], "solo") == 0;
-        if ((w->count != 5 && !e.solo && (w->count != 7 || strcmp(w->word[5], "layer") != 0)) || !name_word(w->word[2], BODY_SYNC_NAME_MAX - 1) ||
-            (strcmp(w->word[3], "<=") != 0 && strcmp(w->word[3], ">=") != 0)) {
-            return refuse(p, "moved reads: expect moved <body> <=|>= <length> [layer <length>] | <=|>= solo <length> [interaction <length>]%s", "");
+        e.solo = w->count == 6 && strcmp(w->word[4], "solo") == 0;
+        const bool of = w->count == 7 && strcmp(w->word[5], "of") == 0;
+        if ((w->count != 5 && !e.solo && !of) || !name_word(w->word[2], BODY_SYNC_NAME_MAX - 1) ||
+            (strcmp(w->word[3], "<=") != 0 && strcmp(w->word[3], ">=") != 0) || (of && !name_word(w->word[6], BODY_SYNC_NAME_MAX - 1))) {
+            return refuse(p, "moved reads: expect moved <body> <=|>= <length> | <=|>= solo <length> | <=|>= <share> of <body>%s", "");
         }
-        float m, lm = -1.0f, im = -1.0f;
-        if (!length_word(p, w->word[e.solo ? 5 : 4], &m) || (w->count == 7 && !length_word(p, w->word[6], &lm)) ||
-            (e.solo && w->count == 8 && !length_word(p, w->word[7], &im))) {
+        float m;
+        if (of) {
+            if (!share_word(p, w->word[4], &m)) {
+                return false;
+            }
+            copy_text(e.of, sizeof(e.of), w->word[6]);
+        } else if (!length_word(p, w->word[e.solo ? 5 : 4], &m)) {
             return false;
         }
-        e.layer_limit = (double)lm;
-        e.interaction_limit = (double)im;
         copy_text(e.body, sizeof(e.body), w->word[2]);
         e.at_least = w->word[3][0] == '>';
         e.limit = (double)m;
@@ -800,21 +792,13 @@ static bool expect(parser_t *p, const line_words_t *w) {
         if (!stand_metric_unit(what, &unit)) {
             return refuse(p, "unknown check or metric '%s'", what);
         }
-        bool stub = w->count == 6 && strcmp(w->word[4], "stub") == 0;
-        if ((w->count != 4 && !stub) || (strcmp(w->word[2], "<=") != 0 && strcmp(w->word[2], ">=") != 0)) {
-            return refuse(p, "a metric check reads: expect %s <=|>= <value> [stub <value>]", what);
-        }
-        /* The stub differs only in what it draws (no render offset, a copy at its newest state);
-           a bound on anything else holds on both implementations alike. */
-        if (stub && strcmp(what, "jump.max") != 0 && strcmp(what, "snap.count") != 0 && strcmp(what, "step.count") != 0 &&
-            strcmp(what, "offset_step.count") != 0) {
-            return refuse(p, "a stub bound is for what a copy draws (jump.max, snap.count, step.count, offset_step.count), not '%s'", what);
+        if (w->count != 4 || (strcmp(w->word[2], "<=") != 0 && strcmp(w->word[2], ">=") != 0)) {
+            return refuse(p, "a metric check reads: expect %s <=|>= <value>", what);
         }
         e.at_least = strcmp(w->word[2], ">=") == 0;
         e.kind = BODY_SYNC_EXPECT_METRIC_AT_MOST;
         copy_text(e.metric, sizeof(e.metric), what);
-        e.stub_limit = -1.0;
-        if (!metric_limit(p, unit, w->word[3], &e.limit) || (stub && !metric_limit(p, unit, w->word[5], &e.stub_limit))) {
+        if (!metric_limit(p, unit, w->word[3], &e.limit)) {
             return false;
         }
     }
@@ -908,30 +892,6 @@ static bool statement(parser_t *p, const line_words_t *w) {
         s->seed = seed;
         return true;
     }
-    if (strcmp(head, "light_mass") == 0) {
-        double kg;
-        const char *unit;
-        if (w->count != 2 || !quantity(w->word[1], &kg, &unit) || strcmp(unit, "kg") != 0 || !(kg >= 0.1 && kg <= 1000.0)) {
-            return refuse(p, "light_mass reads: light_mass <0.1..1000>kg%s", "");
-        }
-        if (s->light_mass_max > 0.0f) {
-            return refuse(p, "light_mass is set twice%s", "");
-        }
-        s->light_mass_max = (float)kg;
-        return true;
-    }
-    if (strcmp(head, "authority") == 0) {
-        bool host = w->count == 2 && strcmp(w->word[1], "host") == 0, interaction = w->count == 2 && strcmp(w->word[1], "interaction") == 0;
-        if (!host && !interaction) {
-            return refuse(p, "authority reads: authority host|interaction%s", "");
-        }
-        if (s->authority_set) {
-            return refuse(p, "authority is set twice%s", "");
-        }
-        s->authority = interaction ? BODY_SYNC_AUTHORITY_INTERACTION : BODY_SYNC_AUTHORITY_HOST;
-        s->authority_set = true;
-        return true;
-    }
     if (strcmp(head, "rate") == 0) {
         uint8_t who;
         double hz;
@@ -958,6 +918,16 @@ static bool statement(parser_t *p, const line_words_t *w) {
         }
         s->guests = (uint8_t)(w->word[1][0] - '0');
         p->guests_line = p->line;
+        return true;
+    }
+    if (strcmp(head, "touch") == 0) {
+        if (!header_once(p, &p->seen_touch, head)) {
+            return false;
+        }
+        if (w->count != 2 || strcmp(w->word[1], "heavy") != 0) {
+            return refuse(p, "touch reads: touch heavy%s", "");
+        }
+        s->touch_heavy = true;
         return true;
     }
     if (strcmp(head, "settle") == 0 || strcmp(head, "end") == 0) {
@@ -1096,7 +1066,7 @@ static bool finish(parser_t *p) {
             return refuse(p, "a named player is not in the run: raise 'guests'%s", "");
         }
         /* Without a guest these compare nothing and would pass on nothing. */
-        bool needs_guest = e->kind == BODY_SYNC_EXPECT_AGREE_AT_REST || e->kind == BODY_SYNC_EXPECT_LEFT || e->kind == BODY_SYNC_EXPECT_HELD ||
+        bool needs_guest = e->kind == BODY_SYNC_EXPECT_LEFT || e->kind == BODY_SYNC_EXPECT_HELD ||
                            (e->kind == BODY_SYNC_EXPECT_METRIC_AT_MOST && strcmp(e->metric, "host_ticks.max") != 0 &&
                             strcmp(e->metric, "echo_ticks.max") != 0);
         if (needs_guest && s->guests == 0) {

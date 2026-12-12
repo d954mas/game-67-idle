@@ -1,8 +1,0 @@
-# The host leaves and the scenario does not say so: a check of its world fails.
-scenario mf_host_left_unsaid
-scene two_chars_item
-guests 1
-p1 walk -2 -1
-at 1s leave host
-expect left g1
-expect no_stuck

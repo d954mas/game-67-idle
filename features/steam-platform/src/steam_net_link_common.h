@@ -42,6 +42,8 @@ typedef struct steam_net_link_settings {
     int32_t connect_timeout_ms;
     int32_t close_wait_ms; /* how long a close waits for Steam's acknowledgement */
     bool local_without_proof;
+    uint32_t (*admit)(void *user, uint64_t steam_id); /* NULL for a guest */
+    void *admit_user;
 } steam_net_link_settings_t;
 
 /* False when the config is NULL or out of range; `out` is then untouched. */
@@ -149,6 +151,10 @@ bool steam_net_link_p2p_arguments_valid(bool guest, uint64_t steam_id, int virtu
 /* Whether a guest that ended before it was connected keeps the identity Steam reports: only when
    the host itself answered (REFUSED, an app code); a host that never answered is zero. */
 bool steam_net_link_refusal_names_host(uint32_t reason);
+
+/* The close code for an admit verdict: 0 admits, an app code passes as it is, anything else is
+   STEAM_NET_LINK_END_REFUSED (a predicate cannot send a transport's own codes). */
+uint32_t steam_net_link_admit_close(uint32_t verdict);
 
 /* SteamNetConnectionInfo_t::m_nFlags bits, checked against Steam's header in the C++ build. */
 enum {

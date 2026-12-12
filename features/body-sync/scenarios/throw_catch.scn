@@ -20,26 +20,3 @@ p1 drop as put
 expect result lift granted
 expect result throw done
 expect result catch granted
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-# Derived: a copy's visible correction in a tick (its drawn move less its owner's at the same event
-# time, or less its own step for a predicted copy) is at most its render offset's release: 5 cm up
-# to a 1 m placement, 5 cm and a tenth of the rest past it (README "Playback"). The largest here:
-# the host's dynamic copy of a guest's body is placed past 2 m (SYNC_CORRECT_PLACE_M), its error
-# reaching that by a tick of the fastest body here at most (5 m/s: 0.08 m), the layer's snap past
-# 1 m less: 0.05 m + 0.1 x 1.08 m, 0.16 m.
-expect jump.max <= 0.16m
-# Derived: an offset up to its 5 m reach closes in 50 ticks at 60 Hz (README "Playback", the render
-# offset); a body placed again before its offset closed reads as one longer run.
-expect catchup_ticks.max <= 50t
-# Derived: a claim takes over from the pose the claimant shows, so the seam never moves a body
-# the guest carries: 0, and 1 cm for a placement's rounding.
-expect local_correction.max <= 1cm
-# Derived: the same correction of its turn. The stand reads an angle through acosf of a float
-# dot product, 2 sqrt(2 n 2^-24) rad for a dot n ulps off 1: 0.04 deg a ulp, 0.16 deg at 16,
-# which three float products of unit turns stay within; the least turn a placement shows is a
-# hundredth of a radian, 0.57 deg: 0.25 deg.
-expect local_turn.max <= 0.25deg

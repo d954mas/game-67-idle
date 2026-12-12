@@ -6,6 +6,10 @@
 
 #include "features/coop_net/coop_session.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* How often and how large a side's state packets to each seat should be, so a channel that
    carries less than the game sends stays playable. Plain data, no session: the game feeds it
    the session's stats once a tick and asks per seat whether this tick sends and how many
@@ -79,5 +83,9 @@ uint32_t coop_pace_idle_ticks(const coop_pace_t *pace);
 /* Writes each live path's interval and budget into `stats` (pace_interval, pace_budget), so the
    overlay that prints the stats shows the pace. */
 void coop_pace_annotate(const coop_pace_t *pace, coop_session_stats_t *stats);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

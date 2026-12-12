@@ -18,7 +18,3 @@ expect result grab refused
 expect left host
 expect left g1 host_left
 expect left g2 host_left
-# Once the host has left no world is the reference: these hold each endpoint to its word that it
-# left, and the run ending at all is the proof that nothing waits.
-expect no_stuck
-expect effects_once

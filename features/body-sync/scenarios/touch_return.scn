@@ -1,0 +1,20 @@
+# A guest pushes into the pile and stops. The boxes she took settle under her and each goes back
+# to the host as it falls asleep (a hold until settled), the host taking her rest pose without a
+# jump: when the run ends nothing is hers.
+scenario touch_return
+scene pile60
+seed 41
+guests 1
+# A hard end: past the pile's rest, so the last box's return has reached the host.
+end 10s
+
+net g1 rtt 100ms jitter 10ms loss 1%
+
+p1 walk 1.7 0.1 speed 2 as push
+
+expect result push done
+expect touch_claims.min >= 2
+expect guest_owned.end <= 0
+# The host's dynamic copies of her pile lie a few centimetres off her rest poses; at the return the
+# render offset glides that out at its least speed (1.2 m/s, 2 cm a tick), never a snap.
+expect return_jump.max <= 0.025m

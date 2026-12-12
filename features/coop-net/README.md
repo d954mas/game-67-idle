@@ -21,19 +21,23 @@ Depends on `net-link` (public) and `net-bits` (private) only.
 
 ## Public surface
 
-`features/coop_net/coop_session.h` and, for recordings,
+`features/coop_net/coop_session.h`, `features/coop_net/coop_lobby.h` for the
+way in through a lobby, and, for recordings,
 `features/coop_net/coop_capture_report.h`; their comments are the contract.
+The headers are C11 and carry `extern "C"` guards, so C++ includes them
+directly.
 
 | Group | Calls |
 |---|---|
 | Create | `coop_session_lanes` (open the link with these, then any `config.extra_lanes`), `coop_session_host`, `coop_session_join`, `coop_session_destroy`; `coop_session_stall_rate_min` (the slowest path a paced sender's stall guarantee holds on) |
 | Measurements | `coop_session_seat_stats`, `coop_session_stats`, `coop_session_stats_format`, `coop_session_peer`; `coop_capture_report_read` and `_format` in `coop_capture_report.h` |
-| Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_set_world_key` (host) |
-| Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks`, `_peer_tick` |
+| Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_holds`, `_set_world_key` (host) |
+| Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks` |
 | Events | `coop_session_poll`: `WELCOME`, `SEAT_JOINED`, `SEAT_LEFT`, `CLOSED`, `STATE`, `RECORD`, `BASELINE` (records keep their side of its cut), `EXTRA` (a message on an extra lane, with its `lane`) |
 | Sending | `coop_session_send_state` (unreliable, numbered), `_send_record` (reliable, ordered), `_send_baseline` (host), `_baseline_progress`, `_state_max`, `_record_max`, `_packet_fate` |
 | Measures | `coop_session_seat_stats` (RTT, its deviation, loss, counters), `coop_session_peer` (for `net_link_stats`) |
 | Reasons | `COOP_CLOSE_*` app codes, `coop_close_name` |
+| Lobby | `coop_lobby_card_write`, `_card_check`, `coop_lobby_admit`, `coop_lobby_flow_*`, `COOP_LOBBY_END_*`, `COOP_LOBBY_REDIAL_S`, `coop_lobby_end_name` |
 
 | Lane | Kind | Carries | Priority when the path is short of room |
 |---|---|---|---|
@@ -203,14 +207,14 @@ protocol fails and names the constant to bump; after the bump, re-record with
 1. The guest's link reports `CONNECTED`; the guest sends HELLO and starts its
    handshake timer.
 2. The host keeps peers that connected and have sent no valid hello in a table
-   of 32. One non-zero identity holds one entry: a newer connection replaces the
-   older, which is closed with `HANDSHAKE`. With the table full, the oldest
+   of 32, one entry per connection, so two windows of one account wait side by
+   side. One non-zero identity holds at most 4 entries: past that its own oldest
+   is closed with `HANDSHAKE`, never another's. With the table full, the oldest
    waiting peer is closed with `HANDSHAKE` and the newcomer takes its place;
    `FULL` means only that every seat is taken. What remains: a storm of
    connections with fresh identities, arriving faster than the table turns over,
    can still push an honest peer out before its hello lands (on Steam that needs
-   that many accounts); and on a transport where clients name their own
-   identity, a connection can replace another player's waiting connection.
+   that many accounts).
 3. On the HELLO the host checks, in this order, and closes the peer with the
    first reason that applies: protocol (`VERSION`), build key (`BUILD`), open
    flag (`SHUT`, unless the hello's link identity and player key match a seated
@@ -240,6 +244,86 @@ protocol fails and names the constant to bump; after the bump, re-record with
    guest's reliable queue, that guest is closed with `STALLED`: its view of the
    seats would differ from the host's from then on.
 
+## Lobby: card, admission, flow
+
+`coop_lobby.h` is the way into a session through a lobby service. It names no
+service and no transport: the caller makes every lobby call and every dial,
+feeds the answers in, and does the one action each call returns (`CREATE`,
+`WRITE_CARD`, `ENTER`, `DIAL`, `LEAVE`). On Steam the binding is its own
+feature, `features/steam-coop-lobby`: it makes the `steam_lobby.h` calls and
+hands the game `DIAL` to the lobby's owner over P2P; its `steam_coop_lobby_live`
+runs this flow end to end on one account. No game drives the flow yet:
+love-on-4090 lands an invite in its game loop in T0035, and the friend check (a
+second account on a VM) is T0044.
+
+- **Card.** The host writes `p<COOP_SESSION_PROTOCOL>.b<build_key in 16
+  lowercase hex>` under the lobby key `coop`. A guest checks it before it dials:
+  another protocol reads `VERSION` (the protocol is read first and alone, so a
+  later card format still reads `VERSION`), another build key `BUILD`, anything
+  that does not parse `FORMAT`, a value the binding refused (`NULL`) `FORMAT`
+  too. One spelling per card; at most 29 characters. The check reads up to
+  `COOP_LOBBY_CARD_READ_MAX` (256) bytes and the protocol before the length, so
+  a later protocol's longer card still reads `VERSION`. Lobby data is
+  untrusted: the card only spares a dial that would be refused, and the
+  handshake still decides.
+- **Admission.** `coop_lobby_admit(host, id, members, count)` admits a current
+  lobby member, or a player whose seat the host's session holds
+  (`coop_session_holds`: seated, or kept with `keep_seats`). A seat is held
+  from the moment its player is seated until the game frees it or the session
+  ends: a seated player who leaves the lobby can come back, and admission alone
+  remembers nothing, so a member the session then refuses (`FULL`, `BUILD`)
+  is a stranger once it leaves the lobby. Anyone else, and identity 0, is
+  refused with `NOT_INVITED` (1015). The host's transport calls it before it
+  accepts a connection (`steam_net_link_config_t.admit` on Steam), so the
+  session never sees a stranger; the refused guest reads 1015 as its link's
+  close reason.
+- **Flow.** Host: `IDLE -> CREATING -> HOSTING`, ended by its own leave
+  (`HOST_LEFT`) or by the service dropping its lobby (`KICKED`). Guest: `IDLE ->
+  ENTERING -> CHECKING -> DIALING -> SEATING -> IN_ROOM`; the session's WELCOME
+  seats it from `DIALING` or `SEATING`. A start while a flow runs is ignored: a
+  join request in the middle of a run is the game's to show. No host migration:
+  an unseated guest whose host is no longer the lobby's owner, or left the
+  lobby, ends with `HOST_LEFT`, and so does one that finds itself the owner on
+  entering (the host left as it came in) unless `dial_own_lobby` is set, which
+  only development runs of one account do. A lobby call the service refuses at
+  once goes back in as `coop_lobby_flow_refused` and ends the flow with the end
+  its answer would have had.
+- **A lobby event never ends a seated run.** A seated guest (`IN_ROOM`) ignores
+  `KICKED`, an owner change and a member's leave: only its session's close or
+  its own leave ends it, and a host that really left closes the session with
+  `HOST_LEFT` anyway. When its host is no longer in the lobby, a seated guest
+  gets `ACT_LEAVE_LOBBY`: it leaves the lobby and plays on. Steam would make a
+  guest the owner, and an invite or "Join Game" would then dial a player who
+  hosts nothing. A host's session is never the flow's: `LEAVE` tells a
+  host to leave the lobby, not to end its run, so a host `KICKED` from its lobby
+  keeps playing with its seated guests (their seats are the session's) and may
+  host a new lobby for anyone new.
+- **Lobby ids.** Every service answer and event fed in names its lobby
+  (`created` brings it), and one about another lobby, or before the flow has
+  one, is ignored: what a left lobby queued never reaches the next flow.
+- **Admission grace.** A host's service may learn of a new member after that
+  member's dial reaches the host and refuse it with `NOT_INVITED`. For
+  `admit_grace_s` (5 s) after entering, a guest refused that way while dialing
+  waits `COOP_LOBBY_REDIAL_S` (0.5 s) and gets `DIAL` again from
+  `coop_lobby_flow_update`; the caller destroys the refused link and session
+  first. After the grace, or for any other end, the flow ends. The race needs
+  two accounts and is proven by the pure tests only until the two-account run.
+
+| End | Code | When |
+|---|---|---|
+| `COOP_LOBBY_END_CREATE_FAILED` | 3001 | the service made no lobby |
+| `COOP_LOBBY_END_FULL` | 3002 | no room in the lobby |
+| `COOP_LOBBY_END_GONE` | 3003 | the lobby no longer exists, or has no owner |
+| `COOP_LOBBY_END_DENIED` | 3004 | banned, blocked, limited account |
+| `COOP_LOBBY_END_ENTER_FAILED` | 3005 | the service failed for a reason of its own |
+| `COOP_LOBBY_END_NO_CARD` | 3006 | no card within `card_timeout_s` (5 s) |
+| `COOP_LOBBY_END_TIMEOUT` | 3007 | no create or enter answer within `service_timeout_s` (20 s) |
+| `COOP_LOBBY_END_KICKED` | 3008 | the service removed this player from the lobby: a host (its run goes on) or an unseated guest (on Steam, `LobbyKicked_t` names a lost connection) |
+| `VERSION`, `BUILD`, `FORMAT` | 1003, 1004, 1008 | the card, before any dial |
+| `HOST_LEFT` | 1002 | the host ended the run; before the seat, the host left the lobby or lost its ownership, or this player entered as the owner |
+| `NOT_INVITED` | 1015 | the host's admission refused this player (after the admission grace, while dialing) |
+| link and session reasons | as they came | `UNREACHABLE`, `TIMEOUT`, `FULL`, ... after the dial |
+
 ## Silence, stalls and floods
 
 Each side judges its paths at `end_tick`, and only when that tick's polls
@@ -252,7 +336,7 @@ emptied the link, so its own stall never reads as the peer's silence:
   dead path. 45 s: a stall of 30 s (a minimised window, a debugger, a hung
   driver; the stand's edge_minimize scenarios) resumes in its seat with its
   catch-up to spare, one of a minute does not hold the others' world. A link that names its own timeout
-  (`net_link_timeout_s`: Steam's `timeout_s`, 10 s by default) must have a
+  (`net_link_timeout_s`: Steam's `timeout_s`, 60 s by default) must have a
   longer one, or `coop_session_host` and `coop_session_join` refuse the config
   (`coop_session_config_error` says why), since the link would end every seat
   first with its own `TIMEOUT`; with a link that cannot tell, keep it longer
@@ -313,7 +397,12 @@ emptied the link, so its own stall never reads as the peer's silence:
   tick: once the link refuses it (or the queue cap above holds it), the rest of that tick goes
   by the usual order, and the precedence returns next tick. So a heartbeat leaves within two
   heartbeats and one slot release however many notices or holders wait, and a link that frees a
-  slot only every two heartbeats still carries other work between heartbeats. The outbox keeps
+  slot only every two heartbeats still carries other work between heartbeats. The game's state
+  on an overdue path takes that path's turn: a state send never sends an empty heartbeat ahead
+  of it, on that path or any other, and those wait for `end_tick`. When the link or the queue
+  cap refuses the game's state on the overdue turn, the empty heartbeat goes at once instead,
+  as it may fit where the game's did not. Only paths go anywhere: the host's own seat and a
+  guest's view of the other guests send nothing. The outbox keeps
   its order, and records still wait behind it. Then three classes take turns
   (`src/coop_slots.c`): the state, records and baseline pieces. The state is
   one class whether the game's state or an empty heartbeat: a state packet is
@@ -395,6 +484,13 @@ ends: how long a run waits for a player is the game's policy. Keeping off is a
 free seat once its player left. A kept seat trusts the link identity like a
 takeover.
 
+Two windows of one account have one link identity (Steam's SteamID over the IP
+link with `local_without_proof`); the player key tells them apart. The game
+passes the same key on every join of one instance, so a reconnect, a relaunch
+after a crash included, finds its seat: the dev launch of several windows passes
+each its window index. Zero keys the seat by the link identity alone, the right
+choice for one window per account.
+
 ## Acknowledgements and packet fates
 
 Per seat and direction, the receiver keeps the newest state number it got, `R`,
@@ -460,29 +556,6 @@ the estimate reads:
   taken in that poll are skipped.
 - A guest reports its hello-to-welcome round trip until its first state
   sample.
-
-## Peer tick
-
-`coop_session_peer_tick` exists on both roles, one clock per path: the host
-plays guest-owned bodies on the guest's timeline. Every state packet taken
-(empty ones too) stamped with tick `T` and polled at local time `t` gives an
-offset `T - t * hz`, with `hz` the host's `tick_hz`. The least-delayed packet
-gives the largest offset. The clock keeps the largest offset of each of the last
-eight buckets of 1/8 s and reads that maximum plus `now * hz`: the tick of the
-newest packet that has had time to arrive, carried forward. It adds no
-round-trip term, so it trails the sender by the path's shortest one-way delay.
-Stamps are unwrapped against the previous one, so the value keeps counting past
-2^32.
-
-Measured limits (`test_peer_tick_on_both_sides`, against the sender's tick one
-delay ago): within about a tick on a steady path, a little more with jitter,
-and up to one more local frame since a packet waits for this side's poll; a
-sender stepping at another rate than `tick_hz` drifts by up to one second times
-the difference; a faster path lands at once as a jump forward, a slower one
-shows only after up to one window (about a second) and then lands as one step
-back; when the sender stops stepping the value runs on, and steps back by the
-length of the pause once its packets resume. A forged stamp never makes it
-negative.
 
 ## Baselines
 
@@ -571,7 +644,7 @@ baseline buffers above, and on a guest that takes baselines the record hold.
 
 ## Validation
 
-All four suites run on `net_link_sim` in virtual time, label `core`:
+These suites run on `net_link_sim` in virtual time (`test_coop_lobby` is pure but for its admission cases), label `core`:
 
 - `test_coop_wire`: every kind round trips; header sizes against their bits;
   every truncation, wrong lane, reliability and direction, trailing byte, set
@@ -607,8 +680,7 @@ All four suites run on `net_link_sim` in virtual time, label `core`:
   past 33000 packets that takes fresh packets at once; idle ticks that leave
   the packet rate to the game; RTT within its band on six path
   settings, with a side that steps ten times a second and at a 10 Hz tick rate;
-  the handshake seed; a stalled side and a loop that stops reading; the peer tick on both roles within bands at 59.5, 60 and 60.5
-  Hz and jitter up to 60 ms; a 150 KB baseline whole under loss and a rate limit
+  the handshake seed; a stalled side and a loop that stops reading; a 150 KB baseline whole under loss and a rate limit
   behind records; a 500 KB baseline on Steam-sized link limits with records
   flowing; records sent before and after a baseline's cut keep their side of it
   though the later ones overtake it, and progress; a baseline of a leaving seat
@@ -626,12 +698,25 @@ All four suites run on `net_link_sim` in virtual time, label `core`:
   illegal ones at a host (before and after its handshake) and at a guest (from
   a raw host link); each offender is closed with `FORMAT`, the session goes on
   and the seats that behave keep their traffic; a peer that replays its numbers
-  and stamps is heard once, and a forged stamp never makes its peer tick
-  negative; CUT before the host's seat joined, on the wrong lane or to a guest
+  and stamps is heard once, and a forged stamp is one more state; CUT before the host's seat joined, on the wrong lane or to a guest
   that takes no baselines closes with `FORMAT`; two cuts back to back each keep
   their records; a baseline ahead of its cut waits for it and a newer one
   replaces it; a cut with no baseline, or cuts alone, fill the hold and close
   with `BACKLOG`, no later record reaching the game.
+- `test_coop_lobby`: cards read back as their build; another protocol reads
+  `VERSION` whatever follows and however long; every one-byte change and every
+  cut of a card is refused; the check stops at its read cap. Admission: members
+  only, admission alone holds nothing, a seated player is held through a drop
+  with `keep_seats` until freed, a member the session refused for want of room
+  is not, and without `keep_seats` a departed player is not. The flow: host and
+  guest paths, a host whose lobby the service dropped, events of another lobby
+  ignored, an owner that is this player, every enter answer, the card before
+  any dial, a missing card, a `NOT_INVITED` redialed inside the grace and final
+  after it, the host leaving an unseated guest and a seated one only through its
+  session, KICKED, an owner change and a member's leave each and together at a
+  seated guest (which leaves the lobby only) and a host, a refused service call, ends passed through, configs
+  out of range and defaults inside them, every name. Every flow test names its
+  timeouts in one explicit config; none leans on a default.
 
 `node features/validate_contracts.mjs` checks this contract.
 
@@ -688,7 +773,7 @@ different protocols refuse each other with `VERSION`.
 
 ## Extension points
 
-A game chooses the transport, the seats, whether and how long seats are kept, its close codes
+A game chooses the transport, the lobby service (through `coop_lobby.h`), the seats, whether and how long seats are kept, its close codes
 (`COOP_CLOSE_GAME_FIRST..LAST`), the build key (content hash mixed with its
 net-bits table hashes and tick rate), the world key, the baseline size, the
 handshake timeout and the extra lanes for its own traffic, and decides what to forward between guests, what to put in

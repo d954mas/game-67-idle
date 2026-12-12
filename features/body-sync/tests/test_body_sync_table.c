@@ -115,7 +115,7 @@ static void test_each_field_out_of_place_is_refused(void) {
         {e + 0, 1, "a body named twice"},
         {e + 0, 6, "a scene body the joiner lacks"},
         {e + 4, SEATS, "a seat past the session's"},
-        {e + 7, 3, "a hold past until rest"},
+        {e + 7, 2, "a hold past until settled"},
         {e + 8, 2, "a holder out of range"}, /* slot 2, generation 0 */
         {e + 12, 0x10, "flags past the flag bits"},
         {e + 13, 2, "motion bits past the base"},
@@ -190,7 +190,7 @@ static void test_bit_flips_are_refused_or_taken_whole(void) {
         static body_sync_table_entry_t back[COUNT];
         for (uint32_t i = 0; i < count; i++) {
             body_sync_table_entry(bad, i, &back[i]);
-            TEST_ASSERT_TRUE(back[i].seat < SEATS && back[i].hold <= BODY_SYNC_HOLD_UNTIL_REST && body_sync_id_slot(back[i].id) < SLOTS);
+            TEST_ASSERT_TRUE(back[i].seat < SEATS && back[i].hold <= BODY_SYNC_HOLD_UNTIL_SETTLED && body_sync_id_slot(back[i].id) < SLOTS);
             for (int a = 0; a < 3; a++) {
                 TEST_ASSERT_TRUE(back[i].position[a] >= LIMITS.bounds_min[a] && back[i].position[a] <= LIMITS.bounds_max[a]);
             }

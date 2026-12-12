@@ -1,5 +1,5 @@
 #include "features/body_sync/body_sync_table.h"
-#include "stub_wire.h"
+#include "sync_codec.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -139,8 +139,8 @@ bool body_sync_table_check(const uint8_t *data, uint32_t size, const body_sync_t
         if (e.seat >= limits->seats) {
             return refuse(why, why_size, i, "a seat past the session's");
         }
-        if (at[7] > BODY_SYNC_HOLD_UNTIL_REST) {
-            return refuse(why, why_size, i, "a hold past until rest");
+        if (at[7] > BODY_SYNC_HOLD_UNTIL_SETTLED) {
+            return refuse(why, why_size, i, "a hold past until settled");
         }
         if ((e.flags >> BODY_SYNC_FLAG_BITS) != 0) {
             return refuse(why, why_size, i, "flags past the flag bits");
@@ -175,10 +175,10 @@ bool body_sync_table_check(const uint8_t *data, uint32_t size, const body_sync_t
         if (!(fabsf(sqrtf(q) - 1.0f) <= BODY_SYNC_TABLE_UNIT_TOLERANCE)) {
             return refuse(why, why_size, i, "a rotation not a unit");
         }
-        if (!stub_wire_length_within(e.velocity, limits->max_speed)) {
+        if (!sync_length_within(e.velocity, limits->max_speed)) {
             return refuse(why, why_size, i, "a speed past its limit");
         }
-        if (!stub_wire_length_within(e.angular, limits->max_spin)) {
+        if (!sync_length_within(e.angular, limits->max_spin)) {
             return refuse(why, why_size, i, "a spin past its limit");
         }
     }

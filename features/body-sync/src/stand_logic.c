@@ -6,36 +6,6 @@
 
 /* ---- a rest's end ---- */
 
-bool stand_copy_rests(bool slow, bool shown, float host_gap_m, float near_m) { return slow && shown && host_gap_m <= near_m; }
-
-bool stand_path_moved(const float (*path)[3], uint32_t count, float step_m, uint32_t ticks) {
-    for (uint32_t k = ticks; k < count; k++) {
-        float d[3] = {path[k][0] - path[k - ticks][0], path[k][1] - path[k - ticks][1], path[k][2] - path[k - ticks][2]};
-        if (sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) > step_m) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool stand_turns_moved(const float (*turns)[4], uint32_t count, float step_rad, uint32_t ticks) {
-    for (uint32_t k = ticks; k < count; k++) {
-        const float *a = turns[k - ticks], *b = turns[k];
-        /* conj(a) * b: its vector part's length against its scalar gives the angle without acos's
-           loss near 1, where a step of 0.0195 rad lies. */
-        float x = a[3] * b[0] - a[0] * b[3] - a[1] * b[2] + a[2] * b[1];
-        float y = a[3] * b[1] + a[0] * b[2] - a[1] * b[3] - a[2] * b[0];
-        float z = a[3] * b[2] - a[0] * b[1] + a[1] * b[0] - a[2] * b[3];
-        float w = a[3] * b[3] + a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        if (2.0f * atan2f(sqrtf(x * x + y * y + z * z), fabsf(w)) > step_rad) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool stand_copy_breaks(bool host_rests, bool copy_rests, bool host_moved_at_play) { return host_rests && !copy_rests && !host_moved_at_play; }
-
 /* ---- a driven body's rest ---- */
 
 void stand_drive_note(stand_drive_t *drive, float speed, float spin) {
@@ -328,11 +298,6 @@ stand_effect_t stand_rules_impact(const stand_target_t *target, float speed) {
     return STAND_EFFECT_NONE;
 }
 
-bool stand_impact_accepts(float gap, float reach, float approach_max, float claimed_speed) {
-    /* NaN fails every comparison, so a non-finite measure refuses. */
-    return gap <= reach && claimed_speed <= approach_max * STAND_IMPACT_SPEED_SCALE + STAND_IMPACT_SPEED_SLACK;
-}
-
 bool stand_claim_keys_has(const stand_claim_keys_t *keys, stand_claim_key_t key) {
     for (uint32_t i = 0; i < keys->count; i++) {
         const stand_claim_key_t *k = &keys->keys[i];
@@ -425,10 +390,6 @@ static uint32_t record_size(stand_record_type_t type) {
         return 2 + 4 + 4 + 2 + 4 + 4 + 2;
     case STAND_REC_VERDICT:
         return 2 + 4 + 2 + 1;
-    case STAND_REC_SPAWN:
-        return 2 + 4 + 1 + 52;
-    case STAND_REC_REMOVE:
-        return 2 + 4;
     case STAND_REC_CUE:
         return 2 + 4 + 1 + 2 + 4 + 1;
     }
@@ -472,30 +433,11 @@ uint32_t stand_record_encode(const stand_record_t *r, uint8_t *buffer, uint32_t 
         put_u16(p, r->action);
         p[2] = r->accepted;
         break;
-    case STAND_REC_SPAWN:
-        *p++ = r->source;
-        for (int i = 0; i < 3; i++, p += 4) {
-            put_f32(p, r->position[i]);
-        }
-        for (int i = 0; i < 4; i++, p += 4) {
-            put_f32(p, r->rotation[i]);
-        }
-        for (int i = 0; i < 3; i++, p += 4) {
-            put_f32(p, r->velocity[i]);
-        }
-        for (int i = 0; i < 3; i++, p += 4) {
-            put_f32(p, r->angular[i]);
-        }
-        break;
-    case STAND_REC_REMOVE:
-        break;
     }
     return size;
 }
 
 static bool id_ok(uint32_t id) { return (id & 0xFFFFu) < STAND_BODIES_MAX && (id >> 16) != 0; }
-
-static bool bounded(float v, float limit) { return isfinite(v) && fabsf(v) <= limit; }
 
 static bool inside(const stand_limits_t *limits, const float p[3]) {
     for (int i = 0; i < 3; i++) {
@@ -504,11 +446,6 @@ static bool inside(const stand_limits_t *limits, const float p[3]) {
         }
     }
     return true;
-}
-
-static bool length_within(const float v[3], float limit) {
-    float sum = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-    return isfinite(sum) && sum <= limit * limit;
 }
 
 static bool bad(char *error, size_t size, const char *what) {
@@ -532,7 +469,7 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
     if (size + 1 != record_size(out->type)) {
         return bad(error, error_size, "wrong size");
     }
-    bool host_type = out->type == STAND_REC_VERDICT || out->type == STAND_REC_SPAWN || out->type == STAND_REC_REMOVE || out->type == STAND_REC_CUE;
+    bool host_type = out->type == STAND_REC_VERDICT || out->type == STAND_REC_CUE;
     if (host_type != from_host) {
         return bad(error, error_size, "a type this side may not send");
     }
@@ -587,45 +524,6 @@ bool stand_record_decode(const uint8_t *data, uint32_t size, bool from_host, uin
             return bad(error, error_size, "verdict out of range");
         }
         break;
-    case STAND_REC_SPAWN: {
-        out->source = *p++;
-        if (out->source >= BODY_SYNC_SCENE_TEMPLATES_MAX) {
-            return bad(error, error_size, "template out of range");
-        }
-        float norm = 0.0f;
-        for (int i = 0; i < 3; i++, p += 4) {
-            out->position[i] = get_f32(p);
-        }
-        for (int i = 0; i < 4; i++, p += 4) {
-            out->rotation[i] = get_f32(p);
-        }
-        for (int i = 0; i < 3; i++, p += 4) {
-            out->velocity[i] = get_f32(p);
-        }
-        for (int i = 0; i < 3; i++, p += 4) {
-            out->angular[i] = get_f32(p);
-        }
-        if (!inside(limits, out->position) || !length_within(out->velocity, limits->max_speed) || !length_within(out->angular, limits->max_spin)) {
-            return bad(error, error_size, "spawn pose out of range");
-        }
-        for (int i = 0; i < 4; i++) {
-            if (!bounded(out->rotation[i], 1.01f)) {
-                return bad(error, error_size, "spawn rotation out of range");
-            }
-            norm += out->rotation[i] * out->rotation[i];
-        }
-        if (!(fabsf(norm - 1.0f) <= 0.02f)) {
-            return bad(error, error_size, "spawn rotation is not a unit quaternion");
-        }
-        /* Box3D asserts on a rotation that is only nearly unit. */
-        float scale = 1.0f / sqrtf(norm);
-        for (int i = 0; i < 4; i++) {
-            out->rotation[i] *= scale;
-        }
-        break;
-    }
-    case STAND_REC_REMOVE:
-        break;
     case STAND_REC_CUE:
         out->cue_origin = p[0];
         out->cue = get_u16(p + 1);
@@ -646,10 +544,6 @@ body_sync_stand_kind_t stand_record_kind(stand_record_type_t type) {
         return BODY_SYNC_STAND_KIND_CLAIM;
     case STAND_REC_VERDICT:
         return BODY_SYNC_STAND_KIND_VERDICT;
-    case STAND_REC_SPAWN:
-        return BODY_SYNC_STAND_KIND_SPAWN;
-    case STAND_REC_REMOVE:
-        return BODY_SYNC_STAND_KIND_REMOVE;
     case STAND_REC_CUE:
         return BODY_SYNC_STAND_KIND_CUE;
     }
@@ -664,7 +558,8 @@ const char *stand_verb_name(body_sync_verb_t verb) {
 }
 
 const char *stand_expect_name(body_sync_expect_kind_t kind) {
-    static const char *names[] = {"none", "agree_at_rest", "no_stuck", "effects_once", "result", "one_of", "metric", "left", "moved", "pace", "effect", "held", "cues_once", "seat_kept", "orphans_taken"};
+    static const char *names[] = {"none", "result", "one_of", "metric", "left", "moved", "pace", "effect", "held", "cues_once", "seat_kept", "orphans_taken",
+                                  "finite", "one_owner", "at_rest", "not_frozen", "rare", "effects_once"};
     return (unsigned)kind < sizeof(names) / sizeof(names[0]) ? names[kind] : "none";
 }
 

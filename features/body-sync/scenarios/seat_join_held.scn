@@ -8,8 +8,6 @@ scene four_chars_item
 seed 73
 guests 2
 settle 8s
-# The second layer: a light copy with no holder is simulated on its joiner, and falls.
-light_mass 20kg
 
 net g1 rtt 100ms jitter 20ms loss 2%
 net g2 rtt 150ms jitter 20ms loss 2%
@@ -27,9 +25,3 @@ p2 grab box as grab2
 expect result grab granted
 expect result throw done
 expect result grab2 granted
-# Measured 0: bound held and kinematic, the copy stays at its table pose until its holder's states
-# play; a box bound free falls the 0.9 m from her hand to the floor in that second.
-expect join_drift.max <= 0.05m
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once

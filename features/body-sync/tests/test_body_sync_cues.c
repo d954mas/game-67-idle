@@ -327,72 +327,6 @@ static void test_a_tick_taken_without_a_picture_stops_ordering_once_one_comes(vo
     TEST_ASSERT_EQUAL(BODY_SYNC_CUE_PLAY, body_sync_cues_take(&host, 1, id_of(1, 2), 5001, 4, at(5000)));
 }
 
-static body_sync_cues_t host_of(uint32_t seats) {
-    body_sync_cues_t c;
-    TEST_ASSERT_TRUE(body_sync_cues_init(&c, 0, seats, HZ));
-    return c;
-}
-
-/* The relayed tick: the line as given at or before the host's now, cut to now past it (on the
-   circle), now itself with no line. */
-static void test_relay_tick_caps_at_now_and_goes_at_now_without_a_line(void) {
-    body_sync_cues_t c = host_of(4);
-    TEST_ASSERT_EQUAL_UINT32(1000, body_sync_cues_relay_tick(&c, 1, true, 1000, 1005));
-    TEST_ASSERT_EQUAL_UINT32(1006, body_sync_cues_relay_tick(&c, 1, true, 1006u + 5000u, 1006));
-    TEST_ASSERT_EQUAL_UINT32(1007, body_sync_cues_relay_tick(&c, 2, false, 12345, 1007));
-    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFF0u, body_sync_cues_relay_tick(&c, 3, true, 0x10u, 0xFFFFFFF0u));
-}
-
-/* Per origin a relayed tick never steps back on the circle; other origins are not touched. */
-static void test_relay_tick_never_steps_back_for_its_origin(void) {
-    body_sync_cues_t c = host_of(4);
-    TEST_ASSERT_EQUAL_UINT32(500, body_sync_cues_relay_tick(&c, 1, true, 500, 600));
-    TEST_ASSERT_EQUAL_UINT32(500, body_sync_cues_relay_tick(&c, 1, true, 490, 601));
-    TEST_ASSERT_EQUAL_UINT32(400, body_sync_cues_relay_tick(&c, 2, true, 400, 601));
-    TEST_ASSERT_EQUAL_UINT32(520, body_sync_cues_relay_tick(&c, 1, true, 520, 602));
-    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFF8u, body_sync_cues_relay_tick(&c, 3, true, 0xFFFFFFF8u, 0xFFFFFFFCu));
-    TEST_ASSERT_EQUAL_UINT32(4, body_sync_cues_relay_tick(&c, 3, true, 4, 8));
-}
-
-/* A first stamp far behind the host's now is raised to the far bound, so it cannot hold back
-   the origin's later cues as their order floor. */
-static void test_relay_tick_far_behind_cannot_become_the_floor(void) {
-    body_sync_cues_t c = host_of(4);
-    uint32_t now = 100000;
-    uint32_t first = body_sync_cues_relay_tick(&c, 1, true, now - 0x80000000u + 100u, now);
-    TEST_ASSERT_TRUE((uint32_t)(now - first) <= c.far_ticks);
-    uint32_t later = body_sync_cues_relay_tick(&c, 1, true, now + 200u, now + 200u);
-    TEST_ASSERT_EQUAL_UINT32(now + 200u, later);
-}
-
-/* The host's own seat and a seat outside the seats keep no order (cues_make orders the host's);
-   the cap still holds. A reset seat's next tick is taken as it is. */
-static void test_relay_tick_own_seat_and_a_reset(void) {
-    body_sync_cues_t c = host_of(3);
-    TEST_ASSERT_EQUAL_UINT32(700, body_sync_cues_relay_tick(&c, 0, true, 700, 800));
-    TEST_ASSERT_EQUAL_UINT32(600, body_sync_cues_relay_tick(&c, 0, true, 600, 801));
-    TEST_ASSERT_EQUAL_UINT32(801, body_sync_cues_relay_tick(&c, 0, true, 900, 801));
-    TEST_ASSERT_EQUAL_UINT32(50, body_sync_cues_relay_tick(&c, 7, true, 50, 60));
-    TEST_ASSERT_EQUAL_UINT32(500, body_sync_cues_relay_tick(&c, 1, true, 500, 600));
-    body_sync_cues_reset(&c, 1);
-    TEST_ASSERT_EQUAL_UINT32(300, body_sync_cues_relay_tick(&c, 1, true, 300, 601));
-}
-
-/* An origin's clock jumps 5000 ticks while the host's line for it still runs on the old samples,
-   then the line follows. Every cue goes no later than the host's now, and no further behind it
-   than the line's own lag: the stale stamps hold none of the later cues back. */
-static void test_a_line_behind_a_clock_jump_delays_no_later_cue(void) {
-    body_sync_cues_t c = host_of(2);
-    const uint32_t lag = 4, jump = 5000;
-    for (uint32_t now = 1000; now < 1400; now += 10) {
-        bool stale = now >= 1100 && now < 1160;
-        uint32_t line = now - lag + (stale ? jump : 0u);
-        uint32_t relayed = body_sync_cues_relay_tick(&c, 1, true, line, now);
-        TEST_ASSERT_TRUE_MESSAGE((int32_t)(now - relayed) >= 0, "a cue relayed after the host's now");
-        TEST_ASSERT_TRUE_MESSAGE((int32_t)(now - relayed) <= (int32_t)lag, "a cue held back past its line");
-    }
-}
-
 /* A held cue is due once the picture reaches it on the circle, across the wrap; an unknown
    picture has nothing to wait for. */
 static void test_a_held_cue_plays_when_its_picture_reaches_it(void) {
@@ -484,11 +418,6 @@ int main(void) {
     RUN_TEST(test_a_two_leg_stall_under_the_close_limit_plays);
     RUN_TEST(test_a_cue_across_the_wrap_from_its_picture_plays);
     RUN_TEST(test_a_tick_taken_without_a_picture_stops_ordering_once_one_comes);
-    RUN_TEST(test_relay_tick_caps_at_now_and_goes_at_now_without_a_line);
-    RUN_TEST(test_relay_tick_never_steps_back_for_its_origin);
-    RUN_TEST(test_relay_tick_own_seat_and_a_reset);
-    RUN_TEST(test_relay_tick_far_behind_cannot_become_the_floor);
-    RUN_TEST(test_a_line_behind_a_clock_jump_delays_no_later_cue);
     RUN_TEST(test_a_held_cue_plays_when_its_picture_reaches_it);
     RUN_TEST(test_a_held_cue_past_its_wait_plays_early_in_order);
     RUN_TEST(test_a_flood_of_one_origin_pushes_out_only_its_own);

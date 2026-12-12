@@ -10,6 +10,14 @@ steam_platform_deploy(test_steam_platform)
 add_test(NAME test_steam_platform COMMAND test_steam_platform)
 set_tests_properties(test_steam_platform PROPERTIES LABELS "core")
 
+add_executable(test_steam_lobby test_steam_lobby.c)
+target_link_libraries(test_steam_lobby PRIVATE steam_platform unity)
+nt_set_warning_flags(test_steam_lobby)
+nt_set_sanitizer_flags(test_steam_lobby)
+steam_platform_deploy(test_steam_lobby)
+add_test(NAME test_steam_lobby COMMAND test_steam_lobby)
+set_tests_properties(test_steam_lobby PROPERTIES LABELS "core")
+
 if(STEAM_PLATFORM_HAS_SDK)
     add_executable(test_steam_platform_dispatch test_steam_platform_dispatch.cpp)
     target_compile_features(test_steam_platform_dispatch PRIVATE cxx_std_17)
@@ -19,6 +27,14 @@ if(STEAM_PLATFORM_HAS_SDK)
     steam_platform_deploy(test_steam_platform_dispatch)
     add_test(NAME test_steam_platform_dispatch COMMAND test_steam_platform_dispatch)
     set_tests_properties(test_steam_platform_dispatch PROPERTIES LABELS "core")
+
+    add_executable(test_steam_lobby_sdk test_steam_lobby_sdk.cpp)
+    target_compile_features(test_steam_lobby_sdk PRIVATE cxx_std_17)
+    target_link_libraries(test_steam_lobby_sdk PRIVATE steam_platform steam_platform_steam_api unity)
+    nt_set_warning_flags(test_steam_lobby_sdk)
+    steam_platform_deploy(test_steam_lobby_sdk)
+    add_test(NAME test_steam_lobby_sdk COMMAND test_steam_lobby_sdk)
+    set_tests_properties(test_steam_lobby_sdk PROPERTIES LABELS "core")
 
     # Talks to the developer's running Steam client as Spacewar (480): slow, and it shows the
     # account as playing Spacewar. Exit 77 is a skip. Its own folder, because a target deployed
@@ -46,6 +62,18 @@ if(TARGET steam_net_link)
     steam_platform_deploy(test_steam_net_link)
     add_test(NAME test_steam_net_link COMMAND test_steam_net_link)
     set_tests_properties(test_steam_net_link PROPERTIES LABELS "core")
+endif()
+
+# Steam's link and coop's session at their defaults, where the consumer has coop-net.
+if(TARGET steam_net_link AND TARGET coop_net)
+    add_executable(test_steam_coop_defaults test_steam_coop_defaults.c)
+    target_link_libraries(test_steam_coop_defaults PRIVATE steam_net_link coop_net unity)
+    target_include_directories(test_steam_coop_defaults PRIVATE "${_steam_platform_src}")
+    nt_set_warning_flags(test_steam_coop_defaults)
+    nt_set_sanitizer_flags(test_steam_coop_defaults)
+    steam_platform_deploy(test_steam_coop_defaults)
+    add_test(NAME test_steam_coop_defaults COMMAND test_steam_coop_defaults)
+    set_tests_properties(test_steam_coop_defaults PROPERTIES LABELS "core")
 endif()
 
 if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK)
@@ -95,11 +123,18 @@ if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK)
     set_tests_properties(steam_net_link_two_windows PROPERTIES LABELS "slow" SKIP_RETURN_CODE 77 TIMEOUT 240)
 endif()
 
+# Lobbies alone; coop-net's flow over them is features/steam-coop-lobby's live run.
+if(TARGET steam_net_link AND STEAM_PLATFORM_HAS_SDK)
+    _steam_net_link_live(steam_lobby_live steam_lobby_live.cpp)
+    add_test(NAME steam_lobby_live COMMAND steam_lobby_live)
+    set_tests_properties(steam_lobby_live PROPERTIES LABELS "slow" SKIP_RETURN_CODE 77 TIMEOUT 300)
+endif()
+
 # Every live run, on its simulated no-client path: exit 77 (a skip) as a rule, exit 1 when
 # STEAM_PLATFORM_REQUIRE_CLIENT says the run must have had Steam. No Steam is touched.
 if(STEAM_PLATFORM_HAS_SDK)
     set(_steam_live_runs "$<TARGET_FILE:steam_platform_probe>")
-    foreach(_run IN ITEMS steam_net_link_contract steam_net_link_probe steam_net_link_closes_live steam_net_link_two_windows)
+    foreach(_run IN ITEMS steam_net_link_contract steam_net_link_probe steam_net_link_closes_live steam_net_link_two_windows steam_lobby_live)
         if(TARGET ${_run})
             string(APPEND _steam_live_runs "|$<TARGET_FILE:${_run}>")
         endif()

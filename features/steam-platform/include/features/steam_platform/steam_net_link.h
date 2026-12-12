@@ -60,7 +60,7 @@
    sends them faster than the shortest timeout allows (16 a second, after a burst of 1024)
    breaks the rules like any other and reads TRANSPORT. The burst is what may wait in Steam
    while this side does not poll, so a link left unpolled for more than 1024 of its peer's
-   keepalive periods (64 s with the shortest timeout, 43 minutes with the default) cuts that
+   keepalive periods (64 s with the shortest timeout, over 4 hours with the default) cuts that
    peer too. */
 
 #ifdef __cplusplus
@@ -85,7 +85,8 @@ typedef struct steam_net_link_config {
        max_reliable_bytes. Zero: Steam's 524288. */
     uint32_t send_buffer_bytes;
     /* A connected peer silent for this long is DISCONNECTED with TIMEOUT; it is read within
-       about a second after. 0.25..600; zero: 10. */
+       about a second after. 0.25..600; zero: 60, above coop-net's default silence timeout,
+       which a session needs to stay below this. */
     float timeout_s;
     /* A guest whose host has not answered for this long is DISCONNECTED with UNREACHABLE.
        The time also covers this process's wait for its own Steam certificate, which a fresh
@@ -103,6 +104,14 @@ typedef struct steam_net_link_config {
        the connect succeeds or fails by whether the certificates happen to be ready. Such a
        peer's identity is the SteamID it claims, unchecked. P2P ignores it. */
     bool local_without_proof;
+    /* Host: who may connect. Asked with the knocking peer's SteamID (0 when Steam could not prove
+       one) before Steam accepts the connection and before the full check, so a refused peer
+       learns nothing about the seats. 0 admits; an app code NET_LINK_REASON_APP_FIRST..LAST
+       refuses with that code, which the guest reads as its DISCONNECTED reason; any other value
+       refuses as REFUSED. Called from inside steam_platform_run_frame, never from a net_link call;
+       it must not destroy this link. NULL admits everyone. Ignored by a guest. */
+    uint32_t (*admit)(void *user, uint64_t steam_id);
+    void *admit_user;
 } steam_net_link_config_t;
 
 /* IP mode: plain UDP to an address, with no relay and no lobby. It is how two windows on one
@@ -153,7 +162,8 @@ net_link_t *steam_net_link_join_ip(const steam_net_link_config_t *config, const 
 
    The first P2P open of a start asks Steam for the relay network, which takes a few seconds; a
    guest waits for it and for its certificate before it dials, asking Steam again once a second
-   while the relay network has failed, all within connect_timeout_s. A deadline that passes
+   while the relay network has failed, all within connect_timeout_s. A P2P host asks again too,
+   once a second while it has failed, for as long as it listens. A deadline that passes
    during that wait, or a relay network Steam cannot try, reads TRANSPORT, as this side could not
    even try. Once dialled, a host that is offline, not listening on that port or silent until
    the deadline reads UNREACHABLE; a refusing host is named by its SteamID.

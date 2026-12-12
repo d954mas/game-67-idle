@@ -15,8 +15,9 @@ meet over plain UDP with Steam's certificates and its reliability layer; in
 P2P mode a guest names the host by its SteamID and Steam picks a direct path
 or its relays. The game uses the link through `net_link.h` like any other.
 
-It is not a lobby, an invitation flow or achievements. Lobbies and invitations
-come as later events and calls of the first target (see Extension points).
+Lobbies and invitations are `steam_lobby.h` (below); who plays and the way in
+through a lobby are coop-net's (`coop_lobby.h`), and the binding of the two is
+its own feature, `features/steam-coop-lobby`. Achievements are not here.
 
 ### Ways to end up solo
 
@@ -169,6 +170,108 @@ function-pointer callbacks (`k_ESteamNetworkingConfig_Callback_*`, fired by
 `ISteamNetworkingSockets::RunCallbacks`) are not used and must not be mixed
 in: Steam then reports every change twice, once through each path.
 
+### Lobbies
+
+`features/steam_platform/steam_lobby.h`, C11. Everything a lobby, a launch or
+a friend hands the game is untrusted and is refused (0 or false) when it does
+not pass; nothing asserts. The rules need no Steam and are tested in both
+builds:
+
+- A lobby id is what `CSteamID::IsLobby` calls one (valid universe, chat
+  account, the lobby instance flag) with a non-zero account; a member or owner
+  is a valid individual on the desktop instance (console users, which
+  `BIndividualAccount` also takes, are refused). A core test with the SDK's
+  headers checks both against `CSteamID` at every field's edge.
+- A join string names exactly one `+connect_lobby <id>`: one decimal spelling,
+  no wrap, a valid lobby id, terminated within 256 bytes
+  (`k_cchMaxRichPresenceValueLength`); other tokens are ignored, two are
+  refused. Arguments: `+connect_lobby` and the id as the next argument, once.
+- A key is 1..255 printable ASCII characters without spaces
+  (`k_nMaxLobbyKeyLength`); a value at most 255 printable ASCII characters
+  (our cap: the headers name none).
+- `EChatRoomEnterResponse` reads OK, FULL, GONE, DENIED (not allowed, banned,
+  limited, clan disabled, community ban, blocked either way) or ERROR, as
+  Steam gave it (Steam answers success when an owner enters its own lobby).
+  `EChatMemberStateChange` reads
+  the strongest removal (kicked or banned, then dropped, then left), else
+  joined.
+
+The calls, after `steam_lobby_start()` (once per platform start; `stop` leaves
+the lobby and clears the join presence; a refused start leaves nothing behind
+and may be tried again):
+
+| Call | Steam | Notes |
+|---|---|---|
+| `steam_lobby_create(n)` | `CreateLobby(FriendsOnly, n)` -> `LobbyCreated_t` | `n` 1..16 (our cap). Event `CREATED` (`ok`, `result` = EResult). Refused, with nothing asked of Steam, when no call slot is free to hear the answer. |
+| `steam_lobby_join(id)` | `JoinLobby` -> `LobbyEnter_t` | Event `ENTERED` (`enter`, `member` = owner, `result` = the raw response). The lobby it is already in may be entered again. A refused enter leaves whatever Steam half-held. |
+| `steam_lobby_forget()` | nothing | Drops the lobby as a leave does (state, calls in flight, queued events but `JOIN_REQUESTED`) and never calls `LeaveLobby`, now, on a late answer or at stop. Steam counts an account once in a lobby and one process leaving takes it out for all: a second process of the account forgets. |
+| `steam_lobby_leave()` | `LeaveLobby` | A create or enter in flight is abandoned: its lobby is left when Steam answers, with no event, and new calls go at once. Steam takes one create at a time, so a create right after takes the abandoned one over (one `CREATED`, the size asked last); so does an enter of the same lobby. Queued events but `JOIN_REQUESTED` are dropped. |
+| `steam_lobby_current/owner/members` | `GetLobbyOwner`, `GetLobbyMemberByIndex` | Only valid individuals are returned. |
+| `steam_lobby_set_data/data` | `SetLobbyData`, `GetLobbyData` | Keys and values checked both ways. A read answers `OK` (unset reads ""), `REFUSED` (the value breaks the rule or does not fit) or `NONE` (no lobby, a bad key). |
+| `steam_lobby_invite_dialog()` | `ActivateGameOverlayInviteDialog` | Needs the overlay on the game's window. |
+| `steam_lobby_set_join_presence(on)` | `SetRichPresence("connect", "+connect_lobby <id>")` | Off deletes the key (NULL, as the header documents). |
+| `steam_lobby_launch_lobby(argc, argv)` | `GetLaunchCommandLine` | The arguments first, then Steam's launch line; a line Steam had to cut is not read. |
+
+Events (`steam_lobby_next_event`, 16 queued, the oldest dropped): `CREATED`,
+`ENTERED`, `DATA` (`LobbyDataUpdate_t` for the lobby itself), `MEMBER_JOINED`
+and `MEMBER_LEFT` (`LobbyChatUpdate_t`, with how), `OWNER` (the SDK has no
+owner callback: the owner is read again after every chat and data update),
+`KICKED` (`LobbyKicked_t`, or this player's own removal), `JOIN_REQUESTED`
+(`GameLobbyJoinRequested_t`, `GameRichPresenceJoinRequested_t`'s connect
+string, `NewUrlLaunchParameters_t`'s launch line). Every event names its
+lobby; a connect string that fills Steam's 256 bytes without a terminator is
+refused, not cut.
+
+Rich presence `connect`: `isteamfriends.h` documents the key as "the
+command-line for how a friend can connect to a game", and Spacewar, the SDK's
+own sample for AppID 480, sets it to `+connect_lobby <id>`
+(`SpaceWarClient.cpp`, `UpdateRichPresenceConnectionInfo`). That a friend's
+list then offers "Join Game" under 480 is not yet seen: it needs a second
+account. `steam_display` is not set: it names a localization token, and
+under 480 only Spacewar's tokens exist.
+
+Live on one account (`steam_lobby_live`, slow, 480):
+
+- with the listener table full, `steam_lobby_start` is refused and then
+  starts once there is room;
+- a friends-only lobby of 4 is created; this account is its owner and only
+  member; a card written under `coop` reads back; unset keys read ""; a short
+  buffer reads REFUSED, a key with a space and a value of 256 characters are
+  refused before Steam, a control byte written straight through the SDK reads
+  REFUSED; the owner hears its own data change as `DATA`; presence and the
+  invite dialog calls are accepted;
+- the owner entering its own lobby again: Steam answers success (1) and the
+  call reads OK; after a leave the empty lobby reads GONE (Steam answers 2);
+- a leave while a create is in flight, then a create at once: one `CREATED`,
+  of the size asked last; with the platform's call table full, create and join
+  are refused and no lobby comes;
+- the lobby's callbacks fed raw (`steam_platform_internal_feed`): data, member
+  joined and dropped, another lobby's and an invalid member's ignored, an
+  invite, a connect string, one that fills the buffer refused; a leave drops
+  the queued events but a join request; `LobbyKicked_t` gives `KICKED` for the
+  lobby and the module is out of it;
+- a forget: the module is out of the lobby, Steam still counts the account in
+  it, a kick fed for it reaches nobody, entering it again is a plain enter, and
+  an enter forgotten in flight brings no event.
+
+coop-net's flow over a real lobby (card, admission, self-dial, a kick at a
+seated run, two windows over `--dial-local`) is `steam_coop_lobby_live` in
+`features/steam-coop-lobby`.
+
+Only the two-account run (one PC with a VM, at the end of the epic) shows: an
+invite received and accepted while running (`JOIN_REQUESTED`) and from a cold
+start (`+connect_lobby` on the command line), "Join Game" from rich presence,
+another member's `MEMBER_JOINED`/`MEMBER_LEFT` from Steam itself, `OWNER` when
+the host quits or drops, admission of a real second identity, the dial that
+reaches the host before Steam told it of the new member (coop-net's admission
+grace), a full lobby, and a P2P route other than LOCAL.
+
+What is done here is the lobby layer, proven live on one account. Two steps
+are still open. In the game, an invite has to land in the game loop with host
+and guest in two windows on one PC (the game's T0035); no game uses these calls
+yet. A friend accepting an invite is checked in T0044, on one PC with a VM
+for the second account; nothing in the list above is claimed before that run.
+
 ### Threading
 
 Single-threaded by contract: every call from the thread that called `start`.
@@ -201,6 +304,9 @@ in hand, keepalives, ledger and certificate wait. What differs:
   network by itself, so while it reads failed (or lost) the waiting guest calls
   `InitRelayNetworkAccess` again, at most once a second
   (`steam_net_link_relay_retry_due`); only "cannot try" ends the wait early.
+  A P2P host does the same for as long as it listens: a friend may come at any
+  time, and a host whose relay network failed once would otherwise never be
+  reachable through a relay again.
 - One deadline holds from the open to CONNECTED, in both modes
   (`steam_net_link_guest_deadline`): Steam's own connect timer starts again with
   each state, and a P2P connect passes through Connecting and FindingRoute, so
@@ -277,11 +383,27 @@ net-link has it) and weights (Steam shares one priority by them; 0 is settled
 to 1, since Steam refuses it), `max_peers` (1..16), `max_reliable_bytes` (1..524288, 16384
 by default; Steam's `RecvMaxMessageSize` is set from it, so a peer cannot make
 this side buffer a larger message), `send_buffer_bytes` (Steam's
-`SendBufferSize`), `timeout_s`, `connect_timeout_s` and `local_without_proof`
+`SendBufferSize`), `timeout_s` (60 s by default, above coop-net's default
+silence timeout of 45 s, so a session at its defaults judges a stopped game
+itself; `test_steam_coop_defaults` holds the two together), `connect_timeout_s`
+(10 s by default) and `local_without_proof`
 (Steam's `IPLocalHost_AllowWithoutAuth`, development only, both ends; with
 it on one end only, the connect works or not by whether the certificates are
 ready). With it on both ends a fresh child process connected before its
 certificate existed and named the host as this account's SteamID.
+
+`admit` (host only) decides who may connect. Steam asks it with the knocking
+peer's SteamID before the connection is accepted and before the full check, so
+a refused peer learns nothing about the seats. 0 admits; an app code
+1001..1999 refuses with that code, which the guest reads as its DISCONNECTED
+reason (over P2P with the host's SteamID, as for REFUSED); any other value
+refuses as REFUSED. It runs inside `steam_platform_run_frame` and knows no
+lobby: a game's admission rule (coop-net's `coop_lobby_admit`, members of the
+lobby and players whose seat the host's session holds) is the predicate it
+passes.
+Live: a self-dial refused with an app code read that code, one refused with a
+non-app value read REFUSED, the host never reported either, and the same port
+then admitted the same dial with route LOCAL.
 
 How it maps, all measured on SDK 1.65 against a running client:
 
@@ -393,7 +515,7 @@ nothing of ours per message or event. Steam allocates its own messages.
   relay through the test hook still reads LOCAL. The two-account check at the
   end of the epic (`steam_net_link_p2p_check`, two accounts on one PC with a
   VM) covers the real path and the relay.
-- `steam_net_link_probe` (only with the SDK, `slow`, 21 cases): an unreliable
+- `steam_net_link_probe` (only with the SDK, `slow`, 22 cases): an unreliable
   message of `max_unreliable` sent alone leaves in one UDP packet on lane 7 of
   8 by Steam's packet trace and one byte more is TOO_LARGE; a 524288-byte
   reliable message arrives; a full send buffer answers FULL and DROPPED and
@@ -420,11 +542,20 @@ nothing of ours per message or event. Steam allocates its own messages.
   ends in exactly one of CONNECTED or DISCONNECTED, with a route LOCAL or
   RELAYED when connected, and prints which (LOCAL, after 5 to 7 s with the
   relay wait); a dial to a virtual port nobody holds reads UNREACHABLE while
-  another port is hosted, and the hosted port then connects with route LOCAL.
-  Virtual ports belong to the account, so the live tests take blocks of them
+  another port is hosted, and the hosted port then connects with route LOCAL;
+  a host's `admit` predicate refuses with an app code or REFUSED and then
+  admits. Virtual ports belong to the account, so the live tests take blocks of them
   as of UDP ports (`steam_live::virtual_port`, moved by
   `STEAM_LIVE_PORT_SHIFT`). `STEAM_NET_LINK_PROBE_ONLY` and
   `_SKIP` take a part of the case names.
+- `test_steam_lobby` (always built, `core`): lobby and member ids, the join
+  string (one token, one spelling, the 256-byte cap, an unterminated buffer),
+  argv, keys and values, every enter response and member change; without a
+  started platform every call refuses, and `launch_lobby` still reads argv.
+- `test_steam_lobby_sdk` (only with the SDK, `core`, no client): the id rules
+  against `CSteamID`, the constants against the SDK's, every enter response
+  and member change by the SDK's own names.
+- `steam_lobby_live` (only with the SDK, `slow`, 6 cases): see Lobbies.
 - `steam_net_link_closes_live` (only with the SDK, `slow`, 10 cases; filters
   `STEAM_NET_LINK_CLOSES_ONLY` / `_SKIP`): a small close in either role is
   done well under a second; under 10 % loss and 80 ms lag a 160 KB burst,
@@ -588,6 +719,5 @@ DISCONNECTED, then the poll group). Only the C++ files include Steam's headers. 
 never call `ISteamNetworkingSockets::RunCallbacks` and never set the
 library's function-pointer callbacks. P2P (`CreateListenSocketP2P`,
 `ConnectP2P` to a SteamID) is a second pair of opens on the same link code;
-lobbies and invitations (`GameLobbyJoinRequested_t`,
-`CreateLobby` results) extend the first target through new events and the
-call results above. Install: [INSTALL.md](INSTALL.md).
+lobbies and invitations (`steam_lobby.h`) hear their callbacks and call
+results through the same internal API. Install: [INSTALL.md](INSTALL.md).

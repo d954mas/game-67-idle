@@ -1,54 +1,53 @@
 #ifndef BODY_SYNC_SYNC_PLAYBACK_H
 #define BODY_SYNC_SYNC_PLAYBACK_H
 
-/* The playback receiver: one timeline per owner seat, a buffer of snapshots per body, and what
+/* The playback receiver: one timeline per sender, a buffer of snapshots per body, and what
    each copy does this tick. Pure C: records and ticks in; per body a pose at playback time and
    how to move there out. The Box3D shell performs it and decides nothing.
 
-   Timeline. A record belongs to the timeline of the seat that simulates its body: on a guest
-   the host's bodies play on the host's, another guest's (relayed, see sync_codec.h) on that
-   guest's, so a character, what it carries and what it threw play back together. A record's
-   sample tick is in its timeline's units: the sender's tick for a direct record, the host's
-   tick at which the owner's state lay on the host's clock line for that owner, its earliest
-   arrival (packet tick - age), so the first leg's jitter does not reach the second.
+   Timeline. A record plays on the timeline of the seat that sent it, in that sender's ticks: on
+   a guest everything comes from the host, which sends its whole world on its own clock (a
+   guest's body as the host plays it back), so a guest has one timeline; on the host each guest
+   sends her own bodies on hers. A character, what it carries and what it threw play together.
 
-   Clock, per timeline, over the last SYNC_CLOCK_SAMPLES new samples (arrival pairs of sample
-   tick s and local tick l):
-     rate        the least-squares slope of s over l, clamped to [SYNC_RATE_LOW,
-                 SYNC_RATE_HIGH]; 1 until the samples span SYNC_RATE_SPAN local ticks
-     sender now  max over the samples of (s - rate * l), plus rate * l_now: the fastest path
-     jitter      the 95th percentile of the samples' lag behind that line, in sample ticks
-     delay       clamp(ceil(jitter) + SYNC_DELAY_MARGIN, delay_min, delay_max); delay_max until
-                 SYNC_CLOCK_SETTLE samples have arrived (a new or restarted timeline)
-     target      sender now - delay
-   Each local tick playback += rate * pace, pace = clamp(1 + (target - playback - rate) / 20,
+   Clock, per timeline: one offset, o = sample tick - local tick of each arriving sample. A
+   sample above the offset raises it at once (the fastest path so far); otherwise it sinks by
+   SYNC_OFFSET_DECAY_TICKS a second, never below the latest sample's o. Target = local + offset
+   - delay. An underrun forgets the offset: playback reached the newest sample while the target
+   lies past it, so the path got slower (a latency rise, a sender's hitch, a silence) and the
+   next sample sets the offset from where it is; pace SYNC_PACE_SLOW then rebuilds the delay
+   in delay / (1 - SYNC_PACE_SLOW) ticks, a second, however much slower the path got.
+   Each local tick playback += pace, pace = clamp(1 + (target - playback - 1) / 20,
    SYNC_PACE_SLOW, SYNC_PACE_FAST); then playback = min(playback, newest sample): it waits at
    the newest sample, never extrapolates. A new timeline starts at min(target, newest).
-   Behind the target by more than SYNC_JUMP_TICKS it jumps to min(target, newest) and reports
-   the jump, so the shell hands the move to the render offset.
+   Behind the target by more than the jump span it jumps forward to min(target, newest),
+   reports the jump (the shell hands the move to the render offset) and drops every snapshot
+   the jump passed but a body's newest: a path from before the jump is no picture of now.
    Invariant: playback never decreases, never exceeds the newest sample seen, and grows by at
-   most rate * SYNC_PACE_FAST per local tick except at a reported jump. Every time is counted
-   from the timeline's base with wrap-aware differences, so the invariant holds across the
-   32-bit wrap of the owner's ticks.
-   A duplicate sample (one already seen) changes nothing, not even the jitter. A reordered
-   sample counts for the jitter and is filed in its body's buffer if still ahead of playback;
-   one behind playback keeps only rare groups newer than those already played.
+   most SYNC_PACE_FAST per local tick except at a reported jump. Every time is counted from the
+   timeline's base with wrap-aware differences, so the invariant holds across the 32-bit wrap
+   of the owner's ticks. Every well-formed sample is filed: a forged far tick is a forged value,
+   which the clock does not defend against.
 
    Buffer. Up to SYNC_PLAYBACK_SNAPSHOTS per body, by sample tick. A full buffer drops the oldest
    once the next one is at or before playback; otherwise it keeps its span and drops the inner
    snapshot whose neighbours lie closest (a longer delay plays on coarser snapshots, never on a
-   cut path), its rare groups passed on to the next. At playback time t a body
+   cut path). At playback time t a body
    takes the snapshots around t: position by cubic Hermite when both carry velocities (sim
    records) kept inside the box of the two snapshots' positions, linearly otherwise;
    rotation by normalized lerp on the shorter arc; velocities (for copy records, which carry
    none, the line's between the two snapshots)
    linearly. Before its first snapshot it holds that one's pose; past its newest it holds that
    pose with that snapshot's velocities (for a dynamic hold; none once frozen); past it, waiting
-   (the seam lets a flight go on its own motion), frozen once t is SYNC_FREEZE_TICKS past it, and is driven on when the
+   (the seam lets a flight go on its own motion), frozen once t is the freeze span past it, and is driven on when the
    next snapshot comes. A rest snapshot at or before t gives its pose exactly and stops it.
-   Rare groups (flags, motion, authority, holder, data) are those of the newest snapshot at or
-   before t that carried them, of its current timeline only: a new owner's first snapshot
-   forgets the groups played of the old one. */
+   The block (sync_codec.h), its owner and epoch are the newest played snapshot's; its data too
+   when it carries some (the caller files every record with the data received so far, so no
+   snapshot is the only one that carries a change and thinning loses none). A snapshot is played
+   once playback reaches it, or when it is filed behind playback or evicted unplayed while newer
+   than the block played. A snapshot behind playback is buffered when it is the body's newest
+   (a new owner's first state after her character moved the timeline on), else only played. A
+   body's first snapshot on another timeline forgets what played of the old one. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -56,28 +55,22 @@
 #include "sync_codec.h"
 
 enum {
-    SYNC_PLAYBACK_SNAPSHOTS = 16, /* the default longest delay at one snapshot a tick */
-    SYNC_CLOCK_SAMPLES = 64,     /* about a second at 60 packets a second */
-    SYNC_CLOCK_SETTLE = 16,
-    SYNC_RATE_SPAN = 32,         /* local ticks a rate is measured over at least */
-    SYNC_DELAY_MIN = 4,          /* ticks: 67 ms at 60 a second */
-    SYNC_DELAY_MAX = 15,
-    SYNC_DELAY_MARGIN = 1,
-    SYNC_JUMP_TICKS = 60,        /* further behind than a second, playback jumps */
-    SYNC_FREEZE_TICKS = 8,
+    SYNC_PLAYBACK_SNAPSHOTS = 16, /* past the delay at one snapshot a tick, room for jitter */
     SYNC_REBASE_TICKS = 1 << 20,
-    /* A sample further ahead of its timeline's clock line than this disagrees with it: past the
-       longest delay (15) and a jump (60), nothing an honest path makes in a steady state. */
-    SYNC_FAR_TICKS = SYNC_DELAY_MAX + SYNC_JUMP_TICKS,
-    /* Consecutive far samples agreeing with each other (within delay_max) that restart the clock:
-       8 ticks, 133 ms of an owner whose time really moved (a latency drop, a skipped tick, the
-       end of a silence), which a lone forged or corrupt tick cannot make. */
-    SYNC_FAR_RUN = 8,
 };
+/* Spans in seconds, as jitter and hitches are: sync_playback_t holds them in its ticks. */
+#define SYNC_PLAYBACK_DELAY_S 0.1 /* behind the fastest path */
+#define SYNC_JUMP_S 1.0           /* further behind its target, playback jumps */
+#define SYNC_FREEZE_S (8.0 / 60.0)
 #define SYNC_PACE_SLOW 0.9
 #define SYNC_PACE_FAST 1.25
-#define SYNC_RATE_LOW 0.5
-#define SYNC_RATE_HIGH 2.0
+#define SYNC_OFFSET_DECAY_TICKS 1.0 /* a second */
+
+/* Seconds in whole ticks at tick_hz, at least 2: a span of one tick has no room for a late packet. */
+static inline uint32_t sync_ticks_of(double seconds, uint32_t tick_hz) {
+    uint32_t n = (uint32_t)(seconds * (double)tick_hz + 0.5);
+    return n < 2u ? 2u : n;
+}
 
 /* The render offset's one law, whatever set it: each tick it closes a share of its length that is
    10 % at 60 Hz, 1 - e^(-SYNC_OFFSET_RATE dt), never less than SYNC_OFFSET_SPEED_MIN dt (2 cm at
@@ -113,35 +106,29 @@ typedef struct sync_snapshot {
     uint32_t tick; /* sample tick in its timeline */
     bool sim;
     bool at_rest;
+    uint8_t owner;
+    uint16_t epoch;
     float position[3];
     float rotation[4];
     float velocity[3];
     float angular[3];
-    sync_rare_t rare; /* the groups this snapshot carried */
-    bool played;      /* its rare groups were applied */
+    sync_rare_t rare; /* its block, and its data when it carried some */
+    bool played;
 } sync_snapshot_t;
 
 typedef struct sync_timeline {
     bool active;
     bool started;
-    uint32_t base;   /* a sample tick every time of the timeline is counted from */
-    double playback; /* sample ticks after `base` */
-    float rate;
+    bool timed;          /* `offset` holds: a sample came since the last underrun */
+    uint32_t base;       /* a sample tick every time of the timeline is counted from */
+    uint32_t local_base; /* the local tick `offset` counts local ticks from */
+    double playback;     /* sample ticks after `base` */
+    double offset;       /* sample - local, both counted from their bases */
+    double latest;       /* the latest sample's sample - local: the offset's floor */
     float pace;
     uint32_t newest;
-    uint64_t seen;      /* bit k: sample newest - k arrived */
-    uint8_t delay;
     uint32_t jumped_at; /* local tick of the last jump, + 1 (0: never) */
     uint32_t jumps;
-    uint32_t samples[SYNC_CLOCK_SAMPLES];
-    uint32_t locals[SYNC_CLOCK_SAMPLES];
-    uint32_t count, head, total;
-    /* The far rule (sync_playback_admit). */
-    uint8_t far_run;
-    double far_offset;
-    uint32_t far_dropped, restarts;
-    bool verdict_valid, verdict;
-    uint32_t verdict_sample;
 } sync_timeline_t;
 
 typedef struct sync_buffered {
@@ -149,22 +136,25 @@ typedef struct sync_buffered {
     uint8_t timeline;
     uint8_t count;
     sync_snapshot_t snapshots[SYNC_PLAYBACK_SNAPSHOTS]; /* oldest first */
-    uint8_t known;    /* rare groups played so far */
-    sync_rare_t rare; /* their values at playback time */
-    uint32_t rare_tick[SYNC_RARE_GROUPS];
+    bool played;      /* a snapshot played: `rare`, `owner` and `epoch` hold */
+    uint8_t owner;    /* the played snapshot's ownership */
+    uint16_t epoch;
+    sync_rare_t rare; /* the block at playback time; rare.has_data: data played */
+    uint32_t block_tick;
     bool ended; /* its owner changed (sync_playback_end): past its newest snapshot it holds still */
 } sync_buffered_t;
 
 typedef struct sync_playback {
     float dt; /* seconds a sample tick lasts at its sender: the Hermite tangents' scale */
-    uint8_t delay_min, delay_max;
+    float max_speed; /* m/s, body_sync_config_t.max_speed: the most a copy record's line plays */
+    uint32_t tick_hz;
+    uint32_t delay, jump, freeze; /* ticks: SYNC_PLAYBACK_DELAY_S, SYNC_JUMP_S, SYNC_FREEZE_S */
     uint32_t local_tick;
     sync_timeline_t timelines[BODY_SYNC_SEATS_MAX];
     sync_buffered_t bodies[BODY_SYNC_BODIES_MAX];
 } sync_playback_t;
 
-/* Delay bounds in ticks, 0 for the defaults. */
-void sync_playback_init(sync_playback_t *p, uint32_t tick_hz, uint32_t delay_min, uint32_t delay_max);
+void sync_playback_init(sync_playback_t *p, uint32_t tick_hz, float max_speed);
 void sync_playback_forget_body(sync_playback_t *p, uint16_t slot);
 /* The newest snapshot tick a body holds; false when none. */
 bool sync_playback_newest(const sync_playback_t *p, uint16_t slot, uint32_t *tick);
@@ -172,7 +162,7 @@ bool sync_playback_newest(const sync_playback_t *p, uint16_t slot, uint32_t *tic
    after its playback time, drops the rest (a path its new owner never saw) and holds there with no
    motion, frozen, until a snapshot is filed again. */
 void sync_playback_end(sync_playback_t *p, uint16_t slot);
-/* Drops a body's snapshots at or before `tick` (its rare groups stay as played). */
+/* Drops a body's snapshots at or before `tick` (what played stays). */
 void sync_playback_forget_until(sync_playback_t *p, uint16_t slot, uint32_t tick);
 /* A join forgets that seat's timeline and every snapshot on it; a leave forgets the timeline
    (its clock starts over) and keeps the snapshots. */
@@ -181,14 +171,15 @@ void sync_playback_forget_seat(sync_playback_t *p, uint8_t seat, bool keep_state
 typedef enum sync_file {
     SYNC_FILE_TAKEN = 0,
     SYNC_FILE_DUPLICATE, /* that body already holds this sample tick */
-    SYNC_FILE_LATE,      /* behind playback: only newer rare groups were kept */
+    SYNC_FILE_LATE,      /* behind playback and older than the newest buffered: only played, if
+                            newer than what played */
 } sync_file_t;
 
-/* One packet's arrival on a timeline: feeds its clock once per packet, before its records. */
+/* A sample's arrival on a timeline, before its record is filed; a repeated one is harmless. */
 void sync_playback_arrival(sync_playback_t *p, uint8_t timeline, uint32_t sample_tick, uint32_t local_tick);
 sync_file_t sync_playback_file(sync_playback_t *p, uint8_t timeline, uint32_t sample_tick, const sync_record_t *record);
 
-/* Once per local tick, before apply: timelines move and played snapshots give their groups. */
+/* Once per local tick, before apply: timelines move and snapshots they reach play. */
 void sync_playback_advance(sync_playback_t *p, uint32_t local_tick);
 
 typedef struct sync_play {
@@ -205,28 +196,19 @@ typedef struct sync_play {
 } sync_play_t;
 
 void sync_playback_sample(const sync_playback_t *p, uint16_t slot, sync_play_t *out);
-/* The rare groups as of playback time; *known: which groups ever played. */
-const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t *known);
+/* The block and data as of playback time when the snapshot that played them is this owner's at
+   `from` or a newer epoch (one ownership: its grant onward); NULL while nothing of it played. */
+const sync_rare_t *sync_playback_rare(const sync_playback_t *p, uint16_t slot, uint8_t owner, uint16_t from);
+/* The block and data last played, of whatever ownership; NULL while nothing played. */
+const sync_rare_t *sync_playback_last_rare(const sync_playback_t *p, uint16_t slot);
+/* Forgets what played of a body, its snapshots kept: one this side simulates holds its own
+   block, and a block played before that is no word on it once it is a copy again. */
+void sync_playback_forget_played(sync_playback_t *p, uint16_t slot);
 /* The owner tick the slot plays; false while it has nothing to play (sync_play_t.known): a
    timeline's tick is no picture of a body whose snapshots were all dropped. */
 bool sync_playback_tick(const sync_playback_t *p, uint16_t slot, double *owner_tick);
 /* The owner tick `seat`'s timeline plays now, whatever bodies it carries; false before it starts. */
 bool sync_playback_seat_tick(const sync_playback_t *p, uint8_t seat, double *owner_tick);
-
-/* False for a sample further ahead of the timeline's clock line than SYNC_FAR_TICKS, from the
-   timeline's first sample on. */
-bool sync_playback_plausible(const sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t local);
-/* The far rule, once per sample (later calls for the same sample repeat the verdict): a far
-   sample alone is dropped and counted (false), since taking it would move every copy on the
-   timeline; SYNC_FAR_RUN consecutive far samples that agree with each other restart the clock
-   on them (true). arrival applies it too; the shell calls it first to drop the record. */
-bool sync_playback_admit(sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t local);
-
-/* Host: the local tick at which `sample` lies on the timeline's clock line, its earliest
-   arrival, so a relayed record's age leaves out the first leg's jitter. False while the
-   timeline holds no sample (before the first, and after a far run restarts its clock) and for a
-   sample so far from the window that the local tick leaves the signed 32-bit step. */
-bool sync_playback_line_tick(const sync_playback_t *p, uint8_t timeline, uint32_t sample, uint32_t *local);
 
 /* The rotation taking `from` to `to` on the shorter arc, as world axis times angle (radians). */
 void sync_turn_between(const float from[4], const float to[4], float out[3]);
@@ -271,8 +253,18 @@ void sync_offset_decay(sync_offset_t *o, float dt);
    offset's turn times the physics rotation, normalized. */
 void sync_offset_drawn(const sync_offset_t *o, const float p[3], const float q[4], float drawn[3], float turned[4]);
 bool sync_offset_is_none(const sync_offset_t *o);
-/* A planted defect for the law's check (body_sync_plant_offset_uncapped): with `on`, every offset
-   in the process closes by the share alone, past the cap. Not for games. */
-void sync_offset_plant_uncapped(bool on);
+
+/* A copy's pose within these of its owner's is the owner's: above a copy record's 1/512 m grid and
+   a 15-bit rotation, so a snapshot's rounding never moves a body. */
+#define SYNC_COPY_DEAD_M 0.01f
+#define SYNC_COPY_DEAD_RAD 0.035f
+/* How far apart two copy records of one still pose may decode: each axis may round a grid step
+   either way (a cell's diagonal, sqrt(3)/512 m). */
+#define SYNC_COPY_GRID_M 0.0034f
+/* A body its owner moves this fast is in flight there. Above a walk and a push, below a throw. */
+#define SYNC_FLIGHT_SPEED 4.0f
+/* The longest a copy's placement waits on a body this side simulates: a pose inside it for longer
+   is no picture of its own push a loop late but where the owner holds the body. */
+#define SYNC_PLACE_WAIT_TICKS 60u
 
 #endif

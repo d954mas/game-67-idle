@@ -45,7 +45,6 @@ typedef struct stand_world {
     stand_slot_t slots[STAND_BODIES_MAX];
     uint32_t hit_count;
     stand_hit_t hits[STAND_HITS_MAX];
-    float plant_hold_forward; /* stand_testing_plant_hold_forward; 0 none */
 } stand_world_t;
 
 /* Builds the scene's bodies and the characters of players below `players`. False with `error`

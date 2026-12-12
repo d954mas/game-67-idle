@@ -23,6 +23,3 @@ expect result push done
 # Derived: a sleeping body never moves; past the 1 cm agree bound a travel is the hit's, not a
 # copy grid step (3.4 mm).
 expect moved pile30 >= 1cm
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once

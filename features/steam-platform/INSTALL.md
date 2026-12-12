@@ -176,6 +176,22 @@ and version from `feature.json` in the consuming game's `dependencies.json`.
    loop sooner risks one thing: when the close packet was lost, the other side
    reads TIMEOUT instead of the reason.
 
+7. Lobbies (`steam_lobby.h`, in `steam_platform`): call `steam_lobby_start()`
+   after a `READY` start, and `steam_lobby_launch_lobby(argc, argv)` once for a
+   launch that came from an invite. Pull `steam_lobby_next_event` after every
+   `steam_platform_run_frame`. Coop-net's `coop_lobby.h` walks the way in: it
+   returns the action to do (`steam_lobby_create`, `steam_lobby_set_data` with
+   its card, `steam_lobby_join`, `steam_net_link_join_p2p` to the owner,
+   `steam_lobby_leave`). Feed it every event with the event's `lobby`, the
+   card as `steam_lobby_data` read it (`NULL` when it answered `REFUSED`) into
+   a buffer of `COOP_LOBBY_CARD_READ_MAX`, and `steam_platform_user()` as
+   `self` on entering. Its `coop_lobby_admit(host_session, id, members, n)`
+   over `steam_lobby_members` is the host link's `admit`; host with
+   `keep_seats` so a dropped player keeps its way back. A `NOT_INVITED` close
+   while dialing early comes back as `DIAL` from `coop_lobby_flow_update`:
+   destroy the old link and session, then dial again. `steam_lobby_live.cpp`
+   is a complete example.
+
 All calls are safe when Steam never started, so the game calls them the same
 way in every build.
 
@@ -183,11 +199,11 @@ way in every build.
 
 ```powershell
 # without the SDK (the standard features tree)
-cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_steam_platform test_steam_net_link
+cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_steam_platform test_steam_net_link test_steam_lobby
 ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "^test_steam" --output-on-failure
 # with the SDK, in a separate tree
 cmake -S ai_studio/feature_testing/consumer -B ai_studio/feature_testing/consumer/build/feature-verify-steam -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DSTEAMWORKS_SDK_DIR=<sdk>
-cmake --build ai_studio/feature_testing/consumer/build/feature-verify-steam --target test_steam_platform test_steam_platform_dispatch steam_platform_probe test_steam_net_link steam_net_link_contract steam_net_link_probe steam_net_link_closes_live steam_net_link_two_windows
+cmake --build ai_studio/feature_testing/consumer/build/feature-verify-steam --target test_steam_platform test_steam_platform_dispatch steam_platform_probe test_steam_net_link test_steam_lobby test_steam_lobby_sdk steam_lobby_live steam_net_link_contract steam_net_link_probe steam_net_link_closes_live steam_net_link_two_windows
 # with a running Steam client: the variable turns a missing client from a skip into a failure
 cmake -E env STEAM_PLATFORM_REQUIRE_CLIENT=1 ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify-steam -j4 -R "steam" -L "core|slow" --output-on-failure
 # a live run's own log, also the reason of a skip (CTest itself prints only "Skipped" and exits 0)

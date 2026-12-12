@@ -460,7 +460,14 @@ uint64_t link_identity(const net_link_t *base, net_link_peer_t handle) {
     return p != nullptr && (p->state == peer_state::live || p->state == peer_state::ending) ? p->identity : 0;
 }
 
-const net_link_ops_t LINK_OPS = {link_send, link_poll, link_flush, link_close, link_destroy, link_stats, link_identity};
+/* Steam shapes every packet of the process, so the fake is this window's, whichever link sets it. */
+bool link_fake(net_link_t *, const net_link_fake_t *fake) {
+    const steam_net_link_fake_t send = {fake != nullptr ? fake->loss : 0.0F, fake != nullptr ? fake->lag_ms : 0.0F, 0.0F, 0.0F};
+    steam_net_link_set_fake(&send, nullptr, 0.0F);
+    return true;
+}
+
+const net_link_ops_t LINK_OPS = {link_send, link_poll, link_flush, link_close, link_destroy, link_stats, link_identity, link_fake};
 
 // #endregion
 
@@ -546,6 +553,13 @@ net_link_t *start_guest(link *l) {
 // #region calls from the module
 
 void link_incoming(link *l, HSteamNetConnection conn, const SteamNetConnectionInfo_t &info) {
+    if (l->settings.admit != nullptr) {
+        const uint32_t refusal = steam_net_link_admit_close(l->settings.admit(l->settings.admit_user, info.m_identityRemote.GetSteamID64()));
+        if (refusal != 0) {
+            sockets()->CloseConnection(conn, static_cast<int>(refusal), "not admitted", false);
+            return;
+        }
+    }
     uint32_t taken = 0;
     peer *slot = nullptr;
     for (peer &p : l->peers) {
@@ -598,19 +612,25 @@ void link_status(link *l, net_link_peer_t handle, HSteamNetConnection conn, cons
     }
 }
 
+/* Steam never retries a failed relay network by itself. A P2P host asks again for as long as it
+   listens, as a friend may come at any time; a guest while it waits to dial. */
+static ESteamNetworkingAvailability relay_status(link *l, SteamNetworkingMicroseconds now) {
+    const ESteamNetworkingAvailability status = utils()->GetRelayNetworkStatus(nullptr);
+    if (steam_net_link_relay_retry_due(status, now, l->relay_asked_us)) {
+        utils()->InitRelayNetworkAccess();
+        l->relay_asked_us = now;
+    }
+    return status;
+}
+
 void link_frame(link *l, SteamNetworkingMicroseconds now) {
     peer *guest = &l->peers[0];
+    if (l->host && l->p2p) {
+        relay_status(l, now);
+    }
     if (!l->host && guest->state == peer_state::waiting_auth) {
         const steam_net_link_access_t certificate = steam_net_link_certificate_access(sockets()->GetAuthenticationStatus(nullptr));
-        steam_net_link_access_t relay = STEAM_NET_LINK_ACCESS_CURRENT;
-        if (l->p2p) {
-            const ESteamNetworkingAvailability status = utils()->GetRelayNetworkStatus(nullptr);
-            if (steam_net_link_relay_retry_due(status, now, l->relay_asked_us)) {
-                utils()->InitRelayNetworkAccess();
-                l->relay_asked_us = now;
-            }
-            relay = steam_net_link_relay_access(status);
-        }
+        const steam_net_link_access_t relay = l->p2p ? steam_net_link_relay_access(relay_status(l, now)) : STEAM_NET_LINK_ACCESS_CURRENT;
         switch (steam_net_link_dial_decision(now, l->connect_deadline_us, certificate, relay)) {
         case STEAM_NET_LINK_DIAL_NOW:
             dial(l);

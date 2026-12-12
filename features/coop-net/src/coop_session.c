@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Times past this are a caller bug; the clock's bucket arithmetic stays exact below it. */
+/* Times past this are a caller bug; below it a double keeps a time to better than a millisecond. */
 #define COOP_TIME_MAX_S 1.0e12
 
 net_link_lanes_t coop_session_lanes(void) {
@@ -73,6 +73,7 @@ const char *coop_close_name(uint32_t reason) {
     case COOP_CLOSE_STALLED: return "stalled";
     case COOP_CLOSE_BACKLOG: return "backlog";
     case COOP_CLOSE_TIMEOUT: return "timeout";
+    case COOP_CLOSE_NOT_INVITED: return "not invited";
     default: break;
     }
     if (reason >= COOP_CLOSE_GAME_FIRST && reason <= COOP_CLOSE_GAME_LAST) {
@@ -90,7 +91,6 @@ void coop_seat_reset(coop_seat_t *seat, uint32_t tick_hz) {
     coop_send_window_reset(&seat->send);
     coop_recv_window_reset(&seat->recv);
     coop_rtt_reset(&seat->rtt);
-    coop_clock_reset(&seat->clock, tick_hz);
     /* Give-up after two heartbeats: a game that sends a record now and then keeps its claim
        between tries. Hold limit of one: a class the link keeps refusing holds the state, and with
        it the heartbeat, back no longer than a heartbeat after the state's turn would come. */
@@ -320,6 +320,19 @@ bool coop_session_free_seat(coop_session_t *session, uint8_t seat) {
     return session && session->host && seat != COOP_SEAT_HOST && seat < session->seats && coop_host_free_seat(session, seat);
 }
 
+bool coop_session_holds(const coop_session_t *session, uint64_t identity) {
+    if (!session || !session->host || identity == 0) {
+        return false;
+    }
+    for (uint32_t seat = 1; seat < session->seats && seat < COOP_SEATS_MAX; seat++) {
+        const coop_seat_t *s = &session->seat[seat];
+        if ((s->seated || s->kept) && s->identity == identity) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The path a send or a measurement of `seat` uses, or NULL. */
 static coop_seat_t *path_of(const coop_session_t *session, uint8_t seat) {
     if (session->host) {
@@ -380,7 +393,7 @@ void coop_seat_slots_look(const coop_session_t *session, coop_seat_t *path) {
                                          session->now_s - path->state_sent_s >= 2.0 * (double)COOP_HEARTBEAT_S);
 }
 
-uint32_t coop_session_state_queue_max(const coop_session_t *session) { return COOP_STATE_QUEUE_PACKETS * net_link_max_unreliable(session->link); }
+uint32_t coop_session_state_queue_max(const coop_session_t *session) { return session ? COOP_STATE_QUEUE_PACKETS * net_link_max_unreliable(session->link) : 0U; }
 
 /* Whether the link holds back the queue cap or more of unreliable bytes to `path`'s peer, read
    at each send so one tick's own packets count. A link may also count what only waits for the
@@ -521,7 +534,7 @@ void coop_session_end_tick(coop_session_t *session) {
     if (!session) {
         return;
     }
-    coop_session_flush_outboxes(session);
+    coop_session_flush_outboxes(session, true);
     /* Claims left behind end before the heartbeat is decided, so it goes in the tick that ends
        them rather than a frame later. */
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
@@ -549,11 +562,6 @@ void coop_session_set_idle_ticks(coop_session_t *session, uint32_t ticks) {
     if (session) {
         session->idle_ticks = ticks < 1 ? 1 : ticks > COOP_IDLE_TICKS_MAX ? (uint32_t)COOP_IDLE_TICKS_MAX : ticks;
     }
-}
-
-double coop_session_peer_tick(const coop_session_t *session, uint8_t seat) {
-    const coop_seat_t *path = session ? path_of(session, seat) : NULL;
-    return path ? coop_clock_estimate(&path->clock, session->now_s) : -1.0;
 }
 
 // #endregion
@@ -692,16 +700,20 @@ bool coop_session_send_session(coop_session_t *session, coop_seat_t *path, const
     return true;
 }
 
-void coop_session_flush_outboxes(coop_session_t *session) {
+void coop_session_flush_outboxes(coop_session_t *session, bool beat) {
     for (uint8_t seat = 0; seat < COOP_SEATS_MAX; seat++) {
-        coop_seat_t *path = &session->seat[seat];
-        if (path->seated) {
-            coop_seat_slots_look(session, path);
-            if (path->slots.beat_overdue) {
-                coop_seat_beat_now(session, path); /* an overdue state has the tick's first try */
-            }
+        coop_seat_t *path = path_of(session, seat);
+        if (!path) {
+            continue; /* the host's own seat, a guest's view of the others, a guest not yet seated */
         }
-        while (path->seated && path->outbox_count > 0 && coop_slots_ask(&path->slots, COOP_SLOT_SESSION)) {
+        coop_seat_slots_look(session, path);
+        /* An overdue state has the tick's first try. Inside a game's state send the game may
+           still send a state on every path this tick, and its state takes that path's turn: the
+           overdue heartbeat waits for end_tick, while the outbox still waits behind it. */
+        if (beat && path->slots.beat_overdue) {
+            coop_seat_beat_now(session, path);
+        }
+        while (path->outbox_count > 0 && coop_slots_ask(&path->slots, COOP_SLOT_SESSION)) {
             const coop_outbox_entry_t *entry = &path->outbox[path->outbox_head];
             if (coop_session_link_send(session, path->peer, entry->lane, NET_LINK_SEND_RELIABLE, entry->bytes, entry->size) != NET_LINK_SEND_OK) {
                 break;
@@ -711,7 +723,7 @@ void coop_session_flush_outboxes(coop_session_t *session) {
             path->greeting -= path->greeting > 0 ? 1U : 0U;
             coop_slots_took(&path->slots, COOP_SLOT_SESSION);
         }
-        if (path->seated && path->greeting == 0) {
+        if (path->greeting == 0) {
             path->greeted = true;
         }
     }
@@ -742,19 +754,29 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
     if (size > coop_session_state_max(session)) {
         return COOP_SEND_TOO_LARGE;
     }
-    coop_session_flush_outboxes(session);
+    coop_session_flush_outboxes(session, false);
     coop_seat_slots_look(session, path);
     if (!coop_slots_ask(&path->slots, COOP_SLOT_STATE)) {
         return COOP_SEND_DROPPED; /* the slot order holds the state back: it is replaced every tick */
     }
+    /* Asked on the overdue turn: if this state does not go, the empty heartbeat still takes the
+       turn now, as end_tick would have given it first. */
+    const bool overdue = path->slots.beat_overdue && !path->slots.beat_jumped;
     if (state_queue_full(session, path)) {
-        state_refused(session, path); /* a packet queued behind more would carry a stale acknowledgement */
+        if (overdue) {
+            heartbeat(session, path);
+        } else {
+            state_refused(session, path); /* a packet queued behind more would carry a stale acknowledgement */
+        }
         return COOP_SEND_DROPPED;
     }
     coop_wire_msg_t msg = {.kind = COOP_WIRE_STATE, .number = path->send.next, .tick = session->tick, .bytes = data, .size = size};
     coop_recv_window_ack(&path->recv, session->now_s, &msg.has_ack, &msg.ack, &msg.ack_mask, &msg.ack_wait);
     uint32_t wire_size = coop_wire_write(&msg, session->scratch, session->scratch_size);
     if (wire_size == 0) {
+        if (overdue) {
+            heartbeat(session, path);
+        }
         return COOP_SEND_TOO_LARGE;
     }
     net_link_send_result_t result = coop_session_link_send(session, path->peer, COOP_LANE_STATE, NET_LINK_SEND_UNRELIABLE, session->scratch, wire_size);
@@ -769,6 +791,8 @@ coop_send_result_t coop_session_send_state(coop_session_t *session, uint8_t seat
         if (number) {
             *number = sent;
         }
+    } else if (overdue) {
+        heartbeat(session, path); /* an empty packet may fit where the game's did not */
     } else if (result == NET_LINK_SEND_DROPPED || result == NET_LINK_SEND_FULL) {
         state_refused(session, path);
     }
@@ -960,7 +984,6 @@ void coop_seat_take_state(coop_session_t *session, coop_seat_t *seat, const coop
             coop_rtt_sample(&seat->rtt, sample);
         }
     }
-    coop_clock_sample(&seat->clock, msg->tick, session->now_s);
     if (msg->size == 0) {
         return;
     }

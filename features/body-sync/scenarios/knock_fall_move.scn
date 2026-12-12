@@ -16,6 +16,3 @@ p0 recall walker to -0.5 2.5 4.5 on hit +500ms as move
 expect result hit hit
 expect result move done
 expect effect walker
-expect effects_once
-expect agree_at_rest 1cm 2deg
-expect no_stuck

@@ -17,7 +17,9 @@ extern "C" {
    traffic does not change what happens to another's.
 
    All memory is taken in net_link_sim_create. A live Steam link has FakePacketLag and
-   FakePacketLoss of its own, so this simulator wraps no other transport. */
+   FakePacketLoss of its own, so this simulator wraps no other transport. net_link_set_fake on a
+   link of it adds to the conditions of what that link sends: a guest's on its path, the host's
+   on every path. */
 
 typedef struct net_link_sim net_link_sim_t;
 

@@ -1,7 +1,6 @@
 #include <stdlib.h>
 
 #include "coop_acks.h"
-#include "coop_clock.h"
 #include "coop_test_world.h"
 #include "coop_wire.h"
 #include "unity.h"
@@ -207,49 +206,6 @@ static void test_receive_window_restarts_only_for_a_newer_stamp(void) {
     TEST_ASSERT_EQUAL_INT(COOP_RECV_NEW, coop_recv_window_accept(&window, 0, 0xFFFFFFF0U, 0.0));
     TEST_ASSERT_EQUAL_INT(COOP_RECV_NEW, coop_recv_window_accept(&window, 40000, 0x10U, 0.0));
     TEST_ASSERT_EQUAL_INT(COOP_RECV_OLD, coop_recv_window_accept(&window, 1, 0xFFFFFFF0U, 0.0));
-}
-
-static void test_clock_follows_the_least_delayed_packet(void) {
-    coop_clock_t clock;
-    coop_clock_reset(&clock, 0);
-    coop_clock_sample(&clock, 5, 1.0);
-    TEST_ASSERT_TRUE(coop_clock_estimate(&clock, 1.0) < 0.0); /* no rate */
-    coop_clock_reset(&clock, 60);
-    TEST_ASSERT_TRUE(coop_clock_estimate(&clock, 1.0) < 0.0); /* no sample */
-    /* In one bucket: tick 600 polled at 10.0, then tick 599 polled late at 10.01. */
-    coop_clock_sample(&clock, 600, 10.0);
-    coop_clock_sample(&clock, 599, 10.01);
-    TEST_ASSERT_TRUE(in_band(coop_clock_estimate(&clock, 10.02), 601.2 - 1e-6, 601.2 + 1e-6));
-    /* The path got slower: the faster bucket still leads within its window, then ages out. */
-    coop_clock_sample(&clock, 620, 10.5);
-    TEST_ASSERT_TRUE(in_band(coop_clock_estimate(&clock, 10.5), 630.0 - 1e-6, 630.0 + 1e-6));
-    TEST_ASSERT_TRUE(in_band(coop_clock_estimate(&clock, 11.2), 662.0 - 1e-6, 662.0 + 1e-6));
-}
-
-static void test_clock_runs_on_through_a_pause_then_steps_back(void) {
-    coop_clock_t clock;
-    coop_clock_reset(&clock, 60);
-    for (int i = 0; i < 120; i++) {
-        coop_clock_sample(&clock, 1000U + (uint32_t)i, i / 60.0);
-    }
-    double last = 119.0 / 60.0;
-    /* The sender stops for 3 s: the value runs on at the rate. */
-    TEST_ASSERT_TRUE(in_band(coop_clock_estimate(&clock, last + 3.0), 1119.0 + 180.0 - 1e-6, 1119.0 + 180.0 + 1e-6));
-    /* It resumes from where it stopped: once its packets lead, the value steps back by the pause. */
-    for (int i = 1; i <= 60; i++) {
-        coop_clock_sample(&clock, 1119U + (uint32_t)i, last + 3.0 + i / 60.0);
-    }
-    TEST_ASSERT_TRUE(in_band(coop_clock_estimate(&clock, last + 4.0), 1179.0 - 1e-6, 1179.0 + 1e-6));
-}
-
-static void test_clock_reads_ticks_across_the_wrap(void) {
-    coop_clock_t clock;
-    coop_clock_reset(&clock, 60);
-    coop_clock_sample(&clock, 0xFFFFFFF0U, 0.0);
-    coop_clock_sample(&clock, 0x0000000FU, 31.0 / 60.0);
-    TEST_ASSERT_TRUE(in_band(coop_clock_estimate(&clock, 31.0 / 60.0), 4294967311.0 - 1e-6, 4294967311.0 + 1e-6));
-    coop_clock_sample(&clock, 0x0000004BU, 91.0 / 60.0);
-    TEST_ASSERT_TRUE(in_band(coop_clock_estimate(&clock, 91.0 / 60.0), 4294967371.0 - 1e-6, 4294967371.0 + 1e-6));
 }
 
 // #endregion
@@ -459,103 +415,7 @@ static void test_fates_hold_under_loss_reorder_and_wrap(void) {
 
 // #endregion
 
-// #region round trip and peer tick
-
-/* A side's ticks over time, so a test can ask what tick it was at any moment. */
-typedef struct tick_history {
-    double at[4096];
-    uint32_t tick[4096];
-    uint32_t count;
-    double hz;
-} tick_history_t;
-
-static void history_add(tick_history_t *history, double at, uint32_t tick) {
-    if (history->count < 4096) {
-        history->at[history->count] = at;
-        history->tick[history->count] = tick;
-        history->count++;
-    }
-}
-
-/* The side's fractional tick at `at`: its last frame at or before, carried forward at its rate. */
-static double history_at(const tick_history_t *history, double at) {
-    for (uint32_t i = history->count; i > 0; i--) {
-        if (history->at[i - 1] <= at + 1e-9) {
-            return (double)history->tick[i - 1] + (at - history->at[i - 1]) * history->hz;
-        }
-    }
-    return -1.0;
-}
-
-typedef struct clock_band {
-    double low;
-    double high;
-    uint32_t samples;
-} clock_band_t;
-
-static void band_add(clock_band_t *band, double error) {
-    if (band->samples == 0 || error < band->low) {
-        band->low = error;
-    }
-    if (band->samples == 0 || error > band->high) {
-        band->high = error;
-    }
-    band->samples++;
-}
-
-/* Host and guest step at their own rates in one virtual time; `host_hz` is how often the host
-   really steps (it always declares 60). Each side's peer tick is compared with the other
-   side's tick one path delay ago. */
-static void run_clocks(double host_hz, double guest_hz, const net_link_conditions_t *path, uint64_t seed, double seconds, clock_band_t *guest_view, clock_band_t *host_view) {
-    static tick_history_t host_ticks;
-    static tick_history_t guest_ticks;
-    memset(&host_ticks, 0, sizeof(host_ticks));
-    memset(&guest_ticks, 0, sizeof(guest_ticks));
-    host_ticks.hz = host_hz;
-    guest_ticks.hz = guest_hz;
-    *guest_view = (clock_band_t){0};
-    *host_view = (clock_band_t){0};
-    coop_world_open(&world, seed, 1, NULL);
-    coop_side_config_t host = host_side(2, 0);
-    coop_world_host(&world, &host);
-    coop_side_config_t side = guest_side(501, 0);
-    coop_world_join(&world, 0, &side);
-    coop_world_conditions(&world, 0, path, path);
-    double delay_s = (double)path->delay_ms / 1000.0;
-    double host_next = 0.0;
-    double guest_next = 0.0;
-    uint8_t payload[16] = {0};
-    coop_event_t event;
-    while (host_next < seconds) {
-        double next = host_next < guest_next ? host_next : guest_next;
-        double now = net_link_sim_time(world.sim);
-        if (next > now) {
-            net_link_sim_advance(world.sim, next - now);
-        }
-        now = net_link_sim_time(world.sim);
-        bool host_turn = host_next <= guest_next;
-        coop_session_t *session = host_turn ? world.host : world.guest[0];
-        coop_session_set_time(session, now);
-        while (coop_session_poll(session, &event)) {
-        }
-        uint8_t peer = host_turn ? 1 : COOP_SEAT_HOST;
-        if (now > 3.0) {
-            double expected = history_at(host_turn ? &guest_ticks : &host_ticks, now - delay_s);
-            double seen = coop_session_peer_tick(session, peer);
-            TEST_ASSERT_TRUE(seen >= 0.0 && expected >= 0.0);
-            band_add(host_turn ? host_view : guest_view, seen - expected);
-        }
-        history_add(host_turn ? &host_ticks : &guest_ticks, now, coop_session_tick(session));
-        coop_session_send_state(session, peer, payload, sizeof(payload), NULL);
-        coop_session_end_tick(session);
-        if (host_turn) {
-            host_next += 1.0 / host_hz;
-        } else {
-            guest_next += 1.0 / guest_hz;
-        }
-    }
-    coop_world_close(&world);
-}
+// #region round trip
 
 static void check_stats(const coop_seat_stats_t *stats, double truth_ms, double jitter_ms) {
     double frame_ms = 1000.0 / 60.0;
@@ -635,29 +495,6 @@ static void test_rtt_with_a_side_that_steps_ten_times_a_second(void) {
     TEST_ASSERT_TRUE(coop_session_seat_stats(world.guest[0], COOP_SEAT_HOST, &stats));
     check_stats(&stats, 80.0, 0.0);
     coop_world_close(&world);
-}
-
-static void test_peer_tick_on_both_sides(void) {
-    static const struct {
-        double host_hz, guest_hz;
-        net_link_conditions_t path;
-        double low, high; /* ticks, against the other side's tick one delay ago */
-    } cases[] = {
-        {60.0, 60.0, {.delay_ms = 40}, -1.25, 0.25},
-        {60.0, 60.0, {.delay_ms = 50, .jitter_ms = 20}, -1.75, 0.25},
-        {60.0, 60.0, {.delay_ms = 50, .jitter_ms = 60}, -2.0, 0.25},
-        {60.0, 59.5, {.delay_ms = 40, .jitter_ms = 10}, -1.75, 0.5},
-        {59.5, 60.0, {.delay_ms = 40, .jitter_ms = 10}, -1.75, 1.0},
-        {60.5, 60.0, {.delay_ms = 40, .jitter_ms = 10}, -1.75, 1.0},
-    };
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        clock_band_t guest_view;
-        clock_band_t host_view;
-        run_clocks(cases[i].host_hz, cases[i].guest_hz, &cases[i].path, 61 + i, 12.0, &guest_view, &host_view);
-        TEST_ASSERT_TRUE(guest_view.samples > 400 && host_view.samples > 400);
-        TEST_ASSERT_TRUE_MESSAGE(guest_view.low >= cases[i].low && guest_view.high <= cases[i].high, "guest's view of the host's tick out of band");
-        TEST_ASSERT_TRUE_MESSAGE(host_view.low >= cases[i].low && host_view.high <= cases[i].high, "host's view of the guest's tick out of band");
-    }
 }
 
 // #endregion
@@ -1368,14 +1205,10 @@ int main(void) {
     RUN_TEST(test_loss_counts_resolved_packets_only);
     RUN_TEST(test_send_window_after_a_long_silence);
     RUN_TEST(test_receive_window_restarts_only_for_a_newer_stamp);
-    RUN_TEST(test_clock_follows_the_least_delayed_packet);
-    RUN_TEST(test_clock_runs_on_through_a_pause_then_steps_back);
-    RUN_TEST(test_clock_reads_ticks_across_the_wrap);
     RUN_TEST(test_records_arrive_once_and_in_order_under_loss);
     RUN_TEST(test_fates_hold_under_loss_reorder_and_wrap);
     RUN_TEST(test_rtt_estimates);
     RUN_TEST(test_rtt_with_a_side_that_steps_ten_times_a_second);
-    RUN_TEST(test_peer_tick_on_both_sides);
     RUN_TEST(test_fates_resolve_when_the_other_game_sends_no_state);
     RUN_TEST(test_a_dropped_state_packet_takes_no_number);
     RUN_TEST(test_the_handshake_seeds_the_round_trip_until_state_flows);

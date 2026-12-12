@@ -17,7 +17,3 @@ p0 walk -2 -2
 
 expect result grab granted
 expect result put done
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once

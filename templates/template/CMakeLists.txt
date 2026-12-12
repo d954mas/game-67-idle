@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.25)
 project(game LANGUAGES C)
 
+# A player's machine may have no VC++ Redistributable: the Windows exe carries
+# its CRT statically. Debug keeps the dynamic debug CRT.
+if(WIN32 AND NOT EMSCRIPTEN)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:DebugDLL>")
+endif()
+
 include(cmake/GameOptions.cmake)
 
 set(ENGINE_DIR "${GAME_REPO_ROOT}/external/neotolis-engine")

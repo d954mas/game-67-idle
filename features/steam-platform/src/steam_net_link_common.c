@@ -11,7 +11,10 @@ enum {
     FAKE_MS_MAX = 10000,
 };
 
-static const float DEFAULT_TIMEOUT_S = 10.0F;
+/* Above coop-net's default silence (45 s), which judges a stopped game itself: a link that timed
+   out first would end every seat with its own TIMEOUT. */
+static const float DEFAULT_TIMEOUT_S = 60.0F;
+static const float DEFAULT_CONNECT_TIMEOUT_S = 10.0F;
 static const float TIMEOUT_MIN_S = 0.25F;
 static const float TIMEOUT_MAX_S = 600.0F;
 static const float DEFAULT_CLOSE_WAIT_S = 5.0F;
@@ -73,6 +76,10 @@ bool steam_net_link_settle(const steam_net_link_config_t *config, bool host, ste
         }
     }
     settled.max_peers = host ? config->max_peers : 1;
+    if (host) {
+        settled.admit = config->admit;
+        settled.admit_user = config->admit_user;
+    }
     if (settled.max_peers < 1 || settled.max_peers > STEAM_NET_LINK_PEERS_MAX) {
         return false;
     }
@@ -82,7 +89,7 @@ bool steam_net_link_settle(const steam_net_link_config_t *config, bool host, ste
         return false;
     }
     if (!settle_seconds(config->timeout_s, DEFAULT_TIMEOUT_S, TIMEOUT_MAX_S, &settled.timeout_ms)
-        || !settle_seconds(config->connect_timeout_s, DEFAULT_TIMEOUT_S, TIMEOUT_MAX_S, &settled.connect_timeout_ms)
+        || !settle_seconds(config->connect_timeout_s, DEFAULT_CONNECT_TIMEOUT_S, TIMEOUT_MAX_S, &settled.connect_timeout_ms)
         || !settle_seconds(config->close_wait_s, DEFAULT_CLOSE_WAIT_S, CLOSE_WAIT_MAX_S, &settled.close_wait_ms)) {
         return false;
     }
@@ -121,6 +128,13 @@ bool steam_net_link_steam_id_valid(uint64_t steam_id) {
 
 bool steam_net_link_p2p_arguments_valid(bool guest, uint64_t steam_id, int virtual_port) {
     return virtual_port >= 0 && virtual_port <= STEAM_NET_LINK_VIRTUAL_PORT_MAX && (!guest || steam_net_link_steam_id_valid(steam_id));
+}
+
+uint32_t steam_net_link_admit_close(uint32_t verdict) {
+    if (verdict == 0) {
+        return 0;
+    }
+    return verdict >= NET_LINK_REASON_APP_FIRST && verdict <= NET_LINK_REASON_APP_LAST ? verdict : (uint32_t)STEAM_NET_LINK_END_REFUSED;
 }
 
 bool steam_net_link_refusal_names_host(uint32_t reason) { return reason == NET_LINK_REASON_REFUSED || (reason >= NET_LINK_REASON_APP_FIRST && reason <= NET_LINK_REASON_APP_LAST); }

@@ -220,13 +220,13 @@ possibility, not a feature.
   grid within half a step, smallest-three rotations with a stated error bound,
   and record tables whose hash names the wire format for a session handshake.
   [Install](net-bits/INSTALL.md).
-- [Net link](net-link/README.md) (`L0`, `0.5.0`, opt-in): a message transport
+- [Net link](net-link/README.md) (`L0`, `0.6.0`, opt-in): a message transport
   contract shaped like `ISteamNetworkingSockets` (peers, lanes, reliable and
   unreliable sends, close reasons, stats), a seeded in-process network
   simulator with per-direction delay, jitter, loss, duplicates, reorder, rate
   and cuts, a capture file for any transport, and a contract suite a new
   transport runs unchanged. [Install](net-link/INSTALL.md).
-- [Steam platform](steam-platform/README.md) (`L0`, `0.5.0`, opt-in): the
+- [Steam platform](steam-platform/README.md) (`L0`, `0.11.0`, opt-in): the
   process's connection to Steam behind a pure C header: start with an optional
   restart through Steam, a per-frame pump with manual callback dispatch, an
   overlay event and the overlay call, the signed-in SteamID, and native
@@ -236,7 +236,7 @@ possibility, not a feature.
   added first. Builds without the Steamworks SDK (`STEAMWORKS_SDK_DIR`, never
   in git) and runs without a Steam client, both as silent solo.
   [Install](steam-platform/INSTALL.md).
-- [Coop net](coop-net/README.md) (`L1`, `0.9.0`, opt-in, depends on
+- [Coop net](coop-net/README.md) (`L1`, `0.17.0`, opt-in, depends on
   `net-link` and `net-bits`): a co-op session on any link: seats and a
   handshake that refuses another protocol, build or world with a reason, seats
   kept for a returning player at the game's choice,
@@ -245,7 +245,14 @@ possibility, not a feature.
   with the host's records kept on their side of its cut,
   RTT and per-peer tick estimates. The game owns the loop; peer bytes are
   untrusted. [Install](coop-net/INSTALL.md).
-- [Body sync](body-sync/README.md) (`L2`, `0.14.0`, opt-in, depends on `box3d`,
+- [Steam coop lobby](steam-coop-lobby/README.md) (`L2`, `0.1.0`, opt-in,
+  depends on `steam-platform` and `coop-net`): coop-net's lobby flow on a Steam
+  lobby. The binding makes the lobby calls and hands the game `HOSTING`,
+  `DIAL`, `IN_ROOM`, `ENDED` and join requests; the game opens the link and the
+  session. A lobby event never ends a seated run; lobby data names no address,
+  and two windows on one PC meet over 127.0.0.1 only behind `--dial-local`.
+  [Install](steam-coop-lobby/INSTALL.md).
+- [Body sync](body-sync/README.md) (`L2`, `0.27.2`, opt-in, depends on `box3d`,
   `net-bits` and `coop-net`): the seam through which one endpoint's Box3D bodies become
   bytes and back (ids with generations, optimistic claims answered by the
   host, holders, settled holds, cue ids that play each one-shot event once per
@@ -255,7 +262,7 @@ possibility, not a feature.
   stand: up to four worlds in one process over `net_link_sim`, scenes as data,
   text scenarios of actions and network conditions, metrics as JSON and
   end-of-run invariants. [Install](body-sync/INSTALL.md).
-- [Voice chat](voice-chat/README.md) (`L2`, `0.2.0`, opt-in, native only, depends
+- [Voice chat](voice-chat/README.md) (`L2`, `0.2.1`, opt-in, native only, depends
   on `audio-core` feeds and microphone; on a coop session, `coop-net` extra lanes and `net-link`
   `NO_DELAY`): in-game voice for up to eight players in a host-relayed star over a
   transport the game supplies. Session core with gate, push-to-talk tail, mute,

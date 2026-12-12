@@ -7,6 +7,10 @@
 
 #include "features/net_link/net_link.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* A co-op session: who sits where, whether two builds may play together, and three kinds of
    traffic between the host and each guest. It knows no world and no physics: every payload is
    the game's bytes. It rides any net_link, so the transport is the game's choice.
@@ -116,6 +120,9 @@ enum {
     COOP_CLOSE_STALLED = 1012,
     COOP_CLOSE_BACKLOG = 1013,  /* guest: the records held behind a baseline passed config.record_hold_max */
     COOP_CLOSE_TIMEOUT = 1014,  /* nothing came from the peer for config.silence_timeout_s */
+    /* The host admits members of its lobby and players already admitted in this run; anyone
+       else is refused before the session sees it (coop_lobby_admit, sent by the transport). */
+    COOP_CLOSE_NOT_INVITED = 1015,
     COOP_CLOSE_GAME_FIRST = 1500,
     COOP_CLOSE_GAME_LAST = 1999,
 };
@@ -137,7 +144,9 @@ typedef struct coop_session_config {
        BUILD. */
     uint64_t build_key;
     /* What tells this player's game from another instance with the same link identity (two
-       windows of one account). The host reports it with the seat. Guest only. */
+       windows of one account), the same on every join of this instance so a reconnect finds its
+       seat. Zero: the link identity alone keys the seat. The host reports it with the seat.
+       Guest only. */
     uint64_t player_key;
     /* The world this side holds, as the game's own bytes; the host's is sent to a guest with
        its welcome. A guest that passes none takes the host's; a guest that passes one is
@@ -176,7 +185,7 @@ typedef struct coop_session_config {
        than a heartbeat, both clocks start over. Every seated side sends a state packet at least
        every COOP_HEARTBEAT_S of its clock whatever its idle ticks and frame rate, so silence means a stopped process or a dead
        path, and no timeout travels in the handshake. A link that names its own timeout
-       (net_link_timeout_s: a Steam link's timeout_s, 10 s by default) must have a longer one,
+       (net_link_timeout_s: a Steam link's timeout_s, 60 s by default) must have a longer one,
        or the session is refused, since the link would end every seat first with its own
        TIMEOUT; with a link that cannot tell, keep it longer all the same. Zero:
        COOP_SILENCE_TIMEOUT_DEFAULT_S; COOP_SILENCE_TIMEOUT_MIN_S..3600 otherwise. */
@@ -248,6 +257,10 @@ void coop_session_kick(coop_session_t *session, uint8_t seat, uint32_t reason);
    another client can claim a kept seat. True when `seat` was kept and is now free. Host only. */
 bool coop_session_free_seat(coop_session_t *session, uint8_t seat);
 
+/* True when a seat of this host is seated or kept for the non-zero link `identity`: whether a
+   player of that identity holds a place in the run. False on a guest and for identity zero. */
+bool coop_session_holds(const coop_session_t *session, uint64_t identity);
+
 /* ---- time ---- */
 
 /* The game's clock, in seconds; any origin, negative included, never going back: an earlier
@@ -272,19 +285,6 @@ void coop_session_end_tick(coop_session_t *session);
    packet: at 16 and 5% loss about one delivered packet in 200 reads LOST. */
 void coop_session_set_idle_ticks(coop_session_t *session, uint32_t ticks);
 
-/* The tick of `seat` now, as this side sees it: the tick of its newest state packet that has
-   had time to arrive, carried forward at tick_hz, fractions included. It follows the least-
-   delayed state packets of about the last second and adds no round-trip term, so it trails
-   the sender by the path's shortest one-way delay. Unwrapped: past 2^32 it keeps counting.
-   Negative while no state packet of that seat has arrived; a hostile stamp never makes it
-   negative once known. Measured limits: a steady path keeps it within about a tick of the
-   sender's tick minus that delay, more with jitter, and it trails by up to one more local
-   frame (a packet waits for this side's poll); a sender stepping at another rate than tick_hz
-   drifts by up to one second times the difference; a faster path lands at once as a jump
-   forward, a slower one shows only after up to one window (about a second) and then lands as
-   one step back; when the sender stops stepping it runs on, and steps back by the length of
-   the pause once the sender's packets resume. */
-double coop_session_peer_tick(const coop_session_t *session, uint8_t seat);
 
 /* ---- events ---- */
 
@@ -299,8 +299,7 @@ typedef enum coop_event_type {
        again takes its seat over (the host closes the old connection with REPLACED and reports
        SEAT_LEFT, then SEAT_JOINED), and a player whose seat is kept (config.keep_seats) gets it
        back. That is safe where the transport authenticates identities (Steam) and not where a
-       client names its own, where a connection can also take over another player's waiting
-       connection (one waiting entry per identity) or claim a kept seat; identity zero never
+       client names its own, where a connection can also claim a kept seat; identity zero never
        takes a seat over and is never kept. */
     COOP_EVENT_SEAT_JOINED,
     /* The player of `seat` is gone; `reason` says why. A guest's own close code reaches the
@@ -474,5 +473,9 @@ uint32_t coop_session_stats_format_compact(char *out, uint32_t capacity, const c
 
 /* The link peer behind a seat, for net_link_stats; NET_LINK_PEER_NONE when nobody sits there. */
 net_link_peer_t coop_session_peer(const coop_session_t *session, uint8_t seat);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

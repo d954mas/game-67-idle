@@ -23,6 +23,8 @@ typedef struct net_link_ops {
     void (*destroy)(net_link_t *link);
     bool (*stats)(const net_link_t *link, net_link_peer_t peer, net_link_stats_t *out);
     uint64_t (*identity)(const net_link_t *link, net_link_peer_t peer);
+    /* NULL: the transport has no fake network. */
+    bool (*fake)(net_link_t *link, const net_link_fake_t *fake);
 } net_link_ops_t;
 
 struct net_link_capture;

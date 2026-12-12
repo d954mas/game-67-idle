@@ -43,7 +43,7 @@ target_link_libraries(game PRIVATE coop_net)
    joining guest drops the host's records that come before `BASELINE` (they
    are inside it) and applies the later ones on top of it. A host that keeps
    seats (`keep_seats`) calls `coop_session_free_seat` when a gone player's
-   seat should open again. Play a peer's bodies on `coop_session_peer_tick`.
+   seat should open again.
 6. Shut down: `coop_session_destroy`, then `net_link_destroy`. The close
    lingers, so the other side reads `HOST_LEFT` or `LEFT`.
 

@@ -686,6 +686,39 @@ static void test_only_a_host_that_answered_is_named_before_connected(void) {
     }
 }
 
+static void test_an_admit_verdict_closes_with_an_app_code_or_refused(void) {
+    TEST_ASSERT_EQUAL_UINT32(0, steam_net_link_admit_close(0));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_APP_FIRST, steam_net_link_admit_close(NET_LINK_REASON_APP_FIRST));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_REASON_APP_LAST, steam_net_link_admit_close(NET_LINK_REASON_APP_LAST));
+    TEST_ASSERT_EQUAL_UINT32(1015, steam_net_link_admit_close(1015));
+    const uint32_t foreign[] = {1, NET_LINK_REASON_REFUSED, NET_LINK_REASON_APP_FIRST - 1, NET_LINK_REASON_APP_LAST + 1, STEAM_NET_LINK_END_GENERIC, STEAM_NET_LINK_END_REFUSED,
+                                STEAM_NET_LINK_END_VIOLATION, STEAM_NET_LINK_END_SHUTDOWN, STEAM_NET_LINK_END_TIMEOUT, UINT32_MAX};
+    for (size_t i = 0; i < sizeof foreign / sizeof foreign[0]; i++) {
+        TEST_ASSERT_EQUAL_UINT32(STEAM_NET_LINK_END_REFUSED, steam_net_link_admit_close(foreign[i]));
+    }
+    /* Each close the guest can be sent reads as a refusal that names the host. */
+    const uint32_t sent[] = {NET_LINK_REASON_APP_FIRST, 1015, NET_LINK_REASON_APP_LAST, UINT32_MAX};
+    for (size_t i = 0; i < sizeof sent / sizeof sent[0]; i++) {
+        const uint32_t reason = steam_net_link_reason_from_steam(true, (int)steam_net_link_admit_close(sent[i]), false);
+        TEST_ASSERT_TRUE(steam_net_link_refusal_names_host(reason));
+    }
+}
+
+static uint32_t admit_none(void *user, uint64_t steam_id) {
+    (void)user;
+    (void)steam_id;
+    return 1;
+}
+
+static void test_only_a_host_keeps_its_admit_predicate(void) {
+    steam_net_link_config_t config = {.lanes = {.count = 1}, .max_peers = 2, .admit = admit_none, .admit_user = &config};
+    steam_net_link_settings_t s;
+    TEST_ASSERT_TRUE(steam_net_link_settle(&config, true, &s));
+    TEST_ASSERT_TRUE(s.admit == admit_none && s.admit_user == &config);
+    TEST_ASSERT_TRUE(steam_net_link_settle(&config, false, &s));
+    TEST_ASSERT_TRUE(s.admit == NULL && s.admit_user == NULL);
+}
+
 static void test_a_failed_relay_is_asked_again_once_a_second(void) {
     const int64_t asked = 5 * SECOND;
     const int lost[] = {STEAM_NET_LINK_AVAILABILITY_FAILED, STEAM_NET_LINK_AVAILABILITY_PREVIOUSLY};
@@ -837,5 +870,7 @@ int main(void) {
     RUN_TEST(test_the_route_reads_steams_buffers_before_its_relay);
     RUN_TEST(test_a_virtual_port_key_never_equals_an_address_key);
     RUN_TEST(test_fake_values_are_clamped);
+    RUN_TEST(test_an_admit_verdict_closes_with_an_app_code_or_refused);
+    RUN_TEST(test_only_a_host_keeps_its_admit_predicate);
     return UNITY_END();
 }

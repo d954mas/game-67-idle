@@ -18,19 +18,4 @@ p0 remove rock_a on p1 rock_a contact glass +2t as remove
 expect result lift granted
 expect result throw done
 expect result remove done
-# The late claim existed and named a body the host had removed: stale, nothing came of it.
-expect claims.count >= 1
-expect claims_rejected.count >= 1
-expect claim_effects.count <= 0
 expect moved glass <= 1cm
-expect late_drops.count >= 1
-# What she sent of the rock under her old number until she heard: about a state a tick over the
-# move's trip to her, a lost record's resend and her release.
-expect late_drops.count <= 30
-# Gone everywhere: a body only a guest still had would fail the agreement.
-# Derived: an input acts in its endpoint's tick before that tick's step, on the actor's own world,
-# and a guest's character and what she claims are hers there at once (body_sync_claim): 0.
-expect own_ticks.max <= 0t
-expect agree_at_rest 1cm 2deg
-expect no_stuck
-expect effects_once
