@@ -10,8 +10,6 @@
   "selection": [
     "Detour/Include/",
     "Detour/Source/",
-    "DetourCrowd/Include/DetourPathCorridor.h",
-    "DetourCrowd/Source/DetourPathCorridor.cpp",
     "Recast/Include/",
     "Recast/Source/",
     "License.txt"
@@ -99,16 +97,6 @@
       "sha256": "464b86a04dbd55138fdcb909e57d52c0575603f2a21fc6495ff40c572e06c1c8"
     },
     {
-      "path": "DetourCrowd/Include/DetourPathCorridor.h",
-      "bytes": 7649,
-      "sha256": "e6b4b598cdc9cff01f089bc36ac0535dfc17c78ac3d981c6f2c16ed907382a47"
-    },
-    {
-      "path": "DetourCrowd/Source/DetourPathCorridor.cpp",
-      "bytes": 18454,
-      "sha256": "f87335bbe070afe00237514ceef5d084541839ec7a27f49ca092e35b8d42268b"
-    },
-    {
       "path": "License.txt",
       "bytes": 877,
       "sha256": "ffad87821cce7cfd3be00b63ffadd01b04e83a4c6a0bcc68f06362ffd42d705e"
@@ -157,11 +145,6 @@
       "path": "Recast/Source/RecastFilter.cpp",
       "bytes": 7760,
       "sha256": "fd01a0e84f1e6eceb6e253540c1d7c58edae3411baf423302b8b024a4b196bb9"
-    },
-    {
-      "path": "Recast/Source/RecastLayers.cpp",
-      "bytes": 18242,
-      "sha256": "f2ecd3f033d9734338af8d5ab919bf211ff97e28da44ab5fc4932ec057437f8f"
     },
     {
       "path": "Recast/Source/RecastMesh.cpp",

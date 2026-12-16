@@ -3,7 +3,7 @@
   "id": "navigation",
   "version": "0.1.0",
   "title": "Navigation Mesh",
-  "summary": "Optional in-place 3D tiled NavMesh runtime (Detour + path corridor splice) and host-only Recast baker behind a pure C11 API.",
+  "summary": "Optional in-place 3D tiled NavMesh runtime (Detour query kernel) and host-only Recast baker behind a pure C11 API.",
   "status": "opt-in",
   "kind": "gameplay-infrastructure",
   "copy_model": "in-place",
@@ -25,9 +25,7 @@
       "nt::navigation"
     ]
   },
-  "flags": {
-    "runtime": "FEATURE_NAVIGATION=1 when linked"
-  },
+  "flags": {},
   "commands": {
     "test": "node --test features/navigation/tests/integration.test.mjs",
     "contracts": "node features/validate_contracts.mjs"

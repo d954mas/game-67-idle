@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,14 +15,16 @@ function run(command, args, cwd) {
   return r.stdout;
 }
 
-test('two consumers share one navigation target and pass standalone C11 suite', () => {
+test('C-only consumer links navigation targets and passes C11 suite', () => {
   const dir = mkdtempSync(join(tmpdir(), 'nt-navigation-'));
-  writeFileSync(
-    join(dir, 'CMakeLists.txt'),
-    `cmake_minimum_required(VERSION 3.25)
-project(consumer VERSION 9.8.7 LANGUAGES C CXX)
+  try {
+    writeFileSync(
+      join(dir, 'CMakeLists.txt'),
+      `cmake_minimum_required(VERSION 3.25)
+project(consumer VERSION 9.8.7 LANGUAGES C)
 include("${feature}/cmake/Navigation.cmake")
 add_executable(proof "${feature}/tests/test_navigation.c")
+set_target_properties(proof PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 navigation_enable(proof)
 navigation_enable(proof)
 navigation_bake_enable(proof)
@@ -34,32 +36,25 @@ enable_testing()
 add_test(NAME navigation COMMAND proof)
 set_tests_properties(navigation PROPERTIES LABELS core)
 `
-  );
-  mkdirSync(join(dir, 'second'));
-  writeFileSync(
-    join(dir, 'second/CMakeLists.txt'),
-    `include("${feature}/cmake/Navigation.cmake")
+    );
+    mkdirSync(join(dir, 'second'));
+    writeFileSync(
+      join(dir, 'second/CMakeLists.txt'),
+      `include("${feature}/cmake/Navigation.cmake")
 add_library(second STATIC "${feature}/tests/test_navigation.c")
 navigation_enable(second PUBLIC)
 navigation_bake_enable(second)
 `
-  );
-  const cc = process.env.CC || (process.platform === 'win32' ? 'C:/Program Files/LLVM/bin/clang.exe' : 'cc');
-  const cxx = process.env.CXX || (process.platform === 'win32' ? 'C:/Program Files/LLVM/bin/clang++.exe' : 'c++');
-  run(
-    'cmake',
-    [
-      '-S', dir,
-      '-B', join(dir, 'build'),
-      '-G', 'Ninja',
-      `-DCMAKE_C_COMPILER=${cc}`,
-      `-DCMAKE_CXX_COMPILER=${cxx}`,
-      '-DCMAKE_BUILD_TYPE=Debug'
-    ],
-    dir
-  );
-  run('cmake', ['--build', join(dir, 'build')], dir);
-  run('ctest', ['--test-dir', join(dir, 'build'), '--output-on-failure'], dir);
+    );
+    const args = ['-S', dir, '-B', join(dir, 'build'), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Debug'];
+    if (process.env.CC) { args.push(`-DCMAKE_C_COMPILER=${process.env.CC}`); }
+    if (process.env.CXX) { args.push(`-DCMAKE_CXX_COMPILER=${process.env.CXX}`); }
+    run('cmake', args, dir);
+    run('cmake', ['--build', join(dir, 'build')], dir);
+    run('ctest', ['--test-dir', join(dir, 'build'), '--output-on-failure'], dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('vendored Recast/Detour subset matches pinned SHA-256 integrity record', () => {
