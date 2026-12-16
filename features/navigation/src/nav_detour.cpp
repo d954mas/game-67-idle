@@ -57,6 +57,7 @@ static int merge_corridor_start(dtPolyRef *path, int npath, int max_path,
                 furthest_path = i;
                 furthest_visited = j;
                 found = true;
+                break;
             }
         }
         if (found) { break; }
@@ -216,6 +217,53 @@ bool nav_locate(nav_t *nav, nav_vec3_t point, nav_vec3_t half_extents,
     return true;
 }
 
+static bool ray_aabb_hit(const float orig[3], const float dir[3], const float bmin[3], const float bmax[3], float max_t) {
+    float tmin = 0.0F;
+    float tmax = max_t;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (fabsf(dir[axis]) < 1e-8F) {
+            if (orig[axis] < bmin[axis] || orig[axis] > bmax[axis]) { return false; }
+        } else {
+            const float inv = 1.0F / dir[axis];
+            float t0 = (bmin[axis] - orig[axis]) * inv;
+            float t1 = (bmax[axis] - orig[axis]) * inv;
+            if (t0 > t1) { const float tmp = t0; t0 = t1; t1 = tmp; }
+            if (t0 > tmin) { tmin = t0; }
+            if (t1 < tmax) { tmax = t1; }
+            if (tmin > tmax) { return false; }
+        }
+    }
+    return true;
+}
+
+static bool ray_tri_hit(const float orig[3], const float dir[3],
+                        const float v0[3], const float v1[3], const float v2[3], float *out_t) {
+    const float e1[3] = {v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]};
+    const float e2[3] = {v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]};
+    const float p[3] = {
+        dir[1] * e2[2] - dir[2] * e2[1],
+        dir[2] * e2[0] - dir[0] * e2[2],
+        dir[0] * e2[1] - dir[1] * e2[0]
+    };
+    const float det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+    if (fabsf(det) < 1e-7F) { return false; }
+    const float inv_det = 1.0F / det;
+    const float tv[3] = {orig[0] - v0[0], orig[1] - v0[1], orig[2] - v0[2]};
+    const float u = (tv[0] * p[0] + tv[1] * p[1] + tv[2] * p[2]) * inv_det;
+    if (u < -1e-4F || u > 1.0001F) { return false; }
+    const float q[3] = {
+        tv[1] * e1[2] - tv[2] * e1[1],
+        tv[2] * e1[0] - tv[0] * e1[2],
+        tv[0] * e1[1] - tv[1] * e1[0]
+    };
+    const float v = (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]) * inv_det;
+    if (v < -1e-4F || u + v > 1.0002F) { return false; }
+    const float t = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv_det;
+    if (t < 0.0F) { return false; }
+    *out_t = t;
+    return true;
+}
+
 bool nav_sample_height(nav_t *nav, nav_loc_t *loc) {
     if (loc == NULL || !valid_loc(nav, *loc)) { return false; }
     const float pos[3] = {loc->pos.x, loc->pos.y, loc->pos.z};
@@ -224,22 +272,98 @@ bool nav_sample_height(nav_t *nav, nav_loc_t *loc) {
         loc->pos.y = h;
         return true;
     }
-    float closest[3] = {0.0F, 0.0F, 0.0F};
-    if (dtStatusSucceed(nav->query->closestPointOnPoly((dtPolyRef)loc->poly, pos, closest, NULL))) {
-        loc->pos.y = closest[1];
-        return true;
-    }
     return false;
 }
 
-nav_result_t nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
-                      uint16_t closed_gates, nav_path_t *opt_path) {
-    if (loc == NULL || !valid_loc(nav, *loc) || !nav_finite3(target.x, target.y, target.z)) {
-        return NAV_STALE;
+uint16_t nav_poly_gates(const nav_t *nav, nav_loc_t loc) {
+    if (!valid_loc(nav, loc)) { return 0u; }
+    const dtMeshTile *tile = NULL;
+    const dtPoly *p = NULL;
+    if (dtStatusFailed(nav->mesh->getTileAndPolyByRef((dtPolyRef)loc.poly, &tile, &p))) {
+        return 0u;
     }
-    if (opt_path != NULL && opt_path->count > 0u &&
-        (opt_path->nav_id != nav->id || opt_path->count > NAV_PATH_MAX)) {
-        return NAV_STALE;
+    return (uint16_t)(p->flags >> 1u);
+}
+
+bool nav_pick_ray(nav_t *nav, nav_vec3_t origin, nav_vec3_t dir,
+                  uint16_t closed_gates, nav_loc_t *out_loc) {
+    if (out_loc != NULL) { memset(out_loc, 0, sizeof(*out_loc)); }
+    if (nav == NULL || nav->mesh == NULL || out_loc == NULL ||
+        !nav_finite3(origin.x, origin.y, origin.z) ||
+        !nav_finite3(dir.x, dir.y, dir.z)) {
+        return false;
+    }
+    const float dlen = sqrtf(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+    if (dlen < 1e-6F) { return false; }
+    const float orig[3] = {origin.x, origin.y, origin.z};
+    const float ray_dir[3] = {dir.x / dlen, dir.y / dlen, dir.z / dlen};
+    const dtQueryFilter filter = make_filter(closed_gates);
+
+    float best_t = 1e30F;
+    dtPolyRef best_ref = 0;
+    const dtNavMesh *mesh = nav->mesh;
+    const int max_tiles = mesh->getMaxTiles();
+    for (int ti = 0; ti < max_tiles; ++ti) {
+        const dtMeshTile *tile = mesh->getTile(ti);
+        if (tile == NULL || tile->header == NULL) { continue; }
+        if (!ray_aabb_hit(orig, ray_dir, tile->header->bmin, tile->header->bmax, best_t)) {
+            continue;
+        }
+        const dtPolyRef base = mesh->getPolyRefBase(tile);
+        for (int pi = 0; pi < tile->header->polyCount; ++pi) {
+            const dtPoly *p = &tile->polys[pi];
+            if ((p->flags & filter.getIncludeFlags()) == 0u ||
+                (p->flags & filter.getExcludeFlags()) != 0u) {
+                continue;
+            }
+            if (tile->detailMeshes != NULL && pi < tile->header->detailMeshCount &&
+                tile->detailMeshes[pi].triCount > 0u) {
+                const dtPolyDetail *pd = &tile->detailMeshes[pi];
+                for (unsigned int k = 0u; k < pd->triCount; ++k) {
+                    const unsigned char *tri = &tile->detailTris[(pd->triBase + k) * 4u];
+                    const float *v[3];
+                    for (int vi = 0; vi < 3; ++vi) {
+                        if (tri[vi] < p->vertCount) {
+                            v[vi] = &tile->verts[p->verts[tri[vi]] * 3];
+                        } else {
+                            v[vi] = &tile->detailVerts[(pd->vertBase + (unsigned int)(tri[vi] - p->vertCount)) * 3u];
+                        }
+                    }
+                    float t = 0.0F;
+                    if (ray_tri_hit(orig, ray_dir, v[0], v[1], v[2], &t) && t < best_t) {
+                        best_t = t;
+                        best_ref = base | (dtPolyRef)pi;
+                    }
+                }
+            } else {
+                const float *v0 = &tile->verts[p->verts[0] * 3];
+                for (int k = 1; k + 1 < p->vertCount; ++k) {
+                    const float *v1 = &tile->verts[p->verts[k] * 3];
+                    const float *v2 = &tile->verts[p->verts[k + 1] * 3];
+                    float t = 0.0F;
+                    if (ray_tri_hit(orig, ray_dir, v0, v1, v2, &t) && t < best_t) {
+                        best_t = t;
+                        best_ref = base | (dtPolyRef)pi;
+                    }
+                }
+            }
+        }
+    }
+    if (best_ref == 0) { return false; }
+    out_loc->pos = nav_vec3_t{
+        orig[0] + ray_dir[0] * best_t,
+        orig[1] + ray_dir[1] * best_t,
+        orig[2] + ray_dir[2] * best_t
+    };
+    out_loc->poly = (uint32_t)best_ref;
+    out_loc->nav_id = nav->id;
+    return true;
+}
+
+bool nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
+              uint16_t closed_gates, nav_path_t *opt_path) {
+    if (loc == NULL || !valid_loc(nav, *loc) || !nav_finite3(target.x, target.y, target.z)) {
+        return false;
     }
 
     const float sp[3] = {loc->pos.x, loc->pos.y, loc->pos.z};
@@ -253,7 +377,7 @@ nav_result_t nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
     const dtStatus st = nav->query->moveAlongSurface(
         (dtPolyRef)loc->poly, sp, ep, &filter, res_pos, visited, &nvisited, MAX_VISITED);
     if (dtStatusFailed(st)) {
-        return NAV_STALE;
+        return false;
     }
 
     /* Never publish a mismatched (pos, poly) pair if visited truncated before the final polygon. */
@@ -261,21 +385,29 @@ nav_result_t nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
         nav_loc_t resync;
         if (!nav_locate(nav, nav_vec3_t{res_pos[0], res_pos[1], res_pos[2]},
                         nav_vec3_t{0.5F, 0.5F, 0.5F}, closed_gates, &resync)) {
-            return NAV_STALE;
+            return false;
         }
         *loc = resync;
-        return (opt_path != NULL && opt_path->count > 0u) ? NAV_STALE : NAV_OK;
+        if (opt_path != NULL) { opt_path->count = 0u; }
+        return true;
     }
 
     if (nvisited > 0) {
         loc->poly = (uint32_t)visited[nvisited - 1];
     }
     loc->pos = nav_vec3_t{res_pos[0], res_pos[1], res_pos[2]};
-    (void)nav_sample_height(nav, loc);
+    if (!nav_sample_height(nav, loc)) {
+        float closest[3] = {res_pos[0], res_pos[1], res_pos[2]};
+        if (dtStatusSucceed(nav->query->closestPointOnPoly((dtPolyRef)loc->poly, res_pos, closest, NULL))) {
+            loc->pos.y = closest[1];
+        }
+    }
 
     if (opt_path != NULL && opt_path->count > 0u) {
-        if (opt_path->closed_gates != closed_gates) {
-            return NAV_STALE;
+        if (opt_path->nav_id != nav->id || opt_path->count > NAV_PATH_MAX ||
+            opt_path->closed_gates != closed_gates) {
+            opt_path->count = 0u;
+            return true;
         }
         bool tail_dropped = false;
         const int merged = merge_corridor_start(
@@ -283,22 +415,21 @@ nav_result_t nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
             visited, nvisited, &tail_dropped);
         opt_path->count = (uint16_t)merged;
         if (opt_path->count == 0u || opt_path->polys[0] != loc->poly) {
-            return NAV_STALE;
+            opt_path->count = 0u;
+            return true;
         }
         if (tail_dropped) {
-            opt_path->truncated = true;
             opt_path->target = clamp_to_poly_end(nav, opt_path->polys[opt_path->count - 1u], opt_path->target);
-            return NAV_TRUNCATED;
         }
     }
-    return NAV_OK;
+    return true;
 }
 
 nav_result_t nav_find_path(nav_t *nav, nav_loc_t from, nav_loc_t to,
                            uint16_t closed_gates, nav_path_t *out_path) {
     if (out_path != NULL) { memset(out_path, 0, sizeof(*out_path)); }
     if (out_path == NULL || !valid_loc(nav, from) || !valid_loc(nav, to)) {
-        return NAV_NO_PATH;
+        return NAV_STALE;
     }
 
     const dtQueryFilter filter = make_filter(closed_gates);
@@ -322,7 +453,6 @@ nav_result_t nav_find_path(nav_t *nav, nav_loc_t from, nav_loc_t to,
     const dtStatus st = nav->query->findPath(
         (dtPolyRef)from.poly, (dtPolyRef)to.poly, sp, ep, &filter, polys, &npolys, NAV_PATH_MAX);
 
-    out_path->out_of_nodes = dtStatusDetail(st, DT_OUT_OF_NODES);
     if (dtStatusFailed(st) || npolys <= 0) {
         return NAV_NO_PATH;
     }
@@ -342,9 +472,8 @@ nav_result_t nav_find_path(nav_t *nav, nav_loc_t from, nav_loc_t to,
     }
 
     out_path->target = clamp_to_poly_end(nav, out_path->polys[out_path->count - 1u], to.pos);
-    out_path->partial = det_partial || (!reached_goal && !buf_small);
-    out_path->truncated = buf_small && !reached_goal;
-    return out_path->partial ? NAV_PARTIAL : NAV_TRUNCATED;
+    const bool is_partial = det_partial || (!reached_goal && !buf_small);
+    return is_partial ? NAV_PARTIAL : NAV_TRUNCATED;
 }
 
 nav_result_t nav_find_corners(nav_t *nav, nav_loc_t from, const nav_path_t *path,
@@ -429,7 +558,10 @@ bool nav_raycast(nav_t *nav, nav_loc_t from, nav_vec3_t to,
 
     const bool truncated = dtStatusDetail(st, DT_PARTIAL_RESULT) || dtStatusDetail(st, DT_BUFFER_TOO_SMALL);
     out_hit->truncated = truncated;
-    out_hit->hit = !truncated && (hit.t < 1.0F);
+    /* Ignore boundary grazing within 2.5 cm of the ray endpoint so an actor flush against a wall stays visible. */
+    const float ray_len_2d = hypotf(to.x - from.pos.x, to.z - from.pos.z);
+    const bool edge_endpoint = !truncated && (hit.t < 1.0F) && ((1.0F - hit.t) * ray_len_2d < 0.025F);
+    out_hit->hit = !truncated && (hit.t < 1.0F) && !edge_endpoint;
     out_hit->t = out_hit->hit ? hit.t : (truncated ? hit.t : 1.0F);
     out_hit->normal = nav_vec3_t{hit.hitNormal[0], hit.hitNormal[1], hit.hitNormal[2]};
     out_hit->last_poly = (hit.pathCount > 0) ? (uint32_t)visited[hit.pathCount - 1] : from.poly;

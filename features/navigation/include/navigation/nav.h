@@ -44,9 +44,6 @@ typedef struct {
     nav_vec3_t target;     /* endpoint clamped to polys[count - 1] */
     uint16_t closed_gates; /* gate mask used when this corridor was planned */
     uint16_t count;
-    bool partial;
-    bool truncated;
-    bool out_of_nodes;
 } nav_path_t;
 
 typedef struct {
@@ -67,11 +64,20 @@ void nav_destroy(nav_t *nav);
 bool nav_locate(nav_t *nav, nav_vec3_t point, nav_vec3_t half_extents,
                 uint16_t closed_gates, nav_loc_t *out_loc);
 
+/* Samples exact floor Y at loc->pos.xz; returns false if (x, z) is outside loc->poly. */
 bool nav_sample_height(nav_t *nav, nav_loc_t *loc);
 
-/* Short-step surface slide (Detour 64-node local pool): updates Y and splices an optional corridor. */
-nav_result_t nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
-                      uint16_t closed_gates, nav_path_t *opt_path);
+/* Returns the gate bitmask on loc.poly (0 for normal ground or invalid loc). */
+uint16_t nav_poly_gates(const nav_t *nav, nav_loc_t loc);
+
+/* Intersects a 3D ray (origin + t*dir, t >= 0) against walkable detail triangles. */
+bool nav_pick_ray(nav_t *nav, nav_vec3_t origin, nav_vec3_t dir,
+                  uint16_t closed_gates, nav_loc_t *out_loc);
+
+/* Short-step surface slide (Detour 64-node local pool): returns false only if loc is invalid/unmoved.
+   If opt_path is provided and becomes desynced with loc or closed_gates, opt_path->count is cleared to 0. */
+bool nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
+              uint16_t closed_gates, nav_path_t *opt_path);
 
 nav_result_t nav_find_path(nav_t *nav, nav_loc_t from, nav_loc_t to,
                            uint16_t closed_gates, nav_path_t *out_path);

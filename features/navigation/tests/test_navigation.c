@@ -139,7 +139,7 @@ static void test_angled_wall_and_island_pruning(void) {
 
     nav_path_t path;
     CHECK(nav_find_path(nav, start, goal, 0u, &path) == NAV_OK);
-    CHECK(path.count >= 2u && !path.partial && !path.truncated);
+    CHECK(path.count >= 2u);
 
     nav_vec3_t corners[16];
     uint32_t ncorners = 0u;
@@ -158,7 +158,7 @@ static void test_angled_wall_and_island_pruning(void) {
     CHECK(nav_locate(nav, (nav_vec3_t){nx * 0.95F, 0.0F, nz * 0.95F}, (nav_vec3_t){0.5F, 0.5F, 0.5F}, 0u, &walker));
     /* First push straight into wall to reach contact, then push diagonally into wall to verify tangential slide. */
     for (int i = 0; i < 6; ++i) {
-        CHECK(nav_move(nav, &walker, (nav_vec3_t){walker.pos.x - nx * 0.12F, 0.0F, walker.pos.z - nz * 0.12F}, 0u, NULL) == NAV_OK);
+        CHECK(nav_move(nav, &walker, (nav_vec3_t){walker.pos.x - nx * 0.12F, 0.0F, walker.pos.z - nz * 0.12F}, 0u, NULL));
     }
     const nav_vec3_t contact = walker.pos;
     for (int i = 0; i < 16; ++i) {
@@ -167,7 +167,7 @@ static void test_angled_wall_and_island_pruning(void) {
             0.0F,
             walker.pos.z + (tz * 0.7F - nz * 0.7F) * 0.14F
         };
-        CHECK(nav_move(nav, &walker, push, 0u, NULL) == NAV_OK);
+        CHECK(nav_move(nav, &walker, push, 0u, NULL));
     }
     const float along_wall = (walker.pos.x - contact.x) * tx + (walker.pos.z - contact.z) * tz;
     CHECK(along_wall > 0.9F);
@@ -218,10 +218,17 @@ static void test_multifloor_bridge_and_ramp_corners(void) {
     nav_loc_t walker = {0};
     CHECK(nav_locate(nav, (nav_vec3_t){-4.0F, 0.0F, 0.0F}, (nav_vec3_t){0.5F, 0.5F, 0.5F}, 0u, &walker));
     for (int i = 0; i < 40; ++i) {
-        CHECK(nav_move(nav, &walker, (nav_vec3_t){walker.pos.x + 0.20F, walker.pos.y, 0.0F}, 0u, NULL) == NAV_OK);
+        CHECK(nav_move(nav, &walker, (nav_vec3_t){walker.pos.x + 0.20F, walker.pos.y, 0.0F}, 0u, NULL));
         CHECK(walker.pos.y < 0.5F);
     }
     CHECK(walker.pos.x > 3.0F);
+
+    /* 3D ray picking distinguishes bridge deck (from above) from ground floor (from under bridge). */
+    nav_loc_t pick_top = {0}, pick_bot = {0};
+    CHECK(nav_pick_ray(nav, (nav_vec3_t){0.0F, 8.0F, 0.0F}, (nav_vec3_t){0.0F, -1.0F, 0.0F}, 0u, &pick_top));
+    CHECK(fabsf(pick_top.pos.y - 2.6F) < 0.25F);
+    CHECK(nav_pick_ray(nav, (nav_vec3_t){-3.0F, 1.4F, 0.0F}, (nav_vec3_t){3.0F, -1.4F, 0.0F}, 0u, &pick_bot));
+    CHECK(fabsf(pick_bot.pos.y - 0.0F) < 0.25F);
 
     /* Ramp corner check: start point on slope must not be emitted underfoot even if detail Y differs. */
     CHECK(nav_locate(nav, (nav_vec3_t){0.0F, 1.3F, 4.5F}, (nav_vec3_t){0.5F, 0.8F, 0.5F}, 0u, &on_ramp));
@@ -290,14 +297,16 @@ static void test_tile_seams_gates_and_errors(void) {
     nav_path_t p_open;
     CHECK(nav_find_path(nav, left, right, 0u, &p_open) == NAV_OK);
 
-    /* Closing Gate 0 invalidates a cached path planned while gates were open. */
+    /* Closing Gate 0 moves loc cleanly and invalidates cached corridor planned while gates were open. */
     nav_loc_t stale_probe = left;
-    CHECK(nav_move(nav, &stale_probe, (nav_vec3_t){-4.3F, 0.0F, -2.2F}, g0_closed, &p_open) == NAV_STALE);
+    nav_path_t p_stale = p_open;
+    CHECK(nav_move(nav, &stale_probe, (nav_vec3_t){-4.3F, 0.0F, -2.2F}, g0_closed, &p_stale));
+    CHECK(p_stale.count == 0u);
 
     /* Walk smoothly across tile seam with Gate 0 open. */
     nav_loc_t mover = left;
     for (int step = 0; step < 50; ++step) {
-        CHECK(nav_move(nav, &mover, (nav_vec3_t){mover.pos.x + 0.16F, 0.0F, -2.2F}, 0u, &p_open) == NAV_OK);
+        CHECK(nav_move(nav, &mover, (nav_vec3_t){mover.pos.x + 0.16F, 0.0F, -2.2F}, 0u, &p_open));
     }
     CHECK(mover.pos.x > 1.0F);
 
@@ -316,35 +325,37 @@ static void test_tile_seams_gates_and_errors(void) {
     /* Both closed -> NAV_PARTIAL stopping cleanly before the -2.6 gate boundary. */
     nav_path_t p_blocked;
     CHECK(nav_find_path(nav, left, right, both_closed, &p_blocked) == NAV_PARTIAL);
-    CHECK(p_blocked.partial && p_blocked.target.x < -2.45F);
+    CHECK(p_blocked.target.x < -2.45F);
 
     /* Walking into closed Gate 0 stops strictly outside the -2.6 threshold (never penetrates 0.8 m into door). */
     nav_loc_t outside = left;
     for (int step = 0; step < 30; ++step) {
-        CHECK(nav_move(nav, &outside, (nav_vec3_t){outside.pos.x + 0.20F, 0.0F, -2.2F}, g0_closed, NULL) == NAV_OK);
+        CHECK(nav_move(nav, &outside, (nav_vec3_t){outside.pos.x + 0.20F, 0.0F, -2.2F}, g0_closed, NULL));
     }
     CHECK(outside.pos.x < -2.45F);
 
-    /* Query starting inside a closed gate poly does not return NAV_OK even when from == to. */
+    /* Query starting inside a closed gate poly does not return NAV_OK even when from == to; nav_poly_gates reports Gate 0. */
     nav_loc_t on_gate = {0};
     CHECK(nav_locate(nav, (nav_vec3_t){-2.0F, 0.0F, -2.2F}, (nav_vec3_t){0.5F, 0.5F, 0.5F}, 0u, &on_gate));
+    CHECK((nav_poly_gates(nav, on_gate) & g0_closed) != 0u);
+    CHECK(nav_poly_gates(nav, left) == 0u);
     nav_path_t self_closed;
     CHECK(nav_find_path(nav, on_gate, on_gate, g0_closed, &self_closed) == NAV_NO_PATH);
 
     /* Stale corridor mismatch rejected by nav_find_corners (p_open already advanced to right). */
     CHECK(nav_find_corners(nav, left, &p_open, corners, 32u, &nc) == NAV_STALE);
 
-    /* Cross-instance handle rejection. */
+    /* Cross-instance handle rejection returns NAV_STALE consistently. */
     nav_t *nav2 = nav_create(blob, size, 512u);
     CHECK(nav2 != NULL);
     nav_path_t bad_path;
-    CHECK(nav_find_path(nav2, left, right, 0u, &bad_path) == NAV_NO_PATH);
+    CHECK(nav_find_path(nav2, left, right, 0u, &bad_path) == NAV_STALE);
 
     /* Invalid max_nodes (1..3) is rejected cleanly instead of triggering OOB in Detour hash table. */
     CHECK(nav_create(blob, size, 1u) == NULL);
     CHECK(nav_create(blob, size, 3u) == NULL);
 
-    /* Tiny node pool reports out_of_nodes honestly. */
+    /* Tiny node pool returns NAV_PARTIAL when search exhausts nodes. */
     nav_t *tiny = nav_create(blob, size, 4u);
     CHECK(tiny != NULL);
     nav_loc_t t_left = {0}, t_right = {0};
@@ -352,7 +363,6 @@ static void test_tile_seams_gates_and_errors(void) {
     CHECK(nav_locate(tiny, right.pos, (nav_vec3_t){0.5F, 0.5F, 0.5F}, 0u, &t_right));
     nav_path_t tiny_path;
     CHECK(nav_find_path(tiny, t_left, t_right, g0_closed, &tiny_path) == NAV_PARTIAL);
-    CHECK(tiny_path.out_of_nodes);
 
     /* Malformed header / truncated blob rejected cleanly. */
     uint8_t *bad_blob = (uint8_t *)malloc(size);
