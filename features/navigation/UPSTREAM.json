@@ -1,0 +1,187 @@
+{
+  "name": "Recast & Detour",
+  "origin": "sourced",
+  "repository": "https://github.com/recastnavigation/recastnavigation.git",
+  "revision": "9f4ce64458dfae86e1239c525ddc219c4e9e06f1",
+  "version": "1.6.0-9f4ce64",
+  "license": "Zlib",
+  "copyright": "Copyright (c) 2009 Mikko Mononen memon@inside.org",
+  "licenseFile": "vendor/recastnavigation/License.txt",
+  "selection": [
+    "Detour/Include/",
+    "Detour/Source/",
+    "DetourCrowd/Include/DetourPathCorridor.h",
+    "DetourCrowd/Source/DetourPathCorridor.cpp",
+    "Recast/Include/",
+    "Recast/Source/",
+    "License.txt"
+  ],
+  "modifications": [],
+  "files": [
+    {
+      "path": "Detour/Include/DetourAlloc.h",
+      "bytes": 2718,
+      "sha256": "e3bc48f597da2b12cd43d957c3010f8d87a9321721ba05aae1558bc16bc0dae9"
+    },
+    {
+      "path": "Detour/Include/DetourAssert.h",
+      "bytes": 2358,
+      "sha256": "9bd2144b65348f2995061192ffdc2e658a42cc146478613f4b33b650c42600fc"
+    },
+    {
+      "path": "Detour/Include/DetourCommon.h",
+      "bytes": 20006,
+      "sha256": "142e46f305ad7252a17d0c62dae9f84e951188a5d1567995c1b6929e116152af"
+    },
+    {
+      "path": "Detour/Include/DetourMath.h",
+      "bytes": 784,
+      "sha256": "dd36c5ca3a794ae1c0e42f52b8fa145b98b08c505e55ddc2598ac8a748d33886"
+    },
+    {
+      "path": "Detour/Include/DetourNavMesh.h",
+      "bytes": 32553,
+      "sha256": "1677197e76d0614ab669d6bd1b154f100600e688db7b8a7ba1e2de50293ae813"
+    },
+    {
+      "path": "Detour/Include/DetourNavMeshBuilder.h",
+      "bytes": 6908,
+      "sha256": "b7677316f08c3e2eead50c3430130823726fd379259322fa96b9309f8f6ddb87"
+    },
+    {
+      "path": "Detour/Include/DetourNavMeshQuery.h",
+      "bytes": 31785,
+      "sha256": "b2fcc69061bdacd592a235b8581d001c72708fbc8254d579c463ec857360f50d"
+    },
+    {
+      "path": "Detour/Include/DetourNode.h",
+      "bytes": 4812,
+      "sha256": "fbde19f591f6e75382bb0e0e19e8591c6415c6c1aef79453978840c0986ecbf0"
+    },
+    {
+      "path": "Detour/Include/DetourStatus.h",
+      "bytes": 2772,
+      "sha256": "a82157d29a6ef53dba05628d934c208c60260da31745e8ffd21056669c37a10e"
+    },
+    {
+      "path": "Detour/Source/DetourAlloc.cpp",
+      "bytes": 1565,
+      "sha256": "2d021a2982f55b4f1406fa2e214104e4a1a645d4dffc7c3720d6ffaf95b6dde9"
+    },
+    {
+      "path": "Detour/Source/DetourAssert.cpp",
+      "bytes": 1241,
+      "sha256": "a23593e34e66ab6451653f00729de71ebed5be0f1c83352573d73db302d16a2e"
+    },
+    {
+      "path": "Detour/Source/DetourCommon.cpp",
+      "bytes": 10218,
+      "sha256": "12eb5fb52bf960401ff0ec19efaf784ee305301de8586a8eb16cb79b4deb21dc"
+    },
+    {
+      "path": "Detour/Source/DetourNavMesh.cpp",
+      "bytes": 47086,
+      "sha256": "2f721abc37bfe0157dc8d8fe9159965145233372f3d2d769ad60d39ab0cd25a4"
+    },
+    {
+      "path": "Detour/Source/DetourNavMeshBuilder.cpp",
+      "bytes": 25016,
+      "sha256": "358752f50cedfb86cebb21ecdedc58cde04dac27a9b04e78346f03459c19f6b4"
+    },
+    {
+      "path": "Detour/Source/DetourNavMeshQuery.cpp",
+      "bytes": 108712,
+      "sha256": "18f6fb15492189cce0a8897a1022c07695ea1bedf58936cf20cffe497e1d35ed"
+    },
+    {
+      "path": "Detour/Source/DetourNode.cpp",
+      "bytes": 5084,
+      "sha256": "464b86a04dbd55138fdcb909e57d52c0575603f2a21fc6495ff40c572e06c1c8"
+    },
+    {
+      "path": "DetourCrowd/Include/DetourPathCorridor.h",
+      "bytes": 7649,
+      "sha256": "e6b4b598cdc9cff01f089bc36ac0535dfc17c78ac3d981c6f2c16ed907382a47"
+    },
+    {
+      "path": "DetourCrowd/Source/DetourPathCorridor.cpp",
+      "bytes": 18454,
+      "sha256": "f87335bbe070afe00237514ceef5d084541839ec7a27f49ca092e35b8d42268b"
+    },
+    {
+      "path": "License.txt",
+      "bytes": 877,
+      "sha256": "ffad87821cce7cfd3be00b63ffadd01b04e83a4c6a0bcc68f06362ffd42d705e"
+    },
+    {
+      "path": "Recast/Include/Recast.h",
+      "bytes": 64456,
+      "sha256": "c15a2eac4cfa2a095b5c918c14894b937cc7cc9a9ce7957bdbeb94bee00b2074"
+    },
+    {
+      "path": "Recast/Include/RecastAlloc.h",
+      "bytes": 13436,
+      "sha256": "deff7cba704b30dba30aead1a2486f34791ba1c5516867297a0b122634e4e421"
+    },
+    {
+      "path": "Recast/Include/RecastAssert.h",
+      "bytes": 2259,
+      "sha256": "74ca1a74e0ce250a08ff53c409f3b9604061a6a4fdcd65a18260eb8d7bfde882"
+    },
+    {
+      "path": "Recast/Source/Recast.cpp",
+      "bytes": 14114,
+      "sha256": "b4537899945b88f5d3c21006b95a9184b906746f5d1508dc4984febf25e6a2a1"
+    },
+    {
+      "path": "Recast/Source/RecastAlloc.cpp",
+      "bytes": 1596,
+      "sha256": "12cee9681861cd64c04f353311851adff87de0ce5d4bc8a9c7aa912202cef628"
+    },
+    {
+      "path": "Recast/Source/RecastArea.cpp",
+      "bytes": 25409,
+      "sha256": "5f42155802d733d0636429fec86bf32c8e68c39169d1c4701d149440f9c3bdad"
+    },
+    {
+      "path": "Recast/Source/RecastAssert.cpp",
+      "bytes": 1217,
+      "sha256": "515034e3808e5f8d66fe2dfffa05b02a1c2c1d8b99ca5bd7136df09c983c9845"
+    },
+    {
+      "path": "Recast/Source/RecastContour.cpp",
+      "bytes": 31456,
+      "sha256": "9aac3766ca4b8cda20e3bdeab9f8772d538229d6e9549be724baacab7718f360"
+    },
+    {
+      "path": "Recast/Source/RecastFilter.cpp",
+      "bytes": 7760,
+      "sha256": "fd01a0e84f1e6eceb6e253540c1d7c58edae3411baf423302b8b024a4b196bb9"
+    },
+    {
+      "path": "Recast/Source/RecastLayers.cpp",
+      "bytes": 18242,
+      "sha256": "f2ecd3f033d9734338af8d5ab919bf211ff97e28da44ab5fc4932ec057437f8f"
+    },
+    {
+      "path": "Recast/Source/RecastMesh.cpp",
+      "bytes": 43756,
+      "sha256": "0e06cbe9435bd1b6e111eee5d9b0953858e815e9f0687f03c1e7d00889349914"
+    },
+    {
+      "path": "Recast/Source/RecastMeshDetail.cpp",
+      "bytes": 41591,
+      "sha256": "167cb66c9f92f36d45021ecd86cb357de8b3ed3a22a604ae65cdeb07ce7e6ab9"
+    },
+    {
+      "path": "Recast/Source/RecastRasterization.cpp",
+      "bytes": 18788,
+      "sha256": "04e6b0e941258401dc9ac1b1b957492b06c5c8bd2e5153b3de3680415ba48b3f"
+    },
+    {
+      "path": "Recast/Source/RecastRegion.cpp",
+      "bytes": 47976,
+      "sha256": "4f326cad56396186bca95e8a2e388b944d6f44081886173e44246c0af090b9e6"
+    }
+  ]
+}
