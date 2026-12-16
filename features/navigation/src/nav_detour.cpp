@@ -98,7 +98,7 @@ nav_t *nav_create(const void *blob, uint32_t size, uint32_t max_nodes) {
         return NULL;
     }
     const uint32_t nodes = (max_nodes == 0u) ? 512u : max_nodes;
-    if (nodes > 65535u) {
+    if (nodes < 4u || nodes > 65535u) {
         return NULL;
     }
 

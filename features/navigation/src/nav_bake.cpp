@@ -63,14 +63,17 @@ bool valid_convex_gate_xz(const float verts[8][2], uint32_t n) {
     bool pos = false, neg = false;
     for (uint32_t i = 0u; i < n; ++i) {
         const uint32_t j = (i + 1u) % n;
-        const uint32_t k = (i + 2u) % n;
         area2 += verts[i][0] * verts[j][1] - verts[j][0] * verts[i][1];
-        const float ex1 = verts[j][0] - verts[i][0], ez1 = verts[j][1] - verts[i][1];
-        const float ex2 = verts[k][0] - verts[j][0], ez2 = verts[k][1] - verts[j][1];
-        const float cross = ex1 * ez2 - ez1 * ex2;
-        if (cross > 1e-5F) { pos = true; }
-        else if (cross < -1e-5F) { neg = true; }
-        if (pos && neg) { return false; }
+        const float ex = verts[j][0] - verts[i][0], ez = verts[j][1] - verts[i][1];
+        if (hypotf(ex, ez) < 1e-5F) { return false; }
+        /* Check every other vertex against every directed edge so self-intersecting stars fail. */
+        for (uint32_t k = 0u; k < n; ++k) {
+            if (k == i || k == j) { continue; }
+            const float cross = ex * (verts[k][1] - verts[i][1]) - ez * (verts[k][0] - verts[i][0]);
+            if (cross > 1e-5F) { pos = true; }
+            else if (cross < -1e-5F) { neg = true; }
+            if (pos && neg) { return false; }
+        }
     }
     return fabsf(area2) > 1e-4F;
 }
@@ -203,14 +206,28 @@ bool build_tile(BakeContext &ctx,
     }
 
     for (uint32_t g = 0u; g < gate_count; ++g) {
+        if (gates[g].max_y < rc.bmin[1] || gates[g].min_y > rc.bmax[1]) { continue; }
         float poly_verts[8 * 3];
+        float gminx = gates[g].verts_xz[0][0], gmaxx = gminx;
+        float gminz = gates[g].verts_xz[0][1], gmaxz = gminz;
         for (uint32_t v = 0u; v < gates[g].vert_count; ++v) {
-            poly_verts[v * 3 + 0] = gates[g].verts_xz[v][0];
+            const float vx = gates[g].verts_xz[v][0];
+            const float vz = gates[g].verts_xz[v][1];
+            if (vx < gminx) { gminx = vx; }
+            if (vx > gmaxx) { gmaxx = vx; }
+            if (vz < gminz) { gminz = vz; }
+            if (vz > gmaxz) { gmaxz = vz; }
+            poly_verts[v * 3 + 0] = vx;
             poly_verts[v * 3 + 1] = gates[g].min_y;
-            poly_verts[v * 3 + 2] = gates[g].verts_xz[v][1];
+            poly_verts[v * 3 + 2] = vz;
         }
+        if (gmaxx < rc.bmin[0] || gminx > rc.bmax[0] || gmaxz < rc.bmin[2] || gminz > rc.bmax[2]) {
+            continue;
+        }
+        const float gy0 = fmaxf(gates[g].min_y, rc.bmin[1]);
+        const float gy1 = fminf(gates[g].max_y, rc.bmax[1]);
         rcMarkConvexPolyArea(&ctx, poly_verts, (int)gates[g].vert_count,
-                             gates[g].min_y, gates[g].max_y,
+                             gy0, gy1,
                              (unsigned char)(1u + gates[g].gate_id), *chf.ptr);
     }
 
@@ -497,8 +514,9 @@ bool nav_bake(const nav_bake_config_t *cfg, const nav_bake_input_t *in,
             return false;
         }
         for (uint32_t v = 0u; v < gate->vert_count && v < 8u; ++v) {
-            if (!isfinite(gate->verts_xz[v][0]) || !isfinite(gate->verts_xz[v][1])) {
-                set_err(err_buf, err_cap, "non-finite vertex in gate %u", gate->gate_id);
+            const float gx = gate->verts_xz[v][0], gz = gate->verts_xz[v][1];
+            if (!isfinite(gx) || !isfinite(gz) || fabsf(gx) > 1e5F || fabsf(gz) > 1e5F) {
+                set_err(err_buf, err_cap, "non-finite or out-of-range vertex in gate %u", gate->gate_id);
                 return false;
             }
         }
@@ -547,16 +565,22 @@ bool nav_bake(const nav_bake_config_t *cfg, const nav_bake_input_t *in,
     }
 
     const float ch = fmaxf(0.02F, cfg->cell_size * 0.5F);
-    const float y_span = (bmax[1] + cfg->agent_height + ch) - (bmin[1] - ch);
-    if (!isfinite(y_span) || y_span / ch >= (float)RC_SPAN_MAX_HEIGHT) {
-        set_err(err_buf, err_cap, "vertical span exceeds Recast heightfield limit");
+    const double walk_h_cells = ceil((double)cfg->agent_height / (double)ch - 1e-5);
+    const double walk_c_cells = floor((double)cfg->agent_max_climb / (double)ch + 1e-5);
+    const double max_edge_cells = round(6.0 / (double)cfg->cell_size);
+    const double y_span = ((double)bmax[1] + (double)cfg->agent_height + (double)ch) - ((double)bmin[1] - (double)ch);
+    if (!isfinite(y_span) || y_span / (double)ch >= (double)RC_SPAN_MAX_HEIGHT ||
+        walk_h_cells >= (double)RC_SPAN_MAX_HEIGHT || walk_c_cells >= (double)RC_SPAN_MAX_HEIGHT ||
+        max_edge_cells > 65535.0) {
+        set_err(err_buf, err_cap, "vertical or voxel config parameters exceed Recast integer bounds");
         return false;
     }
 
+    /* Recast rcErodeWalkableArea casts (radius * 2) to unsigned char, so radius > 127 wraps and disables erosion. */
     const double radius_cells = ceil((double)cfg->agent_radius / (double)cfg->cell_size - 1e-5);
     const double raw_tile_cells = round((double)cfg->tile_size / (double)cfg->cell_size);
-    if (radius_cells > 1024.0 || raw_tile_cells > 4096.0) {
-        set_err(err_buf, err_cap, "tile or radius voxel dimensions exceed safe bounds");
+    if (radius_cells > 127.0 || raw_tile_cells > 4096.0) {
+        set_err(err_buf, err_cap, "tile or radius voxel dimensions exceed safe bounds (max radius = 127 cells)");
         return false;
     }
     const int walkable_radius = (int)radius_cells;

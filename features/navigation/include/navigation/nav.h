@@ -69,7 +69,7 @@ bool nav_locate(nav_t *nav, nav_vec3_t point, nav_vec3_t half_extents,
 
 bool nav_sample_height(nav_t *nav, nav_loc_t *loc);
 
-/* Slides along connected walkable polygons, updates Y height, and splices an optional corridor. */
+/* Short-step surface slide (Detour 64-node local pool): updates Y and splices an optional corridor. */
 nav_result_t nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
                       uint16_t closed_gates, nav_path_t *opt_path);
 

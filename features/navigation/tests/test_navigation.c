@@ -340,6 +340,10 @@ static void test_tile_seams_gates_and_errors(void) {
     nav_path_t bad_path;
     CHECK(nav_find_path(nav2, left, right, 0u, &bad_path) == NAV_NO_PATH);
 
+    /* Invalid max_nodes (1..3) is rejected cleanly instead of triggering OOB in Detour hash table. */
+    CHECK(nav_create(blob, size, 1u) == NULL);
+    CHECK(nav_create(blob, size, 3u) == NULL);
+
     /* Tiny node pool reports out_of_nodes honestly. */
     nav_t *tiny = nav_create(blob, size, 4u);
     CHECK(tiny != NULL);
@@ -392,6 +396,33 @@ static void test_tile_seams_gates_and_errors(void) {
     touch[1].verts_xz[1][1] = -0.5F;
     CHECK(!nav_bake(&cfg, &touch_in, &tblob, &tsize, err, sizeof(err)));
     CHECK(tblob == NULL && err[0] != '\0');
+
+    /* Self-intersecting 5-point star gate (0,2,4,1,3) is rejected as non-convex. */
+    nav_bake_gate_t star = {0};
+    star.gate_id = 0u; star.vert_count = 5u; star.min_y = -0.5F; star.max_y = 2.0F;
+    const int order[5] = {0, 2, 4, 1, 3};
+    for (int i = 0; i < 5; ++i) {
+        const float a = (float)order[i] * 2.0F * 3.14159265F / 5.0F;
+        star.verts_xz[i][0] = cosf(a);
+        star.verts_xz[i][1] = sinf(a);
+    }
+    nav_bake_input_t star_in = touch_in;
+    star_in.gates = &star;
+    star_in.gate_count = 1u;
+    CHECK(!nav_bake(&cfg, &star_in, &tblob, &tsize, err, sizeof(err)));
+
+    /* Erosion radius >= 128 cells is rejected (Recast wraps radius*2 in unsigned char). */
+    nav_bake_config_t huge_r = cfg;
+    huge_r.agent_radius = cfg.cell_size * 128.0F;
+    nav_bake_input_t plain_in = touch_in;
+    plain_in.gates = NULL;
+    plain_in.gate_count = 0u;
+    CHECK(!nav_bake(&huge_r, &plain_in, &tblob, &tsize, err, sizeof(err)));
+
+    /* Huge float climb that would overflow int conversion is rejected cleanly. */
+    nav_bake_config_t huge_c = cfg;
+    huge_c.agent_max_climb = 1e30F;
+    CHECK(!nav_bake(&huge_c, &plain_in, &tblob, &tsize, err, sizeof(err)));
     mesh_free(&open_floor);
 
     nav_destroy(tiny);
