@@ -247,6 +247,9 @@ static bool ray_tri_hit(const float orig[3], const float dir[3],
     };
     const float det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
     if (fabsf(det) < 1e-7F) { return false; }
+    /* Winding-independent top-side filter: reject rays hitting walkable surfaces from underneath. */
+    const float ny = e1[2] * e2[0] - e1[0] * e2[2];
+    if (ny * det <= 0.0F) { return false; }
     const float inv_det = 1.0F / det;
     const float tv[3] = {orig[0] - v0[0], orig[1] - v0[1], orig[2] - v0[2]};
     const float u = (tv[0] * p[0] + tv[1] * p[1] + tv[2] * p[2]) * inv_det;
@@ -357,6 +360,13 @@ bool nav_pick_ray(nav_t *nav, nav_vec3_t origin, nav_vec3_t dir,
     };
     out_loc->poly = (uint32_t)best_ref;
     out_loc->nav_id = nav->id;
+    if (!nav_sample_height(nav, out_loc)) {
+        const float hit_pos[3] = {out_loc->pos.x, out_loc->pos.y, out_loc->pos.z};
+        float closest[3] = {hit_pos[0], hit_pos[1], hit_pos[2]};
+        if (dtStatusSucceed(nav->query->closestPointOnPoly(best_ref, hit_pos, closest, NULL))) {
+            out_loc->pos = nav_vec3_t{closest[0], closest[1], closest[2]};
+        }
+    }
     return true;
 }
 
@@ -369,6 +379,9 @@ bool nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
     const float sp[3] = {loc->pos.x, loc->pos.y, loc->pos.z};
     const float ep[3] = {target.x, target.y, target.z};
     const dtQueryFilter filter = make_filter(closed_gates);
+    if (!poly_passes_filter(nav, loc->poly, filter)) {
+        return false;
+    }
 
     enum { MAX_VISITED = 64 };
     dtPolyRef visited[MAX_VISITED];
@@ -399,7 +412,7 @@ bool nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
     if (!nav_sample_height(nav, loc)) {
         float closest[3] = {res_pos[0], res_pos[1], res_pos[2]};
         if (dtStatusSucceed(nav->query->closestPointOnPoly((dtPolyRef)loc->poly, res_pos, closest, NULL))) {
-            loc->pos.y = closest[1];
+            loc->pos = nav_vec3_t{closest[0], closest[1], closest[2]};
         }
     }
 
@@ -558,10 +571,7 @@ bool nav_raycast(nav_t *nav, nav_loc_t from, nav_vec3_t to,
 
     const bool truncated = dtStatusDetail(st, DT_PARTIAL_RESULT) || dtStatusDetail(st, DT_BUFFER_TOO_SMALL);
     out_hit->truncated = truncated;
-    /* Ignore boundary grazing within 2.5 cm of the ray endpoint so an actor flush against a wall stays visible. */
-    const float ray_len_2d = hypotf(to.x - from.pos.x, to.z - from.pos.z);
-    const bool edge_endpoint = !truncated && (hit.t < 1.0F) && ((1.0F - hit.t) * ray_len_2d < 0.025F);
-    out_hit->hit = !truncated && (hit.t < 1.0F) && !edge_endpoint;
+    out_hit->hit = !truncated && (hit.t < 1.0F);
     out_hit->t = out_hit->hit ? hit.t : (truncated ? hit.t : 1.0F);
     out_hit->normal = nav_vec3_t{hit.hitNormal[0], hit.hitNormal[1], hit.hitNormal[2]};
     out_hit->last_poly = (hit.pathCount > 0) ? (uint32_t)visited[hit.pathCount - 1] : from.poly;

@@ -74,7 +74,8 @@ uint16_t nav_poly_gates(const nav_t *nav, nav_loc_t loc);
 bool nav_pick_ray(nav_t *nav, nav_vec3_t origin, nav_vec3_t dir,
                   uint16_t closed_gates, nav_loc_t *out_loc);
 
-/* Short-step surface slide (Detour 64-node local pool): returns false only if loc is invalid/unmoved.
+/* Short-step surface slide (Detour 64-node local pool): returns true on valid step (including zero displacement);
+   returns false only on invalid/stale loc or closed-gate start, leaving *loc untouched.
    If opt_path is provided and becomes desynced with loc or closed_gates, opt_path->count is cleared to 0. */
 bool nav_move(nav_t *nav, nav_loc_t *loc, nav_vec3_t target,
               uint16_t closed_gates, nav_path_t *opt_path);
