@@ -49,6 +49,9 @@ struct BakedTile {
     dtTileRef ref;
 };
 
+#if defined(__clang__) || defined(__GNUC__)
+__attribute__((format(printf, 3, 4)))
+#endif
 void set_err(char *buf, uint32_t cap, const char *fmt, ...) {
     if (buf == NULL || cap == 0u) { return; }
     va_list args;
@@ -373,7 +376,7 @@ bool prune_and_validate(BakedTile *tiles, uint32_t tile_count,
                 free(visited);
                 free(queue);
                 set_err(err_buf, err_cap, "seed %u (%.2f, %.2f, %.2f) is outside walkable navmesh",
-                        s, pt[0], pt[1], pt[2]);
+                        s, (double)pt[0], (double)pt[1], (double)pt[2]);
                 return false;
             }
             unsigned int salt = 0u, it = 0u, ip = 0u;
