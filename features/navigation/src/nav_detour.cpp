@@ -41,7 +41,8 @@ static bool poly_passes_filter(const nav_t *nav, uint32_t poly, const dtQueryFil
     if (dtStatusFailed(nav->mesh->getTileAndPolyByRef((dtPolyRef)poly, &tile, &p))) {
         return false;
     }
-    return filter.passFilter((dtPolyRef)poly, tile, p);
+    return (p->flags & filter.getIncludeFlags()) != 0u &&
+           (p->flags & filter.getExcludeFlags()) == 0u;
 }
 
 static int merge_corridor_start(dtPolyRef *path, int npath, int max_path,
