@@ -4,17 +4,23 @@
 #error "audio_backend_web.c is only for Emscripten builds"
 #endif
 
+#if defined(AUDIO_CORE_WEB_NO_STREAM) && AUDIO_CORE_WEB_NO_STREAM
+#define AUDIO_WEB_NO_STREAM 1
+#include "core/nt_assert.h"
+#else
+#define AUDIO_WEB_NO_STREAM 0
 /* The streamed-track decoder: miniaudio built without devices, threads or
    engine. It lives in this translation unit so the web build keeps its one
    source file and consumers need no new wiring. Tracks decode through dr_mp3
    directly: the browser takes PCM at the track's own rate and channels, so
    ma_decoder's format, channel and rate converters would only pass it through. */
 #include "audio_miniaudio_impl.c"
-
-#include <emscripten.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#endif
+
+#include <emscripten.h>
 
 extern int audio_web_init(void);
 extern void audio_web_shutdown(void);
@@ -32,6 +38,8 @@ extern void audio_web_set_enabled(int enabled);
 extern void audio_web_set_paused(int paused);
 extern int audio_web_user_gesture(void);
 extern int audio_web_is_unlocked(void);
+
+#if !AUDIO_WEB_NO_STREAM
 extern uint32_t audio_web_stream_open(int ready);
 extern double audio_web_now(void);
 extern int audio_web_stream_buffered_frames(uint32_t voice);
@@ -252,18 +260,6 @@ static void stream_park_check(audio_web_stream_voice_t *stream) {
     stream->parked = true;
 }
 
-bool audio_core_backend_init(void) { return audio_web_init() != 0; }
-
-void audio_core_backend_shutdown(void) {
-    for (uint32_t i = 0; i < AUDIO_WEB_STREAM_VOICES; ++i) {
-        if (s_stream_voices[i] != NULL) stream_voice_release(&s_stream_voices[i]);
-    }
-    for (uint32_t i = 0; i < AUDIO_WEB_STREAM_CLIPS; ++i) {
-        if (s_stream_clips[i].clip != 0) stream_clip_release(&s_stream_clips[i]);
-    }
-    audio_web_shutdown();
-}
-
 static void streams_update(void) {
     const double began = emscripten_get_now();
     const double now = audio_web_now();
@@ -297,22 +293,48 @@ static void streams_update(void) {
     }
 }
 
-void audio_core_backend_update(void) {
-    audio_web_update();
-    streams_update();
-}
-
 /* The web runtime's timer calls this when frames stop coming while the page
    still plays sound (a throttled or offscreen frame), so streams keep their
    lookahead without the game loop. */
 void audio_core_web_pump(void);
 EMSCRIPTEN_KEEPALIVE void audio_core_web_pump(void) { streams_update(); }
+#else
+void audio_core_web_pump(void);
+EMSCRIPTEN_KEEPALIVE void audio_core_web_pump(void) {}
+#endif
+
+bool audio_core_backend_init(void) { return audio_web_init() != 0; }
+
+void audio_core_backend_shutdown(void) {
+#if !AUDIO_WEB_NO_STREAM
+    for (uint32_t i = 0; i < AUDIO_WEB_STREAM_VOICES; ++i) {
+        if (s_stream_voices[i] != NULL) stream_voice_release(&s_stream_voices[i]);
+    }
+    for (uint32_t i = 0; i < AUDIO_WEB_STREAM_CLIPS; ++i) {
+        if (s_stream_clips[i].clip != 0) stream_clip_release(&s_stream_clips[i]);
+    }
+#endif
+    audio_web_shutdown();
+}
+
+void audio_core_backend_update(void) {
+    audio_web_update();
+#if !AUDIO_WEB_NO_STREAM
+    streams_update();
+#endif
+}
 
 uint32_t audio_core_backend_decode_begin(const void *bytes, uint32_t size) {
     return audio_web_decode_begin(bytes, size);
 }
 
 uint32_t audio_core_backend_stream_open(const void *bytes, uint32_t size) {
+#if AUDIO_WEB_NO_STREAM
+    (void)bytes;
+    (void)size;
+    NT_ASSERT(false && "audio_clip_stream disabled by AUDIO_CORE_WEB_NO_STREAM");
+    return 0;
+#else
     audio_web_stream_clip_t *entry = NULL;
     for (uint32_t i = 0; i < AUDIO_WEB_STREAM_CLIPS && entry == NULL; ++i) {
         if (s_stream_clips[i].clip == 0) entry = &s_stream_clips[i];
@@ -333,6 +355,7 @@ uint32_t audio_core_backend_stream_open(const void *bytes, uint32_t size) {
     memcpy(encoded, bytes, size);
     *entry = (audio_web_stream_clip_t){.clip = clip, .encoded = encoded, .size = size};
     return clip;
+#endif
 }
 
 uint32_t audio_core_backend_decode_state(uint32_t clip) {
@@ -340,6 +363,7 @@ uint32_t audio_core_backend_decode_state(uint32_t clip) {
 }
 
 void audio_core_backend_clip_destroy(uint32_t clip) {
+#if !AUDIO_WEB_NO_STREAM
     audio_web_stream_clip_t *entry = stream_clip(clip);
     /* A stream voice decodes from its clip's encoded bytes, so none may
        outlive the clip. */
@@ -350,17 +374,20 @@ void audio_core_backend_clip_destroy(uint32_t clip) {
         }
     }
     if (entry != NULL) stream_clip_release(entry);
+#endif
     audio_web_clip_destroy(clip);
 }
 
 uint32_t audio_core_backend_voice_play(uint32_t clip, uint32_t bus, float gain, bool loop) {
     const uint32_t voice = audio_web_voice_play(clip, bus, gain, loop ? 1 : 0);
+#if !AUDIO_WEB_NO_STREAM
     const audio_web_stream_clip_t *entry = stream_clip(clip);
     if (voice == 0 || entry == NULL) return voice;
     if (!stream_voice_start(voice, entry, loop, gain)) {
         audio_web_voice_stop(voice);
         return 0;
     }
+#endif
     return voice;
 }
 
@@ -370,12 +397,15 @@ bool audio_core_backend_voice_active(uint32_t voice) {
 
 void audio_core_backend_voice_stop(uint32_t voice) {
     audio_web_voice_stop(voice);
+#if !AUDIO_WEB_NO_STREAM
     audio_web_stream_voice_t **entry = stream_voice(voice);
     if (entry != NULL) stream_voice_release(entry);
+#endif
 }
 
 void audio_core_backend_voice_set_gain(uint32_t voice, float gain) {
     audio_web_voice_set_gain(voice, gain);
+#if !AUDIO_WEB_NO_STREAM
     audio_web_stream_voice_t **entry = stream_voice(voice);
     if (entry == NULL) return;
     audio_web_stream_voice_t *stream = *entry;
@@ -389,6 +419,7 @@ void audio_core_backend_voice_set_gain(uint32_t voice, float gain) {
     } else if (stream->muted_since < 0.0) {
         stream->muted_since = audio_web_now();
     }
+#endif
 }
 
 void audio_core_backend_voice_set_pitch(uint32_t voice, float pitch) { audio_web_voice_set_pitch(voice, pitch); }

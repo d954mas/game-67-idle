@@ -200,6 +200,10 @@ Why this web path, measured on a game's music tracks (32 kHz mono MP3,
   each segment is primed and resampled on its own, so the joins click unless
   the frames overlap and are trimmed. That trimming depends on the browser's
   decoder.
+- Games that only use `audio_clip_load()` on the web (short loops or SFX-only)
+  may define `AUDIO_CORE_WEB_NO_STREAM=1` to omit `miniaudio`/`dr_mp3` from
+  `audio_backend_web.c` (saving ~39 KB of linked WASM code+data; calling
+  `audio_clip_stream()` then asserts in debug and returns 0 in release).
 
 ## Validation
 

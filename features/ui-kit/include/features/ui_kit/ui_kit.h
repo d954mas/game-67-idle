@@ -176,6 +176,9 @@ bool ui_kit_button(nt_ui_context_t *ctx, const char *id, const char *label, ui_k
 // The same with an icon before the label; `label` NULL makes it icon-only.
 bool ui_kit_icon_button(nt_ui_context_t *ctx, const char *id, nt_atlas_region_ref_t *icon, const char *label,
                         ui_kit_button_kind_t kind, bool enabled, Clay_SizingAxis w, Clay_SizingAxis h);
+// Pure interaction read (hovered, pressed, hold_secs, ...) for a button emitted
+// by ui_kit_button / ui_kit_icon_button under `id`.
+nt_ui_interaction_t ui_kit_button_interaction(nt_ui_context_t *ctx, const char *id);
 
 // The round dismiss mobile players look for: a `hit`-sized neutral circle
 // with the kit's close glyph in ink, or `label` (the cross the consumer's font

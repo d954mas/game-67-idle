@@ -485,13 +485,16 @@ const nt_ui_label_style_t *ui_kit_button_label_style(ui_kit_button_kind_t kind) 
     return kind == UI_KIT_BUTTON_NEUTRAL ? &g_ui_theme.button_label : &g_ui_theme.button_label_action;
 }
 
+static uint32_t button_plate_id(const char *id) {
+    return nt_ui_child_id(nt_ui_id(id), "plate");
+}
+
 static bool button_with(nt_ui_context_t *ctx, const char *id, nt_atlas_region_ref_t *icon, const char *label,
                         ui_kit_button_kind_t kind, bool enabled, Clay_SizingAxis w, Clay_SizingAxis h) {
     const ui_metrics_t m = ui_metrics();
-    const uint32_t base = nt_ui_id(id);
     bool clicked = false;
     CLAY({.id = element_id(id), .layout = {.sizing = {w, h}}}) {
-        ui_kit_button_begin(ctx, nt_ui_child_id(base, "plate"), ui_kit_button_style(kind), enabled);
+        ui_kit_button_begin(ctx, button_plate_id(id), ui_kit_button_style(kind), enabled);
         // The content keeps its own side room, so a button sized to its label
         // never sets the glyphs against the rim.
         CLAY({.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)},
@@ -519,6 +522,10 @@ bool ui_kit_button(nt_ui_context_t *ctx, const char *id, const char *label, ui_k
 bool ui_kit_icon_button(nt_ui_context_t *ctx, const char *id, nt_atlas_region_ref_t *icon, const char *label,
                         ui_kit_button_kind_t kind, bool enabled, Clay_SizingAxis w, Clay_SizingAxis h) {
     return button_with(ctx, id, icon, label, kind, enabled, w, h);
+}
+
+nt_ui_interaction_t ui_kit_button_interaction(nt_ui_context_t *ctx, const char *id) {
+    return nt_ui_query_interaction(ctx, button_plate_id(id));
 }
 
 bool ui_kit_close_button(nt_ui_context_t *ctx, const char *id, const char *label) {
