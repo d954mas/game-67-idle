@@ -3,37 +3,7 @@ import test from "node:test";
 
 import { analyzeNtpackBuffer, formatAnalysisText, parseArgs } from "../ntpack_cli.mjs";
 
-const PACK_HEADER_SIZE = 32;
-const ENTRY_SIZE = 24;
-
-function buildPack(assets) {
-  const dataStart = PACK_HEADER_SIZE + assets.length * ENTRY_SIZE;
-  let cursor = Math.ceil(dataStart / 8) * 8;
-  const placed = assets.map((asset) => {
-    if (asset.aliasOf != null) return asset;
-    const offset = cursor;
-    cursor = Math.ceil((offset + asset.data.length) / 4) * 4;
-    return { ...asset, offset };
-  });
-  const bytes = new Uint8Array(cursor);
-  const view = new DataView(bytes.buffer);
-  view.setUint32(0, 0x4b41504e, true);
-  view.setUint16(8, 3, true);
-  view.setUint16(10, placed.length, true);
-  view.setUint32(12, dataStart, true);
-  view.setUint32(16, bytes.length, true);
-  placed.forEach((asset, index) => {
-    const source = asset.aliasOf != null ? placed[asset.aliasOf] : asset;
-    const at = PACK_HEADER_SIZE + index * ENTRY_SIZE;
-    view.setBigUint64(at, asset.id, true);
-    view.setUint32(at + 8, source.offset, true);
-    view.setUint32(at + 12, source.data.length, true);
-    view.setUint16(at + 16, asset.aliasOf != null ? asset.aliasOf : index, true);
-    view.setUint8(at + 18, asset.type);
-    if (asset.aliasOf == null) bytes.set(asset.data, asset.offset);
-  });
-  return bytes;
-}
+import { buildPack } from "./ntpack_fixture.mjs";
 
 test("analyzeNtpackBuffer reports unique entries, exact raw totals, and isolated Brotli", () => {
   const pack = buildPack([

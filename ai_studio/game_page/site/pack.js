@@ -353,7 +353,6 @@
       const tr = document.createElement("tr");
       const notes = [];
       if (entry.dupOfIndex != null) notes.push(`dup of #${entry.dupOfIndex}`);
-      if (!entry.inBounds) notes.push("OUT OF BOUNDS");
       tr.append(
         cell(String(entry.index)),
         cell(entry.name),
@@ -419,8 +418,7 @@
     const gzTotal = (dump.entries || []).reduce((sum, entry) => sum + (entry.gzBytes || 0), 0);
     byId("packSubtitle").textContent =
       `${dump.game.id} · ${formatBytes(dump.pack.bytes)} (gz ~${formatBytes(gzTotal)}) · ` +
-      `${dump.header ? dump.header.assetCount : 0} assets · pack v${dump.header ? dump.header.version : "?"}`
-      + (dump.truncated ? " · FILE TRUNCATED" : "");
+      `${dump.header ? dump.header.assetCount : 0} assets · pack v${dump.header ? dump.header.version : "?"}`;
     if (dump.error) return fail(dump.error);
     byId("packSummaryNote").textContent = dump.pack.namesFrom
       ? `Names resolved from ${dump.pack.namesFrom}. Chips filter by type.`

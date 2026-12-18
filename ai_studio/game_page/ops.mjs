@@ -373,7 +373,7 @@ export function getPackEntryData(root, gameId, relPath, index) {
   if (!context) return null;
   const { buffer, dump } = loadPack(context);
   const entry = dump.entries?.[Number(index)];
-  if (!entry || !entry.inBounds) return null;
+  if (!entry) return null;
   return {
     entry,
     bytes: buffer.subarray(entry.offset, entry.offset + entry.size),

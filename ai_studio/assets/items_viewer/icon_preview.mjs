@@ -8,6 +8,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { readPackIndex } from "../../game_tools/ntpack_format.mjs";
 
 // Presets tried in order (spec §3b). game_assets.h is written to ONE shared
 // path regardless of which preset triggered the build (CMakeLists' HEADER_DIR
@@ -16,14 +17,10 @@ import { join } from "node:path";
 // is what actually decides which preset's pack gets read.
 export const ICON_PRESETS = ["native-debug", "devapi-debug"];
 
-const NT_PACK_MAGIC = 0x4b41504e; // "NPAK" LE (nt_pack_format.h)
-const NT_PACK_VERSION = 3;
 const NT_ATLAS_MAGIC = 0x534c5441; // "ATLS" LE (nt_atlas_format.h)
 const NT_ATLAS_VERSION = 8;
 const NT_ASSET_ATLAS = 6; // nt_asset_type_t
 
-const PACK_HEADER_SIZE = 32; // NtPackHeader
-const ASSET_ENTRY_SIZE = 24; // NtAssetEntry
 const ATLAS_HEADER_SIZE = 32; // NtAtlasHeader
 const ATLAS_REGION_SIZE = 48; // NtAtlasRegion (v8)
 const ATLAS_POSITION_SIZE = 8; // float[2]
@@ -43,37 +40,16 @@ export const ICON_LIMITS = Object.freeze({
   maxImagePixels: 32 * 1024 * 1024,
 });
 
-// Parse NtPackHeader + NtAssetEntry[] and, for EVERY asset_type==NT_ASSET_ATLAS
-// entry (spec §3b step 2 -- the template pack has TWO atlases, `ui` then
-// `icons`; stopping at the first entry would silently drop every icon region),
-// the NtAtlasRegion[]/NtAtlasUv[] rect data. Version-assert FIRST (spec §3b
-// step 0): a pack/atlas version this parser was not written against returns a
-// `reason` instead of guessing at a since-changed byte layout.
+// Read every atlas. A UI atlas can precede the item icons in the same pack.
 export function parsePackBuffer(buf) {
-  if (buf.length < PACK_HEADER_SIZE) return { reason: "pack file too small to contain a header" };
+  let pack;
+  try {
+    pack = readPackIndex(buf, { maxAssetCount: ICON_LIMITS.maxAssetCount });
+  } catch (error) {
+    return { reason: error.message };
+  }
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-
-  const magic = dv.getUint32(0, true);
-  const packVersion = dv.getUint16(8, true);
-  const assetCount = dv.getUint16(10, true);
-  if (magic !== NT_PACK_MAGIC) return { reason: "pack format newer than viewer (bad pack magic)" };
-  if (packVersion !== NT_PACK_VERSION) {
-    return { reason: `pack format newer than viewer (pack v${packVersion}, viewer supports v${NT_PACK_VERSION})` };
-  }
-  if (assetCount > ICON_LIMITS.maxAssetCount) return { reason: "pack asset count exceeds viewer cap" };
-  if (PACK_HEADER_SIZE + assetCount * ASSET_ENTRY_SIZE > buf.length) {
-    return { reason: "pack asset table exceeds file bounds" };
-  }
-
-  const atlasEntries = [];
-  for (let i = 0; i < assetCount; i++) {
-    const off = PACK_HEADER_SIZE + i * ASSET_ENTRY_SIZE;
-    if (dv.getUint8(off + 18) !== NT_ASSET_ATLAS) continue;
-    atlasEntries.push({
-      offset: dv.getUint32(off + 8, true),
-      size: dv.getUint32(off + 12, true),
-    });
-  }
+  const atlasEntries = pack.entries.filter(entry => entry.type === NT_ASSET_ATLAS);
   if (atlasEntries.length > ICON_LIMITS.maxAtlasCount) return { reason: "pack atlas count exceeds viewer cap" };
   if (atlasEntries.length === 0) return { reason: "pack has no atlas assets" };
 
@@ -88,7 +64,7 @@ export function parsePackBuffer(buf) {
     const atlasMagic = dv.getUint32(base, true);
     const atlasVersion = dv.getUint16(base + 4, true);
     if (atlasMagic !== NT_ATLAS_MAGIC || atlasVersion !== NT_ATLAS_VERSION) {
-      return { reason: `pack format newer than viewer (pack v${packVersion}, atlas v${atlasVersion})` };
+      return { reason: `pack format newer than viewer (pack v${pack.version}, atlas v${atlasVersion})` };
     }
     const regionCount = dv.getUint16(base + 6, true);
     const pageCount = dv.getUint16(base + 8, true);

@@ -8,10 +8,10 @@ import tempfile
 
 def entries(path):
     data = path.read_bytes()
-    _, _, version, count, *_ = struct.unpack_from("<IIHHIIIII", data)
-    assert version == 3
+    magic, _, version, count = struct.unpack_from("<4sIHH", data)
+    assert magic == b"NPAK" and version == 5
     return [(entry[0], data[entry[1]:entry[1] + entry[2]]) for i in range(count)
-            for entry in [struct.unpack_from("<QIIHBBI", data, 32 + i * 24)]]
+            for entry in [struct.unpack_from("<QIIHBB", data, 12 + i * 20)]]
 
 
 def run(builder):

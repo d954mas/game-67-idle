@@ -2,11 +2,7 @@
 // and nt_builder_dump's derived facts (texture format sniff, gzip
 // size estimate, duplicate detection) without touching the engine.
 import { gzipSync } from "node:zlib";
-
-const NT_PACK_MAGIC = 0x4b41504e; // "NPAK"
-const NT_PACK_VERSION = 3;
-const PACK_HEADER_SIZE = 32;
-const ASSET_ENTRY_SIZE = 24;
+import { readPackIndex } from "../game_tools/ntpack_format.mjs";
 
 const TEXTURE_MAGIC = 0x58455454; // "TTEX"
 const TEXTURE_HEADER_SIZE = 28;
@@ -66,7 +62,7 @@ export function parseNameHeader(text) {
 }
 
 const ATLAS_MAGIC = 0x534c5441; // "ATLS"
-const ATLAS_HEADER_SIZE = 28;
+const ATLAS_HEADER_SIZE = 32;
 const ATLAS_REGION_SIZE = 48;
 const FONT_MAGIC = 0x544e4f46; // "FONT"
 const FONT_HEADER_SIZE = 24;
@@ -83,7 +79,8 @@ export function atlasInfo(view, offset, size, names = new Map()) {
     indexOffset: view.getUint32(offset + 20, true),
     totalIndexCount: view.getUint32(offset + 24, true),
   };
-  if (header.version !== 7) return { ...header, unsupported: true, pages: [], regions: [], vertices: [] };
+  if (header.version !== 8) return { ...header, unsupported: true, pages: [], regions: [], vertices: [] };
+  header.inversePixelsPerUnit = view.getFloat32(offset + 28, true);
   const pages = [];
   let cursor = offset + ATLAS_HEADER_SIZE;
   for (let page = 0; page < header.pageCount; page += 1) {
@@ -116,14 +113,16 @@ export function atlasInfo(view, offset, size, names = new Map()) {
   }
   const vertices = [];
   const vertexBase = offset + header.vertexOffset;
+  const uvBase = vertexBase + header.totalVertexCount * 8;
   for (let index = 0; index < header.totalVertexCount; index += 1) {
     const at = vertexBase + index * 8;
-    if (at + 8 > offset + size) break;
+    const uv = uvBase + index * 4;
+    if (uv + 4 > offset + size) break;
     vertices.push({
-      x: view.getInt16(at, true),
-      y: view.getInt16(at + 2, true),
-      u: view.getUint16(at + 4, true) / 65535,
-      v: view.getUint16(at + 6, true) / 65535,
+      x: view.getFloat32(at, true),
+      y: view.getFloat32(at + 4, true),
+      u: view.getUint16(uv, true) / 65535,
+      v: view.getUint16(uv + 2, true) / 65535,
     });
   }
   return { ...header, pages, regions, vertices };
@@ -237,48 +236,26 @@ export function entryDetail(buffer, entry, names = new Map()) {
 
 export function parseNtpack(buffer, options = {}) {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-  if (bytes.length < PACK_HEADER_SIZE) throw new Error("pack file is smaller than the pack header");
+  const { version, checksum, entries: manifest } = readPackIndex(bytes);
+  const header = { version, checksum, assetCount: manifest.length };
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const magic = view.getUint32(0, true);
-  if (magic !== NT_PACK_MAGIC) throw new Error("not an ntpack file (bad magic)");
-  const header = {
-    metaCount: view.getUint32(4, true),
-    version: view.getUint16(8, true),
-    assetCount: view.getUint16(10, true),
-    headerSize: view.getUint32(12, true),
-    totalSize: view.getUint32(16, true),
-    checksum: view.getUint32(20, true),
-    metaOffset: view.getUint32(24, true),
-  };
-  if (header.version !== NT_PACK_VERSION) {
-    throw new Error(`unsupported pack version ${header.version} (expected ${NT_PACK_VERSION}); rebuild packs`);
-  }
   const names = options.names || new Map();
-  const entries = [];
-  for (let index = 0; index < header.assetCount; index += 1) {
-    const at = PACK_HEADER_SIZE + index * ASSET_ENTRY_SIZE;
-    if (at + ASSET_ENTRY_SIZE > bytes.length) throw new Error("asset entry table exceeds file size");
-    const resourceId = hashHex(view.getBigUint64(at, true));
-    const offset = view.getUint32(at + 8, true);
-    const size = view.getUint32(at + 12, true);
-    const type = view.getUint8(at + 18);
-    const inBounds = offset + size <= bytes.length;
-    const entry = {
+  const entries = manifest.map(({ key, offset, size, ownerEntry, type }, index) => {
+    const resourceId = hashHex(key);
+    const typeName = ASSET_TYPE_NAMES[type];
+    return {
       index,
       resourceId,
       name: names.get(resourceId) || `...${resourceId.slice(-12)}`,
       named: names.has(resourceId),
       offset,
       size,
-      ownerEntry: view.getUint16(at + 16, true),
+      ownerEntry,
       type,
-      typeName: ASSET_TYPE_NAMES[type] || "UNKNOWN",
-      typeTag: type === 2 && inBounds ? textureFormatTag(view, offset, size) : (ASSET_TYPE_NAMES[type] || "UNKNOWN"),
-      metaOffset: view.getUint32(at + 20, true),
-      inBounds,
+      typeName,
+      typeTag: type === 2 ? textureFormatTag(view, offset, size) : typeName,
     };
-    entries.push(entry);
-  }
+  });
   const byLocation = new Map();
   for (const entry of entries) {
     const key = `${entry.offset}:${entry.size}`;
@@ -291,7 +268,7 @@ export function parseNtpack(buffer, options = {}) {
     const gzByLocation = new Map();
     let budget = 256 * 1024 * 1024;
     for (const entry of entries) {
-      if (!entry.inBounds || entry.size === 0) continue;
+      if (entry.size === 0) continue;
       const key = `${entry.offset}:${entry.size}`;
       if (!gzByLocation.has(key)) {
         if (entry.size > budget) {
@@ -319,6 +296,5 @@ export function parseNtpack(buffer, options = {}) {
     entries,
     summary,
     fileBytes: bytes.length,
-    truncated: header.totalSize !== bytes.length,
   };
 }

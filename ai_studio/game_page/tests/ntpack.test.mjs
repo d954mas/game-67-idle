@@ -7,39 +7,21 @@ import { tmpdir } from "node:os";
 import { atlasInfo, fontInfo, hashHex, parseNameHeader, parseNtpack, textureInfo } from "../ntpack.mjs";
 import { getPackDump, getPackEntryData, getPackEntryDetail } from "../ops.mjs";
 
-const PACK_HEADER_SIZE = 32;
-const ENTRY_SIZE = 24;
+import { packChecksum, readPackIndex } from "../../game_tools/ntpack_format.mjs";
+import { buildPack } from "./ntpack_fixture.mjs";
 
-function buildPack(assets) {
-  const dataStart = PACK_HEADER_SIZE + assets.length * ENTRY_SIZE;
-  let cursor = Math.ceil(dataStart / 8) * 8;
-  const placed = assets.map((asset) => {
-    if (asset.aliasOf != null) return asset;
-    const at = cursor;
-    cursor = Math.ceil((at + asset.data.length) / 4) * 4;
-    return { ...asset, offset: at };
-  });
-  const total = cursor;
-  const bytes = new Uint8Array(total);
-  const view = new DataView(bytes.buffer);
-  view.setUint32(0, 0x4b41504e, true);
-  view.setUint32(4, 0, true);
-  view.setUint16(8, 3, true);
-  view.setUint16(10, placed.length, true);
-  view.setUint32(12, dataStart, true);
-  view.setUint32(16, total, true);
-  placed.forEach((asset, index) => {
-    const source = asset.aliasOf != null ? placed[asset.aliasOf] : asset;
-    const at = PACK_HEADER_SIZE + index * ENTRY_SIZE;
-    view.setBigUint64(at, asset.id, true);
-    view.setUint32(at + 8, source.offset, true);
-    view.setUint32(at + 12, source.data.length, true);
-    view.setUint16(at + 16, asset.aliasOf != null ? asset.aliasOf : index, true);
-    view.setUint8(at + 18, asset.type);
-    if (asset.aliasOf == null) bytes.set(asset.data, asset.offset);
-  });
-  return bytes;
-}
+test("checksum matches the low words of XXH64 seed-zero vectors", () => {
+  assert.equal(packChecksum(Buffer.from("12345678hello")), 0x889f6da3);
+  assert.equal(packChecksum(Buffer.from("12345678The quick brown fox jumps over the lazy dog")), 0x1fda71bc);
+});
+
+test("index preserves 64-bit identities, rejects excessive counts and validates empty packs", () => {
+  const key = 0xffffffffffffffffn;
+  const pack = buildPack([{ id: key, type: 4, data: new Uint8Array(3) }]);
+  assert.equal(readPackIndex(pack.buffer).entries[0].key, key);
+  assert.throws(() => readPackIndex(pack, { maxAssetCount: 0 }), /count exceeds/);
+  assert.deepEqual(readPackIndex(buildPack([])).entries, []);
+});
 
 function rawTexture(width, height) {
   const header = new Uint8Array(28 + width * height * 4);
@@ -64,7 +46,7 @@ test("parseNtpack reads entries, texture tags, duplicates, and the type summary"
   const names = new Map([[hashHex(0x1111n), "assets/textures/tile.png"]]);
   const dump = parseNtpack(pack, { names });
 
-  assert.equal(dump.header.version, 3);
+  assert.equal(dump.header.version, 5);
   assert.equal(dump.header.assetCount, 3);
   assert.equal(dump.entries[0].name, "assets/textures/tile.png");
   assert.equal(dump.entries[0].typeTag, "TEX|RAW");
@@ -79,6 +61,7 @@ test("parseNtpack rejects wrong magic and wrong version", () => {
   assert.throws(() => parseNtpack(new Uint8Array(64)), /bad magic/);
   const pack = buildPack([{ id: 1n, type: 4, data: new Uint8Array(4) }]);
   new DataView(pack.buffer).setUint16(8, 9, true);
+  new DataView(pack.buffer).setUint32(4, packChecksum(pack), true);
   assert.throws(() => parseNtpack(pack), /unsupported pack version 9/);
 });
 
@@ -106,18 +89,37 @@ test("malformed counts stay inside the buffer instead of throwing", () => {
   assert.deepEqual(font.glyphs[0].contours, [], "corrupt point count must yield no contours, not a crash");
 });
 
-test("duplicate entries share one gzip measurement and truncation is reported", () => {
+test("duplicate entries share one gzip measurement and truncation fails verification", () => {
   const pack = buildPack([
     { id: 0x1n, type: 4, data: new Uint8Array(64).fill(9) },
     { id: 0x2n, type: 4, aliasOf: 0 },
   ]);
   const dump = parseNtpack(pack);
-  assert.equal(dump.truncated, false);
   assert.equal(dump.entries[0].gzBytes, dump.entries[1].gzBytes);
 
   const short = pack.slice(0, pack.length - 4);
-  new DataView(short.buffer).setUint16(10, 1, true);
-  assert.equal(parseNtpack(short).truncated, true);
+  assert.throws(() => parseNtpack(short), /checksum mismatch/);
+});
+
+test("checksum covers the manifest and payload, including subarray inputs", () => {
+  const pack = buildPack([{ id: 1n, type: 4, data: new Uint8Array(16) }]);
+  const bytes = Buffer.concat([Buffer.alloc(3), pack, Buffer.alloc(3)]).subarray(3, -3);
+  assert.equal(parseNtpack(bytes).entries[0].offset, 32);
+  for (const at of [8, 12, 39, 47]) {
+    const damaged = bytes.map((v, i) => i === at ? v ^ 1 : v);
+    assert.throws(() => parseNtpack(damaged), /checksum mismatch/);
+  }
+});
+
+test("valid checksum does not excuse malformed ranges and alias ownership", () => {
+  const pack = buildPack([{ id: 1n, type: 4, data: new Uint8Array(8) }, { id: 2n, type: 4, aliasOf: 0 }]);
+  for (const [at, value, error] of [[10, 5, /table/], [20, 0, /range/], [20, 53, /range/],
+    [24, 9, /range/], [28, 1, /owner/], [50, 3, /alias/]]) {
+    const data = Buffer.from(pack);
+    data.writeUInt16LE(value, at);
+    data.writeUInt32LE(packChecksum(data), 4);
+    assert.throws(() => parseNtpack(data), error);
+  }
 });
 
 test("parseNameHeader maps generated hash defines to asset paths", () => {
@@ -130,18 +132,19 @@ test("parseNameHeader maps generated hash defines to asset paths", () => {
 });
 
 function syntheticAtlas() {
-  const bytes = new Uint8Array(28 + 8 + 48 + 4 * 8 + 6 * 2);
+  const bytes = new Uint8Array(32 + 8 + 48 + 4 * 12 + 6 * 2);
   const view = new DataView(bytes.buffer);
   view.setUint32(0, 0x534c5441, true);
-  view.setUint16(4, 7, true);
+  view.setUint16(4, 8, true);
   view.setUint16(6, 1, true);
   view.setUint16(8, 1, true);
-  view.setUint32(12, 28 + 8 + 48, true);
+  view.setUint32(12, 32 + 8 + 48, true);
   view.setUint32(16, 4, true);
-  view.setUint32(20, 28 + 8 + 48 + 32, true);
+  view.setUint32(20, 32 + 8 + 48 + 48, true);
   view.setUint32(24, 6, true);
-  view.setBigUint64(28, 0xaabbn, true);
-  const region = 36;
+  view.setFloat32(28, 0.5, true);
+  view.setBigUint64(32, 0xaabbn, true);
+  const region = 40;
   view.setBigUint64(region, 0x1234n, true);
   view.setUint16(region + 8, 32, true);
   view.setUint16(region + 10, 16, true);
@@ -154,10 +157,11 @@ function syntheticAtlas() {
   const vertexBase = region + 48;
   [[0, 0, 0, 0], [32, 0, 65535, 0], [32, 16, 65535, 65535], [0, 16, 0, 65535]].forEach(([x, y, u, v], index) => {
     const at = vertexBase + index * 8;
-    view.setInt16(at, x, true);
-    view.setInt16(at + 2, y, true);
-    view.setUint16(at + 4, u, true);
-    view.setUint16(at + 6, v, true);
+    view.setFloat32(at, x * 0.5, true);
+    view.setFloat32(at + 4, y * 0.5, true);
+    const uv = vertexBase + 4 * 8 + index * 4;
+    view.setUint16(uv, u, true);
+    view.setUint16(uv + 2, v, true);
   });
   return bytes;
 }
@@ -167,13 +171,14 @@ test("atlasInfo reads pages, regions, and normalized vertices", () => {
   const view = new DataView(bytes.buffer);
   const names = new Map([[hashHex(0x1234n), "ui/button"], [hashHex(0xaabbn), "ui/tex0"]]);
   const atlas = atlasInfo(view, 0, bytes.length, names);
-  assert.equal(atlas.version, 7);
+  assert.equal(atlas.version, 8);
+  assert.equal(atlas.inversePixelsPerUnit, 0.5);
   assert.deepEqual(atlas.pages, [{ resourceId: hashHex(0xaabbn), name: "ui/tex0" }]);
   assert.equal(atlas.regions[0].name, "ui/button");
   assert.deepEqual([atlas.regions[0].sourceW, atlas.regions[0].sourceH], [32, 16]);
   assert.deepEqual(atlas.regions[0].slice9, [3, 0, 0, 0]);
   assert.equal(atlas.vertices.length, 4);
-  assert.equal(atlas.vertices[2].u, 1);
+  assert.deepEqual(atlas.vertices[2], { x: 16, y: 8, u: 1, v: 1 });
 });
 
 function syntheticFont() {

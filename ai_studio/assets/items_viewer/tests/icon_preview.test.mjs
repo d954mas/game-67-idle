@@ -2,12 +2,13 @@
 // Run: node --test ai_studio/assets/items_viewer/tests/
 //
 // Fixture (spec §5): a REAL two-atlas pack (`ui` + `icons`) captured from a
-// native-debug build -- tests/fixtures/icon_pack/{game.ntpack,icons_page0.png,
+// native-debug build and repacked for NTPACK v5 -- tests/fixtures/icon_pack/{game.ntpack,icons_page0.png,
 // game_assets.h.slice} -- copied into a throwaway temp folder per test so the
 // module's own preset/file-layout lookup (build/<preset>/pack/...,
 // src/generated/game_assets.h) is exercised unmodified, exactly as it runs
 // against templates/template.
 import test from "node:test";
+import { packChecksum, readPackIndex } from "../../../game_tools/ntpack_format.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, copyFileSync, mkdirSync, readFileSync, rmSync, truncateSync } from "node:fs";
 import { inflateSync } from "node:zlib";
@@ -50,23 +51,33 @@ function layoutFixture(dir, { preset = "native-debug", withPack = true, withPng 
 const ICON_NAMES = ["gold", "xp", "energy", "potion", "sword", "wood"];
 
 function firstAtlas(buf) {
-  const assetCount = buf.readUInt16LE(10);
-  for (let index = 0; index < assetCount; index++) {
-    const entryOffset = 32 + index * 24;
-    if (buf.readUInt8(entryOffset + 18) !== 6) continue;
-    const base = buf.readUInt32LE(entryOffset + 8);
-    return {
-      entryOffset,
-      base,
-      regionsStart: base + 32 + buf.readUInt16LE(base + 8) * 8,
-      vertexOffset: buf.readUInt32LE(base + 12),
-      totalVertexCount: buf.readUInt32LE(base + 16),
-      indexOffset: buf.readUInt32LE(base + 20),
-      totalIndexCount: buf.readUInt32LE(base + 24),
-    };
-  }
-  assert.fail("fixture contains an atlas asset");
+  const { entries } = readPackIndex(buf);
+  const index = entries.findIndex(entry => entry.type === 6);
+  assert.notEqual(index, -1, "fixture contains an atlas asset");
+  const base = entries[index].offset;
+  return {
+    entryOffset: 12 + index * 20, // NTPACK v5
+    base,
+    regionsStart: base + 32 + buf.readUInt16LE(base + 8) * 8,
+    vertexOffset: buf.readUInt32LE(base + 12),
+    totalVertexCount: buf.readUInt32LE(base + 16),
+    indexOffset: buf.readUInt32LE(base + 20),
+    totalIndexCount: buf.readUInt32LE(base + 24),
+  };
 }
+
+// Atlas-specific tests must reach the atlas reader with a valid pack checksum.
+function parseModifiedAtlas(buf) {
+  buf.writeUInt32LE(packChecksum(buf), 4);
+  return parsePackBuffer(buf);
+}
+
+test("parsePackBuffer: rejects payload corruption before reading the atlas", () => {
+  const buf = readFileSync(join(FIXTURE_DIR, "game.ntpack"));
+  assert.equal(readPackIndex(buf).version, 5);
+  buf[firstAtlas(buf).base] ^= 1;
+  assert.match(parsePackBuffer(buf).reason, /checksum/i);
+});
 
 test("buildIconPreview: real two-atlas fixture resolves all 6 icons/* regions, ui/* never leaks in", async (t) => {
   const dir = tempFixtureDir(t);
@@ -124,17 +135,16 @@ test("buildIconPreview: devapi-debug preset resolves too when native-debug has n
 test("parsePackBuffer: version-assert FIRST -- a pack version mismatch is caught before touching the entry table", () => {
   const realBuf = readFileSync(join(FIXTURE_DIR, "game.ntpack"));
   const mutated = Buffer.from(realBuf); // copy -- never mutate the fixture buffer in place
-  mutated.writeUInt16LE(99, 8); // NtPackHeader.version offset (nt_pack_format.h:60)
-  const result = parsePackBuffer(mutated);
-  assert.match(result.reason, /pack format newer than viewer/);
-  assert.match(result.reason, /pack v99/);
+  mutated.writeUInt16LE(99, 8); // NtPackHeader.version offset (nt_pack_format.h)
+  mutated.writeUInt32LE(packChecksum(mutated), 4);
+  assert.match(parsePackBuffer(mutated).reason, /unsupported pack version 99/);
 });
 
 test("parsePackBuffer: an atlas version mismatch is rejected before reading atlas data", () => {
   const mutated = Buffer.from(readFileSync(join(FIXTURE_DIR, "game.ntpack")));
   const atlas = firstAtlas(mutated);
   mutated.writeUInt16LE(99, atlas.base + 4);
-  const result = parsePackBuffer(mutated);
+  const result = parseModifiedAtlas(mutated);
   assert.match(result.reason, /pack format newer than viewer/);
   assert.match(result.reason, /atlas v99/);
 });
@@ -143,7 +153,7 @@ test("parsePackBuffer: rejects atlas geometry placed inside metadata", () => {
   const mutated = Buffer.from(readFileSync(join(FIXTURE_DIR, "game.ntpack")));
   const atlas = firstAtlas(mutated);
   mutated.writeUInt32LE(32, atlas.base + 12); // NtAtlasHeader.vertex_offset
-  assert.match(parsePackBuffer(mutated).reason, /vertex offset does not follow metadata/);
+  assert.match(parseModifiedAtlas(mutated).reason, /vertex offset does not follow metadata/);
 });
 
 test("parsePackBuffer: rejects an atlas whose declared asset span truncates indices", () => {
@@ -151,7 +161,7 @@ test("parsePackBuffer: rejects an atlas whose declared asset span truncates indi
   const atlas = firstAtlas(mutated);
   const indexBytes = atlas.totalIndexCount * 2;
   mutated.writeUInt32LE(atlas.indexOffset + indexBytes - 1, atlas.entryOffset + 12); // NtAssetEntry.size
-  assert.match(parsePackBuffer(mutated).reason, /index section exceeds asset bounds/);
+  assert.match(parseModifiedAtlas(mutated).reason, /index section exceeds asset bounds/);
 });
 
 test("parsePackBuffer: rejects truncated position and UV arrays before reading region UVs", () => {
@@ -159,14 +169,14 @@ test("parsePackBuffer: rejects truncated position and UV arrays before reading r
   const positionAtlas = firstAtlas(truncatedPositions);
   const positionBytes = positionAtlas.totalVertexCount * 8;
   truncatedPositions.writeUInt32LE(positionAtlas.vertexOffset + positionBytes - 1, positionAtlas.entryOffset + 12);
-  assert.match(parsePackBuffer(truncatedPositions).reason, /position section exceeds asset bounds/);
+  assert.match(parseModifiedAtlas(truncatedPositions).reason, /position section exceeds asset bounds/);
 
   const truncatedUvs = Buffer.from(readFileSync(join(FIXTURE_DIR, "game.ntpack")));
   const uvAtlas = firstAtlas(truncatedUvs);
   const uvBytes = uvAtlas.totalVertexCount * 4;
   const uvOffset = uvAtlas.indexOffset - uvBytes;
   truncatedUvs.writeUInt32LE(uvOffset + uvBytes - 1, uvAtlas.entryOffset + 12);
-  assert.match(parsePackBuffer(truncatedUvs).reason, /UV section exceeds asset bounds/);
+  assert.match(parseModifiedAtlas(truncatedUvs).reason, /UV section exceeds asset bounds/);
   assert.ok(positionBytes > 0 && uvBytes > 0, "fixture has serialized geometry");
 });
 
@@ -174,26 +184,26 @@ test("parsePackBuffer: validates total_index_count against the declared atlas sp
   const mutated = Buffer.from(readFileSync(join(FIXTURE_DIR, "game.ntpack")));
   const atlas = firstAtlas(mutated);
   mutated.writeUInt32LE(atlas.totalIndexCount + 1, atlas.base + 24); // NtAtlasHeader.total_index_count
-  assert.match(parsePackBuffer(mutated).reason, /index section exceeds asset bounds/);
+  assert.match(parseModifiedAtlas(mutated).reason, /index section exceeds asset bounds/);
 });
 
 test("parsePackBuffer: rejects an index offset that does not immediately follow UVs", () => {
   const mutated = Buffer.from(readFileSync(join(FIXTURE_DIR, "game.ntpack")));
   const atlas = firstAtlas(mutated);
   mutated.writeUInt32LE(atlas.indexOffset + 4, atlas.base + 20); // NtAtlasHeader.index_offset
-  assert.match(parsePackBuffer(mutated).reason, /index offset does not follow UV data/);
+  assert.match(parseModifiedAtlas(mutated).reason, /index offset does not follow UV data/);
 });
 
 test("parsePackBuffer: rejects region vertex and index spans outside their atlas arrays", () => {
   const vertexOverflow = Buffer.from(readFileSync(join(FIXTURE_DIR, "game.ntpack")));
   const vertexAtlas = firstAtlas(vertexOverflow);
   vertexOverflow.writeUInt32LE(vertexAtlas.totalVertexCount, vertexAtlas.regionsStart + 24); // NtAtlasRegion.vertex_start
-  assert.match(parsePackBuffer(vertexOverflow).reason, /region vertex span exceeds atlas vertices/);
+  assert.match(parseModifiedAtlas(vertexOverflow).reason, /region vertex span exceeds atlas vertices/);
 
   const indexOverflow = Buffer.from(readFileSync(join(FIXTURE_DIR, "game.ntpack")));
   const indexAtlas = firstAtlas(indexOverflow);
   indexOverflow.writeUInt32LE(indexAtlas.totalIndexCount, indexAtlas.regionsStart + 28); // NtAtlasRegion.index_start
-  assert.match(parsePackBuffer(indexOverflow).reason, /region index span exceeds atlas indices/);
+  assert.match(parseModifiedAtlas(indexOverflow).reason, /region index span exceeds atlas indices/);
 });
 
 test("parsePackBuffer: bad magic is rejected, not silently parsed as garbage", () => {
@@ -201,7 +211,7 @@ test("parsePackBuffer: bad magic is rejected, not silently parsed as garbage", (
   const mutated = Buffer.from(realBuf);
   mutated.writeUInt32LE(0, 0); // corrupt NT_PACK_MAGIC
   const result = parsePackBuffer(mutated);
-  assert.match(result.reason, /bad pack magic/);
+  assert.match(result.reason, /bad magic/);
 });
 
 test("icon preview rejects oversized files, section counts, and image dimensions", async (t) => {
@@ -212,6 +222,7 @@ test("icon preview rejects oversized files, section counts, and image dimensions
 
   const tableOverflow = Buffer.from(readFileSync(join(FIXTURE_DIR, "game.ntpack")));
   tableOverflow.writeUInt16LE(0xffff, 10);
+  tableOverflow.writeUInt32LE(packChecksum(tableOverflow), 4);
   assert.match(parsePackBuffer(tableOverflow).reason, /asset count exceeds/);
 
   const pngHeader = Buffer.from(readFileSync(join(FIXTURE_DIR, "icons_page0.png")).subarray(0, 24));
