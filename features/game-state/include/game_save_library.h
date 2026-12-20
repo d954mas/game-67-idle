@@ -33,8 +33,15 @@ typedef struct {
 void game_save_library_config(int quick_keep, int auto_keep);
 
 /* Newest first. When more than cap saves exist, the newest cap. Returns the
-   count written. */
+   count written. Reads each save's header only and changes nothing. */
 int game_save_library_list(game_save_entry_t *out, int cap);
+
+/* The newest readable save of kind in group (NULL = ""), however many saves
+   exist; false when there is none. Headers only. */
+bool game_save_library_newest(game_save_kind_t kind, const char *group, game_save_entry_t *out);
+
+/* true when any save exists, readable or not; reads no save. */
+bool game_save_library_any(void);
 
 /* overwrite_id NULL: a manual save gets a new id; quick and auto take a free
    new id while the group's ring has room, else replace the group's oldest of

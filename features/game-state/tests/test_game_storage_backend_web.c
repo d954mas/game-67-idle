@@ -55,6 +55,15 @@ int game_storage_web_key_exists(const char *key) {
     return s_primary_exists ? 1 : 0;
 }
 
+int game_storage_web_read_head(const char *key, char *out, int cap) {
+    (void)snprintf(s_last_key, sizeof s_last_key, "%s", key);
+    if (!s_primary_exists) {
+        return 0;
+    }
+    (void)snprintf(out, (size_t)cap, "%s", s_primary);
+    return 1;
+}
+
 int game_storage_web_save(
     const char *key, const char *text, char *reason, int reason_cap) {
     (void)snprintf(s_last_key, sizeof s_last_key, "%s", key);

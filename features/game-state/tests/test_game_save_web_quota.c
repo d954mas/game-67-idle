@@ -99,6 +99,15 @@ static int put_item(const char *key, const char *text, char *reason, int reason_
 
 int game_storage_web_key_exists(const char *key) { return find_item(key) != NULL; }
 
+int game_storage_web_read_head(const char *key, char *out, int cap) {
+    const fake_item_t *item = find_item(key);
+    if (item == NULL) {
+        return 0;
+    }
+    (void)snprintf(out, (size_t)cap, "%s", item->value);
+    return 1;
+}
+
 int game_storage_web_save(const char *key, const char *text, char *reason, int reason_cap) {
     return put_item(key, text, reason, reason_cap);
 }

@@ -12,6 +12,8 @@
 #define SLOT_PREFIX "save-"
 #define HEADER_MAGIC "NTSAVE 1\n"
 #define SLOT_MAX 32
+/* Covers every header line before the thumbnail, which is written last. */
+#define HEAD_BYTES 640
 
 static const char *const k_kind_names[] = {"manual", "quick", "auto"};
 static const char k_ring_letters[] = {'m', 'q', 'a'};
@@ -78,7 +80,8 @@ static int b64_decode(const char *in, size_t n, uint8_t *out, int cap) {
 
 /* Fills the entry's header fields; returns the document after the blank line,
    or NULL when the header is broken. Unknown keys are skipped so a later
-   header can add fields. thumb (nullable) receives the raw base64 value. */
+   header can add fields. thumb (nullable) receives the raw base64 value. A
+   head read may end inside the thumbnail line; the header counts as whole then. */
 static const char *parse_header(const char *text, game_save_entry_t *entry, const char **thumb,
                                 size_t *thumb_length) {
     const size_t magic_length = strlen(HEADER_MAGIC);
@@ -88,6 +91,10 @@ static const char *parse_header(const char *text, game_save_entry_t *entry, cons
     const char *line = text + magic_length;
     while (*line != '\n') {
         const char *end = strchr(line, '\n');
+        const bool cut = end == NULL && strncmp(line, "thumb=", 6) == 0;
+        if (cut) {
+            end = line + strlen(line);
+        }
         const char *eq = end != NULL ? memchr(line, '=', (size_t)(end - line)) : NULL;
         if (eq == NULL) {
             return NULL;
@@ -119,6 +126,9 @@ static const char *parse_header(const char *text, game_save_entry_t *entry, cons
         } else if (key_length == 11 && strncmp(line, "playtime_ms", 11) == 0) {
             entry->playtime_ms = strtoll(value, NULL, 10);
         }
+        if (cut) {
+            return end;
+        }
         line = end + 1;
     }
     return line + 1;
@@ -141,6 +151,17 @@ static char *read_entry(const char *slot, game_save_entry_t *entry, const char *
         *document = body;
     }
     return text;
+}
+
+/* The header fields alone, from the slot's head: a listing neither reads a whole
+   save nor quarantines a slot it fails to read. */
+static void read_head(const char *slot, game_save_entry_t *entry) {
+    char head[HEAD_BYTES];
+    memset(entry, 0, sizeof *entry);
+    copy_value(entry->id, sizeof entry->id, slot + strlen(SLOT_PREFIX),
+               strlen(slot + strlen(SLOT_PREFIX)));
+    entry->readable = game_storage_read_head(slot, head, (int)sizeof head) &&
+                      parse_header(head, entry, NULL, NULL) != NULL;
 }
 
 static bool slot_for(const char *id, char slot[SLOT_MAX], char *err, int cap) {
@@ -174,7 +195,7 @@ typedef struct {
 static bool collect(const char *slot, void *user) {
     list_ctx_t *ctx = user;
     game_save_entry_t entry;
-    free(read_entry(slot, &entry, NULL, NULL, NULL, NULL, 0));
+    read_head(slot, &entry);
     if (ctx->count < ctx->cap) {
         ctx->out[ctx->count++] = entry;
         return true;
@@ -201,27 +222,50 @@ int game_save_library_list(game_save_entry_t *out, int cap) {
     return ctx.count;
 }
 
-/* A new id while the group's ring has room, else the oldest of that kind and group. */
+/* The readable saves of one kind in one group: how many, the oldest and the newest. */
 typedef struct {
     game_save_kind_t kind;
     const char *group;
     int count;
-    int64_t oldest_at;
-    char oldest_id[24];
+    game_save_entry_t oldest, newest;
 } ring_ctx_t;
 
 static bool scan_ring(const char *slot, void *user) {
     ring_ctx_t *ctx = user;
     game_save_entry_t entry;
-    free(read_entry(slot, &entry, NULL, NULL, NULL, NULL, 0));
+    read_head(slot, &entry);
     if (!entry.readable || entry.kind != ctx->kind || strcmp(entry.group, ctx->group) != 0) {
         return true;
     }
-    if (ctx->count++ == 0 || entry.saved_at_ms < ctx->oldest_at) {
-        ctx->oldest_at = entry.saved_at_ms;
-        memcpy(ctx->oldest_id, entry.id, sizeof ctx->oldest_id);
+    if (ctx->count == 0 || newer(&ctx->oldest, &entry)) {
+        ctx->oldest = entry;
     }
+    if (ctx->count == 0 || newer(&entry, &ctx->newest)) {
+        ctx->newest = entry;
+    }
+    ctx->count++;
     return true;
+}
+
+bool game_save_library_newest(game_save_kind_t kind, const char *group, game_save_entry_t *out) {
+    ring_ctx_t ring = {.kind = kind, .group = group != NULL ? group : ""};
+    (void)game_storage_list(SLOT_PREFIX, scan_ring, &ring);
+    if (ring.count > 0) {
+        *out = ring.newest;
+    }
+    return ring.count > 0;
+}
+
+static bool stop_at_first(const char *slot, void *user) {
+    (void)slot;
+    *(bool *)user = true;
+    return false;
+}
+
+bool game_save_library_any(void) {
+    bool any = false;
+    (void)game_storage_list(SLOT_PREFIX, stop_at_first, &any);
+    return any;
 }
 
 static void pick_new_id(game_save_kind_t kind, int64_t saved_at, char *id, size_t id_cap) {
@@ -248,8 +292,12 @@ bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, con
         set_error(err, cap, "save group, name or meta is too long or not one line");
         return false;
     }
+    if (overwrite_id != NULL && strlen(overwrite_id) >= sizeof entry.id) {
+        set_error(err, cap, "save id is too long");
+        return false;
+    }
     const int64_t saved_at = game_save_wall_ms();
-    if (overwrite_id != NULL) {
+    if (overwrite_id != NULL && overwrite_id[0] != '\0') {
         copy_value(entry.id, sizeof entry.id, overwrite_id, strlen(overwrite_id));
     } else if (kind == GAME_SAVE_MANUAL) {
         pick_new_id(kind, saved_at, entry.id, sizeof entry.id);
@@ -257,7 +305,7 @@ bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, con
         ring_ctx_t ring = {.kind = kind, .group = group};
         (void)game_storage_list(SLOT_PREFIX, scan_ring, &ring);
         if (ring.count >= s_keep[kind] && ring.count > 0) {
-            memcpy(entry.id, ring.oldest_id, sizeof entry.id);
+            memcpy(entry.id, ring.oldest.id, sizeof entry.id);
         } else {
             pick_new_id(kind, saved_at, entry.id, sizeof entry.id);
         }
@@ -284,6 +332,7 @@ bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, con
         int n = snprintf(text, 512U, HEADER_MAGIC "kind=%s\ngroup=%s\nname=%s\nsaved_at=%lld\nplaytime_ms=%lld\nmeta=%s\n",
                          k_kind_names[kind], group, name, (long long)saved_at,
                          (long long)game_save_playtime_ms(), meta);
+        /* The thumbnail stays the last header line: a listing reads only the head. */
         if (attempt == 0) {
             memcpy(text + n, "thumb=", 6);
             n += 6 + (int)b64_encode(thumb, (size_t)thumb_len, text + n + 6);

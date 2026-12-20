@@ -169,6 +169,12 @@ bool game_storage_backend_exists(const char *slot) {
            game_storage_web_key_exists(key) != 0;
 }
 
+bool game_storage_backend_read_head(const char *slot, char *out, int cap) {
+    char key[GAME_STORAGE_KEY_MAX];
+    return resolve_key(slot, key, sizeof key, NULL, 0) &&
+           game_storage_web_read_head(key, out, cap) != 0;
+}
+
 bool game_storage_backend_write_backup(
     const char *slot, char *error, int error_cap) {
     char key[GAME_STORAGE_KEY_MAX];

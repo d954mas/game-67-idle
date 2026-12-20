@@ -372,6 +372,29 @@ void test_corrupt_thumb_does_not_break_list(void) {
     TEST_ASSERT_FALSE(game_save_library_thumb("mjunk", out, (int)sizeof out, &s_thumb_len, err, (int)sizeof err));
 }
 
+/* F9's question: the newest quick save of one playthrough, past any number of newer saves. */
+void test_newest_finds_its_group_behind_newer_saves(void) {
+    game_save_entry_t e;
+    TEST_ASSERT_FALSE(game_save_library_any());
+    TEST_ASSERT_FALSE(game_save_library_newest(GAME_SAVE_QUICK, "A", &e));
+    put_raw("broken", "not a save");
+    TEST_ASSERT_TRUE(game_save_library_any());
+    game_save_library_config(2, 3);
+    save_in(GAME_SAVE_QUICK, "A", 100);
+    save_in(GAME_SAVE_QUICK, "A", 110);
+    save_in(GAME_SAVE_QUICK, "B", 120);
+    for (int i = 0; i < 4; i++) {
+        save_in(GAME_SAVE_MANUAL, "A", 200 + i);
+    }
+    game_save_entry_t list[2];
+    TEST_ASSERT_EQUAL_INT(2, game_save_library_list(list, 2));
+    TEST_ASSERT_TRUE(game_save_library_newest(GAME_SAVE_QUICK, "A", &e));
+    TEST_ASSERT_EQUAL_INT64(110, e.saved_at_ms);
+    TEST_ASSERT_TRUE(game_save_library_newest(GAME_SAVE_QUICK, "B", &e));
+    TEST_ASSERT_EQUAL_INT64(120, e.saved_at_ms);
+    TEST_ASSERT_FALSE(game_save_library_newest(GAME_SAVE_AUTO, "A", &e));
+}
+
 int main(void) {
     game_save_register_fragment(&s_game);
     UNITY_BEGIN();
@@ -390,5 +413,6 @@ int main(void) {
     RUN_TEST(test_ring_rotation_replaces_thumb);
     RUN_TEST(test_unknown_header_key_still_parses);
     RUN_TEST(test_corrupt_thumb_does_not_break_list);
+    RUN_TEST(test_newest_finds_its_group_behind_newer_saves);
     return UNITY_END();
 }

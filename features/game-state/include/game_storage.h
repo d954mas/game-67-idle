@@ -86,6 +86,11 @@ bool game_storage_read_with_availability(const char *slot, char **out,
 /* true если primary слота существует и читаем. */
 bool game_storage_exists(const char *slot);
 
+/* Up to cap - 1 leading bytes of the slot's primary, NUL-terminated: a cheap
+   look at a document's header. A failed peek changes nothing (no quarantine,
+   no side copies). false = absent or unreadable. */
+bool game_storage_read_head(const char *slot, char *out, int cap);
+
 /* Пишет .bak = копию заведомо-хорошего primary (один раз за сессию,
    после успешной загрузки last-known-good).
    native: primary -> <slot>.bak. web: no-op, true (web .bak вырезан). */

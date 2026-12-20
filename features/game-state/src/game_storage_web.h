@@ -19,6 +19,9 @@
    the EM_JS body that supplies its JavaScript metadata. */
 int game_storage_web_key_exists(const char *key)
     GAME_STORAGE_WEB_IMPORT(game_storage_web_key_exists);
+/* The value's first cap - 1 bytes at most, NUL-terminated; 0 = absent or storage threw. */
+int game_storage_web_read_head(const char *key, char *out, int cap)
+    GAME_STORAGE_WEB_IMPORT(game_storage_web_read_head);
 int game_storage_web_save(
     const char *key, const char *text, char *reason, int reason_cap)
     GAME_STORAGE_WEB_IMPORT(game_storage_web_save);

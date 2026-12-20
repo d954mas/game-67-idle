@@ -722,6 +722,22 @@ bool game_storage_backend_exists(const char *slot) {
            readable_regular_file_exists(paths.primary);
 }
 
+bool game_storage_backend_read_head(const char *slot, char *out, int cap) {
+    game_storage_native_paths_t paths;
+    if (!resolve_native_paths(slot, &paths, NULL, 0)) {
+        return false;
+    }
+    FILE *file = fopen(paths.primary, "rb");
+    if (file == NULL) {
+        return false;
+    }
+    const size_t n = fread(out, 1, (size_t)cap - 1U, file);
+    const bool ok = ferror(file) == 0;
+    (void)fclose(file);
+    out[n] = '\0';
+    return ok;
+}
+
 bool game_storage_backend_write_backup(
     const char *slot, char *error, int error_cap) {
     game_storage_native_paths_t paths;

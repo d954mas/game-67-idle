@@ -144,6 +144,10 @@ bool game_storage_exists(const char *slot) {
     return slot_is_valid(slot) && game_storage_backend_exists(slot);
 }
 
+bool game_storage_read_head(const char *slot, char *out, int cap) {
+    return out != NULL && cap > 0 && slot_is_valid(slot) && game_storage_backend_read_head(slot, out, cap);
+}
+
 bool game_storage_write_backup(
     const char *slot, char *error, int error_cap) {
     if (!validate_slot(slot, error, error_cap)) {

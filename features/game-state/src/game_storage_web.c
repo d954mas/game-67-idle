@@ -20,6 +20,17 @@ EM_JS(int, game_storage_web_key_exists, (const char *key_ptr), {
     }
 })
 
+EM_JS(int, game_storage_web_read_head, (const char *key_ptr, char *out_ptr, int cap), {
+    try {
+        var data = window.localStorage.getItem(UTF8ToString(key_ptr));
+        if (data === null) { return 0; }
+        stringToUTF8(data.substring(0, cap), out_ptr, cap);
+        return 1;
+    } catch (e) {
+        return 0;
+    }
+})
+
 EM_JS(int, game_storage_web_save,
       (const char *key_ptr, const char *text_ptr, char *reason_ptr, int reason_cap), {
     try {

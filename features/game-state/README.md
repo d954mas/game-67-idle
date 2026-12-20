@@ -211,7 +211,10 @@ among saves of its own kind and group. Each save is the storage slot `save-<id>`
 (`kind`, `group`, `name`, `saved_at`, `playtime_ms`, opaque game `meta`), a blank line,
 then the `game_save_export_string()` document. The list is a storage scan
 (`game_storage_list`), newest first; a save whose header cannot be read is
-listed with `readable = false` and can still be deleted. `load` imports through
+listed with `readable = false` and can still be deleted. Listing reads only each
+slot's head (`game_storage_read_head`) and changes nothing; `newest(kind, group)`
+answers a quickload past any number of newer saves, and `any()` asks whether a
+save exists without reading one. `load` imports through
 `game_save_import_string` (migrations run; a newer build's save is refused with
 the live state untouched) and then writes the resume save. The game decides when
 to save, what `meta` holds and where saving is refused. Library saves get no
