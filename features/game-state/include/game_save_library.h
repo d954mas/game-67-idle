@@ -25,6 +25,7 @@ typedef struct {
     int64_t saved_at_ms;  /* wall clock */
     int64_t playtime_ms;
     char meta[192];       /* opaque game text, one line */
+    bool has_thumb;       /* a thumbnail is stored; list does not decode it */
     bool readable;        /* false: header broken or slot unreadable; load refuses, delete works */
 } game_save_entry_t;
 
@@ -38,9 +39,17 @@ int game_save_library_list(game_save_entry_t *out, int cap);
 /* overwrite_id NULL: a manual save gets a new id; quick and auto take a free
    new id while the group's ring has room, else replace the group's oldest of
    that kind. name, group and meta are single lines that fit their entry fields
-   (NULL = empty). id_out (nullable) holds an entry id. */
+   (NULL = empty). thumb is an opaque image blob (NULL/0 = none) stored
+   base64 in the save's own header, so it rotates and deletes with the save; if
+   the write fails the save is retried once without it. id_out (nullable)
+   holds an entry id. */
 bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, const char *group,
-                            const char *name, const char *meta, char *id_out, char *err, int cap);
+                            const char *name, const char *meta, const uint8_t *thumb, int thumb_len,
+                            char *id_out, char *err, int cap);
+
+/* Decodes the save's thumbnail into out. false: no thumbnail, corrupt, or
+   larger than cap. */
+bool game_save_library_thumb(const char *id, uint8_t *out, int cap, int *out_len, char *err, int err_cap);
 
 /* Replaces the live state through game_save_import_string (migrations run; a
    save from a newer build is refused with the state untouched), then writes

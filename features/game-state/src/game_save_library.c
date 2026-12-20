@@ -31,10 +31,56 @@ static void copy_value(char *out, size_t out_cap, const char *value, size_t leng
     out[length] = '\0';
 }
 
+static const char k_b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static size_t b64_encode(const uint8_t *in, size_t n, char *out) {
+    size_t o = 0;
+    for (size_t i = 0; i < n; i += 3) {
+        const uint32_t v = (uint32_t)in[i] << 16 | (i + 1 < n ? (uint32_t)in[i + 1] << 8 : 0U) |
+                           (i + 2 < n ? in[i + 2] : 0U);
+        out[o++] = k_b64[v >> 18];
+        out[o++] = k_b64[(v >> 12) & 63U];
+        out[o++] = i + 1 < n ? k_b64[(v >> 6) & 63U] : '=';
+        out[o++] = i + 2 < n ? k_b64[v & 63U] : '=';
+    }
+    return o;
+}
+
+/* Strict padded base64; returns the byte count or -1 on bad input or when out is too small. */
+static int b64_decode(const char *in, size_t n, uint8_t *out, int cap) {
+    if (n % 4U != 0U) {
+        return -1;
+    }
+    size_t o = 0;
+    for (size_t i = 0; i < n; i += 4) {
+        uint32_t v = 0;
+        int pad = 0;
+        for (int j = 0; j < 4; j++) {
+            const char *p = in[i + (size_t)j] != '\0' ? strchr(k_b64, in[i + (size_t)j]) : NULL;
+            if (in[i + (size_t)j] == '=' && i + 4U == n && j >= 2) {
+                pad++;
+                v <<= 6;
+            } else if (p != NULL && pad == 0) {
+                v = v << 6 | (uint32_t)(p - k_b64);
+            } else {
+                return -1;
+            }
+        }
+        for (int j = 0; j < 3 - pad; j++) {
+            if (o >= (size_t)cap) {
+                return -1;
+            }
+            out[o++] = (uint8_t)(v >> (16 - 8 * j));
+        }
+    }
+    return (int)o;
+}
+
 /* Fills the entry's header fields; returns the document after the blank line,
    or NULL when the header is broken. Unknown keys are skipped so a later
-   header can add fields. */
-static const char *parse_header(const char *text, game_save_entry_t *entry) {
+   header can add fields. thumb (nullable) receives the raw base64 value. */
+static const char *parse_header(const char *text, game_save_entry_t *entry, const char **thumb,
+                                size_t *thumb_length) {
     const size_t magic_length = strlen(HEADER_MAGIC);
     if (strncmp(text, HEADER_MAGIC, magic_length) != 0) {
         return NULL;
@@ -62,6 +108,12 @@ static const char *parse_header(const char *text, game_save_entry_t *entry) {
             copy_value(entry->group, sizeof entry->group, value, value_length);
         } else if (key_length == 4 && strncmp(line, "meta", 4) == 0) {
             copy_value(entry->meta, sizeof entry->meta, value, value_length);
+        } else if (key_length == 5 && strncmp(line, "thumb", 5) == 0) {
+            entry->has_thumb = value_length > 0;
+            if (thumb != NULL) {
+                *thumb = value;
+                *thumb_length = value_length;
+            }
         } else if (key_length == 8 && strncmp(line, "saved_at", 8) == 0) {
             entry->saved_at_ms = strtoll(value, NULL, 10);
         } else if (key_length == 11 && strncmp(line, "playtime_ms", 11) == 0) {
@@ -75,7 +127,7 @@ static const char *parse_header(const char *text, game_save_entry_t *entry) {
 /* Returns the stored text (free()) or NULL when the slot cannot be read; the
    entry is filled either way. */
 static char *read_entry(const char *slot, game_save_entry_t *entry, const char **document,
-                        char *err, int cap) {
+                        const char **thumb, size_t *thumb_length, char *err, int cap) {
     memset(entry, 0, sizeof *entry);
     copy_value(entry->id, sizeof entry->id, slot + strlen(SLOT_PREFIX),
                strlen(slot + strlen(SLOT_PREFIX)));
@@ -83,7 +135,7 @@ static char *read_entry(const char *slot, game_save_entry_t *entry, const char *
     if (!game_storage_read(slot, &text, NULL, err, cap)) {
         return NULL;
     }
-    const char *body = parse_header(text, entry);
+    const char *body = parse_header(text, entry, thumb, thumb_length);
     entry->readable = body != NULL;
     if (document != NULL) {
         *document = body;
@@ -122,7 +174,7 @@ typedef struct {
 static bool collect(const char *slot, void *user) {
     list_ctx_t *ctx = user;
     game_save_entry_t entry;
-    free(read_entry(slot, &entry, NULL, NULL, 0));
+    free(read_entry(slot, &entry, NULL, NULL, NULL, NULL, 0));
     if (ctx->count < ctx->cap) {
         ctx->out[ctx->count++] = entry;
         return true;
@@ -161,7 +213,7 @@ typedef struct {
 static bool scan_ring(const char *slot, void *user) {
     ring_ctx_t *ctx = user;
     game_save_entry_t entry;
-    free(read_entry(slot, &entry, NULL, NULL, 0));
+    free(read_entry(slot, &entry, NULL, NULL, NULL, NULL, 0));
     if (!entry.readable || entry.kind != ctx->kind || strcmp(entry.group, ctx->group) != 0) {
         return true;
     }
@@ -184,7 +236,8 @@ static void pick_new_id(game_save_kind_t kind, int64_t saved_at, char *id, size_
 }
 
 bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, const char *group,
-                            const char *name, const char *meta, char *id_out, char *err, int cap) {
+                            const char *name, const char *meta, const uint8_t *thumb, int thumb_len,
+                            char *id_out, char *err, int cap) {
     game_save_entry_t entry;
     group = group != NULL ? group : "";
     name = name != NULL ? name : "";
@@ -217,24 +270,32 @@ bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, con
     if (document == NULL) {
         return false;
     }
-    char header[512];
-    const int header_length = snprintf(
-        header, sizeof header,
-        HEADER_MAGIC "kind=%s\ngroup=%s\nname=%s\nsaved_at=%lld\nplaytime_ms=%lld\nmeta=%s\n\n",
-        k_kind_names[kind], group, name, (long long)saved_at, (long long)game_save_playtime_ms(), meta);
-    const size_t document_length = strlen(document);
-    char *text = malloc((size_t)header_length + document_length + 1U);
-    if (text == NULL) {
-        free(document);
-        set_error(err, cap, "failed to allocate save");
-        return false;
+    /* The thumbnail is optional: if the store refuses the larger write, keep the save without it. */
+    bool ok = false;
+    for (int attempt = thumb != NULL && thumb_len > 0 ? 0 : 1; attempt < 2 && !ok; attempt++) {
+        const size_t b64_length = attempt == 0 ? ((size_t)thumb_len + 2U) / 3U * 4U : 0U;
+        const size_t document_length = strlen(document);
+        char *text = malloc(512U + b64_length + document_length);
+        if (text == NULL) {
+            free(document);
+            set_error(err, cap, "failed to allocate save");
+            return false;
+        }
+        int n = snprintf(text, 512U, HEADER_MAGIC "kind=%s\ngroup=%s\nname=%s\nsaved_at=%lld\nplaytime_ms=%lld\nmeta=%s\n",
+                         k_kind_names[kind], group, name, (long long)saved_at,
+                         (long long)game_save_playtime_ms(), meta);
+        if (attempt == 0) {
+            memcpy(text + n, "thumb=", 6);
+            n += 6 + (int)b64_encode(thumb, (size_t)thumb_len, text + n + 6);
+            text[n++] = '\n';
+        }
+        text[n++] = '\n';
+        memcpy(text + n, document, document_length + 1U);
+        /* An explicit save may wait out a briefly refused rename: a hitch beats a lost save. */
+        ok = game_storage_write_blocking(slot, text, err, cap);
+        free(text);
     }
-    memcpy(text, header, (size_t)header_length);
-    memcpy(text + header_length, document, document_length + 1U);
     free(document);
-    /* An explicit save may wait out a briefly refused rename: a hitch beats a lost save. */
-    const bool ok = game_storage_write_blocking(slot, text, err, cap);
-    free(text);
     if (ok && id_out != NULL) {
         (void)snprintf(id_out, sizeof entry.id, "%s", entry.id);
     }
@@ -248,7 +309,7 @@ bool game_save_library_load(const char *id, char *err, int cap) {
     }
     game_save_entry_t entry;
     const char *document = NULL;
-    char *text = read_entry(slot, &entry, &document, err, cap);
+    char *text = read_entry(slot, &entry, &document, NULL, NULL, err, cap);
     if (text == NULL) {
         return false;
     }
@@ -265,6 +326,28 @@ bool game_save_library_load(const char *id, char *err, int cap) {
                     flush_error);
     }
     return ok;
+}
+
+bool game_save_library_thumb(const char *id, uint8_t *out, int cap, int *out_len, char *err, int err_cap) {
+    char slot[SLOT_MAX];
+    if (!slot_for(id, slot, err, err_cap)) {
+        return false;
+    }
+    game_save_entry_t entry;
+    const char *thumb = NULL;
+    size_t thumb_length = 0;
+    char *text = read_entry(slot, &entry, NULL, &thumb, &thumb_length, err, err_cap);
+    if (text == NULL) {
+        return false;
+    }
+    const int n = entry.has_thumb ? b64_decode(thumb, thumb_length, out, cap) : -1;
+    free(text);
+    if (n < 0) {
+        set_error(err, err_cap, "save has no readable thumbnail");
+        return false;
+    }
+    *out_len = n;
+    return true;
 }
 
 bool game_save_library_delete(const char *id, char *err, int cap) {

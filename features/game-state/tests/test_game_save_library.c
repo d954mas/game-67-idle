@@ -79,7 +79,7 @@ void test_create_overwrite_delete(void) {
     char err[160] = {0};
     s_coins = 5;
     TEST_ASSERT_TRUE_MESSAGE(
-        game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "Dock gate", "zone=dock", id, err, (int)sizeof err),
+        game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "Dock gate", "zone=dock", NULL, 0, id, err, (int)sizeof err),
         err);
     game_save_entry_t list[8];
     TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 8));
@@ -91,13 +91,13 @@ void test_create_overwrite_delete(void) {
     TEST_ASSERT_EQUAL_INT64(1000, list[0].saved_at_ms);
 
     g_wall_ms = 2000;
-    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, id, NULL, "Renamed", "", NULL, err, (int)sizeof err));
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, id, NULL, "Renamed", "", NULL, 0, NULL, err, (int)sizeof err));
     TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 8));
     TEST_ASSERT_EQUAL_STRING("Renamed", list[0].name);
     TEST_ASSERT_EQUAL_INT64(2000, list[0].saved_at_ms);
 
     char second[24] = {0};
-    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "Same moment", "", second, err, (int)sizeof err));
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "Same moment", "", NULL, 0, second, err, (int)sizeof err));
     TEST_ASSERT_NOT_EQUAL(0, strcmp(id, second));
     TEST_ASSERT_EQUAL_INT(2, game_save_library_list(list, 8));
 
@@ -110,11 +110,11 @@ void test_rings_keep_n_and_drop_oldest(void) {
     char err[160] = {0};
     for (int i = 1; i <= 4; i++) {
         g_wall_ms = 100 * i;
-        TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_AUTO, NULL, NULL, "auto", "", NULL, err, (int)sizeof err));
+        TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_AUTO, NULL, NULL, "auto", "", NULL, 0, NULL, err, (int)sizeof err));
     }
     for (int i = 5; i <= 6; i++) {
         g_wall_ms = 100 * i;
-        TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_QUICK, NULL, NULL, "quick", "", NULL, err, (int)sizeof err));
+        TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_QUICK, NULL, NULL, "quick", "", NULL, 0, NULL, err, (int)sizeof err));
     }
     game_save_entry_t list[8];
     TEST_ASSERT_EQUAL_INT(4, game_save_library_list(list, 8));
@@ -136,7 +136,7 @@ void test_rings_keep_n_and_drop_oldest(void) {
 static void save_in(game_save_kind_t kind, const char *group, int64_t at) {
     char err[160] = {0};
     g_wall_ms = at;
-    TEST_ASSERT_TRUE_MESSAGE(game_save_library_save(kind, NULL, group, "s", "", NULL, err, (int)sizeof err), err);
+    TEST_ASSERT_TRUE_MESSAGE(game_save_library_save(kind, NULL, group, "s", "", NULL, 0, NULL, err, (int)sizeof err), err);
 }
 
 static int count_of(const game_save_entry_t *list, int n, game_save_kind_t kind, const char *group) {
@@ -183,7 +183,7 @@ void test_back_to_back_saves_get_distinct_ids(void) {
 
 void test_corrupt_save_is_an_unreadable_row(void) {
     char err[160] = {0};
-    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "good", "", NULL, err, (int)sizeof err));
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "good", "", NULL, 0, NULL, err, (int)sizeof err));
     put_raw("mbad", "not a save at all");
     game_save_entry_t list[8];
     TEST_ASSERT_EQUAL_INT(2, game_save_library_list(list, 8));
@@ -199,7 +199,7 @@ void test_load_replaces_state_and_writes_resume(void) {
     char id[24] = {0};
     char err[160] = {0};
     s_coins = 5;
-    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "five", "", id, err, (int)sizeof err));
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "five", "", NULL, 0, id, err, (int)sizeof err));
     s_coins = 9;
     TEST_ASSERT_TRUE(game_storage_remove("test_slot", NULL, 0));
     TEST_ASSERT_TRUE_MESSAGE(game_save_library_load(id, err, (int)sizeof err), err);
@@ -269,9 +269,107 @@ void test_list_skips_side_copies(void) {
 
 void test_multiline_name_is_refused(void) {
     char err[160] = {0};
-    TEST_ASSERT_FALSE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "a\nb", "", NULL, err, (int)sizeof err));
+    TEST_ASSERT_FALSE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "a\nb", "", NULL, 0, NULL, err, (int)sizeof err));
     game_save_entry_t list[2];
     TEST_ASSERT_EQUAL_INT(0, game_save_library_list(list, 2));
+}
+
+static int s_thumb_len;
+
+static void make_thumb(uint8_t *buf, int n) {
+    for (int i = 0; i < n; i++) {
+        buf[i] = (uint8_t)(i * 37 + 11);
+    }
+}
+
+void test_thumb_round_trips_and_follows_its_save(void) {
+    char id[24] = {0};
+    char err[160] = {0};
+    for (int n = 1; n <= 7; n++) { /* every padding shape */
+        uint8_t in[7], out[16];
+        make_thumb(in, n);
+        TEST_ASSERT_TRUE_MESSAGE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "t", "", in, n, id, err, (int)sizeof err), err);
+        game_save_entry_t list[2];
+        TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 2));
+        TEST_ASSERT_TRUE(list[0].has_thumb);
+        TEST_ASSERT_TRUE(game_save_library_thumb(id, out, (int)sizeof out, &s_thumb_len, err, (int)sizeof err));
+        TEST_ASSERT_EQUAL_INT(n, s_thumb_len);
+        TEST_ASSERT_EQUAL_MEMORY(in, out, n);
+        TEST_ASSERT_FALSE(game_save_library_thumb(id, out, n - 1, &s_thumb_len, err, (int)sizeof err) && n > 1);
+        TEST_ASSERT_TRUE(game_save_library_delete(id, err, (int)sizeof err));
+        TEST_ASSERT_FALSE(game_save_library_thumb(id, out, (int)sizeof out, &s_thumb_len, err, (int)sizeof err));
+    }
+}
+
+void test_save_without_thumb_has_none(void) {
+    char id[24] = {0};
+    char err[160] = {0};
+    uint8_t out[8];
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "n", "", NULL, 0, id, err, (int)sizeof err));
+    game_save_entry_t list[2];
+    TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 2));
+    TEST_ASSERT_FALSE(list[0].has_thumb);
+    TEST_ASSERT_FALSE(game_save_library_thumb(id, out, (int)sizeof out, &s_thumb_len, err, (int)sizeof err));
+}
+
+void test_ring_rotation_replaces_thumb(void) {
+    char err[160] = {0};
+    uint8_t a[4] = {1, 2, 3, 4}, b[2] = {9, 8}, out[8];
+    char id[24] = {0};
+    g_wall_ms = 100;
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_QUICK, NULL, NULL, "q", "", a, 4, id, err, (int)sizeof err));
+    g_wall_ms = 200;
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_QUICK, NULL, NULL, "q", "", b, 2, NULL, err, (int)sizeof err));
+    game_save_entry_t list[4];
+    TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 4));
+    TEST_ASSERT_TRUE(game_save_library_thumb(list[0].id, out, (int)sizeof out, &s_thumb_len, err, (int)sizeof err));
+    TEST_ASSERT_EQUAL_INT(2, s_thumb_len);
+    TEST_ASSERT_EQUAL_MEMORY(b, out, 2);
+}
+
+void test_unknown_header_key_still_parses(void) {
+    char err[160] = {0};
+    s_coins = 3;
+    char id[24] = {0};
+    uint8_t in[3] = {5, 6, 7}, out[8];
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, NULL, "k", "", in, 3, id, err, (int)sizeof err));
+    char slot[40];
+    (void)snprintf(slot, sizeof slot, "save-%s", id);
+    char *text = NULL;
+    TEST_ASSERT_TRUE(game_storage_read(slot, &text, NULL, NULL, 0));
+    const char *first = strchr(text, '\n') + 1;
+    char *edited = malloc(strlen(text) + 32U);
+    (void)snprintf(edited, strlen(text) + 32U, "NTSAVE 1\nfuture=whatever 1\n%s", first);
+    TEST_ASSERT_TRUE(game_storage_write(slot, edited, NULL, 0));
+    free(edited);
+    free(text);
+    game_save_entry_t list[2];
+    TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 2));
+    TEST_ASSERT_TRUE(list[0].readable);
+    TEST_ASSERT_TRUE(list[0].has_thumb);
+    TEST_ASSERT_TRUE(game_save_library_thumb(id, out, (int)sizeof out, &s_thumb_len, err, (int)sizeof err));
+    s_coins = 0;
+    TEST_ASSERT_TRUE_MESSAGE(game_save_library_load(id, err, (int)sizeof err), err);
+    TEST_ASSERT_EQUAL_INT(3, s_coins);
+}
+
+void test_corrupt_thumb_does_not_break_list(void) {
+    char err[160] = {0};
+    enum { HUGE_LEN = 200000 };
+    char *junk = malloc(HUGE_LEN + 1);
+    memset(junk, '!', HUGE_LEN);
+    junk[HUGE_LEN] = '\0';
+    char *raw = malloc(HUGE_LEN + 200);
+    (void)snprintf(raw, HUGE_LEN + 200, "NTSAVE 1\nkind=manual\nname=bad\nthumb=%s\n\n{}", junk);
+    put_raw("mjunk", raw);
+    free(raw);
+    free(junk);
+    uint8_t out[8];
+    game_save_entry_t list[2];
+    TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 2));
+    TEST_ASSERT_TRUE(list[0].readable);
+    TEST_ASSERT_EQUAL_STRING("bad", list[0].name);
+    TEST_ASSERT_FALSE(game_save_library_thumb("mjunk", out, (int)sizeof out, &s_thumb_len, err, (int)sizeof err));
 }
 
 int main(void) {
@@ -287,5 +385,10 @@ int main(void) {
     RUN_TEST(test_newer_build_save_is_refused_and_state_untouched);
     RUN_TEST(test_list_skips_side_copies);
     RUN_TEST(test_multiline_name_is_refused);
+    RUN_TEST(test_thumb_round_trips_and_follows_its_save);
+    RUN_TEST(test_save_without_thumb_has_none);
+    RUN_TEST(test_ring_rotation_replaces_thumb);
+    RUN_TEST(test_unknown_header_key_still_parses);
+    RUN_TEST(test_corrupt_thumb_does_not_break_list);
     return UNITY_END();
 }
