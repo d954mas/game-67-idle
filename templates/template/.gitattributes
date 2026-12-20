@@ -32,3 +32,7 @@
 # block can be misparsed, so these keep CRLF everywhere.
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Only editable binary masters. Keep delivery PNGs and text sources in Git.
+art-source/binary/** filter=lfs diff=lfs merge=lfs -text
+art-source/binary/.gitkeep !filter !diff !merge text eol=lf

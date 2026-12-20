@@ -150,8 +150,9 @@ heads; source working-tree changes are intentionally not transferred.
   by the lead per game: a private game repository whose
   `assets/PURCHASED_EXPORTS.md` records that grant may track its own
   game-ready exports of purchased packs (re-coloured GLBs, atlases, retargeted
-  clips), and only those the game ships. Source archives (zip, FBX, .blend) and
-  unused pack content never enter any repository.
+  clips), and only those the game ships. Source archives of purchased or
+  restricted packs (including ZIP, FBX and Blender files) and unused pack
+  content never enter Git or Git LFS.
 - A script that launches headless Chrome takes its `--user-data-dir` from
   `ai_studio/runtime_automation/chrome_profile.{mjs,py}` and disposes it in
   `finally`; never a bare `mkdtemp`. Each profile grows to 50-200 MB and Windows
@@ -166,6 +167,7 @@ heads; source working-tree changes are intentionally not transferred.
 - Heavy authoring workfiles that are not themselves shipping game assets live
   under the synchronized `<YandexDisk>/gamedev/games/<game-id>/` workspace;
   game repositories keep their scripts, provenance, manifests and hashes.
+  See Editable project sources for approved project-owned masters.
 - Only the lead creates Taskboard items. An agent does not run
   `cli.mjs new project|epic|task` and does not write a new item file by hand, in
   any store. What belongs on the board is the lead's decision about what the
@@ -174,6 +176,28 @@ heads; source working-tree changes are intentionally not transferred.
   Two things stay allowed: updating an item the lead owns — status, log, closure
   evidence, quality — which is how work gets reported, and creating items inside
   `/to-spec` or `/to-tickets`, where the lead invoking the skill IS the request.
+
+## Editable project sources
+
+- Preserve the editable source of approved work that the team may need to
+  revise. In a private game, put project-owned binary masters in
+  `art-source/binary/<area>/<work>/` for Git LFS, regardless of extension.
+  This covers 3D, layered artwork, animation, video, audio and other projects.
+  Store scripts, text-based sources, rebuild instructions, provenance and
+  checksums outside the binary subtree in ordinary Git.
+- Keep shipping assets and approved exports (including Steam PNGs, logos,
+  clean renders and PNG layers) in their normal Git paths. Use stable names
+  for revisions. Both Git and LFS preserve history. Never migrate history
+  or turn on repository-wide filters just to archive a master.
+- Check rights and embedded content before committing. The directory grants
+  no redistribution rights. Never include third-party restricted originals,
+  purchased source packs, secrets, caches, autosaves or rejected experiments.
+  A new public game must explicitly clear its sources for publication.
+- Run `git lfs install --local` once in the game repo before adding masters.
+  Verify `git check-attr filter -- <path>`, `git lfs ls-files` and the staged
+  pointer before pushing. Verify retrieval with `git lfs pull` and compare
+  hashes. Document the editing application, dependencies and export paths.
+
 
 ## Game Test Policy
 
