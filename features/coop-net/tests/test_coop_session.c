@@ -823,6 +823,91 @@ static void test_waiting_peers_never_turn_an_honest_guest_away(void) {
     coop_world_close(&world);
 }
 
+static uint32_t join_drops(uint64_t identity, uint32_t reason) {
+    uint32_t found = 0;
+    uint32_t kept = world.host_log.count < COOP_WORLD_LOG ? world.host_log.count : COOP_WORLD_LOG;
+    for (uint32_t i = 0; i < kept; i++) {
+        const coop_event_t *event = &world.host_log.items[i].event;
+        if (event->type == COOP_EVENT_JOIN_DROPPED && event->identity == identity && event->reason == reason) {
+            TEST_ASSERT_EQUAL_UINT8(COOP_SEAT_NONE, event->seat);
+            found++;
+        }
+    }
+    return found;
+}
+
+static void test_every_join_that_never_takes_a_seat_reaches_the_host_game(void) {
+    coop_world_open(&world, 35, 12, NULL);
+    coop_side_config_t host = host_side(2);
+    host.handshake_timeout_s = 0.5F;
+    coop_world_host(&world, &host);
+    coop_side_config_t seated = guest_side(501, 1);
+    coop_world_join(&world, 0, &seated);
+    coop_world_run(&world, 0.2);
+    coop_side_config_t build = guest_side(502, 1);
+    build.build_key = BUILD + 1;
+    coop_world_join(&world, 1, &build);
+    coop_side_config_t full = guest_side(503, 1);
+    coop_world_join(&world, 2, &full);
+    coop_world_run(&world, 0.3);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_BUILD, closed_reason(1));
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_FULL, closed_reason(2));
+
+    /* Another protocol; a peer that gives up before its hello; five windows of one account, so
+       the first is pushed out and the other four never say hello. */
+    enum { RAWS = 2 + COOP_PENDING_PER_IDENTITY + 1 };
+    static raw_end_t raws[RAWS];
+    raws[0] = (raw_end_t){.link = net_link_sim_guest(world.sim, 504)};
+    raws[1] = (raw_end_t){.link = net_link_sim_guest(world.sim, 505)};
+    step_with_raws(raws, 2, 6);
+    TEST_ASSERT_TRUE(raws[0].connected && raws[1].connected);
+    uint8_t packet[64];
+    coop_wire_msg_t hello = {.kind = COOP_WIRE_HELLO, .protocol = COOP_SESSION_PROTOCOL + 1, .build_key = BUILD};
+    uint32_t size = coop_wire_write(&hello, packet, sizeof(packet));
+    TEST_ASSERT_EQUAL(NET_LINK_SEND_OK, net_link_send(raws[0].link, raws[0].peer, COOP_LANE_RECORDS, NET_LINK_SEND_RELIABLE, packet, size));
+    net_link_close(raws[1].link, raws[1].peer, COOP_CLOSE_LEFT);
+    for (int i = 2; i < RAWS; i++) {
+        raws[i] = (raw_end_t){.link = net_link_sim_guest(world.sim, 506)};
+        step_with_raws(raws, RAWS, 2);
+    }
+    step_with_raws(raws, RAWS, 60);
+    TEST_ASSERT_EQUAL_UINT32(COOP_CLOSE_VERSION, raws[0].reason);
+    TEST_ASSERT_TRUE(raws[2].disconnected && raws[RAWS - 1].disconnected);
+
+    TEST_ASSERT_EQUAL_UINT32(1, join_drops(502, COOP_CLOSE_BUILD));
+    TEST_ASSERT_EQUAL_UINT32(1, join_drops(503, COOP_CLOSE_FULL));
+    TEST_ASSERT_EQUAL_UINT32(1, join_drops(504, COOP_CLOSE_VERSION));
+    TEST_ASSERT_EQUAL_UINT32(1, join_drops(505, COOP_CLOSE_LEFT));
+    TEST_ASSERT_EQUAL_UINT32(RAWS - 2, join_drops(506, COOP_CLOSE_HANDSHAKE));
+    TEST_ASSERT_EQUAL_UINT32(4 + RAWS - 2, coop_log_count(&world.host_log, COOP_EVENT_JOIN_DROPPED));
+    TEST_ASSERT_EQUAL_UINT32(1, coop_log_count(&world.host_log, COOP_EVENT_SEAT_JOINED));
+    TEST_ASSERT_EQUAL_UINT32(0, coop_log_count(&world.host_log, COOP_EVENT_SEAT_LEFT));
+    for (int i = 0; i < RAWS; i++) {
+        net_link_destroy(raws[i].link);
+    }
+    coop_world_close(&world);
+}
+
+static void test_a_full_waiting_table_timing_out_at_once_reaches_the_game_whole(void) {
+    coop_world_open(&world, 36, 2, NULL);
+    coop_side_config_t host = host_side(2);
+    host.handshake_timeout_s = 0.5F;
+    coop_world_host(&world, &host);
+    coop_world_step(&world);
+    /* Handles the simulator never issued: closing them is a no-op, so only the session's own
+       bookkeeping speaks. */
+    for (int slot = 0; slot < COOP_PENDING_MAX; slot++) {
+        world.host->pending[slot] = (coop_pending_t){.peer = 0x7FFF0000U + (uint32_t)slot, .identity = 900 + (uint64_t)slot, .since_s = world.host->now_s};
+    }
+    coop_log_clear(&world.host_log);
+    coop_world_run(&world, 1.0);
+    TEST_ASSERT_EQUAL_UINT32(COOP_PENDING_MAX, coop_log_count(&world.host_log, COOP_EVENT_JOIN_DROPPED));
+    for (int slot = 0; slot < COOP_PENDING_MAX; slot++) {
+        TEST_ASSERT_EQUAL_UINT32(1, join_drops(900 + (uint64_t)slot, COOP_CLOSE_HANDSHAKE));
+    }
+    coop_world_close(&world);
+}
+
 /* Fills `seat`'s queue to the last byte without a refusal (a refused record would close the
    guest): twenty 105-byte messages in a 2100-byte queue. */
 static void fill_queue(uint8_t seat) {
@@ -1060,28 +1145,28 @@ static void test_the_waiting_table_pushes_out_the_oldest(void) {
     static coop_pending_t table[COOP_PENDING_MAX];
     memset(table, 0, sizeof(table));
     for (uint32_t i = 0; i < COOP_PENDING_MAX; i++) {
-        TEST_ASSERT_EQUAL_UINT32(NET_LINK_PEER_NONE, coop_pending_admit(table, 10 + i, 500 + i, 1.0 + i));
+        TEST_ASSERT_EQUAL_UINT32(NET_LINK_PEER_NONE, coop_pending_admit(table, 10 + i, 500 + i, 1.0 + i).peer);
     }
     /* Full: the oldest gives way, whichever slot it sits in. */
     table[7].since_s = 0.5;
-    TEST_ASSERT_EQUAL_UINT32(17, coop_pending_admit(table, 99, 999, 50.0));
+    TEST_ASSERT_EQUAL_UINT32(17, coop_pending_admit(table, 99, 999, 50.0).peer);
     TEST_ASSERT_EQUAL_INT(7, coop_pending_find(table, 99));
     TEST_ASSERT_EQUAL_INT(-1, coop_pending_find(table, 17));
     /* Full: a second window of one identity pushes out the oldest, not its own first window. */
-    TEST_ASSERT_EQUAL_UINT32(10, coop_pending_admit(table, 100, 502, 51.0));
+    TEST_ASSERT_EQUAL_UINT32(10, coop_pending_admit(table, 100, 502, 51.0).peer);
     TEST_ASSERT_TRUE(coop_pending_find(table, 12) >= 0 && coop_pending_find(table, 100) >= 0);
     /* Windows of one identity wait side by side up to the cap; past it their own oldest gives way. */
     memset(table, 0, sizeof(table));
-    TEST_ASSERT_EQUAL_UINT32(NET_LINK_PEER_NONE, coop_pending_admit(table, 50, 7, 0.5));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_PEER_NONE, coop_pending_admit(table, 50, 7, 0.5).peer);
     for (uint32_t i = 0; i < COOP_PENDING_PER_IDENTITY; i++) {
-        TEST_ASSERT_EQUAL_UINT32(NET_LINK_PEER_NONE, coop_pending_admit(table, 60 + i, 9, 1.0 + i));
+        TEST_ASSERT_EQUAL_UINT32(NET_LINK_PEER_NONE, coop_pending_admit(table, 60 + i, 9, 1.0 + i).peer);
     }
-    TEST_ASSERT_EQUAL_UINT32(60, coop_pending_admit(table, 70, 9, 10.0));
+    TEST_ASSERT_EQUAL_UINT32(60, coop_pending_admit(table, 70, 9, 10.0).peer);
     TEST_ASSERT_TRUE(coop_pending_find(table, 50) >= 0 && coop_pending_find(table, 70) >= 0);
     /* Identity zero names nobody: two of them are two peers. */
     memset(table, 0, sizeof(table));
-    TEST_ASSERT_EQUAL_UINT32(NET_LINK_PEER_NONE, coop_pending_admit(table, 1, 0, 1.0));
-    TEST_ASSERT_EQUAL_UINT32(NET_LINK_PEER_NONE, coop_pending_admit(table, 2, 0, 1.0));
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_PEER_NONE, coop_pending_admit(table, 1, 0, 1.0).peer);
+    TEST_ASSERT_EQUAL_UINT32(NET_LINK_PEER_NONE, coop_pending_admit(table, 2, 0, 1.0).peer);
     TEST_ASSERT_TRUE(coop_pending_find(table, 1) >= 0 && coop_pending_find(table, 2) >= 0);
     TEST_ASSERT_EQUAL_INT(-1, coop_pending_find(table, NET_LINK_PEER_NONE));
 }
@@ -1230,6 +1315,8 @@ int main(void) {
     RUN_TEST(test_calls_a_role_does_not_have);
     RUN_TEST(test_configs_out_of_range_are_refused);
     RUN_TEST(test_waiting_peers_never_turn_an_honest_guest_away);
+    RUN_TEST(test_every_join_that_never_takes_a_seat_reaches_the_host_game);
+    RUN_TEST(test_a_full_waiting_table_timing_out_at_once_reaches_the_game_whole);
     RUN_TEST(test_a_guest_that_stops_reading_is_closed_with_stalled);
     RUN_TEST(test_the_event_queue_holds_its_worst_case);
     RUN_TEST(test_identity_zero_never_takes_a_seat_over);

@@ -1,6 +1,6 @@
 #include "coop_pending.h"
 
-net_link_peer_t coop_pending_admit(coop_pending_t table[COOP_PENDING_MAX], net_link_peer_t peer, uint64_t identity, double now_s) {
+coop_pending_t coop_pending_admit(coop_pending_t table[COOP_PENDING_MAX], net_link_peer_t peer, uint64_t identity, double now_s) {
     int free_slot = -1;
     int oldest = -1;
     int own_oldest = -1;
@@ -18,7 +18,7 @@ net_link_peer_t coop_pending_admit(coop_pending_t table[COOP_PENDING_MAX], net_l
         oldest = oldest < 0 || entry->since_s < table[oldest].since_s ? slot : oldest;
     }
     const int chosen = own >= COOP_PENDING_PER_IDENTITY ? own_oldest : free_slot >= 0 ? free_slot : oldest;
-    net_link_peer_t pushed = table[chosen].peer;
+    const coop_pending_t pushed = table[chosen];
     table[chosen] = (coop_pending_t){.peer = peer, .identity = identity, .since_s = now_s};
     return pushed;
 }

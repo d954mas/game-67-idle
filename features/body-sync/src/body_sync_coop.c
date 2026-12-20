@@ -837,6 +837,8 @@ static bool route(body_sync_coop_t *c, const coop_event_t *ev, body_sync_coop_ev
         return false;
     case COOP_EVENT_EXTRA:
         return false; /* The body adapter consumes only the session lanes. */
+    case COOP_EVENT_JOIN_DROPPED:
+        return false; /* A peer that never took a seat has no body. */
     case COOP_EVENT_BASELINE: {
         if (host || !c->seam || c->ready) {
             note(c, "a baseline this side did not wait for");

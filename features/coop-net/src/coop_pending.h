@@ -23,8 +23,8 @@ typedef struct coop_pending {
     double since_s;
 } coop_pending_t;
 
-/* Takes `peer` in and returns the peer it pushed out, or NET_LINK_PEER_NONE. */
-net_link_peer_t coop_pending_admit(coop_pending_t table[COOP_PENDING_MAX], net_link_peer_t peer, uint64_t identity, double now_s);
+/* Takes `peer` in and returns the entry it pushed out; its peer is NET_LINK_PEER_NONE when none. */
+coop_pending_t coop_pending_admit(coop_pending_t table[COOP_PENDING_MAX], net_link_peer_t peer, uint64_t identity, double now_s);
 
 /* The entry of `peer`, or -1. */
 int coop_pending_find(const coop_pending_t table[COOP_PENDING_MAX], net_link_peer_t peer);
