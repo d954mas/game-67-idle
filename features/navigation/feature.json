@@ -1,0 +1,39 @@
+{
+  "schema": "ai_studio.feature.v1",
+  "id": "navigation",
+  "version": "0.1.0",
+  "title": "Navigation Mesh",
+  "summary": "Optional in-place 3D tiled NavMesh runtime (Detour query kernel) and host-only Recast baker behind a pure C11 API.",
+  "status": "opt-in",
+  "kind": "gameplay-infrastructure",
+  "copy_model": "in-place",
+  "layer": "L1",
+  "owners": [
+    "features/navigation"
+  ],
+  "dependencies": [],
+  "provides": [
+    "navigation_enable(target [PUBLIC|PRIVATE])",
+    "navigation_bake_enable(target [PUBLIC|PRIVATE])",
+    "nt::navigation CMake target",
+    "nt::navigation_bake CMake host-only target",
+    "navigation/nav.h C11 runtime API",
+    "navigation/nav_bake.h C11 host baker API"
+  ],
+  "registers": {
+    "link_libraries": [
+      "nt::navigation"
+    ]
+  },
+  "flags": {},
+  "commands": {
+    "test": "node --test features/navigation/tests/integration.test.mjs",
+    "contracts": "node features/validate_contracts.mjs"
+  },
+  "manuals": {
+    "install": "features/navigation/INSTALL.md",
+    "upstream": "features/navigation/UPSTREAM.json"
+  },
+  "art_needs": [],
+  "test_consumer": false
+}

@@ -158,6 +158,18 @@
                 "coverage": "subtree"
               },
               {
+                "id": "feature-navigation",
+                "title": "Navigation",
+                "kind": "module",
+                "path": "features/navigation",
+                "owner": "Navigation Feature Owner",
+                "description": "Optional 3D tiled NavMesh runtime (Detour) and host-only Recast baker behind a pure C11 API.",
+                "entry": "features/navigation/README.md",
+                "contract": "features/navigation/feature.json",
+                "verifyDomain": "features",
+                "coverage": "subtree"
+              },
+              {
                 "id": "feature-game-events",
                 "title": "Game events",
                 "kind": "module",

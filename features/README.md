@@ -148,6 +148,12 @@ possibility, not a feature.
   through `box3d_enable(target)` for native and WASM. Games own their worlds,
   shapes, timing and collision rules. See `box3d/README.md` and `box3d/INSTALL.md`.
 
+- `navigation/` (`L1`, opt-in): pinned Zlib 3D tiled NavMesh runtime (Detour
+  query kernel, `-fno-exceptions -fno-rtti`, zero STL) and host-only Recast
+  baker behind a pure C11 API (`navigation/nav.h`, `navigation/nav_bake.h`).
+  Games own `closed_gates` masks, party AI, formations and line-of-sight. See
+  `navigation/README.md` and `navigation/INSTALL.md`.
+
 - `game-state/`: schema-first generated GameState, save/load contract,
   migrations, and DevAPI state adapters. It is consumed in place by
   templates/games.
