@@ -80,7 +80,11 @@ Both adapters keep pre-migration copies beside the slot
 (`references/contract.md`). On web each is a key of up to
 `GAME_STORAGE_MAX_BYTES`; when the store is full a save removes them before it
 gives up. A test fake of `game_storage` must also define the
-`game_storage_*premigration*` functions.
+`game_storage_*premigration*` functions, and a fake of the web adapter
+`game_storage_web_keys`.
+
+A game with a save list (manual, quick and auto saves) adds
+`"${GAME_STATE_SRC}/game_save_library.c"`; see README "Save library".
 
 When DevAPI is enabled, add the universal registry dispatch:
 

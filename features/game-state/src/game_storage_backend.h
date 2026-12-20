@@ -33,5 +33,8 @@ bool game_storage_backend_remove_premigration(
 bool game_storage_backend_quarantine(
     const char *slot, char *error, int error_cap);
 bool game_storage_backend_probe(char *error, int error_cap);
+bool game_storage_backend_list(
+    const char *prefix, bool (*visit)(const char *slot, void *user), void *user);
+bool game_storage_backend_remove(const char *slot, char *error, int error_cap);
 
 #endif /* GAME_STORAGE_BACKEND_H */

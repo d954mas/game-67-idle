@@ -31,6 +31,10 @@ int game_storage_web_remove(const char *key, char *reason, int reason_cap)
     GAME_STORAGE_WEB_IMPORT(game_storage_web_remove);
 int game_storage_web_probe(const char *key, char *reason, int reason_cap)
     GAME_STORAGE_WEB_IMPORT(game_storage_web_probe);
+/* Every key of the origin, '\n'-joined, malloc'd (free()); NULL = storage
+   threw. The caller filters: the origin may be shared with other apps. */
+char *game_storage_web_keys(char *reason, int reason_cap)
+    GAME_STORAGE_WEB_IMPORT(game_storage_web_keys);
 
 #undef GAME_STORAGE_WEB_IMPORT
 

@@ -1,0 +1,50 @@
+#ifndef GAME_SAVE_LIBRARY_H
+#define GAME_SAVE_LIBRARY_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+/* Named snapshots beside the registered resume save: manual saves, a quick
+   ring and an auto ring. Each one is the storage slot "save-<id>": a short
+   header, a blank line, then the game_save_export_string() document. The list
+   is a storage scan, so there is no index to drift. The game decides when to
+   save, what meta to write and where saving is refused. */
+
+typedef enum {
+    GAME_SAVE_MANUAL = 0,
+    GAME_SAVE_QUICK = 1,
+    GAME_SAVE_AUTO = 2,
+} game_save_kind_t;
+
+typedef struct {
+    char id[24];
+    game_save_kind_t kind;
+    char name[64];
+    int64_t saved_at_ms;  /* wall clock */
+    int64_t playtime_ms;
+    char meta[192];       /* opaque game text, one line */
+    bool readable;        /* false: header broken or slot unreadable; load refuses, delete works */
+} game_save_entry_t;
+
+/* Ring sizes; defaults: 1 quick, 3 auto. */
+void game_save_library_config(int quick_keep, int auto_keep);
+
+/* Newest first. When more than cap saves exist, the newest cap. Returns the
+   count written. */
+int game_save_library_list(game_save_entry_t *out, int cap);
+
+/* overwrite_id NULL: a manual save gets a new id; quick and auto take a free
+   ring place or replace the ring's oldest. name and meta are single lines that
+   fit their entry fields (NULL = empty). id_out (nullable) holds an entry id. */
+bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, const char *name,
+                            const char *meta, char *id_out, char *err, int cap);
+
+/* Replaces the live state through game_save_import_string (migrations run; a
+   save from a newer build is refused with the state untouched), then writes
+   the resume save. true = the live state was replaced; a failed resume write
+   is retried by the autosave tick like any other. */
+bool game_save_library_load(const char *id, char *err, int cap);
+
+bool game_save_library_delete(const char *id, char *err, int cap);
+
+#endif /* GAME_SAVE_LIBRARY_H */

@@ -4,6 +4,7 @@
 #include "log/nt_log.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef GAME_STORAGE_APP_ID
@@ -281,6 +282,54 @@ bool game_storage_backend_probe(char *error, int error_cap) {
     if (!game_storage_web_probe(key, reason, (int)sizeof reason)) {
         set_error_reason(
             error, error_cap, "browser storage is not persistent", reason, NULL);
+        return false;
+    }
+    return true;
+}
+
+bool game_storage_backend_list(
+    const char *prefix, bool (*visit)(const char *slot, void *user), void *user) {
+    char key_prefix[GAME_STORAGE_KEY_MAX];
+    if (snprintf(key_prefix, sizeof key_prefix, "%s/save/", GAME_STORAGE_APP_ID) >=
+        (int)sizeof key_prefix) {
+        return false;
+    }
+    char reason[GAME_STORAGE_WEB_REASON_MAX] = {0};
+    char *keys = game_storage_web_keys(reason, (int)sizeof reason);
+    if (keys == NULL) {
+        nt_log_warn("game_storage: listing browser storage failed (%s)", reason_or_unknown(reason));
+        return false;
+    }
+    const size_t key_prefix_length = strlen(key_prefix);
+    const size_t prefix_length = strlen(prefix);
+    bool keep_going = true;
+    for (char *line = keys; keep_going && line != NULL;) {
+        char *end = strchr(line, '\n');
+        if (end != NULL) {
+            *end = '\0';
+        }
+        /* The '/' after APP_ID keeps "app" from matching "app2/save/..." keys;
+           the segment check drops side copies such as "<slot>.corrupt". */
+        if (strncmp(line, key_prefix, key_prefix_length) == 0) {
+            const char *slot = line + key_prefix_length;
+            if (strncmp(slot, prefix, prefix_length) == 0 && is_safe_segment(slot)) {
+                keep_going = visit(slot, user);
+            }
+        }
+        line = end != NULL ? end + 1 : NULL;
+    }
+    free(keys);
+    return true;
+}
+
+bool game_storage_backend_remove(const char *slot, char *error, int error_cap) {
+    char key[GAME_STORAGE_KEY_MAX];
+    if (!resolve_key(slot, key, sizeof key, error, error_cap)) {
+        return false;
+    }
+    char reason[GAME_STORAGE_WEB_REASON_MAX] = {0};
+    if (!game_storage_web_remove(key, reason, (int)sizeof reason)) {
+        set_error_reason(error, error_cap, "failed to remove browser storage", reason, NULL);
         return false;
     }
     return true;

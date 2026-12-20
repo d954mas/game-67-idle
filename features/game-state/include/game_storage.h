@@ -142,6 +142,17 @@ bool game_storage_remove_premigration(
    web: replace единственной bounded-копии "<key>.corrupt". */
 bool game_storage_quarantine(const char *slot, char *error, int error_cap);
 
+/* Calls visit once per stored slot whose name starts with prefix, in no
+   order; visit returns false to stop. Side copies (.bak, .corrupt,
+   .premigration, .tmp) are not slots and are never visited. A store that holds
+   nothing yet is an empty list. false = the store could not be listed.
+   native: <saves dir>/<slot>.json; web: keys "<APP_ID>/save/<slot>". */
+bool game_storage_list(const char *prefix, bool (*visit)(const char *slot, void *user), void *user);
+
+/* Removes the slot's primary; its side copies stay. An absent slot counts as
+   success. */
+bool game_storage_remove(const char *slot, char *error, int error_cap);
+
 /* Стартовый пробник персистентности.
    native: всегда true. web: setItem+getItem+removeItem пробного ключа ->
    false если браузер не сохраняет. */

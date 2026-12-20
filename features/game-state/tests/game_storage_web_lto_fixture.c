@@ -12,5 +12,6 @@ int main(void) {
     result ^= game_storage_web_quarantine("slot", reason, (int)sizeof reason);
     result ^= game_storage_web_remove("slot", reason, (int)sizeof reason);
     result ^= game_storage_web_probe("slot", reason, (int)sizeof reason);
+    result ^= game_storage_web_keys(reason, (int)sizeof reason) != NULL;
     return result;
 }

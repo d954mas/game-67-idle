@@ -13,6 +13,7 @@
 #include <io.h>
 #include <windows.h>
 #else
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -849,4 +850,73 @@ bool game_storage_backend_probe(char *error, int error_cap) {
     (void)error;
     (void)error_cap;
     return true;
+}
+
+/* A directory entry names a slot only as "<slot>.json"; anything else in the
+   folder (side copies, temp files) is not one. */
+static void visit_entry(
+    const char *file_name, const char *prefix,
+    bool (*visit)(const char *slot, void *user), void *user, bool *keep_going) {
+    const size_t length = strlen(file_name);
+    const size_t prefix_length = strlen(prefix);
+    char slot[GAME_STORAGE_PATH_MAX];
+    if (length <= 5U || length - 5U >= sizeof slot ||
+        strcmp(file_name + length - 5U, ".json") != 0 ||
+        strncmp(file_name, prefix, prefix_length) != 0) {
+        return;
+    }
+    memcpy(slot, file_name, length - 5U);
+    slot[length - 5U] = '\0';
+    if (is_safe_segment(slot)) {
+        *keep_going = visit(slot, user);
+    }
+}
+
+bool game_storage_backend_list(
+    const char *prefix, bool (*visit)(const char *slot, void *user), void *user) {
+    char root[GAME_STORAGE_PATH_MAX];
+    if (!resolve_storage_root(root, sizeof root, NULL, 0)) {
+        return false;
+    }
+    bool keep_going = true;
+#ifdef _WIN32
+    char pattern[GAME_STORAGE_PATH_MAX];
+    if (snprintf(pattern, sizeof pattern, "%s/*", root) >= (int)sizeof pattern) {
+        return false;
+    }
+    WIN32_FIND_DATAA entry;
+    HANDLE find = FindFirstFileA(pattern, &entry);
+    if (find == INVALID_HANDLE_VALUE) {
+        const DWORD code = GetLastError();
+        return code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND;
+    }
+    do {
+        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            visit_entry(entry.cFileName, prefix, visit, user, &keep_going);
+        }
+    } while (keep_going && FindNextFileA(find, &entry));
+    FindClose(find);
+#else
+    DIR *dir = opendir(root);
+    if (dir == NULL) {
+        return errno == ENOENT;
+    }
+    for (struct dirent *entry = readdir(dir); keep_going && entry != NULL; entry = readdir(dir)) {
+        visit_entry(entry->d_name, prefix, visit, user, &keep_going);
+    }
+    closedir(dir);
+#endif
+    return true;
+}
+
+bool game_storage_backend_remove(const char *slot, char *error, int error_cap) {
+    game_storage_native_paths_t paths;
+    if (!resolve_native_paths(slot, &paths, error, error_cap)) {
+        return false;
+    }
+    if (!path_exists(paths.primary) || remove(paths.primary) == 0) {
+        return true;
+    }
+    set_error_crt(error, error_cap, "failed to remove storage slot", last_crt_error());
+    return false;
 }

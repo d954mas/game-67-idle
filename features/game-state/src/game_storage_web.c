@@ -164,4 +164,23 @@ EM_JS(int, game_storage_web_remove,
         return 0;
     }
 })
+
+EM_JS(char *, game_storage_web_keys, (char *reason_ptr, int reason_cap), {
+    try {
+        var keys = [];
+        for (var i = 0; i < window.localStorage.length; i++) {
+            keys.push(window.localStorage.key(i));
+        }
+        var text = keys.join("\n");
+        var size = lengthBytesUTF8(text) + 1;
+        var ptr = _malloc(size);
+        if (ptr) { stringToUTF8(text, ptr, size); }
+        return ptr;
+    } catch (e) {
+        if (reason_ptr && reason_cap > 0) {
+            stringToUTF8("exception " + ((e && e.name) ? e.name : "unknown"), reason_ptr, reason_cap);
+        }
+        return 0;
+    }
+})
 /* clang-format on */

@@ -139,6 +139,12 @@ int game_storage_web_remove(const char *key, char *reason, int reason_cap) {
     return 1;
 }
 
+char *game_storage_web_keys(char *reason, int reason_cap) {
+    (void)reason;
+    (void)reason_cap;
+    return copy_text("");
+}
+
 int game_storage_web_probe(const char *key, char *reason, int reason_cap) {
     (void)key;
     (void)reason;

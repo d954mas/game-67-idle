@@ -73,6 +73,7 @@ features/game-state/
   feature.json
   include/
     game_save.h
+    game_save_library.h
     game_save_seal.h
     game_save_text.h
     game_save_text_json.h
@@ -82,6 +83,7 @@ features/game-state/
   src/
     game_save.c
     game_save_devapi.c
+    game_save_library.c
     game_save_platform_native.c
     game_save_platform_web.c
     game_save_text.c
@@ -199,6 +201,20 @@ that write succeeded; otherwise it stays in conflict and retries later. A copy
 identical to one already kept is not written again. `game_save_cloud_kept_count`,
 `game_save_cloud_kept_read` and `game_save_cloud_restore_kept` list, read and
 restore kept copies; a restore keeps the live state first, like an adoption.
+
+## Save library
+
+`game_save_library.h` is an optional list of named saves beside the registered
+resume save: manual saves, a quick ring and an auto ring (`config`, default 1
+and 3). Each save is the storage slot `save-<id>`: a short `NTSAVE 1` header
+(`kind`, `name`, `saved_at`, `playtime_ms`, opaque game `meta`), a blank line,
+then the `game_save_export_string()` document. The list is a storage scan
+(`game_storage_list`), newest first; a save whose header cannot be read is
+listed with `readable = false` and can still be deleted. `load` imports through
+`game_save_import_string` (migrations run; a newer build's save is refused with
+the live state untouched) and then writes the resume save. The game decides when
+to save, what `meta` holds and where saving is refused. Library saves get no
+`.bak`, quarantine or cloud copies. Compile `src/game_save_library.c` to use it.
 
 ## Instance documents
 
@@ -419,6 +435,11 @@ The full shell is unchanged.
 Version `4.14.1` hands the web page-hide handlers to the page as function-table
 entries instead of exports, so a game that never calls
 `game_save_install_web_flush` links neither handler. Behaviour is unchanged.
+
+The save library (`game_save_library.{h,c}`) adds
+`game_storage_list`, `game_storage_remove` and `game_save_wall_ms`. Every storage
+backend implements `game_storage_backend_{list,remove}`; a test fake of the web
+adapter must also define `game_storage_web_keys`.
 
 ## Extension points
 

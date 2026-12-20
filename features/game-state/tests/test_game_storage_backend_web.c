@@ -128,6 +128,42 @@ int game_storage_web_probe(const char *key, char *reason, int reason_cap) {
     return 1;
 }
 
+static const char *s_keys;
+
+char *game_storage_web_keys(char *reason, int reason_cap) {
+    (void)reason;
+    (void)reason_cap;
+    return copy_text(s_keys);
+}
+
+static char s_visited[256];
+
+static bool record_slot(const char *slot, void *user) {
+    (void)user;
+    (void)strncat(s_visited, slot, sizeof s_visited - strlen(s_visited) - 2U);
+    (void)strcat(s_visited, ";");
+    return true;
+}
+
+void test_web_list_sees_only_this_app_slots(void) {
+    s_keys = "web_storage_test/save/save-a1\n"
+             "web_storage_test/save/save-a1.corrupt\n"
+             "web_storage_test2/save/save-x\n"
+             "other/save/save-y\n"
+             "web_storage_test/save/autosave\n"
+             "web_storage_test/save-z\n"
+             "web_storage_test/save/save-m1f";
+    s_visited[0] = '\0';
+    TEST_ASSERT_TRUE(game_storage_list("save-", record_slot, NULL));
+    TEST_ASSERT_EQUAL_STRING("save-a1;save-m1f;", s_visited);
+}
+
+void test_web_remove_targets_the_slot_key(void) {
+    char error[128] = {0};
+    TEST_ASSERT_TRUE(game_storage_remove("save-a1", error, (int)sizeof error));
+    TEST_ASSERT_EQUAL_STRING("web_storage_test/save/save-a1", s_last_key);
+}
+
 void test_web_premigration_copy_has_its_own_key(void) {
     char error[128] = {0};
     const game_storage_premigration_t drop = GAME_STORAGE_PREMIGRATION_DROPPABLE;
@@ -367,5 +403,7 @@ int main(void) {
     RUN_TEST(test_web_backend_accepts_verified_copy_when_primary_delete_fails);
     RUN_TEST(test_web_backup_is_noop_but_still_validates_slot);
     RUN_TEST(test_web_premigration_copy_has_its_own_key);
+    RUN_TEST(test_web_list_sees_only_this_app_slots);
+    RUN_TEST(test_web_remove_targets_the_slot_key);
     return UNITY_END();
 }

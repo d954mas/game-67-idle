@@ -30,7 +30,8 @@
     "SDK-independent base-aware save synchronization coordinator",
     "game_save_sync_decide: the coordinator's automatic choice over a caller-owned game_save_sync_t",
     "instance fragments (generate_state.py --instance) and game_state_doc documents over caller-owned states, with a pure game_state_doc_migrate",
-    "game_save_seal: ChaCha20 + HMAC-SHA256 sealed save text"
+    "game_save_seal: ChaCha20 + HMAC-SHA256 sealed save text",
+    "game_save_library: named manual, quick-ring and auto-ring saves beside the resume save"
   ],
   "flags": {
     "devapi": "GAME_DEVAPI_ENABLED",
@@ -65,7 +66,8 @@
       "features/game-state/src/game_save.c",
       "features/game-state/src/game_save_sync.c",
       "features/game-state/src/game_save_cloud.c",
-      "features/game-state/src/game_save_devapi.c"
+      "features/game-state/src/game_save_devapi.c",
+      "features/game-state/src/game_save_library.c"
     ],
     "platform_sources": {
       "native": [

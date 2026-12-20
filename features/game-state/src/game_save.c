@@ -1649,6 +1649,8 @@ void game_save_update_playtime(bool active) {
 
 int64_t game_save_last_saved_at(void) { return s_last_saved_at; }
 
+int64_t game_save_wall_ms(void) { return wall_now(); }
+
 bool game_save_is_unpersisted(void) { return s_unpersisted; }
 
 /* PAUSED outranks RETRYING: a paused save refuses every write outright, so

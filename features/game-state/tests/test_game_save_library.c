@@ -1,0 +1,241 @@
+/* System headers before Unity (unity_internals.h pulls in <stdnoreturn.h>). */
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* clang-format off */
+#include "cJSON.h"
+#include "game_save.h"
+#include "game_save_library.h"
+#include "game_state_json.h"
+#include "game_storage.h"
+#include "unity.h"
+/* clang-format on */
+
+static int64_t g_wall_ms;
+static int64_t test_mono(void) { return 0; }
+static int64_t test_wall(void) { return g_wall_ms; }
+
+/* `game` fragment v2 {coins}; v1 called the field `gold`. */
+static int s_coins;
+
+static bool migrate_gold_to_coins(cJSON *frag, char *err, int cap) {
+    cJSON *gold = cJSON_DetachItemFromObjectCaseSensitive(frag, "gold");
+    if (!cJSON_IsNumber(gold)) {
+        cJSON_Delete(gold);
+        gsj_set_error(err, cap, "v1 has no gold");
+        return false;
+    }
+    cJSON_AddItemToObject(frag, "coins", gold);
+    return true;
+}
+static const GameSaveMigrateFn s_steps[] = {migrate_gold_to_coins};
+
+static cJSON *game_to_json(void) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "coins", (double)s_coins);
+    return o;
+}
+static bool game_from_json(const cJSON *json, char *err, int cap) {
+    return gsj_read_int_range(json, "coins", 0, 1000000, &s_coins, err, cap);
+}
+static void game_reset(void) { s_coins = 0; }
+
+static const GameSaveFragment s_game = {
+    .id = "game",
+    .version = 2,
+    .steps = s_steps,
+    .reset = game_reset,
+    .to_json = game_to_json,
+    .from_json = game_from_json,
+};
+
+static bool remove_slot(const char *slot, void *user) {
+    (void)user;
+    TEST_ASSERT_TRUE(game_storage_remove(slot, NULL, 0));
+    return true;
+}
+
+static void put_raw(const char *id, const char *text) {
+    char slot[64];
+    (void)snprintf(slot, sizeof slot, "save-%s", id);
+    TEST_ASSERT_TRUE(game_storage_write(slot, text, NULL, 0));
+}
+
+void setUp(void) {
+    TEST_ASSERT_TRUE(game_storage_list("", remove_slot, NULL));
+    s_coins = 0;
+    g_wall_ms = 1000;
+    game_save__set_clocks_for_test(test_mono, test_wall);
+    game_save_init();
+    game_save_library_config(1, 3);
+}
+void tearDown(void) {}
+
+void test_create_overwrite_delete(void) {
+    char id[24] = {0};
+    char err[160] = {0};
+    s_coins = 5;
+    TEST_ASSERT_TRUE_MESSAGE(
+        game_save_library_save(GAME_SAVE_MANUAL, NULL, "Dock gate", "zone=dock", id, err, (int)sizeof err),
+        err);
+    game_save_entry_t list[8];
+    TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 8));
+    TEST_ASSERT_EQUAL_STRING(id, list[0].id);
+    TEST_ASSERT_TRUE(list[0].readable);
+    TEST_ASSERT_EQUAL_INT(GAME_SAVE_MANUAL, list[0].kind);
+    TEST_ASSERT_EQUAL_STRING("Dock gate", list[0].name);
+    TEST_ASSERT_EQUAL_STRING("zone=dock", list[0].meta);
+    TEST_ASSERT_EQUAL_INT64(1000, list[0].saved_at_ms);
+
+    g_wall_ms = 2000;
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, id, "Renamed", "", NULL, err, (int)sizeof err));
+    TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 8));
+    TEST_ASSERT_EQUAL_STRING("Renamed", list[0].name);
+    TEST_ASSERT_EQUAL_INT64(2000, list[0].saved_at_ms);
+
+    char second[24] = {0};
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, "Same moment", "", second, err, (int)sizeof err));
+    TEST_ASSERT_NOT_EQUAL(0, strcmp(id, second));
+    TEST_ASSERT_EQUAL_INT(2, game_save_library_list(list, 8));
+
+    TEST_ASSERT_TRUE(game_save_library_delete(id, err, (int)sizeof err));
+    TEST_ASSERT_TRUE(game_save_library_delete(second, err, (int)sizeof err));
+    TEST_ASSERT_EQUAL_INT(0, game_save_library_list(list, 8));
+}
+
+void test_rings_keep_n_and_drop_oldest(void) {
+    char err[160] = {0};
+    for (int i = 1; i <= 4; i++) {
+        g_wall_ms = 100 * i;
+        TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_AUTO, NULL, "auto", "", NULL, err, (int)sizeof err));
+    }
+    for (int i = 5; i <= 6; i++) {
+        g_wall_ms = 100 * i;
+        TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_QUICK, NULL, "quick", "", NULL, err, (int)sizeof err));
+    }
+    game_save_entry_t list[8];
+    TEST_ASSERT_EQUAL_INT(4, game_save_library_list(list, 8));
+    /* Newest first: the quick save, then autos 400, 300, 200; auto 100 was dropped. */
+    TEST_ASSERT_EQUAL_INT(GAME_SAVE_QUICK, list[0].kind);
+    TEST_ASSERT_EQUAL_INT64(600, list[0].saved_at_ms);
+    TEST_ASSERT_EQUAL_INT64(400, list[1].saved_at_ms);
+    TEST_ASSERT_EQUAL_INT64(300, list[2].saved_at_ms);
+    TEST_ASSERT_EQUAL_INT64(200, list[3].saved_at_ms);
+    for (int i = 1; i < 4; i++) {
+        TEST_ASSERT_EQUAL_INT(GAME_SAVE_AUTO, list[i].kind);
+    }
+    /* A short buffer keeps the newest. */
+    TEST_ASSERT_EQUAL_INT(2, game_save_library_list(list, 2));
+    TEST_ASSERT_EQUAL_INT64(600, list[0].saved_at_ms);
+    TEST_ASSERT_EQUAL_INT64(400, list[1].saved_at_ms);
+}
+
+void test_corrupt_save_is_an_unreadable_row(void) {
+    char err[160] = {0};
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, "good", "", NULL, err, (int)sizeof err));
+    put_raw("mbad", "not a save at all");
+    game_save_entry_t list[8];
+    TEST_ASSERT_EQUAL_INT(2, game_save_library_list(list, 8));
+    TEST_ASSERT_TRUE(list[0].readable);
+    TEST_ASSERT_FALSE(list[1].readable);
+    TEST_ASSERT_EQUAL_STRING("mbad", list[1].id);
+    TEST_ASSERT_FALSE(game_save_library_load("mbad", err, (int)sizeof err));
+    TEST_ASSERT_TRUE(game_save_library_delete("mbad", err, (int)sizeof err));
+    TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 8));
+}
+
+void test_load_replaces_state_and_writes_resume(void) {
+    char id[24] = {0};
+    char err[160] = {0};
+    s_coins = 5;
+    TEST_ASSERT_TRUE(game_save_library_save(GAME_SAVE_MANUAL, NULL, "five", "", id, err, (int)sizeof err));
+    s_coins = 9;
+    TEST_ASSERT_TRUE(game_storage_remove("test_slot", NULL, 0));
+    TEST_ASSERT_TRUE_MESSAGE(game_save_library_load(id, err, (int)sizeof err), err);
+    TEST_ASSERT_EQUAL_INT(5, s_coins);
+    char *resume = NULL;
+    TEST_ASSERT_TRUE(game_storage_read("test_slot", &resume, NULL, NULL, 0));
+    TEST_ASSERT_NOT_NULL(strstr(resume, "coins"));
+    free(resume);
+}
+
+/* A library save whose document is this build's export, edited by `edit`. */
+static void put_edited_export(const char *id, void (*edit)(cJSON *doc)) {
+    char *exported = game_save_export_string(NULL, 0);
+    TEST_ASSERT_NOT_NULL(exported);
+    cJSON *doc = cJSON_Parse(exported);
+    free(exported);
+    TEST_ASSERT_NOT_NULL(doc);
+    edit(doc);
+    char *body = cJSON_PrintUnformatted(doc);
+    cJSON_Delete(doc);
+    char text[1024];
+    (void)snprintf(text, sizeof text, "NTSAVE 1\nkind=manual\nname=edited\nsaved_at=1\n\n%s", body);
+    cJSON_free(body);
+    put_raw(id, text);
+}
+
+static void make_v1_game(cJSON *doc) {
+    cJSON *game = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(doc, "features"), "game");
+    cJSON_ReplaceItemInObjectCaseSensitive(game, "v", cJSON_CreateNumber(1));
+    cJSON_DeleteItemFromObjectCaseSensitive(game, "coins");
+    cJSON_AddNumberToObject(game, "gold", 7);
+}
+
+static void make_newer_build(cJSON *doc) {
+    cJSON_ReplaceItemInObjectCaseSensitive(doc, "save_version", cJSON_CreateNumber(99));
+}
+
+void test_load_runs_fragment_migrations(void) {
+    char err[160] = {0};
+    put_edited_export("mold", make_v1_game);
+    TEST_ASSERT_TRUE_MESSAGE(game_save_library_load("mold", err, (int)sizeof err), err);
+    TEST_ASSERT_EQUAL_INT(7, s_coins);
+}
+
+void test_newer_build_save_is_refused_and_state_untouched(void) {
+    char err[160] = {0};
+    s_coins = 3;
+    put_edited_export("mnew", make_newer_build);
+    s_coins = 4;
+    TEST_ASSERT_FALSE(game_save_library_load("mnew", err, (int)sizeof err));
+    TEST_ASSERT_NOT_NULL(strstr(err, "newer"));
+    TEST_ASSERT_EQUAL_INT(4, s_coins);
+}
+
+void test_list_skips_side_copies(void) {
+    put_raw("mx", "NTSAVE 1\nkind=manual\n\n{}");
+    TEST_ASSERT_TRUE(game_storage_write_backup("save-mx", NULL, 0));
+    FILE *tmp = fopen(GAME_STORAGE_NATIVE_ROOT "/save-my.json.tmp", "wb");
+    TEST_ASSERT_NOT_NULL(tmp);
+    fclose(tmp);
+    game_save_entry_t list[4];
+    TEST_ASSERT_EQUAL_INT(1, game_save_library_list(list, 4));
+    TEST_ASSERT_EQUAL_STRING("mx", list[0].id);
+    TEST_ASSERT_EQUAL_INT(0, remove(GAME_STORAGE_NATIVE_ROOT "/save-mx.bak"));
+    TEST_ASSERT_EQUAL_INT(0, remove(GAME_STORAGE_NATIVE_ROOT "/save-my.json.tmp"));
+}
+
+void test_multiline_name_is_refused(void) {
+    char err[160] = {0};
+    TEST_ASSERT_FALSE(game_save_library_save(GAME_SAVE_MANUAL, NULL, "a\nb", "", NULL, err, (int)sizeof err));
+    game_save_entry_t list[2];
+    TEST_ASSERT_EQUAL_INT(0, game_save_library_list(list, 2));
+}
+
+int main(void) {
+    game_save_register_fragment(&s_game);
+    UNITY_BEGIN();
+    RUN_TEST(test_create_overwrite_delete);
+    RUN_TEST(test_rings_keep_n_and_drop_oldest);
+    RUN_TEST(test_corrupt_save_is_an_unreadable_row);
+    RUN_TEST(test_load_replaces_state_and_writes_resume);
+    RUN_TEST(test_load_runs_fragment_migrations);
+    RUN_TEST(test_newer_build_save_is_refused_and_state_untouched);
+    RUN_TEST(test_list_skips_side_copies);
+    RUN_TEST(test_multiline_name_is_refused);
+    return UNITY_END();
+}

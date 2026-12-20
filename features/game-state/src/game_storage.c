@@ -204,6 +204,16 @@ bool game_storage_quarantine(
     return game_storage_backend_quarantine(slot, error, error_cap);
 }
 
+bool game_storage_list(
+    const char *prefix, bool (*visit)(const char *slot, void *user), void *user) {
+    return game_storage_backend_list(prefix != NULL ? prefix : "", visit, user);
+}
+
+bool game_storage_remove(const char *slot, char *error, int error_cap) {
+    return validate_slot(slot, error, error_cap) &&
+           game_storage_backend_remove(slot, error, error_cap);
+}
+
 bool game_storage_probe(char *error, int error_cap) {
     return game_storage_backend_probe(error, error_cap);
 }

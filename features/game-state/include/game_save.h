@@ -184,6 +184,9 @@ void game_save_update_playtime(bool active);
    задача игры). 0 если ещё не грузили/сохраняли. */
 int64_t game_save_last_saved_at(void);
 
+/* Wall-clock ms by the clock saved_at uses (injectable in tests). */
+int64_t game_save_wall_ms(void);
+
 /* ПОСЛЕДНЯЯ ПОПЫТКА записи провалилась (web квота/private, отказ ОС, документ не
    прошёл валидатор). Это НЕ полный ответ на вопрос «пишется ли прогресс»: в
    паузе автосейва (CORRUPT_RESET/NEWER/BLOCKED) флаг чист, а не пишется ничего.

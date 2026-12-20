@@ -675,6 +675,17 @@ if(NOT EMSCRIPTEN)
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     set_tests_properties(test_game_save PROPERTIES LABELS "core")
 
+    game_add_c_test(test_game_save_library TIER core
+        SOURCES "${GAME_STATE_DIR}/tests/test_game_save_library.c"
+                "${GAME_STATE_SRC}/game_save_library.c" "${GAME_STATE_SRC}/game_save.c"
+                "${GAME_STATE_SRC}/game_save_writer.c" "${GAME_STATE_SRC}/game_save_text.c" "${GAME_STATE_SRC}/game_state_json.c"
+                "${GAME_STATE_SRC}/game_storage.c" "${GAME_STATE_SRC}/game_storage_backend_native.c"
+        LIBS cjson nt_log nt_core nt_hash
+        INCLUDES "${GAME_STATE_INC}" "${GAME_STATE_SRC}"
+        DEFINES GAME_SAVE_TESTING=1 GAME_STORAGE_APP_ID="save_library_test"
+                GAME_STORAGE_NATIVE_ROOT="${CMAKE_BINARY_DIR}/tests/build/save_library"
+                GAME_SAVE_AUTOSAVE_SLOT="test_slot")
+
     # (1) основной: позитив + death-тесты переполнения/фазы (NT_ASSERT ФИРИТ)
     add_executable(test_game_events tests/test_game_events.c "${GAME_EVENTS_SRC}/game_events.c"
         "${ENGINE_DIR}/tests/unit/test_helpers/nt_assert_trap.c")
