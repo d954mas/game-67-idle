@@ -16,8 +16,14 @@ static uint8_t seat_of_peer(const coop_session_t *session, net_link_peer_t peer)
 
 static int pending_of_peer(const coop_session_t *session, net_link_peer_t peer) { return coop_pending_find(session->pending, peer); }
 
+static void report_drop(coop_session_t *session, uint64_t identity, uint32_t reason) {
+    coop_event_t event = {.type = COOP_EVENT_JOIN_DROPPED, .seat = COOP_SEAT_NONE, .identity = identity, .reason = reason};
+    coop_session_push(session, &event);
+}
+
 static void drop_pending(coop_session_t *session, int slot, uint32_t reason) {
     net_link_close(session->link, session->pending[slot].peer, reason);
+    report_drop(session, session->pending[slot].identity, reason);
     session->pending[slot] = (coop_pending_t){0};
 }
 
@@ -175,6 +181,7 @@ static void greet(coop_session_t *session, int slot, const coop_wire_msg_t *hell
     path->accept_baseline = hello->baseline_max;
     if (!welcome(session, seat)) {
         net_link_close(session->link, pending.peer, COOP_CLOSE_STALLED);
+        report_drop(session, pending.identity, COOP_CLOSE_STALLED);
         /* A newcomer the game never saw keeps nothing; a returning player keeps its seat. */
         vacate(session, path, returning != COOP_SEAT_NONE);
         return;
@@ -191,9 +198,10 @@ static void connected(coop_session_t *session, const net_link_event_t *event) {
     if (seat_of_peer(session, event->peer) != COOP_SEAT_NONE || pending_of_peer(session, event->peer) >= 0) {
         return;
     }
-    net_link_peer_t pushed = coop_pending_admit(session->pending, event->peer, event->identity, session->now_s);
-    if (pushed != NET_LINK_PEER_NONE) {
-        net_link_close(session->link, pushed, COOP_CLOSE_HANDSHAKE);
+    coop_pending_t pushed = coop_pending_admit(session->pending, event->peer, event->identity, session->now_s);
+    if (pushed.peer != NET_LINK_PEER_NONE) {
+        net_link_close(session->link, pushed.peer, COOP_CLOSE_HANDSHAKE);
+        report_drop(session, pushed.identity, COOP_CLOSE_HANDSHAKE);
     }
 }
 
@@ -222,6 +230,7 @@ void coop_host_handle(coop_session_t *session, const net_link_event_t *event) {
         if (seat != COOP_SEAT_NONE) {
             coop_host_leave(session, seat, event->reason, told_of(event->reason), false, false);
         } else if (slot >= 0) {
+            report_drop(session, session->pending[slot].identity, event->reason);
             session->pending[slot] = (coop_pending_t){0};
         }
         return;

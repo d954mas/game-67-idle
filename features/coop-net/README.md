@@ -33,7 +33,7 @@ directly.
 | Measurements | `coop_session_seat_stats`, `coop_session_stats`, `coop_session_stats_format`, `coop_session_peer`; `coop_capture_report_read` and `_format` in `coop_capture_report.h` |
 | Seats | `coop_session_is_host`, `_seat`, `_seats`, `_tick_hz`, `_seated`, `_set_open`, `_kick`, `_free_seat`, `_holds`, `_set_world_key` (host) |
 | Time | `coop_session_set_time`, `_tick`, `_end_tick`, `_set_idle_ticks` |
-| Events | `coop_session_poll`: `WELCOME`, `SEAT_JOINED`, `SEAT_LEFT`, `CLOSED`, `STATE`, `RECORD`, `BASELINE` (records keep their side of its cut), `EXTRA` (a message on an extra lane, with its `lane`) |
+| Events | `coop_session_poll`: `WELCOME`, `SEAT_JOINED`, `SEAT_LEFT`, `CLOSED`, `STATE`, `RECORD`, `BASELINE` (records keep their side of its cut), `EXTRA` (a message on an extra lane, with its `lane`), `JOIN_DROPPED` (host: a connected peer refused or lost before it took a seat, with its identity and reason) |
 | Sending | `coop_session_send_state` (unreliable, numbered), `_send_record` (reliable, ordered), `_send_baseline` (host), `_baseline_progress`, `_state_max`, `_record_max`, `_packet_fate` |
 | Measures | `coop_session_seat_stats` (RTT, its deviation, loss, counters), `coop_session_peer` (for `net_link_stats`) |
 | Reasons | `COOP_CLOSE_*` app codes, `coop_close_name` |
@@ -232,7 +232,11 @@ protocol fails and names the constant to bump; after the bump, re-record with
    newcomer; the host reports `SEAT_JOINED` with the player key. Guests are not
    told each other's player keys and read 0.
 5. A refused guest reads the reason as `CLOSED`. A guest that gets no WELCOME
-   within `handshake_timeout_s` closes with `HANDSHAKE`.
+   within `handshake_timeout_s` closes with `HANDSHAKE`. The host's game gets
+   `JOIN_DROPPED` with the peer's identity and the reason for every connected
+   peer that ends without a seat: each refusal above, `HANDSHAKE` (no hello in
+   time, or pushed out of the table), `STALLED` (its welcome did not fit) or the
+   link's own close, so a refused join leaves a trace on the host too.
 6. A seat that ends is reported to the host's game as `SEAT_LEFT` with its
    reason and announced to the other guests as LEFT. A guest's own close code
    is relayed as LEFT unless it is LEFT or a game code (a guest cannot pass
@@ -636,7 +640,7 @@ into them by their integer stamps.
 
 ## Memory
 
-All of it is taken in `coop_session_host` / `coop_session_join`: about 24 KB of
+All of it is taken in `coop_session_host` / `coop_session_join`: about 26 KB of
 fixed state for 8 seats (2.6 KB per seat, mostly the fate window, and the
 table of 32 waiting peers), one scratch
 buffer of the larger of the state limit and `COOP_RELIABLE_CAP`, the

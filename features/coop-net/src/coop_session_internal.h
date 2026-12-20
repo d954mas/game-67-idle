@@ -18,8 +18,10 @@ enum {
        timeout) raise at most one SEAT_LEFT per guest still seated; seats refill only from link
        events. A takeover with k stalls leaves k + 1 queued and 7 - k seated: COOP_SEATS_MAX at
        most. A guest raises at most one event per link event, and CLOSED; the records it held
-       come out of the hold one per poll, never through the queue. Twice that, for room. */
-    COOP_EVENT_QUEUE = 2 * COOP_SEATS_MAX,
+       come out of the hold one per poll, never through the queue. Twice that, for room. A
+       waiting peer ends at most once (JOIN_DROPPED) and the table refills only from link events,
+       so a set_time that times the whole table out adds COOP_PENDING_MAX more at most. */
+    COOP_EVENT_QUEUE = 2 * COOP_SEATS_MAX + COOP_PENDING_MAX,
     /* Baseline bytes a host keeps queued on the link per guest, so a baseline never takes the
        queue room records need. */
     COOP_BASELINE_IN_FLIGHT = 65536,

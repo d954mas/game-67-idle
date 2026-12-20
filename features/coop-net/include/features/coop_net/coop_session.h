@@ -332,14 +332,19 @@ typedef enum coop_event_type {
        and it bypasses the hold behind a baseline. `seat` is the sender's. The bytes are the
        game's and untrusted; the session never reads them. */
     COOP_EVENT_EXTRA,
+    /* Host: a connected peer is gone without ever taking a seat; `seat` is COOP_SEAT_NONE,
+       `identity` its link identity, `reason` the host's refusal (VERSION, BUILD, SHUT, WORLD,
+       FULL, FORMAT, HANDSHAKE, STALLED) or the link's own close. Information only: the session
+       already closed the peer, and nothing else of it ever reaches the game. */
+    COOP_EVENT_JOIN_DROPPED,
 } coop_event_type_t;
 
 typedef struct coop_event {
     coop_event_type_t type;
     uint8_t seat;
-    uint64_t identity;   /* SEAT_JOINED, SEAT_LEFT: the link identity of the player */
+    uint64_t identity;   /* SEAT_JOINED, SEAT_LEFT, JOIN_DROPPED: the link identity of the player */
     uint64_t player_key; /* SEAT_JOINED on the host; a guest is not told others' keys and reads 0 */
-    uint32_t reason;     /* SEAT_LEFT, CLOSED */
+    uint32_t reason;     /* SEAT_LEFT, CLOSED, JOIN_DROPPED */
     uint32_t tick;       /* WELCOME, STATE, RECORD, BASELINE */
     const uint8_t *data; /* readable until the next coop_session_poll */
     uint32_t size;
