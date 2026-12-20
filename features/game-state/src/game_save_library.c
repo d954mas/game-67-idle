@@ -58,6 +58,8 @@ static const char *parse_header(const char *text, game_save_entry_t *entry) {
             }
         } else if (key_length == 4 && strncmp(line, "name", 4) == 0) {
             copy_value(entry->name, sizeof entry->name, value, value_length);
+        } else if (key_length == 5 && strncmp(line, "group", 5) == 0) {
+            copy_value(entry->group, sizeof entry->group, value, value_length);
         } else if (key_length == 4 && strncmp(line, "meta", 4) == 0) {
             copy_value(entry->meta, sizeof entry->meta, value, value_length);
         } else if (key_length == 8 && strncmp(line, "saved_at", 8) == 0) {
@@ -147,32 +149,33 @@ int game_save_library_list(game_save_entry_t *out, int cap) {
     return ctx.count;
 }
 
-/* A free place first, else the oldest; an unreadable place counts as oldest. */
-static void pick_ring_id(game_save_kind_t kind, char *id, size_t id_cap) {
-    int pick = 1;
-    int64_t oldest = INT64_MAX;
-    for (int i = 1; i <= s_keep[kind]; i++) {
-        char slot[SLOT_MAX];
-        (void)snprintf(slot, sizeof slot, SLOT_PREFIX "%c%d", k_ring_letters[kind], i);
-        game_save_entry_t entry;
-        char *text = read_entry(slot, &entry, NULL, NULL, 0);
-        if (text == NULL) {
-            pick = i;
-            break;
-        }
-        free(text);
-        if (entry.saved_at_ms < oldest) {
-            oldest = entry.saved_at_ms;
-            pick = i;
-        }
+/* A new id while the group's ring has room, else the oldest of that kind and group. */
+typedef struct {
+    game_save_kind_t kind;
+    const char *group;
+    int count;
+    int64_t oldest_at;
+    char oldest_id[24];
+} ring_ctx_t;
+
+static bool scan_ring(const char *slot, void *user) {
+    ring_ctx_t *ctx = user;
+    game_save_entry_t entry;
+    free(read_entry(slot, &entry, NULL, NULL, 0));
+    if (!entry.readable || entry.kind != ctx->kind || strcmp(entry.group, ctx->group) != 0) {
+        return true;
     }
-    (void)snprintf(id, id_cap, "%c%d", k_ring_letters[kind], pick);
+    if (ctx->count++ == 0 || entry.saved_at_ms < ctx->oldest_at) {
+        ctx->oldest_at = entry.saved_at_ms;
+        memcpy(ctx->oldest_id, entry.id, sizeof ctx->oldest_id);
+    }
+    return true;
 }
 
-static void pick_manual_id(int64_t saved_at, char *id, size_t id_cap) {
+static void pick_new_id(game_save_kind_t kind, int64_t saved_at, char *id, size_t id_cap) {
     for (uint64_t stamp = (uint64_t)saved_at;; stamp++) {
         char slot[SLOT_MAX];
-        (void)snprintf(id, id_cap, "m%llx", (unsigned long long)stamp);
+        (void)snprintf(id, id_cap, "%c%llx", k_ring_letters[kind], (unsigned long long)stamp);
         (void)snprintf(slot, sizeof slot, SLOT_PREFIX "%s", id);
         if (!game_storage_exists(slot)) {
             return;
@@ -180,23 +183,31 @@ static void pick_manual_id(int64_t saved_at, char *id, size_t id_cap) {
     }
 }
 
-bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, const char *name,
-                            const char *meta, char *id_out, char *err, int cap) {
+bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, const char *group,
+                            const char *name, const char *meta, char *id_out, char *err, int cap) {
     game_save_entry_t entry;
+    group = group != NULL ? group : "";
     name = name != NULL ? name : "";
     meta = meta != NULL ? meta : "";
-    if (strlen(name) >= sizeof entry.name || strlen(meta) >= sizeof entry.meta ||
+    if (strlen(group) >= sizeof entry.group || strlen(name) >= sizeof entry.name ||
+        strlen(meta) >= sizeof entry.meta || strpbrk(group, "\r\n") != NULL ||
         strpbrk(name, "\r\n") != NULL || strpbrk(meta, "\r\n") != NULL) {
-        set_error(err, cap, "save name or meta is too long or not one line");
+        set_error(err, cap, "save group, name or meta is too long or not one line");
         return false;
     }
     const int64_t saved_at = game_save_wall_ms();
     if (overwrite_id != NULL) {
         copy_value(entry.id, sizeof entry.id, overwrite_id, strlen(overwrite_id));
     } else if (kind == GAME_SAVE_MANUAL) {
-        pick_manual_id(saved_at, entry.id, sizeof entry.id);
+        pick_new_id(kind, saved_at, entry.id, sizeof entry.id);
     } else {
-        pick_ring_id(kind, entry.id, sizeof entry.id);
+        ring_ctx_t ring = {.kind = kind, .group = group};
+        (void)game_storage_list(SLOT_PREFIX, scan_ring, &ring);
+        if (ring.count >= s_keep[kind] && ring.count > 0) {
+            memcpy(entry.id, ring.oldest_id, sizeof entry.id);
+        } else {
+            pick_new_id(kind, saved_at, entry.id, sizeof entry.id);
+        }
     }
     char slot[SLOT_MAX];
     if (!slot_for(entry.id, slot, err, cap)) {
@@ -209,8 +220,8 @@ bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, con
     char header[512];
     const int header_length = snprintf(
         header, sizeof header,
-        HEADER_MAGIC "kind=%s\nname=%s\nsaved_at=%lld\nplaytime_ms=%lld\nmeta=%s\n\n",
-        k_kind_names[kind], name, (long long)saved_at, (long long)game_save_playtime_ms(), meta);
+        HEADER_MAGIC "kind=%s\ngroup=%s\nname=%s\nsaved_at=%lld\nplaytime_ms=%lld\nmeta=%s\n\n",
+        k_kind_names[kind], group, name, (long long)saved_at, (long long)game_save_playtime_ms(), meta);
     const size_t document_length = strlen(document);
     char *text = malloc((size_t)header_length + document_length + 1U);
     if (text == NULL) {

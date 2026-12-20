@@ -8,7 +8,8 @@
    ring and an auto ring. Each one is the storage slot "save-<id>": a short
    header, a blank line, then the game_save_export_string() document. The list
    is a storage scan, so there is no index to drift. The game decides when to
-   save, what meta to write and where saving is refused. */
+   save, what meta to write and where saving is refused. A group names one
+   playthrough: each ring rotates only among the saves of its own group. */
 
 typedef enum {
     GAME_SAVE_MANUAL = 0,
@@ -20,13 +21,14 @@ typedef struct {
     char id[24];
     game_save_kind_t kind;
     char name[64];
+    char group[32];
     int64_t saved_at_ms;  /* wall clock */
     int64_t playtime_ms;
     char meta[192];       /* opaque game text, one line */
     bool readable;        /* false: header broken or slot unreadable; load refuses, delete works */
 } game_save_entry_t;
 
-/* Ring sizes; defaults: 1 quick, 3 auto. */
+/* Ring sizes per group; defaults: 1 quick, 3 auto. */
 void game_save_library_config(int quick_keep, int auto_keep);
 
 /* Newest first. When more than cap saves exist, the newest cap. Returns the
@@ -34,10 +36,11 @@ void game_save_library_config(int quick_keep, int auto_keep);
 int game_save_library_list(game_save_entry_t *out, int cap);
 
 /* overwrite_id NULL: a manual save gets a new id; quick and auto take a free
-   ring place or replace the ring's oldest. name and meta are single lines that
-   fit their entry fields (NULL = empty). id_out (nullable) holds an entry id. */
-bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, const char *name,
-                            const char *meta, char *id_out, char *err, int cap);
+   new id while the group's ring has room, else replace the group's oldest of
+   that kind. name, group and meta are single lines that fit their entry fields
+   (NULL = empty). id_out (nullable) holds an entry id. */
+bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, const char *group,
+                            const char *name, const char *meta, char *id_out, char *err, int cap);
 
 /* Replaces the live state through game_save_import_string (migrations run; a
    save from a newer build is refused with the state untouched), then writes
