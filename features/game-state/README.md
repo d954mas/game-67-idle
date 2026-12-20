@@ -207,10 +207,13 @@ restore kept copies; a restore keeps the live state first, like an adoption.
 `game_save_library.h` is an optional list of named saves beside the registered
 resume save: manual saves, a quick ring and an auto ring (`config`, default 1
 and 3 per group). A `group` string names one playthrough; a ring rotates only
-among saves of its own kind and group. Each save is the storage slot `save-<id>`: a short `NTSAVE 1` header
+among saves of its own kind and group. The rings of all groups together are
+capped (`config`'s `ring_total`, default 12): a ring save past it first deletes
+the oldest ring saves of other groups, so finished playthroughs cannot fill web
+storage; manual saves are never deleted. Each save is the storage slot `save-<id>`: a short `NTSAVE 1` header
 (`kind`, `group`, `name`, `saved_at`, `playtime_ms`, opaque game `meta`), a blank line,
 then the `game_save_export_string()` document. The list is a storage scan
-(`game_storage_list`), newest first; a save whose header cannot be read is
+(`game_storage_list`), newest first, of every group or of one; a save whose header cannot be read is
 listed with `readable = false` and can still be deleted. Listing reads only each
 slot's head (`game_storage_read_head`) and changes nothing; `newest(kind, group)`
 answers a quickload past any number of newer saves, and `any()` asks whether a

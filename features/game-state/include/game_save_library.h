@@ -9,7 +9,8 @@
    header, a blank line, then the game_save_export_string() document. The list
    is a storage scan, so there is no index to drift. The game decides when to
    save, what meta to write and where saving is refused. A group names one
-   playthrough: each ring rotates only among the saves of its own group. */
+   playthrough: each ring rotates only among the saves of its own group, and
+   all rings together are capped, so old playthroughs cannot fill the store. */
 
 typedef enum {
     GAME_SAVE_MANUAL = 0,
@@ -29,12 +30,16 @@ typedef struct {
     bool readable;        /* false: header broken or slot unreadable; load refuses, delete works */
 } game_save_entry_t;
 
-/* Ring sizes per group; defaults: 1 quick, 3 auto. */
-void game_save_library_config(int quick_keep, int auto_keep);
+/* Ring sizes per group, and ring_total: quick and auto saves of every group
+   together. A ring save that would pass ring_total first deletes the oldest
+   ring saves of other groups; manual saves are never deleted. Defaults: 1
+   quick, 3 auto, 12 in all. */
+void game_save_library_config(int quick_keep, int auto_keep, int ring_total);
 
-/* Newest first. When more than cap saves exist, the newest cap. Returns the
-   count written. Reads each save's header only and changes nothing. */
-int game_save_library_list(game_save_entry_t *out, int cap);
+/* Newest first; group NULL lists every save, else only the readable saves of
+   that group. When more than cap match, the newest cap. Returns the count
+   written. Reads each save's header only and changes nothing. */
+int game_save_library_list(const char *group, game_save_entry_t *out, int cap);
 
 /* The newest readable save of kind in group (NULL = ""), however many saves
    exist; false when there is none. Headers only. */

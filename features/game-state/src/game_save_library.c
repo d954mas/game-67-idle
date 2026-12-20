@@ -18,6 +18,7 @@
 static const char *const k_kind_names[] = {"manual", "quick", "auto"};
 static const char k_ring_letters[] = {'m', 'q', 'a'};
 static int s_keep[] = {0, 1, 3};
+static int s_ring_total = 12;
 
 static void set_error(char *err, int cap, const char *message) {
     if (err != NULL && cap > 0) {
@@ -172,9 +173,10 @@ static bool slot_for(const char *id, char slot[SLOT_MAX], char *err, int cap) {
     return true;
 }
 
-void game_save_library_config(int quick_keep, int auto_keep) {
+void game_save_library_config(int quick_keep, int auto_keep, int ring_total) {
     s_keep[GAME_SAVE_QUICK] = quick_keep;
     s_keep[GAME_SAVE_AUTO] = auto_keep;
+    s_ring_total = ring_total;
 }
 
 static bool newer(const game_save_entry_t *a, const game_save_entry_t *b) {
@@ -187,6 +189,7 @@ static int compare_newest_first(const void *a, const void *b) {
 }
 
 typedef struct {
+    const char *group;
     game_save_entry_t *out;
     int cap;
     int count;
@@ -196,6 +199,9 @@ static bool collect(const char *slot, void *user) {
     list_ctx_t *ctx = user;
     game_save_entry_t entry;
     read_head(slot, &entry);
+    if (ctx->group != NULL && (!entry.readable || strcmp(entry.group, ctx->group) != 0)) {
+        return true;
+    }
     if (ctx->count < ctx->cap) {
         ctx->out[ctx->count++] = entry;
         return true;
@@ -212,8 +218,8 @@ static bool collect(const char *slot, void *user) {
     return true;
 }
 
-int game_save_library_list(game_save_entry_t *out, int cap) {
-    list_ctx_t ctx = {out, cap, 0};
+int game_save_library_list(const char *group, game_save_entry_t *out, int cap) {
+    list_ctx_t ctx = {group, out, cap, 0};
     if (cap <= 0) {
         return 0;
     }
@@ -268,6 +274,42 @@ bool game_save_library_any(void) {
     return any;
 }
 
+/* Every readable ring save, and the oldest one outside group. */
+typedef struct {
+    const char *group;
+    int count;
+    bool other;
+    game_save_entry_t oldest;
+} rings_ctx_t;
+
+static bool scan_rings(const char *slot, void *user) {
+    rings_ctx_t *ctx = user;
+    game_save_entry_t entry;
+    read_head(slot, &entry);
+    if (!entry.readable || entry.kind == GAME_SAVE_MANUAL) {
+        return true;
+    }
+    ctx->count++;
+    if (strcmp(entry.group, ctx->group) != 0 && (!ctx->other || newer(&ctx->oldest, &entry))) {
+        ctx->oldest = entry;
+        ctx->other = true;
+    }
+    return true;
+}
+
+/* Makes room for adding more ring saves of group under s_ring_total; the group's own rings are bounded by s_keep. */
+static void evict_other_rings(const char *group, int adding) {
+    for (;;) {
+        rings_ctx_t rings = {.group = group};
+        (void)game_storage_list(SLOT_PREFIX, scan_rings, &rings);
+        char slot[SLOT_MAX];
+        if (rings.count + adding <= s_ring_total || !rings.other || !slot_for(rings.oldest.id, slot, NULL, 0) ||
+            !game_storage_remove(slot, NULL, 0)) {
+            return;
+        }
+    }
+}
+
 static void pick_new_id(game_save_kind_t kind, int64_t saved_at, char *id, size_t id_cap) {
     for (uint64_t stamp = (uint64_t)saved_at;; stamp++) {
         char slot[SLOT_MAX];
@@ -304,7 +346,9 @@ bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, con
     } else {
         ring_ctx_t ring = {.kind = kind, .group = group};
         (void)game_storage_list(SLOT_PREFIX, scan_ring, &ring);
-        if (ring.count >= s_keep[kind] && ring.count > 0) {
+        const bool full = ring.count >= s_keep[kind] && ring.count > 0;
+        evict_other_rings(group, full ? 0 : 1);
+        if (full) {
             memcpy(entry.id, ring.oldest.id, sizeof entry.id);
         } else {
             pick_new_id(kind, saved_at, entry.id, sizeof entry.id);
