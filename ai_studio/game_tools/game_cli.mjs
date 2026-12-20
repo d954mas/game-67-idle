@@ -177,7 +177,8 @@ function run(command, args, cwd, label, env = process.env, capture = null) {
 function runNodeTests(gameDir, capture = null) {
   const tools = join(gameDir, "tools");
   const files = readdirSync(tools).filter((name) => name.endsWith(".test.mjs")).sort().map((name) => join("tools", name));
-  if (files.length === 0) throw new Error("game scaffold has no Node tests");
+  // A game whose tools are all native has no Node tests; CTest is its whole suite.
+  if (files.length === 0) return Promise.resolve();
   // Concurrency mirrors the studio gate; every heavy fixture is mkdtemp-isolated.
   const args = ["--test", `--test-timeout=${TEST_TIMEOUT_SECONDS * 1000}`, "--test-concurrency=4", ...files];
   const logDir = mkdtempSync(join(tmpdir(), "game-node-tests-"));
