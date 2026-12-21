@@ -17,10 +17,12 @@ game's widget file.
 
 ## Transient messages
 
-Toasts, reward popups, tutorial captions and first-use labels go through one
-placer per game that reads this frame's HUD rects and queues messages one at a
-time. Never place a transient at a hand-tuned offset. Capture every transient
-at once over the full HUD; `window_layout_capture` cannot judge overlap.
+Toasts, reward popups, tutorial captions and first-use labels get fixed slots
+when the HUD layout is designed: each kind has its own zone clear of the HUD
+and of the other kinds, and a slot shows one message at a time. Do not add a
+runtime placer that fits messages around the HUD; it hides layout mistakes and
+behaves unpredictably. Capture every transient at once over the full HUD;
+`window_layout_capture` cannot judge overlap.
 
 ## Layers
 

@@ -257,7 +257,7 @@ feeds the answers in, and does the one action each call returns (`CREATE`,
 feature, `features/steam-coop-lobby`: it makes the `steam_lobby.h` calls and
 hands the game `DIAL` to the lobby's owner over P2P; its `steam_coop_lobby_live`
 runs this flow end to end on one account. No game drives the flow yet:
-love-on-4090 lands an invite in its game loop in T0035, and the friend check (a
+a private co-op game lands an invite in its game loop, and the friend check (a
 second account on a VM) is T0044.
 
 - **Card.** The host writes `p<COOP_SESSION_PROTOCOL>.b<build_key in 16
