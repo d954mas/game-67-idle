@@ -6,56 +6,85 @@ description: "Build or fix game HUDs, screens, menus, and responsive layouts usi
 <!-- skill folder: .codex/skills/nt-game-ui-layout/ -- resolve plain references/, scripts/ and agents/ paths below against it -->
 # NT Game UI Layout
 
-Build the requested UI change with existing engine widgets and game wrappers.
+Build the requested UI change on the Studio UI stack, prove it in the running
+game, and keep the window contract current.
 
-## Approach
+## Stack
 
-Use the request and existing design to identify the game, affected surfaces,
-and expected behavior. Inspect nearby implementations and relevant engine APIs
-as needed; choose the implementation and reading order to fit the change.
+1. Engine `nt_ui` (Clay layout, modal, scroll, tabbar, tooltip, menu, state):
+   `external/neotolis-engine/docs/spec/ui/nt-ui.md`, `engine/ui/nt_ui*.h`.
+2. `features/ui-kit`: tokens, theme, metrics, looks (`ui_kit_look_*`,
+   `ui_kit_*_begin_styled`, `ui_kit_lifted_*`), composites (`ui_kit_sheet_*`,
+   `ui_kit_scrim`, `ui_kit_close_button`, `ui_kit_*_row`, `ui_kit_counter`),
+   `ui_text_fit_width`, glyphs. Worked screens: UI Lab
+   `features/ui-kit/example/native/src/scenes/scene_*.c`, mapped in
+   `example/native/SCENES.md`.
+3. The game's own widget file, built from kit looks (find a sibling game's
+   with `git grep -l ui_kit_look` under `games/`).
 
-Before adding a reusable wrapper, custom renderer, manual scissor, or layout
-primitive, establish why existing engine/game primitives do not fit. Raw Clay
-composition within an existing surface may follow its current wrappers and
-engine contract. Record non-obvious choices and design exceptions.
+Copy from a UI Lab scene or a sibling game before writing a new widget. A
+widget a second game would use unchanged belongs in ui-kit; propose the move.
+If the game's current UI bypasses `nt_ui`/ui-kit (sprite- or shape-drawn
+windows), do not extend that code: report it to the lead.
 
-Load relevant sections of
-[`references/layout-contract.md`](../../../.codex/skills/nt-game-ui-layout/references/layout-contract.md) for unfamiliar
-widgets, retained state, clipping, or window-composition proof.
+## Lead's rules
 
-## Invariants
+- A new or reworked full screen (menu, settings, lobby, HUD layout, shop) is
+  designed by the lead in Claude Design. Prepare a brief from
+  [`references/screen-brief.md`](../../../.codex/skills/nt-game-ui-layout/references/screen-brief.md) plus game
+  screenshots on an Artifact page; build only after the lead sends the chosen
+  design. Small fixes inside an approved layout go straight to code.
+- Read the game's own UI rules first (`design/knowledge/`, its window
+  contract); some games add stricter ones (no scroll at all, icon-first tiles).
+- One composition scales across desktop, portrait and landscape. Never fix a
+  failing size with a size- or device-specific branch. `portrait`/`in_hand`
+  may change arrangement only, with the reason in the window contract.
+- Scroll only where content can outgrow the window, declared in the contract.
+  Settings and small fixed windows never scroll. The ui-kit dialog body
+  auto-scrolls when content outgrows the safe area: treat that as a declared
+  scroll or make the content fit.
+- HUD stays inside `ui_metrics()` safe insets and out of portal reserved zones
+  (Poki Pill, top-left); one inset conversion, no guessed device margins.
+- UI icons: ui-kit glyphs, CC0/MIT/ISC sets, or Canvas generation. CC-BY and
+  agent-drawn SVG only with the lead's explicit permission for that game or
+  icon set; record it in the asset provenance. One symbol, one meaning; an
+  action icon shows the action.
+- Kit parts of one window (frame, header, close, buttons) share one look.
 
-- Reuse engine public APIs and current game wrappers before custom primitives.
-- Keep layout Y-up and user-visible text on the engine font/text stack.
-- Clear owned transient `nt_ui_state` on close; raise capacity only after an
-  ID/lifetime audit.
-- Prefer semantic UI IDs and one adaptive PC/phone contract.
-- All HUD, windows and touch controls respect `ui_metrics()` safe insets.
-  Web shells supply live CSS `env(safe-area-inset-*)` values through the UI Kit
-  bridge; see `features/ui-kit/INSTALL.md#web-safe-area`. Do not bypass the
-  common conversion with per-screen scaling, guessed device margins or a
-  second safe-area inset. For inset handling or layout at screen edges, verify
-  zero and nonzero top, side and bottom insets; emulation does not prove
-  physical-device browser reporting.
-- Scale one window composition across desktop, portrait, and landscape by
-  default. Change the arrangement only when the content genuinely needs it
-  (for example, backpack, chest, or shop); record that exception. Settings
-  keep one composition and fit without scrolling.
-- Inspect `ui.tree` and matching examples before tuning broken geometry.
-- Keep HUD out of the publish target's reserved zones (the Poki Pill, top-left).
-  For affected HUD or portal layouts, use
-  `ai_studio/runtime_automation/responsive_viewports.py --game <id> --portal <target>`.
+## Behaviour every window meets
 
-## Verification
+- Moving focus or hover never commits; focus, preview, selected and equipped
+  states stay distinguishable when they coincide.
+- Back/Esc/close cancels or closes the top layer; it never confirms, deletes or
+  drops unsaved changes. Irreversible actions need a confirmation (safe option
+  focused) or a hold.
+- Empty, locked, loading and error states say why and what to do next.
+- Input pressed before a window opens or closes acts only after release; a
+  pointer the UI owns never reaches the world.
+- Counters and labels are sized for the widest value and the longest locale.
+- HUD text over the 3D world has a backing or outline.
 
-Run the smallest relevant native check for changed logic and inspect runtime
-screenshots of the changed UI on desktop and phone. Exercise affected controls;
-for retained state, loop open/close/reopen and check the intended slot baseline.
+How-to for each: [`references/recipes.md`](../../../.codex/skills/nt-game-ui-layout/references/recipes.md).
 
-Keep `design/ui_window_contracts.json` complete as windows or modal scenes change.
-For a local edit, prove the affected surface; for shared layout changes, cover
-affected consumers. Use the full game capture for game-wide acceptance and the
-Studio-wide inventory for inventory/schema work or Studio/release checks. See
-[`references/layout-contract.md`](../../../.codex/skills/nt-game-ui-layout/references/layout-contract.md#window-composition-check)
-for commands and coverage. Report evidence paths and gaps; repeat or broaden
-checks when changes, failures, or unresolved concerns require it.
+## Verify
+
+Per edit:
+
+1. The smallest native test for changed logic.
+2. Screenshots of the changed surface in portrait and landscape (desktop size
+   included); check density, not only fit.
+3. State matrix for a list or grid window: 0, 1, typical and maximum items,
+   removing an item while it is open, and a double press. Capture each case.
+4. One scripted path through the window by DevAPI: open, act, open a nested
+   window, close it, Back. Assert where focus and selection end and what was
+   saved.
+5. The static contract scan; read your game's lines:
+   `node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/window_layout_contract.py --studio-root .`
+
+Acceptance or shared layout changes: `window_layout_capture.py --game <id>`,
+`ui_monkey.py` for transitions, `ui_readability.py` for text over the world,
+`responsive_viewports.py --portal <target>` for HUD. Commands and limits:
+[`references/layout-contract.md`](../../../.codex/skills/nt-game-ui-layout/references/layout-contract.md).
+
+Keep `design/ui_window_contracts.json` complete as windows change. Report
+evidence paths and what stayed unverified.

@@ -44,7 +44,7 @@ set the bar: a prototype should not have to design a UI before it has a game.
 ## Public surface
 
 - `ui_tokens.h` — `ui_tokens_t`: colour, type ramp, geometry, canvas rule.
-  `ui_tokens_studio_default()` preserves the legacy template look;
+  `ui_tokens_studio_default()` preserves the original studio look;
   `ui_tokens_studio_b()` is the opt-in game-facing preset for new UI examples.
 - `ui_scale_policy.h` — `ui_scale_fit()` and `ui_scale_css_unit()`. Pure
   arithmetic, no engine types, so the sizing rule is testable without a
@@ -342,11 +342,11 @@ default sheet.
 
 ## Presets
 
-`studio_default` remains the legacy template preset. `studio_b` is an opt-in
+`studio_default` remains the original studio preset. `studio_b` is an opt-in
 light game UI: dark blue-grey contours, shallow action ledges, white panels and
 tiles, and white labels on its green action fill; blue is the rewarded-ad button
 and nothing else, the way the portals read it. A new UI polygon/example selects
-Studio B explicitly; an existing template or game stays on `studio_default`
+Studio B explicitly; an existing game stays on `studio_default`
 until its game-owned theme binding chooses `ui_tokens_studio_b()` and regenerates
 its matching art.
 

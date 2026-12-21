@@ -52,7 +52,12 @@ An intentionally local restricted binary may be absent from git. Tracking a
 restricted binary requires the narrow private-game export grant above; every
 committed asset still needs license, provenance, integrity and `origin`.
 
-CC-BY is publishable but attribution-bearing. It may be used during development
+UI icons are the exception: no CC-BY (game-icons.net and similar) and no
+agent-drawn SVG unless the lead explicitly allows it for that game or icon set;
+record the permission in the asset provenance. By default use ui-kit glyphs,
+CC0/MIT/ISC sets, or raster generation through the Studio Canvas.
+
+For other assets, CC-BY is publishable but attribution-bearing. It may be used during development
 without final credit metadata, but release validation must fail until the asset
 metadata records `credit_text` or author/credit plus source page. OFL and
 similar notice-bearing licenses are also allowed during development, but release

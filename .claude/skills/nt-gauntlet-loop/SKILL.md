@@ -41,6 +41,9 @@ in its return.
    checks for internal changes.
 2. Use a separate read-only critic to inspect the reference and current result.
    Keep the builder's rationale and self-review out of the critic's packet.
+   When the run tests a method, prompt or skill rather than producing a
+   result, give the accepted solution to the critic only: a builder that
+   sees it copies it, and the run proves nothing.
    Compare visuals side by side at matching viewport, camera, state, and scale;
    use neutral labels when practical.
 3. Ask which result wins, the largest gap, concrete evidence, and the smallest

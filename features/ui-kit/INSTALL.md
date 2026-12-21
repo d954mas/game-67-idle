@@ -41,7 +41,7 @@ node ai_studio/dev_environment/python_run.mjs features/ui-kit/tools/gen_ui_kit.p
 The sheet named here and the preset bound in step 4 are one decision made
 twice: panel and tile colours are baked into the PNGs, so art from one sheet
 under the styles of another is a repaint that only half happened. Omitting
-`--tokens` draws `studio_default.json`, the legacy template look.
+`--tokens` draws `studio_default.json`, the original studio look.
 
 That writes ten PNGs: `panel`, `button`, `tile`, `header`, `slider_track`,
 `slider_fill`, `slider_track_sm`, `slider_fill_sm`, `slider_thumb`,
@@ -72,8 +72,8 @@ the export multiplier: the engine slider bakes its slice9 at source-pixel size
 borders down by `tokens->slice9_scale`.
 
 Pack the glyphs as plain sprites named `<prefix>/<name>` for every name of
-`ui_icons.h` (`UI_KIT_ICONS`, `ui_icon_name`), as the template does under
-`kit/`; the builder includes that header, so a new glyph in the kit is packed
+`ui_icons.h` (`UI_KIT_ICONS`, `ui_icon_name`), as the UI Lab does under
+`kit/` (`example/native/src/build_packs.c`); the builder includes that header, so a new glyph in the kit is packed
 without a game edit.
 
 ## 4. Bind it
@@ -172,23 +172,27 @@ phone.
 them for arrangement: stack a row, move a control under the thumb, replace a
 hover-only affordance with a visible button, leave a little more room around
 something a finger has to hit. `UI_KIT_IN_HAND=1` forces the touch answer on a
-development machine. Dialogs need a content-width dropdown override and bounded,
-scrollable content; the template settings screen shows both and keeps Close
-outside the scroll region.
+development machine. A dialog's dropdown needs a content-width override; the
+UI Lab `settings` scene shows it. Whether a window may scroll is the game's
+window contract (`ai_studio/runtime_automation/window_layout_contract.md`):
+settings never scroll, and a declared scroll keeps Close outside its region.
 
 ## 6. Build a screen
 
-Start from the composites, not the plates: `ui_kit_button` in a sized element,
-`ui_kit_counter` for a wallet, `ui_kit_sheet_begin` for a dialog, the
-`ui_kit_*_row` functions for settings. `example/native/src/scenes/` holds one
-worked screen of each kind; `example/native/SCENES.md` maps them.
+Start from the closest UI Lab scene (`example/native/src/scenes/`, mapped by
+`example/native/SCENES.md`) or a sibling game's widget file, built on the kit
+looks (`ui_kit_look_*`, `ui_kit_*_begin_styled`, `ui_kit_lifted_*`). Use the
+composites where they fit: `ui_kit_counter` for a wallet, `ui_kit_sheet_begin`
+for a dialog, the `ui_kit_*_row` functions for settings.
 
 Two rules the composites carry: a plate (`ui_kit_panel_begin`, `ui_kit_tile_begin`)
 takes no `.id` in its declaration, so wrap it when the ui.tree needs a name;
 and a sheet is declared at root level, never inside a scroll or clip. An
 engine slider inside a scroll inside a sheet trips a walker assert (its thumb's
 clip marker resolves before the sheet's root is laid out), which is why the
-studio's settings screen is a scrimmed panel with a scroll and not a sheet.
+studio's settings screen is a scrimmed panel that fits its content, not a sheet.
+A sheet's body scrolls by itself when its content outgrows the safe area; in a
+window that must not scroll, make the content fit instead.
 
 ## 7. Ad buttons, world labels and hints
 
@@ -244,10 +248,6 @@ proven by frames, not by asserts:
 node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/responsive_viewports.py --exe <exe> --out tmp/ui
 ```
 
-The call above selects Studio B for a new UI polygon/example. Existing template
-and game bindings continue to call `ui_tokens_studio_default()` until their
-owners deliberately select Studio B and regenerate its matching art.
-
 ## Repaint
 
 Copy `tokens/studio_b.json` or `tokens/studio_default.json`, edit it, pass the matching `ui_tokens_t` to
@@ -257,5 +257,5 @@ Copy `tokens/studio_b.json` or `tokens/studio_default.json`, edit it, pass the m
 ## Uninstall
 
 Drop the kit's sources and the include directory from the consumer's CMake,
-delete its `theme.c` binding, and remove the nine PNGs and their manifest rows.
+delete its `theme.c` binding, and remove the ten PNGs and their manifest rows.
 Nothing else in the feature reaches into a consumer.
