@@ -20,6 +20,7 @@ static int64_t test_wall(void) { return g_wall_ms; }
 
 /* `game` fragment v2 {coins}; v1 called the field `gold`. */
 static int s_coins;
+static bool s_fail_export;
 
 static bool migrate_gold_to_coins(cJSON *frag, char *err, int cap) {
     cJSON *gold = cJSON_DetachItemFromObjectCaseSensitive(frag, "gold");
@@ -34,6 +35,9 @@ static bool migrate_gold_to_coins(cJSON *frag, char *err, int cap) {
 static const GameSaveMigrateFn s_steps[] = {migrate_gold_to_coins};
 
 static cJSON *game_to_json(void) {
+    if (s_fail_export) {
+        return NULL;
+    }
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "coins", (double)s_coins);
     return o;
@@ -67,6 +71,7 @@ static void put_raw(const char *id, const char *text) {
 void setUp(void) {
     TEST_ASSERT_TRUE(game_storage_list("", remove_slot, NULL));
     s_coins = 0;
+    s_fail_export = false;
     g_wall_ms = 1000;
     game_save__set_clocks_for_test(test_mono, test_wall);
     game_save_init();
@@ -439,6 +444,19 @@ void test_rings_of_all_groups_are_capped(void) {
     TEST_ASSERT_EQUAL_INT(2, count_of(list, n, GAME_SAVE_AUTO, "B"));
 }
 
+/* A save that fails to export or write leaves every other playthrough's rings in place. */
+void test_failed_save_evicts_nothing(void) {
+    game_save_library_config(1, 2, 2);
+    save_in(GAME_SAVE_QUICK, "A", 100);
+    save_in(GAME_SAVE_AUTO, "A", 110);
+    s_fail_export = true;
+    char err[160] = {0};
+    g_wall_ms = 200;
+    TEST_ASSERT_FALSE(game_save_library_save(GAME_SAVE_AUTO, NULL, "B", "s", "", NULL, 0, NULL, err, (int)sizeof err));
+    game_save_entry_t list[4];
+    TEST_ASSERT_EQUAL_INT(2, game_save_library_list("A", list, 4));
+}
+
 int main(void) {
     game_save_register_fragment(&s_game);
     UNITY_BEGIN();
@@ -460,5 +478,6 @@ int main(void) {
     RUN_TEST(test_newest_finds_its_group_behind_newer_saves);
     RUN_TEST(test_list_of_a_group_sees_past_newer_groups);
     RUN_TEST(test_rings_of_all_groups_are_capped);
+    RUN_TEST(test_failed_save_evicts_nothing);
     return UNITY_END();
 }

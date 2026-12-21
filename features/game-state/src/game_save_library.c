@@ -297,13 +297,13 @@ static bool scan_rings(const char *slot, void *user) {
     return true;
 }
 
-/* Makes room for adding more ring saves of group under s_ring_total; the group's own rings are bounded by s_keep. */
-static void evict_other_rings(const char *group, int adding) {
+/* Brings ring saves back under s_ring_total by dropping other groups' oldest; group's own rings are bounded by s_keep. */
+static void evict_other_rings(const char *group) {
     for (;;) {
         rings_ctx_t rings = {.group = group};
         (void)game_storage_list(SLOT_PREFIX, scan_rings, &rings);
         char slot[SLOT_MAX];
-        if (rings.count + adding <= s_ring_total || !rings.other || !slot_for(rings.oldest.id, slot, NULL, 0) ||
+        if (rings.count <= s_ring_total || !rings.other || !slot_for(rings.oldest.id, slot, NULL, 0) ||
             !game_storage_remove(slot, NULL, 0)) {
             return;
         }
@@ -346,9 +346,7 @@ bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, con
     } else {
         ring_ctx_t ring = {.kind = kind, .group = group};
         (void)game_storage_list(SLOT_PREFIX, scan_ring, &ring);
-        const bool full = ring.count >= s_keep[kind] && ring.count > 0;
-        evict_other_rings(group, full ? 0 : 1);
-        if (full) {
+        if (ring.count >= s_keep[kind] && ring.count > 0) {
             memcpy(entry.id, ring.oldest.id, sizeof entry.id);
         } else {
             pick_new_id(kind, saved_at, entry.id, sizeof entry.id);
@@ -389,6 +387,10 @@ bool game_save_library_save(game_save_kind_t kind, const char *overwrite_id, con
         free(text);
     }
     free(document);
+    /* Prune only after the new save landed: a failed save must not cost another run its ring save. */
+    if (ok && kind != GAME_SAVE_MANUAL && (overwrite_id == NULL || overwrite_id[0] == '\0')) {
+        evict_other_rings(group);
+    }
     if (ok && id_out != NULL) {
         (void)snprintf(id_out, sizeof entry.id, "%s", entry.id);
     }
