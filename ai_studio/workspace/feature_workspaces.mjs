@@ -523,12 +523,13 @@ function inspectWorkspacePython(contract, studioWorktree) {
   }
 }
 
-function prepareWorkspacePython(sourceStudioRoot, studioWorktree) {
+function prepareWorkspacePython(sourceStudioRoot, studioWorktree, { ownPackages }) {
   const bootstrap = sourcePythonBootstrap(sourceStudioRoot);
   if (!bootstrap) return { required: false, state: "not-configured" };
   execFileSync(process.execPath, [
     "ai_studio/dev_environment/python_setup.mjs",
     "--base-python", bootstrap.basePython,
+    ...(ownPackages ? ["--own-packages"] : ["--share-from", sourceStudioRoot]),
   ], {
     cwd: studioWorktree,
     encoding: "utf8",
@@ -537,7 +538,7 @@ function prepareWorkspacePython(sourceStudioRoot, studioWorktree) {
   });
   const status = inspectWorkspacePython({ required: true }, studioWorktree);
   if (status.state !== "ready") throw new Error(status.error || "workspace Python setup did not validate");
-  return status;
+  return { ...status, packages: ownPackages ? "own" : "shared" };
 }
 
 function rollbackCreate(manifest, manifestPath, activePath) {
@@ -681,16 +682,10 @@ export async function createFeatureWorkspace(input) {
     git(studioRoot, ["worktree", "add", "--detach", studioWorktree, studio.commit]);
     updateTransaction(manifestPath, paths.active, manifest, "studio-worktree-added");
     injectCrash(input, "after-studio-worktree");
-    // A fresh .venv costs about 0.5 GB per workspace and most tasks never run
-    // Python; prepare-python creates it later when one does.
-    if (input.python === true) {
-      try {
-        manifest.python = prepareWorkspacePython(studioRoot, studioWorktree);
-      } catch (error) {
-        throw new Error(`workspace Python setup failed: ${pythonCommandError(error)}`);
-      }
-    } else {
-      manifest.python = { required: false, state: "deferred" };
+    try {
+      manifest.python = prepareWorkspacePython(studioRoot, studioWorktree, { ownPackages: input.python === true });
+    } catch (error) {
+      throw new Error(`workspace Python setup failed: ${pythonCommandError(error)}`);
     }
     updateTransaction(manifestPath, paths.active, manifest, "python-prepared");
     git(studioWorktree, [
@@ -1159,8 +1154,7 @@ export async function prepareFeatureWorkspacePython({ base, name }) {
     const record = readJson(authority.paths.active, `active workspace ${authority.name}`);
     assertManifestMatchesRecord(authority, record);
     if (record.state !== "ready") throw new Error("Python can be prepared only for a ready workspace");
-    let python = inspectWorkspacePython({ required: true }, authority.studioWorktree);
-    if (python.state !== "ready") python = prepareWorkspacePython(record.sourceStudioRoot, authority.studioWorktree);
+    const python = prepareWorkspacePython(record.sourceStudioRoot, authority.studioWorktree, { ownPackages: true });
     record.python = python;
     record.completedSteps = [...new Set([...(record.completedSteps || []), "python-prepared"])];
     const manifest = readJson(authority.manifestPath, `workspace manifest ${authority.name}`);

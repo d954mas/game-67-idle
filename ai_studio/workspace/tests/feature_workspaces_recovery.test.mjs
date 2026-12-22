@@ -188,7 +188,7 @@ test("all lifecycle commands reject a junction base", { skip: process.platform !
   assert.equal(git(created.gameWorktree, "rev-parse", "HEAD"), created.sourceGameCommit);
 });
 
-test("creation defers the Studio Python environment until it is asked for", async (t) => {
+test("a workspace borrows the Studio Python packages until it asks for its own", async (t) => {
   const fixture = pairFixture({ withPython: true });
   t.after(() => rmSync(fixture.fixtureRoot, { recursive: true, force: true }));
 
@@ -197,13 +197,13 @@ test("creation defers the Studio Python environment until it is asked for", asyn
     base: fixture.base,
     game: "fixture-game",
     task: "T0001",
-    name: "python-deferred",
+    name: "python-shared",
   });
-  assert.equal(created.python.state, "deferred");
-  assert.equal(existsSync(join(created.studioWorktree, ".venv")), false);
-  const checked = await checkFeatureWorkspace({ base: fixture.base, name: "python-deferred" });
-  assert.equal(checked.python.state, "deferred");
+  assert.deepEqual([created.python.state, created.python.packages], ["ready", "shared"]);
+  assert.equal(existsSync(join(created.studioWorktree, ".venv/pyvenv.cfg")), true);
+  const checked = await checkFeatureWorkspace({ base: fixture.base, name: "python-shared" });
+  assert.equal(checked.python.state, "ready");
   assert.equal(checked.ok, true);
-  assert.equal((await prepareFeatureWorkspacePython({ base: fixture.base, name: "python-deferred" })).python.state, "ready");
+  assert.equal((await prepareFeatureWorkspacePython({ base: fixture.base, name: "python-shared" })).python.packages, "own");
   assert.equal(parseCommandLine(["new", "--game", "g", "--task", "T0001", "--name", "n", "--python"]).options.python, true);
 });

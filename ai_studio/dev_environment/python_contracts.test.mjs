@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
 
@@ -114,4 +114,23 @@ test("Python environment check reports missing distributions and continues check
   const report = JSON.parse(result.stdout);
   assert.ok(report.pins.length > 1);
   assert.deepEqual(report.mismatches, report.pins.map((pin) => `${pin}: missing`));
+});
+
+test("a shared environment borrows packages through a path file and never links to them", (t) => {
+  const checkout = realpathSync.native(mkdtempSync(join(tmpdir(), "studio-python-shared-")));
+  t.after(() => rmSync(checkout, { recursive: true, force: true }));
+  cpSync(join(root, "ai_studio/dev_environment"), join(checkout, "ai_studio/dev_environment"), { recursive: true });
+  cpSync(join(root, "ai_studio/python"), join(checkout, "ai_studio/python"), { recursive: true });
+  for (const file of ["config.mjs", "studio.config.json"]) cpSync(join(root, "ai_studio", file), join(checkout, "ai_studio", file));
+  const base = execFileSync(studioPythonPath(root), ["-c", "import sys; print(sys._base_executable)"], { encoding: "utf8" }).trim();
+  const setup = () => execFileSync(process.execPath, ["ai_studio/dev_environment/python_setup.mjs", "--base-python", base, "--share-from", root], { cwd: checkout, encoding: "utf8" });
+
+  assert.match(setup(), /"mismatches": \[\]/);
+  assert.match(setup(), /packages are shared with/, "a second run keeps the sharing");
+  const python = studioPythonPath(checkout);
+  const numpy = execFileSync(python, ["-c", "import numpy; print(numpy.__file__)"], { encoding: "utf8" }).trim();
+  assert.equal(relative(root, numpy).split(/[\\/]/)[0], ".venv");
+  const linked = readdirSync(join(checkout, ".venv"), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isSymbolicLink() && entry.name !== "lib64" && !entry.name.startsWith("python"));
+  assert.deepEqual(linked.map((entry) => entry.name), []);
 });

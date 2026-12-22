@@ -80,14 +80,13 @@ uses only the committed Studio and game `HEAD` objects; staged, unstaged,
 untracked, and ignored source files are never copied. The assigned task must be
 an implementation-eligible committed card in the selected game's Taskboard.
 
-A workspace has no Python environment by default (`deferred`): a fresh `.venv`
-costs about 0.5 GB and most tasks never run Python. Pass `--python` to `new`, or
-run `prepare-python <feature>` later. When asked and the source Studio has a
-configured root `.venv`, it derives the base
-Python executable from `pyvenv.cfg`, creates a fresh root `.venv` inside the
-Studio worktree, installs the pinned Studio requirements, and validates it with
-`python_check.mjs`. It never copies or links the source environment. `check`
-reports a missing, externally resolving, or otherwise invalid workspace Python
+A game build runs Python generators, so every workspace gets a Studio `.venv` when
+the source Studio has one. It is a real folder of about 0.6 MB: its own
+interpreter plus a path file that lends the packages of the source Studio.
+Nothing in it is a link, so deleting a workspace cannot reach those packages, and
+updating them in the source Studio updates every workspace. Pass `--python` to
+`new`, or run `prepare-python <feature>` later, to install the pinned packages
+(0.5 GB) into the workspace itself. `check` reports a missing or invalid
 environment. When the source Studio has no configured `.venv`, Python setup is
 reported as `not-configured` and workspace creation continues.
 
