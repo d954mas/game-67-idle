@@ -390,6 +390,28 @@ export function ctestParallelism(environment = process.env) {
   return jobs;
 }
 
+// Debug trees compile at -O1: asserts, debug code and symbols stay, and simulation
+// tests run about twice as fast. GAME_DEBUG_O0=1 brings -O0 back for a debugger
+// session. The flags are edited in the cache because their defaults differ per
+// platform and existing trees keep the ones they were configured with.
+export function debugOptimizationArgs(cache, env = process.env) {
+  if (!/^CMAKE_BUILD_TYPE:\w+=Debug\r?$/m.test(cache)) return [];
+  const level = env.GAME_DEBUG_O0 === "1" ? "-O0" : "-O1";
+  return ["C", "CXX"].flatMap((language) => {
+    const flags = cache.match(new RegExp(`^CMAKE_${language}_FLAGS_DEBUG:\\w+=(.*?)\\r?$`, "m"))?.[1];
+    if (flags === undefined) return [];
+    const wanted = `${flags.replace(/(^|\s)[-/]O\w*/g, "")} ${level}`.trim();
+    return wanted === flags ? [] : [`-DCMAKE_${language}_FLAGS_DEBUG=${wanted}`];
+  });
+}
+
+function settleDebugOptimization(buildDir, runCmake) {
+  const cachePath = join(buildDir, "CMakeCache.txt");
+  if (!existsSync(cachePath)) return;
+  const args = debugOptimizationArgs(readFileSync(cachePath, "utf8"));
+  if (args.length) runCmake([...args, buildDir]);
+}
+
 export function nativeTestPlan(gameDir, platform = process.platform, configured = false, selection = {}) {
   const buildDir = join(gameDir, "build", "native-debug");
   const mode = selection.mode || "tier";
@@ -435,11 +457,13 @@ export function runNativeTests(gameDir, options = {}, dependencies = {}) {
     configured = existsSync(join(buildDir, "CMakeCache.txt")) && existsSync(join(buildDir, "build.ninja"));
     // Ninja regenerates the build graph before discovery, so a new test is visible
     // without paying for a second configure process on every iteration.
+    if (configured) settleDebugOptimization(buildDir, (args) => runCommand("cmake", args, gameDir, "native test flags", env, options.capture));
     if (configured) runCommand("cmake", ["--build", buildDir, "--target", "build.ninja"], gameDir, "native test graph refresh", env, options.capture);
   }
   if (configured) Object.assign(selection, selectTests(catalogue(buildDir), selection, { gameTarget: dependencies.gameTarget }));
   for (const [command, ...args] of nativeTestPlan(gameDir, process.platform, configured, selection)) {
     runCommand(command, args, gameDir, "native game tests", env, options.capture);
+    if (command === "cmake" && args[0] === "-S") settleDebugOptimization(buildDir, (flags) => runCommand("cmake", flags, gameDir, "native test flags", env, options.capture));
     // CMake regenerates during the build step, so the labels are only settled
     // once it has run.
     if (command === "cmake" && args[0] === "--build") assertTiersLabelled(catalogue(buildDir));
@@ -466,7 +490,10 @@ export function nativeBuildPlan(gameDir, { devapi = false, release = false } = {
 function buildNative(gameDir, options) {
   const { buildDir } = nativeBuildPlan(gameDir, options);
   const configured = existsSync(join(buildDir, "CMakeCache.txt")) && existsSync(join(buildDir, "build.ninja"));
-  for (const [command, ...args] of nativeBuildPlan(gameDir, options, configured).steps) run(command, args, gameDir, "native build");
+  for (const [command, ...args] of nativeBuildPlan(gameDir, options, configured).steps) {
+    if (args[0] === "--build") settleDebugOptimization(buildDir, (flags) => run("cmake", flags, gameDir, "native build flags"));
+    run(command, args, gameDir, "native build");
+  }
   return buildDir;
 }
 

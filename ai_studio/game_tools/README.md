@@ -25,6 +25,8 @@ sit in, so loading the CLI from the same checkout adds no new coupling.
   line, with the tests over 5 seconds named, or the failing step's tail and the log path; `--verbose` streams it all.
   `native [--devapi] [--release]` builds the PC game for everyday work and prints
   the path of its executable; `build`, `run` and `playable` are web.
+  PC debug trees, tests included, compile at `-O1` with asserts and symbols on;
+  set `GAME_DEBUG_O0=1` for one at `-O0` when a debugger must see every variable.
   `clean` removes build variants and keeps `build/native-debug`; `clean --all`
   removes the whole `build/`.
 - `build_web.mjs`: the web build plan and runtime build fingerprint.

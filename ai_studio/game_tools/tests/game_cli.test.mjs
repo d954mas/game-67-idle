@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { buildRemoteEndpoints, cleanBuild, ctestCatalogue, ctestParallelism, doctorGame, executeGameCommand, goldenEnvironment, nativeBuildPlan, nativeTestPlan, parseGameArgs, portalCheckPlan, runNativeTests, runTestSuites, selectTests, shaderWarnings, slowestTests, summarizeTestCapture } from "../game_cli.mjs";
+import { buildRemoteEndpoints, cleanBuild, ctestCatalogue, ctestParallelism, debugOptimizationArgs, doctorGame, executeGameCommand, goldenEnvironment, nativeBuildPlan, nativeTestPlan, parseGameArgs, portalCheckPlan, runNativeTests, runTestSuites, selectTests, shaderWarnings, slowestTests, summarizeTestCapture } from "../game_cli.mjs";
 import { findStudioRoot } from "../lib/studio_root.mjs";
 import { createRuntimeBuildRecord, runtimeBuildWitness } from "../lib/runtime_build.mjs";
 import { retainWasmSymbols } from "../lib/wasm_symbol_artifact.mjs";
@@ -784,4 +784,13 @@ test("the test summary names only tests long enough to set the pace", () => {
   ].join("\n");
   assert.deepEqual(slowestTests({ steps: [{ output }] }).map((row) => row.name), ["map_cli", "test_save"]);
   assert.deepEqual(slowestTests({ steps: [{ output: "" }] }), []);
+});
+
+test("debug trees move to -O1 once and keep their debug information", () => {
+  const cache = (type, c, cxx) => `CMAKE_BUILD_TYPE:STRING=${type}\r\nCMAKE_C_FLAGS_DEBUG:STRING=${c}\r\nCMAKE_CXX_FLAGS_DEBUG:STRING=${cxx}\r\n`;
+  assert.deepEqual(debugOptimizationArgs(cache("Debug", "-O0", "-g -O0"), {}), ["-DCMAKE_C_FLAGS_DEBUG=-O1", "-DCMAKE_CXX_FLAGS_DEBUG=-g -O1"]);
+  assert.deepEqual(debugOptimizationArgs(cache("Debug", "-O1", "-g -O1"), {}), []);
+  assert.deepEqual(debugOptimizationArgs(cache("Debug", "-g", "-g -O1"), {}), ["-DCMAKE_C_FLAGS_DEBUG=-g -O1"]);
+  assert.deepEqual(debugOptimizationArgs(cache("Debug", "-O1", "-O1"), { GAME_DEBUG_O0: "1" }), ["-DCMAKE_C_FLAGS_DEBUG=-O0", "-DCMAKE_CXX_FLAGS_DEBUG=-O0"]);
+  assert.deepEqual(debugOptimizationArgs(cache("Release", "-O0", "-O0"), {}), []);
 });
