@@ -13,11 +13,11 @@
 // secrets. Quick tunnels are ephemeral (new URL each run). Serve self-contained
 // content (relative URLs / wasm build dir); file:// references won't work remotely.
 import { createServer } from "node:http";
-import { createReadStream, existsSync, mkdirSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { join, resolve, normalize } from "node:path";
-import { get } from "node:https";
+import { delimiter, join, normalize, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { mimeType } from "../../../../ai_studio/core_harness/tool_lib/mime.mjs";
 
 function parseArgs(argv) {
@@ -37,61 +37,28 @@ function parseArgs(argv) {
   return a;
 }
 
-function cloudflaredTarget() {
-  const p = process.platform;
-  const arch = process.arch === "arm64" ? "arm64" : "amd64";
-  if (p === "win32") return { name: "cloudflared.exe", url: `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-${arch}.exe` };
-  if (p === "linux") return { name: "cloudflared", url: `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${arch}` };
-  if (p === "darwin") return { name: "cloudflared", url: `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-${arch}.tgz` };
-  throw new Error(`unsupported platform: ${p}`);
-}
-
-function download(url, dest, redirects = 0) {
-  return new Promise((res, rej) => {
-    if (redirects > 6) return rej(new Error("too many redirects"));
-    get(url, { rejectUnauthorized: false }, (r) => {
-      if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location) {
-        r.resume();
-        return res(download(r.headers.location, dest, redirects + 1));
-      }
-      if (r.statusCode !== 200) return rej(new Error(`download ${r.statusCode} for ${url}`));
-      const out = createReadStream ? null : null; // placeholder
-      import("node:fs").then(({ createWriteStream }) => {
-        const ws = createWriteStream(dest);
-        r.pipe(ws);
-        ws.on("finish", () => ws.close(() => res(dest)));
-        ws.on("error", rej);
-      });
-    }).on("error", rej);
-  });
-}
-
-async function ensureCloudflared(binArg) {
-  if (binArg && existsSync(binArg)) return binArg;
-  const { name, url } = cloudflaredTarget();
-  const binDir = resolve("tmp", "nt-app-tunnel", "bin");
-  const dest = join(binDir, name);
-  if (existsSync(dest)) return dest;
-  // fall back to a tmp copy from an earlier manual download if present
-  if (existsSync(resolve("tmp", name))) return resolve("tmp", name);
-  if (!existsSync(binDir)) mkdirSync(binDir, { recursive: true });
-  process.stderr.write(`downloading cloudflared -> ${dest}\n`);
-  await download(url, dest);
-  if (process.platform !== "win32") {
-    const { chmodSync } = await import("node:fs");
-    chmodSync(dest, 0o755);
+// The installer's folder is checked too: a shell opened before the install has the old PATH.
+export function findCloudflared(bin = "", env = process.env) {
+  if (bin) {
+    if (existsSync(bin)) return bin;
+    throw new Error(`--bin not found: ${bin}`);
   }
-  return dest;
+  const name = process.platform === "win32" ? "cloudflared.exe" : "cloudflared";
+  const installed = [env["ProgramFiles(x86)"], env.ProgramFiles].filter(Boolean).map((dir) => join(dir, "cloudflared"));
+  const found = [...(env.PATH || env.Path || "").split(delimiter).filter(Boolean), ...installed]
+    .map((dir) => join(dir, name)).find((path) => existsSync(path));
+  if (found) return found;
+  throw new Error("cloudflared is not installed; on Windows run: winget install --id Cloudflare.cloudflared");
 }
 
-function startServer(dir, port) {
+export function startServer(dir, port) {
   const root = resolve(dir);
   const server = createServer(async (req, res) => {
     try {
       let rel = decodeURIComponent(req.url.split("?")[0]);
       if (rel === "/" || rel === "") rel = "/index.html";
       const full = normalize(join(root, rel));
-      if (!full.startsWith(root)) { res.writeHead(403); return res.end("forbidden"); }
+      if (full !== root && !full.startsWith(root + sep)) { res.writeHead(403); return res.end("forbidden"); }
       const st = await stat(full).catch(() => null);
       const target = st && st.isDirectory() ? join(full, "index.html") : full;
       if (!existsSync(target)) { res.writeHead(404); return res.end("not found"); }
@@ -101,17 +68,17 @@ function startServer(dir, port) {
       res.writeHead(500); res.end(String(e.message));
     }
   });
-  return new Promise((ok) => server.listen(port, () => ok(server)));
+  return new Promise((ok) => server.listen(port, "127.0.0.1", () => ok(server)));
 }
 
 async function main() {
   const a = parseArgs(process.argv.slice(2));
   if (!existsSync(resolve(a.dir))) throw new Error(`--dir not found: ${resolve(a.dir)}`);
-  const bin = await ensureCloudflared(a.bin);
+  const bin = findCloudflared(a.bin);
   await startServer(a.dir, a.port);
-  process.stderr.write(`serving ${resolve(a.dir)} on http://localhost:${a.port}\n`);
+  process.stderr.write(`serving ${resolve(a.dir)} on http://127.0.0.1:${a.port}\n`);
 
-  const cf = spawn(bin, ["tunnel", "--url", `http://localhost:${a.port}`], { stdio: ["ignore", "pipe", "pipe"] });
+  const cf = spawn(bin, ["tunnel", "--url", `http://127.0.0.1:${a.port}`], { stdio: ["ignore", "pipe", "pipe"] });
   let printed = false;
   const scan = (buf) => {
     const m = String(buf).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
@@ -126,4 +93,6 @@ async function main() {
   process.on("SIGTERM", shutdown);
 }
 
-main().catch((e) => { console.error(e.message); process.exit(1); });
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((e) => { console.error(e.message); process.exit(1); });
+}

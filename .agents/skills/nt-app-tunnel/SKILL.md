@@ -28,8 +28,9 @@ Check the selected directory's contents before serving it.
 node .codex/skills/nt-app-tunnel/scripts/serve_tunnel.mjs --dir <dir-to-serve> [--port <n>]
 ```
 
-Run in the background. The command obtains `cloudflared` if needed, starts the
-static server, and holds the tunnel. Read its `TUNNEL_URL https://...` output;
+Run in the background. The command uses the installed `cloudflared` (if it is
+missing, it prints the install command), serves the directory on this machine
+only, and holds the tunnel. Do not substitute another tunnel service. Read its `TUNNEL_URL https://...` output;
 verify the intended preview and its resources load before sharing the URL.
 `file://` references cannot load remotely.
 
