@@ -3,10 +3,10 @@ name: Game-owned verification scaffold
 # Copied with the game. In a standalone game repository it reconstructs the
 # Studio layout at its current head and mounts this checkout under
 # games/<game-id>; feature compatibility is the version contract's job.
+#
+# Manual start only: private repositories pay for every run. For a check on each
+# push, add `push: {branches: [master]}` here.
 on:
-  pull_request:
-  push:
-    branches: [master]
   workflow_dispatch:
 
 permissions:
