@@ -24,7 +24,7 @@ extern "C" {
 
 #define COOP_RATE_QUEUE_HIGH_MS 60.0
 #define COOP_RATE_QUEUE_LOW_MS 30.0
-#define COOP_RATE_LOSS_HIGH 0.15
+#define COOP_RATE_LOSS_HIGH 0.25
 
 typedef struct coop_rate_config {
     uint32_t min_bytes_per_s; /* what the game cannot do without, at least 1 */

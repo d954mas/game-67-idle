@@ -482,7 +482,7 @@ that arrived and were lost (`coop_seat_stats_t`), and gives the answer to
 weight and `coop_pace` and the state queue cap see it.
 
 The round trip over the least of the last 15 to 30 seconds is time spent in
-queues. Over 60 ms twice in a row, or with 15 % loss, the rate falls to what the path
+queues. Over 60 ms twice in a row, or with 25 % loss, the rate falls to what the path
 was measured to carry; under 30 ms it climbs, fast while the traffic uses it and
 slowly while it does not. Loss after a second of silence is a peer that froze
 and does not count; a round trip that four cuts did not shorten is a new route. Guests who

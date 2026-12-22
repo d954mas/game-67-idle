@@ -154,8 +154,25 @@ static void test_a_shallow_queue_shows_by_its_loss(void) {
     for (uint32_t g = 0; g < GUESTS; g++) {
         offered += rate_of(&r, g);
     }
-    TEST_ASSERT_TRUE_MESSAGE(offered < 1.35 * 125000, "it keeps sending what the router drops");
+    /* Loss under the limit is put up with, and between two counts the rate still climbs. */
+    TEST_ASSERT_TRUE_MESSAGE(offered < 1.25 * 125000 / (1.0 - COOP_RATE_LOSS_HIGH), "it keeps sending what the router drops");
     TEST_ASSERT_TRUE(r.received / 30.0 > 0.6 * 125000);
+    net_link_sim_destroy(r.sim);
+}
+
+/* Losing a fifth of everything leaves too little to also send less. */
+static void test_a_bad_radio_with_room_keeps_its_rate(void) {
+    static room_t r;
+    open_room(&r);
+    net_link_conditions_t bad = radio();
+    bad.loss = 0.2F;
+    for (uint32_t g = 0; g < GUESTS; g++) {
+        net_link_sim_set_conditions(r.sim, r.guest[g], NET_LINK_SIM_TO_GUEST, &bad);
+    }
+    run(&r, 15.0, 3);
+    run(&r, 60.0, 3);
+    const double offered = (double)(GUESTS * PACKET * 3 * HZ) * 60.0;
+    TEST_ASSERT_TRUE_MESSAGE(r.received > 0.9 * 0.8 * offered, "loss that no cut can cure holds the rate down");
     net_link_sim_destroy(r.sim);
 }
 
@@ -240,6 +257,7 @@ int main(void) {
     RUN_TEST(test_a_shared_narrow_uplink_is_filled_without_standing_queues);
     RUN_TEST(test_a_wider_uplink_under_a_heavier_load_too);
     RUN_TEST(test_a_shallow_queue_shows_by_its_loss);
+    RUN_TEST(test_a_bad_radio_with_room_keeps_its_rate);
     RUN_TEST(test_one_slow_guest_does_not_slow_the_others);
     RUN_TEST(test_a_starved_path_keeps_the_least_and_a_new_player_starts_over);
     RUN_TEST(test_a_passing_hiccup_does_not_hold_a_quiet_room_down);
