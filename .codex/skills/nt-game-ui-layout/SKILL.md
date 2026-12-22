@@ -17,7 +17,7 @@ game, and keep the window contract current.
    `ui_kit_scrim`, `ui_kit_close_button`, `ui_kit_*_row`, `ui_kit_counter`),
    `ui_text_fit_width`, glyphs. Worked screens: UI Lab
    `features/ui-kit/example/native/src/scenes/scene_*.c`, mapped in
-   `example/native/SCENES.md`.
+   `example/native/SCENES.md`. Sizing and safe area: `features/ui-kit/INSTALL.md`.
 3. The game's own widget file, built from kit looks (find a sibling game's
    with `git grep -l ui_kit_look` under `games/`).
 
@@ -80,10 +80,20 @@ Per edit:
 5. The static contract scan; read your game's lines:
    `node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/window_layout_contract.py --studio-root .`
 
-Acceptance or shared layout changes: `window_layout_capture.py --game <id>`,
-`ui_monkey.py` for transitions, `ui_readability.py` for text over the world,
-`responsive_viewports.py --portal <target>` for HUD. Commands and limits:
-[`references/layout-contract.md`](references/layout-contract.md).
+For acceptance or shared layout changes, build the native DevAPI preset and run
 
-Keep `design/ui_window_contracts.json` complete as windows change. Report
-evidence paths and what stayed unverified.
+```powershell
+node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/window_layout_capture.py --game <game-id>
+```
+
+It opens every declared window of the game in portrait and landscape, checks
+composition, clipping and scroll, and saves screenshots. It cannot judge overlap,
+readability, density or touch-target size: look at both captures and use the
+controls. From the same folder: `ui_monkey.py` for transitions, `ui_readability.py`
+for text over the world, `responsive_viewports.py --portal <target>` for HUD.
+
+Keep `design/ui_window_contracts.json` complete as windows change: one entry per
+window with a stable root ID (`/window` for new ones), its draw function and the
+command that opens it. Schema and the scroll rule:
+`ai_studio/runtime_automation/window_layout_contract.md`. Report evidence paths and
+what stayed unverified.

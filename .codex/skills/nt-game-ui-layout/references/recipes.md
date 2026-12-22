@@ -41,7 +41,11 @@ visible over windows; currencies usually do.
   a sheet trips a walker assert.
 - Every window has a visible close, Esc, and a portrait-reachable close.
 - On close, return focus to the control that opened the window, or a defined
-  fallback when it is gone. Clear owned `nt_ui_state` IDs.
+  fallback when it is gone.
+- `nt_ui_state` is owned by the window: clear its IDs on close, or all state on a
+  full transition, unless keeping it is intended. Open, close and reopen in a loop
+  and check that the used slots return to the same count. Raise slot limits only
+  after ruling out leaked IDs.
 - A drag that ends outside the panel does not close it.
 
 ## Grid of tiles
@@ -59,8 +63,9 @@ restored on return; keep each tab's scroll position.
 ## Scroll
 
 Declared in the window contract with a reason. `nt_ui_scroll_*` or
-`nt_ui_vlist_*` for long lists. Floating decorations inside a scroll use
-`CLAY_CLIP_TO_ATTACHED_PARENT`. Keep the close button outside the scroll region.
+`nt_ui_vlist_*` for long lists. Floating content inside a scroll or clip is cut to
+its parent with `CLAY_CLIP_TO_ATTACHED_PARENT`, not a manual scissor; the engine's
+`engine/ui/nt_ui_input.c` shows it for text, caret and selection. Keep the close button outside the scroll region.
 
 ## Tooltip and hover
 
