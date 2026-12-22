@@ -10,13 +10,15 @@ Drive a running game and collect evidence with the helpers in
 
 ## Launch
 
+One picture of one state needs no session: `node tools/game.mjs shot` in the game
+builds, launches, drives, captures and closes (`nt-game-iteration`).
+
 Launch or reuse the game's native DevAPI build as its `README.md` says; use a web
 build only when the question is about the web. The default port is `17890`, and the
 game may override it. Send launch output to an ignored path such as `build/logs/`.
 
 ```powershell
 node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/devapi_cli.py 17890 endpoints
-node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/iterate.py 17890 --reuse
 ```
 
 `endpoints` and `command.describe` on the live game are the contract; do not keep a

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { buildRemoteEndpoints, cleanBuild, ctestCatalogue, ctestParallelism, debugOptimizationArgs, doctorGame, executeGameCommand, goldenEnvironment, nativeBuildPlan, nativeTestPlan, parseGameArgs, portalCheckPlan, runNativeTests, runTestSuites, selectTests, shaderWarnings, slowestTests, summarizeTestCapture } from "../game_cli.mjs";
+import { buildRemoteEndpoints, cleanBuild, ctestCatalogue, ctestParallelism, debugOptimizationArgs, doctorGame, executeGameCommand, goldenEnvironment, nativeBuildPlan, nativeTestPlan, parseGameArgs, parseShotArgs, portalCheckPlan, runNativeTests, runTestSuites, selectTests, shaderWarnings, slowestTests, summarizeTestCapture } from "../game_cli.mjs";
 import { findStudioRoot } from "../lib/studio_root.mjs";
 import { createRuntimeBuildRecord, runtimeBuildWitness } from "../lib/runtime_build.mjs";
 import { retainWasmSymbols } from "../lib/wasm_symbol_artifact.mjs";
@@ -803,4 +803,11 @@ test("release tests configure and run the release tree", () => {
   assert.ok(plan[0].includes("-DCMAKE_BUILD_TYPE=Release"));
   assert.ok(!plan[0].some((arg) => arg.includes("-fsanitize")));
   assert.ok(plan.every((step) => step.some((arg) => arg.endsWith("native-release-tests"))));
+});
+
+test("shot passes steps through and rejects unknown options", () => {
+  assert.deepEqual(parseShotArgs(["--no-build", "--do", "ui.click id=a", "--arg", "--solo", "--out", "a.png"]),
+    { build: false, out: "a.png", pass: ["--do=ui.click id=a", "--arg=--solo"] });
+  assert.throws(() => parseShotArgs(["--release"]), /unknown option/);
+  assert.throws(() => parseShotArgs(["--do"]), /needs a value/);
 });

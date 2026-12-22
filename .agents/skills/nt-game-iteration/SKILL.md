@@ -31,12 +31,18 @@ log instead of rerunning with `--verbose`.
 
 ## Look at it
 
-Launch or reuse the PC DevAPI build (`node tools/game.mjs native --devapi`, then
-`game.exe --devapi 17890`; web only for a browser question), find commands with `endpoints` and
-`command.describe`, drive the changed scene, wait a frame, and capture with
-`capture.frame` or `capture.region`. Open the image and compare it with accepted
-captures and the Studio's other games. Details: `nt-runtime-automation`; layout
-changes: `nt-game-ui-layout`.
+`node tools/game.mjs shot` builds the PC game, starts it with empty saves, takes one
+frame and closes it, in a few seconds. Drive the scene first with DevAPI commands,
+in order; `--frames <n>` waits before the picture, `--arg` passes a flag to the game:
+
+```powershell
+node tools/game.mjs shot --do "ui.tree"
+node tools/game.mjs shot --do "ui.click id=<name from ui.tree>" --frames 60 --out tmp/after.png
+```
+
+Open the image and compare it with accepted captures and the Studio's other games.
+For a long session with one running game, and for `endpoints` and
+`command.describe`: `nt-runtime-automation`; layout changes: `nt-game-ui-layout`.
 
 Scratch captures stay in the game's ignored `build/` or `tmp/`; anything cited later
 goes to `design/knowledge/` or `.ai_studio/evidence/`.

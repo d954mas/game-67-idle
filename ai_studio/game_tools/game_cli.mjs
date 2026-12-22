@@ -32,7 +32,7 @@ const COMMANDS = new Set(["doctor", "native", "build", "run", "test", "playable"
 // The tier vocabulary is shared with cmake/GameTests.cmake; CTest labels carry it.
 export const TEST_TIERS = ["core", "slow", "taste"];
 export const TEST_TIER_DEFAULT = "core";
-const USAGE = "usage: node tools/game.mjs <doctor|native|build|run|test|playable|package|portal-check|verify|clean> [native: --devapi] [native|test: --release] [--target local|itch|poki|yandex|playgama|crazygames|wavedash|pikabu|gamepush] [--assert-text] [--no-build] [--out <dir>] [--template-proof] [--skip-tests] [test: --tier core|slow|taste | --all | --only <test>] [--update-goldens] [test|verify: --verbose] [clean: --all]";
+const USAGE = "usage: node tools/game.mjs <doctor|native|shot|build|run|test|playable|package|portal-check|verify|clean> [native: --devapi] [native|test: --release] [--target local|itch|poki|yandex|playgama|crazygames|wavedash|pikabu|gamepush] [--assert-text] [--no-build] [--out <dir>] [--template-proof] [--skip-tests] [test: --tier core|slow|taste | --all | --only <test>] [--update-goldens] [test|verify: --verbose] [clean: --all]";
 
 function readJson(path, label) {
   let value;
@@ -810,6 +810,39 @@ export async function executeGameCommand(args, dependencies = {}, gates = {}) {
   return { message: `verify passed: ${result.zipPath}${summary ? `; tests: ${summary}` : ""}${memory ? `; memory: ${memory}` : ""}`, result };
 }
 
+const SHOT_USAGE = "usage: node tools/game.mjs shot [--do \"<DevAPI command> [key=value ...]\"]... [--frames <n>] [--out <file.png>] [--arg <game argument>]... [--no-build]";
+
+export function parseShotArgs(argv) {
+  const args = { build: true, out: "", pass: [] };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--no-build") { args.build = false; continue; }
+    if (!["--do", "--frames", "--out", "--arg"].includes(arg)) throw new Error(`unknown option: ${arg}\n${SHOT_USAGE}`);
+    const value = argv[++index];
+    if (!value) throw new Error(`${arg} needs a value\n${SHOT_USAGE}`);
+    if (arg === "--out") args.out = value;
+    // The joined form keeps a value such as --solo from reading as an option.
+    else args.pass.push(`${arg}=${value}`);
+  }
+  return args;
+}
+
+// Builds the PC DevAPI game, runs it on a free port with empty saves, and saves a frame.
+async function shootGame(gameDir, argv, dependencies) {
+  const args = parseShotArgs(argv);
+  const exeName = process.platform === "win32" ? "game.exe" : "game";
+  let exe = join(nativeBuildPlan(gameDir, { devapi: true }).buildDir, "bin", exeName);
+  if (args.build) {
+    const native = dependencies.commands?.native;
+    if (native) exe = String(await native(["--devapi"], { gameDir })).replace(/^built /, "").trim();
+    else buildNative(gameDir, { devapi: true });
+  }
+  const stamp = new Date().toLocaleString("sv").replace(/[-:]/g, "").replace(" ", "-");
+  const out = resolve(args.out || join(gameDir, "build", "shots", `${stamp}.png`));
+  const { studioPythonPath } = await import("../dev_environment/python.mjs");
+  run(studioPythonPath(resolve(TOOLS_DIR, "..", "..")), [join(TOOLS_DIR, "..", "runtime_automation", "shot.py"), "--exe", exe, "--out", out, ...args.pass], gameDir, "game shot");
+}
+
 // commands: the game's own extra commands, { name: async (argv, { gameDir }) => message }.
 // They are tried before the shared ones, so a game can also replace one.
 export async function main(argv = process.argv.slice(2), dependencies = {}) {
@@ -820,6 +853,10 @@ export async function main(argv = process.argv.slice(2), dependencies = {}) {
       // the source half of the optimization gate runs before it too.
       assertReleaseSources({ gameDir: resolve(dependencies.gameDir), studioRoot: resolve(TOOLS_DIR, "..", "..") });
       console.log(await custom(argv.slice(1), { gameDir: resolve(dependencies.gameDir) }));
+      return 0;
+    }
+    if (argv[0] === "shot") {
+      await shootGame(resolve(dependencies.gameDir), argv.slice(1), dependencies);
       return 0;
     }
     const args = parseGameArgs(argv, { tiers: dependencies.testTiers });
