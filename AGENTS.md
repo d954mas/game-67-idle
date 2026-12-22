@@ -34,6 +34,10 @@ change is ready; reserve complete Studio and release proof for their CI/release
 boundaries. Do not repeat whole-Studio, all-tier or packaging checks after each
 game edit. Preview output is not freshness, capture or release evidence.
 
+`studio.mjs verify` runs queue per machine and may wait minutes for another
+session, so start it in the background. Pass several domains to one run
+(`--domain assets,features`).
+
 Live games build the engine and `features/` from this checkout, so a change to
 the engine pin or a shared feature runs `node ai_studio/game_tools/live_games.mjs`
 before it merges, and the games' dependency records move with it.
@@ -90,50 +94,59 @@ heads; source working-tree changes are intentionally not transferred.
 
 ## Hard Invariants
 
-- Engine boundary: use `external/neotolis-engine` public APIs before custom code.
-- Reuse before building from scratch: before writing rendering, lighting,
-  shadow, HUD/UI, physics, audio, or progression code for a game or prototype,
-  inspect `features/README.md`, existing games under `games/` and
-  `games/private/`, and the shared asset library
-  (`ai_studio/assets/catalog/search.mjs`). Reuse existing `features/*` modules
-  (`ui-kit`, `shader-programs`, `shadow-cascades`, `box3d`, `audio-core`,
-  `scenes-core`, `graphics-quality`, etc.) and existing game visual stacks
-  (including `games/new_game.mjs --from` derivatives) instead of hand-rolling
-  local substitutes or custom 2D HUD shaders. Follow
-  `.codex/skills/nt-game-prototype/SKILL.md` for new prototypes.
+### Engine and code
+
+- Use `external/neotolis-engine` public APIs before writing custom code.
+- The engine working tree is read-only for agents. For a suspected engine
+  problem, first establish where the root cause lives; a workaround that exists in
+  a game or template does not settle it, because it may hide the real defect. If
+  the cause is in the engine, convince the lead the fix is needed. Every engine
+  change ships through an issue and PR in the engine repo, never a direct edit.
+- Reuse before building from scratch. Before writing rendering, lighting, shadow,
+  HUD/UI, physics, audio, or progression code for a game or prototype, inspect
+  `features/README.md`, existing games under `games/` and `games/private/`, and
+  the shared asset library (`ai_studio/assets/catalog/search.mjs`). Use existing
+  `features/*` modules (`ui-kit`, `shader-programs`, `shadow-cascades`, `box3d`,
+  `audio-core`, `scenes-core`, `graphics-quality`, etc.) and existing game visual
+  stacks (including `games/new_game.mjs --from` derivatives), not hand-rolled
+  substitutes or custom 2D HUD shaders. New prototypes follow
+  `.codex/skills/nt-game-prototype/SKILL.md`.
+- Game/world/UI logic is Y-up; convert Y-down input/platform data only at boundaries.
+
+### Performance
+
+- DPR is never a performance lever: no agent lowers or caps device pixel ratio or
+  the canvas resolution to meet a performance target, or proposes it as a fallback.
+  Performance is met by removing rendering work; if that is not enough, report it
+  to the lead.
+- Release code is optimized for speed: never compiled or linked with `-Os`/`-Oz`
+  or below `-O2`. A size budget is met by removing code or data. The game CLI
+  fails any build, test, package or verify that breaks this
+  (`ai_studio/game_tools/README.md#release-optimization-gate`).
+
+### Text
+
+- All user-visible text uses the engine text renderer with real fonts; no handmade
+  `draw_text`.
+- Russian copy writes `е`, never `ё`: packed fonts often lack that glyph, and the
+  word renders with a hole. The loc generator refuses the letter
+  (`features/localization`). Belarusian requires it and is exempt. Both languages
+  still declare `ё` in their `alphabet`, so the font packs it for text the game
+  did not write, such as a portal player name.
+
+### Art and assets
+
+- Source assets before generating: shared library, then free CC0/OFL sources, then
+  generation.
 - No programmer-art primitives as prototype visuals: raw code-built cubes,
   cylinders, or unlit shapes are forbidden for hero objects, vehicles,
   characters, weapons, or environments unless the lead explicitly asked for a
   greybox-only mechanics blockout. Pull ready GLB/texture/audio assets from the
   shared library or author/adapt them via `nt-blender-production`, and check
   live screenshots against existing Studio games before handoff.
-- The engine working tree is read-only for agents. Suspected engine problem:
-  first establish where the ROOT CAUSE lives — the existence of a game/template
-  workaround does not settle it (a workaround can be a hack that leaves the
-  real defect in the engine). If the root cause is in the engine, convince the
-  lead the fix is needed; every engine change ships only through an issue and
-  PR in the engine repo — never a direct edit.
-- Game/world/UI logic is Y-up; convert Y-down input/platform data only at boundaries.
-- All user-visible text uses the engine text renderer with real fonts; no handmade
-  `draw_text`.
-- Russian copy writes `е`, never `ё`. A packed font is the first place that glyph
-  goes missing, and the word then renders with a hole; the loc generator refuses
-  the letter (`features/localization`). Belarusian, which requires it, is exempt —
-  and both languages must still declare `ё` in their `alphabet`, so the font packs
-  it for the text the game did not write: a portal player name, a Belarusian line.
-- Source assets before generating: shared library, then free CC0/OFL sources, then
-  generation.
 - SVG/vector/procedurally drawn art is a direction mockup only. It never becomes a
   game asset unless the lead explicitly asked for or approved it; real game art
   goes through the asset pipeline (source-first, then raster generation).
-- Release code is optimized for speed: never compiled or linked with `-Os`/`-Oz`
-  or below `-O2`. A size budget is met by removing code or data. The game CLI
-  fails any build, test, package or verify that breaks this
-  (`ai_studio/game_tools/README.md#release-optimization-gate`).
-- DPR is never a performance lever: no agent lowers or caps device pixel ratio or
-  the canvas resolution to meet a performance target, or proposes it as a fallback.
-  Performance is met by removing rendering work; if that is not enough, report it
-  to the lead.
 - Every committed asset must have license, provenance, integrity, and `origin`.
 - Paid or non-redistributable binaries never enter git. One exception, granted
   by the lead per game: a private game repository whose
@@ -142,29 +155,34 @@ heads; source working-tree changes are intentionally not transferred.
   clips), and only those the game ships. Source archives of purchased or
   restricted packs (including ZIP, FBX and Blender files) and unused pack
   content never enter Git or Git LFS.
-- A script that launches headless Chrome takes its `--user-data-dir` from
-  `ai_studio/runtime_automation/chrome_profile.{mjs,py}` and disposes it in
-  `finally`; never a bare `mkdtemp`. Each profile grows to 50-200 MB and Windows
-  will not delete it until Chrome has exited, so a hand-rolled cleanup leaks one
-  profile per run into the system temp folder.
-- Frame sequences (per-frame PNG, raw `.bgra`/`.yuv`, `.etl` traces) are
-  intermediate. Once a take is encoded to video or its verdict is recorded, the
-  agent that produced it deletes the frames in the same task; only the accepted
-  take keeps its frames, and its doc names that folder. A rejected or superseded
-  take keeps at most its video, recipe and receipt. One 1080p take is 1-3 GB of
-  frames, and leftovers have filled the disk several times.
+
+### Disk and temporary files
+
 - Heavy authoring workfiles that are not themselves shipping game assets live
   under the synchronized `<YandexDisk>/gamedev/games/<game-id>/` workspace;
   game repositories keep their scripts, provenance, manifests and hashes.
-  See Editable project sources for approved project-owned masters.
-- Only the lead creates Taskboard items. An agent does not run
+  Approved project-owned masters follow
+  [Editable project sources](#editable-project-sources).
+- Frame sequences (per-frame PNG, raw `.bgra`/`.yuv`, `.etl` traces) are
+  intermediate: one 1080p take is 1-3 GB, and leftovers have filled the disk
+  several times. Once a take is encoded to video or its verdict is recorded, the
+  agent that produced it deletes the frames in the same task. Only the accepted
+  take keeps its frames, and its doc names that folder; a rejected or superseded
+  take keeps at most its video, recipe and receipt.
+- A script that launches headless Chrome takes its `--user-data-dir` from
+  `ai_studio/runtime_automation/chrome_profile.{mjs,py}` and disposes it in
+  `finally`; never a bare `mkdtemp`. Windows will not delete a profile until
+  Chrome has exited, so hand-rolled cleanup leaks 50-200 MB per run.
+
+### Taskboard
+
+- Only the lead creates Taskboard items, because what belongs on the board is the
+  lead's decision about what the project is doing. An agent does not run
   `cli.mjs new project|epic|task` and does not write a new item file by hand, in
-  any store. What belongs on the board is the lead's decision about what the
-  project is doing; an agent that adds its own cards is making that decision
-  instead of asking. Propose the work in the reply, name it, and wait.
-  Two things stay allowed: updating an item the lead owns — status, log, closure
-  evidence, quality — which is how work gets reported, and creating items inside
-  `/to-spec` or `/to-tickets`, where the lead invoking the skill IS the request.
+  any store. Propose the work in the reply, name it, and wait. Two things stay
+  allowed: updating an item the lead owns (status, log, closure evidence,
+  quality), and creating items inside `/to-spec` or `/to-tickets`, where the lead
+  invoking the skill is the request.
 
 ## Editable project sources
 
@@ -248,8 +266,6 @@ the knowledge belongs in `games/<game-id>/design/knowledge/` or the owning
 
 - Pi feature-work chain (grill, spec, tickets, implement): `.pi/APPEND_SYSTEM.md`.
 - Workflow and commands: `ai_studio/README.md`.
-- Reusable agent roles: the active harness catalog, such as `.codex/agents/`
-  or `.claude/agents/`.
 - Task/status state: `ai_studio/taskboard/README.md` and the taskboard.
 - AI Studio architecture: `ai_studio/README.md`, `ai_studio/tree.json`, and
   `ai_studio/architecture_map/README.md`.
