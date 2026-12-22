@@ -12,9 +12,9 @@ prototypes are git tags.
 
 ## Communication
 
-Minimize optional commentary. During execution, send only required notices,
-blocking questions, meaningful progress updates, risk/verification notes, and
-the final result.
+During execution, send required notices, blocking questions, short updates when
+you find something important or change the plan, and risk/verification notes.
+End with the final result.
 
 ## Reddit Posts
 
