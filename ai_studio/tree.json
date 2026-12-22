@@ -891,17 +891,6 @@
             "entry": "ai_studio/game_design/gdd/core_workflow.md",
             "verifyDomain": "design",
             "coverage": "subtree"
-          },
-          {
-            "id": "design-knowledge",
-            "title": "Design knowledge workflow",
-            "kind": "module",
-            "path": "ai_studio/game_design/knowledge",
-            "owner": "Design Knowledge Owner",
-            "description": "Research intake and promotion workflow for shared design knowledge.",
-            "entry": "ai_studio/game_design/knowledge/README.md",
-            "verifyDomain": "design",
-            "coverage": "subtree"
           }
         ]
       },

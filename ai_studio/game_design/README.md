@@ -12,5 +12,5 @@ GDD material under `games/<game-id>/design/`.
 
 - `gdd/`: primary GDD workflow, concept gates, gameplay loop specs, visual proof,
   web GDD surfaces, and implementation handoff routing.
-- `knowledge/`: source routing, source intake, reusable knowledge promotion,
-  reference-driven work, and templates for design knowledge files.
+- `knowledge_base/`: reusable design knowledge and its source notes; the
+  `nt-design-knowledge` skill says what goes where.

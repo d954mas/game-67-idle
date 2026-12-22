@@ -5,39 +5,25 @@ description: "Maintain cited game-design sources and reusable knowledge; route g
 
 # NT Design Knowledge
 
-Maintain the requested design evidence or knowledge in its owning location.
+## Where it goes
 
-## Load Only What Applies
+- `ai_studio/game_design/knowledge_base/knowledge/`: rules that hold for any game.
+- `ai_studio/game_design/knowledge_base/sources/`: notes on reusable sources.
+- `games/<game-id>/design/knowledge/`, in the game's own folder: anything that
+  names one game, its numbers, screenshots, decisions or playtests. Its sources
+  go in `sources/` there.
+- Taskboard: work status. `tmp/`: extracts and rejected material.
 
-- `ai_studio/game_design/knowledge/source_routing.md`: where source notes,
-  reusable knowledge, private game knowledge, tasks, and temp artifacts belong.
-- `ai_studio/game_design/knowledge/source_intake_promotion.md`: how to parse
-  sources and promote conclusions without losing evidence labels.
-- `ai_studio/game_design/knowledge/reference_work_review.md`: how to handle a
-  named reference that guides gameplay, UI, economy, balance, art, or
-  implementation decisions.
-- `ai_studio/game_design/knowledge/templates.md`: load only when creating or
-  substantially rewriting source notes, knowledge pages, project notes, or
-  review reports.
+Edit an existing page before adding one. Model a new file on a recent
+neighbour, frontmatter included, and link it from its folder's `README.md`.
 
-## Approach And Evidence
+## Evidence
 
-Use existing notes and accepted evidence when they cover the request. Consult
-`ai_studio/game_design/knowledge/README.md` when ownership is unclear. Load only
-references needed for the current routing or evidence decision.
-
-Keep reusable principles in `ai_studio/game_design/knowledge_base/knowledge/`
-and game-specific findings in `games/<game-id>/design/knowledge/`. When external
-evidence supports a new conclusion, record its source before promoting it.
-For a focused correction, update the affected notes and links; update indexes
-when discoverability changes. Verify citations support the claims and report gaps.
-
-## Rules
-
-- Do not put current-game facts, screenshots, accepted GDD facts, status, or
-  playtest results in reusable knowledge.
-- Do not use search snippets, thumbnails, memory, or store copy as mechanics
-  proof.
-- Claim "grounded in refs" only with durable deconstruction evidence.
-- If evidence is incomplete, state the gap instead of presenting it as ready.
-- Keep work status in Taskboard, not in design data files.
+- Write the source note first, then the conclusion with a link to it.
+- A source note names the author, link, date checked, and what the source does
+  and does not prove. Give a timestamp, page or frame where a claim rests on one.
+- Label claims `observed`, `secondary`, `inferred` or `unknown`.
+- Search snippets, thumbnails, store copy and memory do not prove mechanics.
+- Say a design is grounded in a reference only when a saved study of that
+  reference backs it: `knowledge_base/knowledge/reference_deconstruction.md`.
+- When evidence is thin, write down the gap.
