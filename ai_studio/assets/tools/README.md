@@ -27,9 +27,7 @@ model, or checking a texture. They are not a separate top-level asset group.
   under `model/meshy/` is dry-run-first, credit-gated, resumable, and writes
   generated GLB candidates only under `tmp/`. The local Hunyuan3D adapter under
   `model/hunyuan3d/` is plan-first, supports loopback single-image plus offline
-  multiview/texture modes, and records GLB provenance. The local Kimodo adapter
-  under `model/kimodo/` generates humanoid motion clips from text and retargets
-  them onto a character rig with foot lock.
+  multiview/texture modes, and records GLB provenance.
 - `audio/`: local zero-shot SFX tagging (`tag_audio.py`, CLAP) that writes
   tag proposals for a pack's audio records; applying them is a storage step.
   Also `import_audio_pack.py`: converts source audio to 48 kHz 16-bit WAV and

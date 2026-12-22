@@ -1,6 +1,6 @@
 """Blender-free motion math: foot-contact detection, foot lock, slide, twist removal, two-bone IK.
 
-Shared by retargeting (Kimodo) and clip checks. Positions are (x, y, z) tuples in metres,
+Shared by retargeting and clip checks. Positions are (x, y, z) tuples in metres,
 Z up; glTF callers convert with `from_gltf`. Free of bpy/mathutils so it runs anywhere.
 """
 import math

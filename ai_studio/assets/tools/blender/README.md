@@ -137,7 +137,7 @@ print(review_live.review_scene("tmp/review/crate", name="crate"))  # GLB, render
 | `lib/glb.py` | Read, pose, skin and write GLB with numpy, no Blender: `Glb.load`, `parts`, `posed_world`, `skinned_positions`, `GlbBuilder`. |
 | `lib/color.py` | sRGB/linear/hex conversion; `PaletteAtlas` rows that raise when full and keep alpha above the engine refill threshold; PNG writer for Blender. |
 | `lib/bpy_scene.py`, `lib/bpy_io.py` | Inside Blender: scene reset, palette and vertex-colour materials, closed bmesh primitives, axis helpers, bounds, 4.x/5.x compatibility; GLB import and export presets (`static`, `skinned`, `animated`) with pivot rules and an export report. |
-| `lib/motion.py` | Foot contacts, foot lock, slide, twist removal, two-bone IK (shared with Kimodo). |
+| `lib/motion.py` | Foot contacts, foot lock, slide, twist removal, two-bone IK. |
 | `lib/studio_root.py` | Finds the Studio checkout from any game repo or feature workspace (`NT_STUDIO_ROOT` overrides). |
 
 Checks print findings with a fix hint and exit 0; `--strict --fail-on

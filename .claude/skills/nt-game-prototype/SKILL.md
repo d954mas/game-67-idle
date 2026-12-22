@@ -70,7 +70,6 @@ verify:
 ## Routing
 
 - Reuse matrix and commands: [reuse stack](../../../.codex/skills/nt-game-prototype/references/reuse-stack.md).
-- Concept, GDD, and structured contracts: `nt-primary-gdd`.
 - Feature extraction/integration: `nt-game-feature`.
 - Asset search, licensing, and import: `nt-asset-workflow`.
 - 3D modeling, recoloring, and review cards: `nt-blender-production`.
