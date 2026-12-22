@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { runPython as runToolPython } from "../../tools/image/_bridge/bridge.mjs";
+import { isCorridorKeyGreenKey, isCorridorKeyMagentaKey, classifyCorridorKeyBorder, assertCorridorKeySupportedKey, estimateBorderKeyRgb, defaultCorridorKeyInvoke } from "../../tools/image/corridorkey/corridorkey_cutout.mjs";
+export { isCorridorKeyGreenKey, isCorridorKeyMagentaKey, classifyCorridorKeyBorder, assertCorridorKeySupportedKey, estimateBorderKeyRgb, defaultCorridorKeyInvoke };
 import { detectImageRegions } from "../../tools/image/regions/api.mjs";
 import { uploadImageSource } from "../../tools/image/sources/api.mjs";
 import { resolveGenerationOrigin } from "../../style_lock/generation_origin.mjs";
 import { buildBlackPlatePrompt, buildWhitePlatePrompt, generatePlate } from "../tools/dual_plate_generate.mjs";
-import { runCorridorKey } from "../../tools/video/matte/matte.mjs";
 import { resolveRepoPython, runProcess } from "../../tools/video/_lib.mjs";
 import { frontOrder, isNodeHidden, isNodeTransformed, orderedChildren } from "../tree.mjs";
 import { defaultTextStyle, resolveFontEntry, splitTextLines } from "../fonts.mjs";
@@ -557,53 +558,6 @@ export async function runAlphaCutoutTool(root, projectId, element, chosen, specR
 // compose_regions — reusing alpha_cutout.py's region_mask/clamp_rect verbatim (imported, not
 // duplicated), the exact mask/paste contract key_matte's own region path uses.
 
-// CorridorKey's shipped checkpoints key GREEN (and blue); the canvas supports GREEN natively. This
-// green test mirrors corridorkey_prep.py's rough_chroma_hint dominance rule EXACTLY (g - max(r,b) >
-// 40 AND g > 110) so the op-level gate and the coarse AlphaHint agree on what "green" means (single
-// source of the green definition; the two constants below are the only duplication, and are pinned
-// to that file).
-export const CK_GREEN_DOMINANCE = 40;
-export const CK_GREEN_MIN = 110;
-export function isCorridorKeyGreenKey(key) {
-  if (!Array.isArray(key) || key.length < 3) return false;
-  const [r, g, b] = key.map((value) => Number(value));
-  return g - Math.max(r, b) > CK_GREEN_DOMINANCE && g > CK_GREEN_MIN;
-}
-
-// MAGENTA border-key test, via the hue180 shim (not a second CorridorKey checkpoint). Mirrors
-// trick_run.py's magenta_hint dominance rule EXACTLY (min(r,b) - g > 40 AND min(r,b) > 110) — the
-// same dominance/floor pair as the green rule above, mirrored across the opposite channels (r,b
-// dominant over g instead of g dominant over r,b).
-export const CK_MAGENTA_DOMINANCE = 40;
-export const CK_MAGENTA_MIN = 110;
-export function isCorridorKeyMagentaKey(key) {
-  if (!Array.isArray(key) || key.length < 3) return false;
-  const [r, g, b] = key.map((value) => Number(value));
-  return Math.min(r, b) - g > CK_MAGENTA_DOMINANCE && Math.min(r, b) > CK_MAGENTA_MIN;
-}
-
-// Classify the element's border key for CorridorKey: "green" (native checkpoint), "magenta" (hue180
-// shim), or null (neither — a LOUD refusal, no silent fallback).
-export function classifyCorridorKeyBorder(key) {
-  if (isCorridorKeyGreenKey(key)) return "green";
-  if (isCorridorKeyMagentaKey(key)) return "magenta";
-  return null;
-}
-
-// LOUD refusal (before the ~15s GPU call) for a key CorridorKey cannot process: names the detected
-// key and the methods to use instead — never a silent fringe. Returns the classification ("green" |
-// "magenta") for the caller to route on.
-export function assertCorridorKeySupportedKey(key) {
-  const classified = classifyCorridorKeyBorder(key);
-  if (classified) return classified;
-  const [r, g, b] = Array.isArray(key) ? key : [];
-  throw new Error(
-    `corridorkey supports green screens natively and magenta via a hue180 shim — the border key of ` +
-      `this element is rgb(${r}, ${g}, ${b}), which is neither. Use method "matte" (key_matte) for ` +
-      `other flat keys, or the alphaDualPlate op for a neutral (non-chroma) background.`,
-  );
-}
-
 // Write a ck_pixel_ops.py spec JSON into workDir and return its path — the shared plumbing for both
 // hue_shift (the magenta shim, applied twice: staging in, un-rotating FG out) and compose_regions
 // (region-scoped corridorkey) calls into the ONE new canvas-side Python pixel helper.
@@ -614,97 +568,6 @@ export function writeCkPixelOpsSpec(workDir, name, fields) {
     `${JSON.stringify({ schema: "ai_studio.canvas.ck_pixel_ops_spec.v1", ...fields }, null, 2)}\n`,
   );
   return specPath;
-}
-
-// Estimate the element's flat-key colour the SAME way the auto router does: route_cutout.py returns
-// the border-estimated key (lib/color.estimate_border_key — the one shared convention), through the
-// warm repo-venv worker (no GPU, sub-second) — the cheap gate BEFORE the expensive neural call.
-// `gate` labels the error with the METHOD that asked (corridorkey or vitmatte both gate through
-// here) so a failure is never blamed on a method the caller did not request.
-export async function estimateBorderKeyRgb(root, sourceAbs, gate = "corridorkey green gate") {
-  const stdout = await runToolPython(root, [
-    "ai_studio/assets/tools/image/route/route_cutout.py",
-    "--image",
-    sourceAbs,
-    "--json",
-  ]);
-  const line = String(stdout).trim().split(/\r?\n/).filter(Boolean).pop();
-  let decision;
-  try {
-    decision = JSON.parse(line);
-  } catch (error) {
-    throw new Error(`${gate}: could not parse route_cutout output (${error.message}): ${stdout}`);
-  }
-  const key = decision && decision.key;
-  if (!Array.isArray(key) || key.length < 3) {
-    throw new Error(`${gate}: route_cutout returned no border key`);
-  }
-  return [Number(key[0]), Number(key[1]), Number(key[2])];
-}
-
-// The DEFAULT (real, GPU-backed) CorridorKey invocation. Injectable via the op's `corridorKey`
-// option so tests fake the ~15s GPU run with no GPU/venv in the suite — the same seam shape as
-// alphaDualPlateGenerate's `generator`. Contract: writes a straight-RGBA PNG to `outAbs` and returns
-// a canvas alpha report, ALWAYS whole-frame (region composition, when requested, happens one layer
-// up in runCorridorKeyCutoutTool). Steps: (1) KEY GATE — estimate the border key and LOUD-refuse a
-// key that is neither green nor magenta, before spending the model load; (2) if magenta, hue180-shim
-// the source into the staged frame (ck_pixel_ops.py hue_shift) so it reads as green to the shipped
-// checkpoint — otherwise stage the source verbatim; (3) reuse runCorridorKey() (video Track-B) on
-// the 1-frame shot, ALWAYS screenColor "green" (the shim already did the color work for magenta); (4)
-// if magenta, hue180-shim the reconstructed frame back (RGB only, alpha byte-exact) into `outAbs` —
-// otherwise copy it verbatim. `corridorkey_prep.py` inside runCorridorKey builds the coarse
-// green-dominance AlphaHint from whatever frame it is given (the shim makes a magenta source read as
-// that green dominance too), so the whole subject (incl. its soft glow halo) is kept either way.
-export async function defaultCorridorKeyInvoke(root, { sourceAbs, outAbs }) {
-  const key = await estimateBorderKeyRgb(root, sourceAbs);
-  const classified = assertCorridorKeySupportedKey(key);
-  const workDir = mkdtempSync(join(tmpdir(), "canvas-ck-"));
-  try {
-    const framesDir = join(workDir, "frames");
-    const outDir = join(workDir, "matte");
-    mkdirSync(framesDir, { recursive: true });
-    const stagedFrame = join(framesDir, "frame_000.png");
-    if (classified === "magenta") {
-      const shimInSpec = writeCkPixelOpsSpec(workDir, "hue_shift_in", {
-        op: "hue_shift",
-        source: sourceAbs,
-        output: stagedFrame,
-      });
-      await runToolPython(root, ["ai_studio/assets/canvas/tools/ck_pixel_ops.py", "--spec", shimInSpec]);
-    } else {
-      copyFileSync(sourceAbs, stagedFrame);
-    }
-    const { report: ck } = await runCorridorKey({ root, framesDir, outDir, runDir: workDir, screenColor: "green" });
-    const outFrame = join(outDir, "frame_000.png");
-    if (!existsSync(outFrame)) throw new Error(`CorridorKey produced no RGBA frame at ${outFrame}`);
-    if (classified === "magenta") {
-      const shimOutSpec = writeCkPixelOpsSpec(workDir, "hue_shift_out", {
-        op: "hue_shift",
-        source: outFrame,
-        output: outAbs,
-      });
-      await runToolPython(root, ["ai_studio/assets/canvas/tools/ck_pixel_ops.py", "--spec", shimOutSpec]);
-    } else {
-      copyFileSync(outFrame, outAbs);
-    }
-    return {
-      schema: "ai_studio.canvas.alpha_cutout_report.v1",
-      method: "corridorkey",
-      tool: "corridorkey",
-      key_color: key,
-      screen_color: "green",
-      ...(classified === "magenta" ? { shim: "hue180" } : {}),
-      commit: ck.commit,
-      license: ck.license,
-      settings: ck.settings,
-      wall_seconds: ck.wall_seconds,
-      per_frame_seconds: ck.per_frame_seconds,
-      region_count: 0,
-      regions: [{ id: "*element*", method: "corridorkey", routed: "corridorkey", key }],
-    };
-  } finally {
-    rmSync(workDir, { recursive: true, force: true });
-  }
 }
 
 // Run ONE element's CURRENT pixels through CorridorKey (own temp dir) and return the new

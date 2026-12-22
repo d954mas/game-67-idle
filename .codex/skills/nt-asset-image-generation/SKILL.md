@@ -20,10 +20,12 @@ node ai_studio/dev_environment/python_run.mjs ai_studio/assets/tools/image/gener
 
 - `--cut magenta|green` asks for a flat key background and removes it; choose the
   colour the subject does not contain. Without `--cut` the image stays opaque.
+- `--cut plates` gives real transparency for glass, glow and smoke: it makes the
+  subject on white and again on black, so it costs two generations.
 - `--ref` repeats. For a family of icons pass the game's own accepted icon as the
   style reference and keep the style text word for word the same.
-- An image takes about 40 seconds. Independent ones may run in parallel, two or
-  three at a time.
+- An image takes about 40 seconds. Independent ones may run in parallel, two at a
+  time. Error 429 is the subscription's request limit: wait, do not retry at once.
 - `<name>.png.provenance.json` records the prompt, references, model and hashes.
 - Do not send a raw request with the Codex login token, and do not run an agent
   CLI with its sandbox or permission checks switched off.
@@ -31,8 +33,9 @@ node ai_studio/dev_environment/python_run.mjs ai_studio/assets/tools/image/gener
 ## Other cutouts
 
 The key matte suits hard edges. The command prints a note when it finds soft
-ones; `ai_studio/assets/tools/image/route/README.md` then says which tool fits
-glow, thin detail, glass or a background without a key colour.
+ones. For a new image use `--cut plates`; for one that already exists on a green
+background, `ai_studio/assets/tools/image/corridorkey/`. The other cases (thin
+detail, no key colour) are in `ai_studio/assets/tools/image/route/README.md`.
 
 `ai_studio/assets/tools/image/README.md` lists the rest: region detection and
 slicing for sheets, quantize, denoise and the quality gate.

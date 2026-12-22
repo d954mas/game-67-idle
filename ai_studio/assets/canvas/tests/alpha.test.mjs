@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, URL } from "node:url";
 
-import { addImage, addText, alphaCutout, alphaDualPlate, createProject, getProject, isCorridorKeyGreenKey, isCorridorKeyMagentaKey, setRegions, undoOp, redoOp } from "../ops.mjs";
+import { addImage, addText, alphaCutout, alphaDualPlate, createProject, getProject, setRegions, undoOp, redoOp } from "../ops.mjs";
 import { __alphaCutoutForTest, __alphaDualPlateForTest } from "../ops/image_pipeline.mjs";
 import { prepareAutomaticTechnicalGate } from "../ops/technical_gate.mjs";
 import { addFile as storeAddFile, resolveProjectFile } from "../store.mjs";
@@ -463,29 +463,6 @@ function fakeCorridorKeyMagentaShim(bytes = softGlowPng()) {
   };
   return { invoke, calls };
 }
-
-test("corridorkey green classifier: isCorridorKeyGreenKey accepts green, rejects magenta/neutral/blue/olive", () => {
-  assert.equal(isCorridorKeyGreenKey([0, 255, 0]), true, "pure green screen");
-  assert.equal(isCorridorKeyGreenKey([0, 200, 40]), true, "green screen with mild tint");
-  assert.equal(isCorridorKeyGreenKey([255, 0, 255]), false, "magenta -> not green");
-  assert.equal(isCorridorKeyGreenKey([60, 60, 66]), false, "neutral gray -> not green");
-  assert.equal(isCorridorKeyGreenKey([0, 0, 255]), false, "blue -> not green");
-  assert.equal(isCorridorKeyGreenKey([120, 120, 0]), false, "olive -> g not dominant over r");
-  assert.equal(isCorridorKeyGreenKey([]), false, "malformed key -> not green");
-});
-
-// Magenta classifier truth table — mirrors trick_run.py's magenta_hint dominance rule
-// EXACTLY (min(r,b) - g > 40 AND min(r,b) > 110), the mirror image of the green rule above.
-test("corridorkey magenta classifier: isCorridorKeyMagentaKey accepts magenta, rejects green/neutral/blue/dim/insufficient-dominance", () => {
-  assert.equal(isCorridorKeyMagentaKey([255, 0, 255]), true, "pure magenta screen");
-  assert.equal(isCorridorKeyMagentaKey([200, 40, 200]), true, "magenta screen with mild tint");
-  assert.equal(isCorridorKeyMagentaKey([0, 255, 0]), false, "green -> not magenta");
-  assert.equal(isCorridorKeyMagentaKey([60, 66, 60]), false, "neutral gray -> not magenta");
-  assert.equal(isCorridorKeyMagentaKey([0, 0, 255]), false, "blue -> not magenta (r not dominant)");
-  assert.equal(isCorridorKeyMagentaKey([100, 0, 100]), false, "dim magenta below the MIN floor");
-  assert.equal(isCorridorKeyMagentaKey([130, 100, 130]), false, "insufficient dominance over green");
-  assert.equal(isCorridorKeyMagentaKey([]), false, "malformed key -> not magenta");
-});
 
 test("corridorkey is in the method table; the CK seam runs ONLY for method=corridorkey (auto/matte never yield it)", async (t) => {
   tempProjects(t);

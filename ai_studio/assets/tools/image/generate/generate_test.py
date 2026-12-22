@@ -9,6 +9,7 @@ from ai_studio.assets.tools.image.generate.generate import (
     GenerationError,
     build_command,
     cut_out,
+    solve_plates,
     generated_image,
     thread_id,
 )
@@ -46,6 +47,24 @@ class GenerateTest(unittest.TestCase):
                 self.assertEqual((cut.getpixel((0, 0))[3], cut.getpixel((320, 320))[3]), (0, 255))
             image.filter(ImageFilter.GaussianBlur(40)).save(source)
             self.assertTrue(cut_out(source, out)["soft"])
+
+    def test_plates_recover_partial_alpha_and_report_a_redrawn_subject(self):
+        with tempfile.TemporaryDirectory() as folder:
+            light, dark, out = (Path(folder) / name for name in ("l.png", "d.png", "o.png"))
+            glass = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+            ImageDraw.Draw(glass).ellipse((48, 48, 208, 208), fill=(40, 120, 220, 128))
+            for path, background in ((light, "white"), (dark, "black")):
+                plate = Image.new("RGBA", glass.size, background)
+                plate.alpha_composite(glass)
+                plate.convert("RGB").save(path)
+            self.assertEqual(solve_plates(light, dark, out)["pair"], "pass")
+            with Image.open(out) as cut:
+                self.assertAlmostEqual(cut.getpixel((128, 128))[3], 128, delta=3)
+                self.assertEqual(cut.getpixel((2, 2))[3], 0)
+            other = Image.new("RGB", glass.size, "black")
+            ImageDraw.Draw(other).rectangle((10, 10, 120, 240), fill=(250, 250, 90))
+            other.save(dark)
+            self.assertNotEqual(solve_plates(light, dark, out)["pair"], "pass")
 
 
 if __name__ == "__main__":

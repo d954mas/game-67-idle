@@ -20,7 +20,7 @@ whose condition matches:
 | Case | Method | Cost / venv | Notes |
 | --- | --- | --- | --- |
 | Hard edge on a flat key | `key_matte` (`../alpha_matte/`) | ~0.3s CPU, shared venv | Crisp opaque sprites; exact color. Also the DEFAULT for FLAT magenta. |
-| Glow / soft bloom on a key | **`corridorkey` FIRST** (canvas), `vitmatte` second | ~15s GPU / ~1-3s GPU | CorridorKey despills natively (lead's eye ruling on glow-wings); ViTMatte wins raw alpha but leaves more residual tint. |
+| Glow / soft bloom on a key | **`corridorkey` FIRST** (`../corridorkey/`), `vitmatte` second | ~15s GPU / ~1-3s GPU | CorridorKey despills natively (lead's eye ruling on glow-wings); ViTMatte wins raw alpha but leaves more residual tint. |
 | Thin detail (spider-web / mesh / fur / hair) on a key | `vitmatte` + despill (`../vitmatte_matte/`) | ~1-3s GPU, OWN venv | ~2x more accurate than CorridorKey on strand-level structure. Green/magenta key. |
 | Arbitrary / unknown background, NO key | `birefnet` (`../birefnet_cutout/`) | ~10-30s CPU, shared venv | MIT; weak on flat line-art (SOD training distribution is photographic). |
 | Translucent uniform interior (ghost / glass) | **dual-plate ONLY** (`../alpha_dualplate/`) | 2 generations at the GENERATION stage | Fractional alpha is unrecoverable from one plate — needs a white+black pair; this CHANGES the art (re-generation), not a post cut. |

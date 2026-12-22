@@ -32,11 +32,13 @@ Pinned dependency versions live in `ai_studio/python/requirements.direct.txt`.
   session dirs, and JSON/image helpers. Not a tool itself; imported by the
   per-tool bridges.
 - `generate/` — one raster image through the official Codex CLI, with an optional
-  key cutout and a provenance record.
+  key cutout or white/black plate pair, and a provenance record.
 - `alpha_matte/` — single-background known-key cutout (path 1): opaque art and
   flat-key holes. `key_matte.py` + the `chroma_key_alpha.py` keying primitive.
 - `alpha_dualplate/` — fractional alpha from an aligned white/black plate pair
   (path 2): glow, glass, soft shadow. `dual_plate_alpha.py` + the pair gate.
+- `corridorkey/` — neural keyer (GPU) for soft edges and glow on a flat green
+  background; magenta works through a hue shift, but tints a wide glow.
 - `birefnet_cutout/` — neural cutout (path 3) for a ready image on an
   arbitrary/unknown background, no key or plate pair needed; MIT-licensed
   BiRefNet-general via rembg only, weak on line-art/soft-glow (bench-documented).

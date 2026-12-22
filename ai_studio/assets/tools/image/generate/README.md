@@ -2,7 +2,8 @@
 
 `generate.py` runs `codex exec` with a read-only sandbox, takes the picture from
 Codex's own `generated_images/<thread>/` folder, optionally removes a flat key
-background with `../alpha_matte/`, and writes a provenance record beside it.
+background with `../alpha_matte/` or solves transparency from a white/black pair
+with `../alpha_dualplate/`, and writes a provenance record beside it.
 
 A missing file in that folder is an error: it means the image tool never ran.
 
