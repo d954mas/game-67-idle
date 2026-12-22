@@ -67,8 +67,21 @@ export function embeddedCommands(input) {
   for (const single of source.matchAll(/["']?(?:command|cmd)["']?\s*:\s*'((?:\\.|[^'\\])*)'/gs)) {
     commands.push(single[1].replace(/\\'/g, "'").replace(/\\\\/g, "\\"));
   }
-  for (const template of source.matchAll(/["']?(?:command|cmd)["']?\s*:\s*`([^`$]*)`/gs)) commands.push(template[1]);
+  for (const template of source.matchAll(/["']?(?:command|cmd)["']?\s*:\s*(?:String\.raw)?`((?:\\.|[^`\\])*)`/gs)) commands.push(template[1]);
+  // A session stores a helper once and then calls it with the command alone: eval(load("run"))(`...`).
+  for (const call of source.matchAll(/load\([^()]*\)\)\s*\(\s*(?:String\.raw)?(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/gs)) {
+    commands.push((call[1] ?? call[2] ?? call[3]).replace(/\\n/g, "\n").replace(/\\(["'`\\])/g, "$1"));
+  }
   return commands.filter((command) => String(command).trim());
+}
+
+// What an exec cell without a shell command did: the host tools it called, or only defining a helper.
+function cellWork(input) {
+  const source = String(input || "");
+  const tools = [...new Set([...source.matchAll(/\btools\.(\w+)/g)].map((match) => match[1]))].filter((tool) => tool !== "exec_command");
+  if (tools.length) return tools.map((tool) => `tools.${tool}`).join(" ");
+  // A helper the session wrote for itself; what it runs is in an earlier cell.
+  return /\bload\(/.test(source) ? "own helper" : "functions.exec";
 }
 
 function commandFor(payload) {
@@ -81,10 +94,12 @@ function commandFor(payload) {
     return name;
   }
   if (name === "exec") {
+    // Defining a helper runs nothing, whatever command its body spells.
+    if (/^\s*store\(/.test(payload.input) && !/\bawait\s+eval\(\s*load\(/.test(payload.input)) return "store helper";
     const commands = embeddedCommands(payload.input);
     if (commands.length === 1) return commands[0];
     if (commands.length > 1) return `functions.exec (${commands.length} nested calls)`;
-    return "functions.exec";
+    return cellWork(payload.input);
   }
   return name;
 }
@@ -95,8 +110,76 @@ export function categoryFor(command, tool) {
   if (/node --test|pytest|unittest|\bverify\b|\btest\b/.test(text)) return "validation";
   if (/git (?:commit|add|push|status|log|diff)/.test(text)) return "task_status";
   if (/apply_patch|cmake|ninja|\bbuild\b/.test(text)) return "implementation";
-  if (/\brg\b|grep|find|select-string|get-content|read_mcp/.test(text)) return "research";
+  if (/\bblender\b|ffmpeg|ffprobe|render_|\brender\b/.test(text)) return "render";
+  if (/imagegen|image_gen|generate\.py/.test(text)) return "image generation";
+  if (/codex(?:\.exe)? exec|\bagy\b|\bclaude -p\b/.test(text)) return "other agents";
+  if (/devapi|screenshot|capture|\bgame\.exe|chrome|serve_web|cua_repl|view_image/.test(text)) return "running the game";
+  if (/askuserquestion|exitplanmode|start-sleep|\bsleep \d|wait-process|tools\.write_stdin|^wait\b/.test(text)) return "waiting";
+  if (/web__|websearch|webfetch|https?:\/\//.test(text)) return "web";
+  if (/\brg\b|grep|find|select-string|get-content|get-childitem|read_mcp|\b(?:cat|ls|head|tail|sed|dir|type) |\bgit (?:-c \S+ |-C \S+ )*(?:show|blame|ls-files|cat-file)/.test(text)) return "research";
+  if (/\bpython(?:3|\.exe)?\b|python_run|\bpy -|\bnode(?:\.exe)? |\bnpm\b/.test(text)) return "scripts";
   return "tooling";
+}
+
+// Reading a few lines never explains a slow command line; the program beside it does.
+const QUICK = /^(?:cat|sed|head|tail|ls|dir|wc|grep|rg|sort|uniq|cut|tr|awk|mkdir|cp|mv|rm|touch|test|\[|date|sleep|start-sleep|select-\S+|get-\S+|format-\S+|out-\S+|git (?:-\S+ \S+ )*(?:status|log|diff|show|add|rev-parse|ls-files))\b/i;
+
+// The program a command line really spends its time in: setup such as cd and variable assignments is skipped.
+export function programOf(command) {
+  const parts = String(command || "").replace(/@'[\s\S]*?'@|<<\s*'?(\w+)'?[\s\S]*?\n\1/g, " ").split(/&&|\|\||[;\n|]/).map((part) => part.trim());
+  const setup = /^(?:cd|set-location|pushd|export|set|\$[\w:]+\s*=|[\w]+=|#|echo|write-output|function|if|then|fi|do|done|for|foreach|while|\}|\{|$)/i;
+  const work = parts.filter((part) => part && !setup.test(part));
+  const main = work.find((part) => !QUICK.test(part)) || work[0] || parts.find(Boolean) || "";
+  const words = main.replace(/^&\s*/, "").replace(/^(?:timeout|time|nohup)\s+(?:\d+\S*\s+)?/, "").split(/\s+/);
+  const name = (word) => String(word || "").replace(/["'`]/g, "").split(/[\\/]/).at(-1);
+  const program = name(words[0]).replace(/\.exe$/i, "");
+  if (/^git$/i.test(program)) {
+    const at = words.findIndex((word, index) => index > 0 && !word.startsWith("-") && !/^-[cC]$/.test(words[index - 1]));
+    return `git ${words[at] || ""}`.trim();
+  }
+  if (/^(?:node|python\d?|py|cmake|ctest|gh|npm|powershell|pwsh|bash)$/i.test(program)) {
+    const scripts = words.slice(1).map(name).filter((word) => /\.(?:mjs|js|py|ps1|sh)$/i.test(word));
+    if (scripts.length) {
+      const script = scripts.find((word) => word !== "python_run.mjs") || scripts[0];
+      const verb = words[words.findIndex((word) => name(word) === script) + 1] || "";
+      return `${script}${/^[a-z][\w-]*$/i.test(verb) ? ` ${verb}` : ""}`;
+    }
+    return `${program} ${words[1] || ""}`.trim().slice(0, 40);
+  }
+  // Pieces of an inline script are not programs.
+  return /^[\w.:+-]{2,40}$/.test(program) && !/^\d+$/.test(program) ? program : "inline script";
+}
+
+// Sessions store helpers of their own (`store("py", ...)`) and call them by name, so the program stands in an earlier cell.
+function rememberHelpers(input, helpers) {
+  for (const stored of String(input || "").matchAll(/\bstore\(\s*["'`]([^"'`]*)["'`]\s*,([\s\S]*?)(?=\bstore\(|$)/g)) helpers.set(stored[1], stored[2].slice(0, 4000));
+}
+
+function helperText(input, helpers, depth = 0) {
+  if (depth > 3) return "";
+  return [...String(input || "").matchAll(/\bload\(\s*["'`]([^"'`]*)["'`]\s*\)/g)]
+    .map((match) => helpers.get(match[1]) || "")
+    .map((body) => `${body}\n${helperText(body, helpers, depth + 1)}`).join("\n");
+}
+
+// One call often edits, builds and looks at the result; it is named after the heaviest part. Heaviest first.
+const HEAVY_WORK = [
+  [/\bblender(?:\.exe)?["']? |--background --python/i, "blender", "render"],
+  [/capture\w*\.(?:mjs|py)|devapi|screenshot|\bsnap\(|record_\w+\.py|--play\b|game\.exe|_client\.exe/i, "build and look", "running the game"],
+  [/game\.mjs["']? test|node --test|\bctest\b|studio\.mjs verify|unittest/i, "tests", "validation"],
+  [/game\.mjs["']? (?:native|build|run|playable|package)|cmake --build|\bninja\b|build_web/i, "build", "implementation"],
+  [/ffmpeg/i, "ffmpeg", "render"],
+  [/start-sleep|\bsleep \d|\buntil \[|\btools\.write_stdin/i, "waiting for a command", "waiting"],
+  [/\btools\.apply_patch|set-content|out-file|writefile|write_text|\.write\(/i, "edit files", "implementation"],
+  [/\btools\.view_image|\bimage\(/i, "tools.view_image", "running the game"],
+  [/python|\bpy -/i, "python -", "scripts"],
+];
+const UNNAMED = new Set(["inline script", "several at once", "own helper", "python -", "tools.write_stdin"]);
+
+// Names a call that its first program does not explain, from everything the call and its helpers contain.
+export function heaviestWork(program, text) {
+  const heavy = UNNAMED.has(program) && HEAVY_WORK.find(([pattern]) => pattern.test(text));
+  return heavy ? { program: heavy[1], category: heavy[2] } : null;
 }
 
 function outputMetrics(text) {
@@ -186,6 +269,7 @@ export function parseCodexTranscript(file) {
   const turns = [];
   let turnStart = 0, turnTools = 0, lastActivity = 0;
   const errors = [];
+  const helpers = new Map();
   const pending = new Map();
   const runningCells = new Map();
   let sessionId = "";
@@ -245,7 +329,21 @@ export function parseCodexTranscript(file) {
     const durationMs = Date.parse(endTs) - Date.parse(start.ts);
     const text = outputText(payload.output);
     const tool = String(start.payload.name || "tool");
-    const command = commandFor(start.payload).slice(0, 500);
+    const fullCommand = commandFor(start.payload);
+    let program = programOf(fullCommand);
+    let category = categoryFor(fullCommand, tool);
+    if (tool === "exec") {
+      if (fullCommand === "own helper" || fullCommand === "store helper") program = fullCommand;
+      // A helper that takes one bare word gets the name of a take, not a command.
+      else if (/\bload\(/.test(start.payload.input) && /^[\w.-]+$/.test(fullCommand.trim())) program = "own helper";
+      else if (/nested calls\)$/.test(fullCommand)) program = "several at once";
+      if (program !== "store helper") {
+        const work = heaviestWork(program, `${start.payload.input}\n${helperText(start.payload.input, helpers)}`);
+        if (work) ({ program, category } = work);
+      }
+      rememberHelpers(start.payload.input, helpers);
+    }
+    const command = fullCommand.slice(0, 500);
     const failed = failedOutput(text, command);
     const waitCell = tool === "wait"
       ? String(parseArguments(start.payload.arguments).cell_id || "")
@@ -279,7 +377,7 @@ export function parseCodexTranscript(file) {
     }
     const nested = tool === "exec" ? embeddedCommands(start.payload.input) : [];
     const record = {
-      ts: endTs, phase: "session", category: categoryFor(command, tool),
+      ts: endTs, phase: "session", category, program,
       intent: `auto:${tool}`, result: failed ? "fail" : "pass",
       value: failed ? "rework" : "unknown", event_type: "tool_call_result",
       tools: [`codex/${tool}`], commands: [command], session_id: sessionId,
@@ -290,7 +388,12 @@ export function parseCodexTranscript(file) {
     // A parallel batch hides several commands behind one timing and one output.
     // Keep the nested list so a report can classify the batch without pretending
     // the shared bytes belong to any single command inside it.
-    if (nested.length > 1) record.nested_commands = nested.slice(0, 20).map((entry) => String(entry).slice(0, 200));
+    if (nested.length > 1) {
+      record.nested_commands = nested.slice(0, 20).map((entry) => String(entry).slice(0, 200));
+      const programs = new Set(nested.map(programOf));
+      if (program === "several at once" && programs.size === 1) record.program = [...programs][0];
+      record.named = program !== "several at once";
+    }
     if (tool === "spawn_agent") record.subagent_type = String(parseArguments(start.payload.arguments).task_name || "agent");
     if (Number.isFinite(durationMs) && durationMs >= 0) {
       record.duration_ms = durationMs;

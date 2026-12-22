@@ -72,6 +72,12 @@ harness the call count, measured command time, output volume, failure share,
 median turn length and tools per turn; then the same by category, the noisiest
 commands by output, and test-versus-source lines written in the window.
 
+`where the time went` names the program behind every call. A call that edits,
+builds and captures in one go counts as `build and look`; a Codex helper stored in
+an earlier cell is named by what it runs. Claude calls sent together answer
+together, so their shared time is charged once. The names come from text patterns:
+trust the order of magnitude, not the last digit.
+
 Output volume sits next to time on purpose: every tool result is re-read on each
 later request, so a command that dumps a tree is charged again on every turn
 that follows it. Truncated Codex output is reported as produced-and-cut tokens

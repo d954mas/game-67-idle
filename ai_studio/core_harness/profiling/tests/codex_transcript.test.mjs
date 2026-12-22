@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { parseCodexTranscript } from "../codex_transcript.mjs";
+import { parseCodexTranscript, programOf } from "../codex_transcript.mjs";
 
 function fixture(t, text) {
   const directory = fs.mkdtempSync(join(tmpdir(), "codex-lines-"));
@@ -91,4 +91,38 @@ test("Codex streaming closes its descriptor when a chunk read fails", (t) => {
     assert.throws(() => parseCodexTranscript(file), /synthetic read failure/);
     assert.equal(metrics().closes, 1);
   }, { failAfter: 1 });
+});
+
+test("a command line is named by the program that does its work", () => {
+  for (const [command, program] of [
+    ["cd C:/repo; $env:X='1'; & 'C:/tools/cmake.exe' --build build", "cmake --build"],
+    ["cat notes.md && node ai_studio/studio.mjs verify --changed | tail -3", "studio.mjs verify"],
+    ["git -C games/private/demo status --short", "git status"],
+    ["node ai_studio/dev_environment/python_run.mjs tools/render.py", "render.py"],
+    ["rg -n shader src", "rg"],
+    ["posE", "posE"],
+    ["1920", "inline script"],
+  ]) assert.equal(programOf(command), program, command);
+});
+
+test("calls through a stored helper are named by what the helper runs", (t) => {
+  let n = 0;
+  const call = (input) => {
+    const id = `c${n += 1}`;
+    return [
+      { timestamp: `2026-08-10T10:0${n}:00.000Z`, type: "response_item", payload: { type: "custom_tool_call", call_id: id, name: "exec", input } },
+      { timestamp: `2026-08-10T10:0${n}:20.000Z`, type: "response_item", payload: { type: "custom_tool_call_output", call_id: id, output: "Script completed" } },
+    ];
+  };
+  const { records } = parseCodexTranscript(fixture(t, [
+    { type: "session_meta", payload: { id: "s1" } },
+    ...call('store("run", `async cmd=>text((await tools.exec_command({cmd:"Set-Location demo; "+cmd})).output)`)'),
+    ...call('store("take", `async name=>eval(load("run"))("node tools/capture_study.mjs "+name)`)'),
+    ...call('await eval(load("run"))(`rg -n shader src`)'),
+    ...call('await eval(load("take"))("poseE")'),
+    ...call('text(await tools.web__run({q:"x"}))'),
+  ].map((line) => JSON.stringify(line)).join("\n")));
+  assert.deepEqual(records.filter((record) => record.program).map((record) => [record.program, record.category]), [
+    ["store helper", "tooling"], ["store helper", "tooling"], ["rg", "research"], ["build and look", "running the game"], ["tools.web__run", "web"],
+  ]);
 });

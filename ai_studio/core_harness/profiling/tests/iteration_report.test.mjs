@@ -155,3 +155,20 @@ test("a window with no transcripts renders without throwing", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("calls that run together are charged their shared time once", () => {
+  const dir = tempDir();
+  try {
+    const at = (second) => `2026-08-10T10:00:${String(second).padStart(2, "0")}.000Z`;
+    const use = (id, name, input) => ({ type: "assistant", timestamp: at(0), message: { id: "m1", content: [{ type: "tool_use", id, name, input }] } });
+    const answer = (id) => ({ type: "user", timestamp: at(30), toolUseResult: { stdout: "ok" }, message: { content: [{ type: "tool_result", tool_use_id: id }] } });
+    const file = join(dir, "batch.jsonl");
+    writeFileSync(file, [
+      use("a", "Read", { file_path: "x" }), use("b", "Bash", { command: "cd game; node tools/game.mjs test" }), answer("a"), answer("b"),
+    ].map((line) => JSON.stringify(line)).join("\n"));
+    const { records } = parseClaudeTranscript(file);
+    assert.deepEqual(records.map((record) => [record.program, record.duration_ms]), [["Read", 0], ["game.mjs test", 30000]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

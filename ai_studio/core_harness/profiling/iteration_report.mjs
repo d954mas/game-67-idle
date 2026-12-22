@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parseArgs, stringArg, numberArg } from "./profile_lib.mjs";
 import { parseSince } from "./agent_rollup.mjs";
-import { categoryFor, parseCodexTranscript, readCodexSessionCwd } from "./codex_transcript.mjs";
+import { categoryFor, heaviestWork, parseCodexTranscript, programOf, readCodexSessionCwd } from "./codex_transcript.mjs";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const MAX_TOOL_MS = 20 * 60 * 1000;
@@ -53,7 +53,7 @@ function normalizeCommand(command) {
 // because splitting the shared bytes between them would be invention.
 function categoryOf(record) {
   const nested = record.nested_commands || [];
-  if (nested.length === 0) return record.category || "tooling";
+  if (nested.length === 0 || record.named) return record.category || "tooling";
   const found = new Set(nested.map((command) => categoryFor(command, "exec")));
   return found.size === 1 ? [...found][0] : "mixed batch";
 }
@@ -109,7 +109,7 @@ export function parseClaudeTranscript(file) {
       for (const block of message.content) {
         if (block.type !== "tool_use") continue;
         turnTools += 1;
-        pending.set(block.id, { ts, name: block.name, input: block.input || {} });
+        pending.set(block.id, { ts, name: block.name, input: block.input || {}, batch: message.id || block.id });
       }
       continue;
     }
@@ -125,9 +125,13 @@ export function parseClaudeTranscript(file) {
           ? result
           : `${result.stdout || ""}${result.stderr || ""}`;
         const command = start.name === "Bash" ? String(start.input.command || "") : start.name;
+        const program = programOf(command);
+        const work = heaviestWork(program, command);
         records.push({
           ts: line.timestamp || "",
-          category: categoryFor(command, start.name),
+          batch: start.batch,
+          category: work?.category || categoryFor(command, start.name),
+          program: work?.program || program,
           commands: [command.slice(0, 500)],
           duration_ms: ts && start.ts ? ts - start.ts : 0,
           output_chars: text.length,
@@ -138,7 +142,20 @@ export function parseClaudeTranscript(file) {
     }
   }
   if (turnStart && lastActivity > turnStart) turns.push({ ms: lastActivity - turnStart, tools: turnTools });
+  chargeBatchesOnce(records);
   return { records, turns };
+}
+
+// Calls of one message run together and answer together, so each carries the time of the slowest. That time is charged
+// once, to the call that most likely needed it.
+function chargeBatchesOnce(records) {
+  const quick = new Set(["research", "task_status", "tooling", "delegation"]);
+  for (const batch of Map.groupBy(records, (record) => record.batch).values()) {
+    if (batch.length < 2) continue;
+    const longest = Math.max(...batch.map((record) => record.duration_ms));
+    const payer = batch.find((record) => !quick.has(record.category)) || batch.find((record) => record.program !== record.tools[0].slice(7)) || batch[0];
+    for (const record of batch) record.duration_ms = record === payer ? longest : 0;
+  }
 }
 
 // --- Codex rollouts -------------------------------------------------------
@@ -220,6 +237,7 @@ export function buildIterationReport(options = {}) {
   };
   const categories = new Map();
   const commands = new Map();
+  const programs = new Map();
 
   const nestedCounts = new Map();
 
@@ -237,6 +255,9 @@ export function buildIterationReport(options = {}) {
       }
       const key = normalizeCommand(record.commands && record.commands[0]);
       if (!key) continue;
+      const program = record.program || programOf(record.commands[0]);
+      if (!programs.has(program)) programs.set(program, { ...emptyBucket(), category });
+      add(programs.get(program), record);
       if (!commands.has(key)) commands.set(key, emptyBucket());
       add(commands.get(key), record);
     }
@@ -302,6 +323,13 @@ export function buildIterationReport(options = {}) {
         output_mb: bucket.chars / 1e6,
         fail_rate: bucket.calls > 0 ? bucket.fails / bucket.calls : 0,
       })),
+    slowest_programs: [...programs.entries()]
+      .sort((a, b) => b[1].ms - a[1].ms)
+      .slice(0, options.topPrograms || 25)
+      .map(([program, bucket]) => ({
+        program, category: bucket.category, calls: bucket.calls, hours: bucket.ms / 3.6e6,
+        output_mb: bucket.chars / 1e6, truncated_tokens: bucket.truncatedTokens,
+      })),
     noisiest_commands: topCommands.map((entry) => ({
       command: entry.command,
       calls: entry.calls,
@@ -337,15 +365,26 @@ export function renderIterationReport(report) {
   const truncated = Object.values(report.harness).reduce((sum, data) => sum + data.truncated_tokens, 0);
   if (truncated > 0) lines.push(`Truncated output: ${(truncated / 1e6).toFixed(1)}M tokens produced and cut before the model saw them.`);
   lines.push("");
-  lines.push("category         calls   hours   output   fail");
+  lines.push("category           calls   hours   output   fail");
   for (const category of report.categories) {
     lines.push([
-      category.name.padEnd(14),
+      category.name.padEnd(16),
       String(category.calls).padStart(7),
       category.hours.toFixed(1).padStart(7),
       `${category.output_mb.toFixed(1)}MB`.padStart(8),
       pct(category.fail_rate).padStart(6),
     ].join(" "));
+  }
+  if (report.slowest_programs?.length > 0) {
+    lines.push("");
+    lines.push("where the time went        calls   hours   s/call   output   cut tokens");
+    for (const entry of report.slowest_programs) {
+      lines.push([
+        `  ${entry.program}`.slice(0, 24).padEnd(24), String(entry.calls).padStart(7), entry.hours.toFixed(1).padStart(7),
+        (entry.hours * 3600 / entry.calls).toFixed(1).padStart(8), `${entry.output_mb.toFixed(1)}MB`.padStart(8),
+        `${(entry.truncated_tokens / 1e6).toFixed(1)}M`.padStart(12),
+      ].join(" "));
+    }
   }
   if (report.noisiest_commands.length > 0) {
     lines.push("");
