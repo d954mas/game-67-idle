@@ -168,4 +168,5 @@ jobs:
           cache-dependency-path: features/metaserver/go.sum
       - name: Vet and test the metaserver library
         working-directory: features/metaserver
-        run: go vet ./... && go test ./...
+        # Packages share one Postgres; parallel ones race to create its cluster-wide roles.
+        run: go vet ./... && go test -p 1 ./...
