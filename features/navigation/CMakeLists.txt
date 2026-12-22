@@ -47,6 +47,13 @@ function(nt_navigation_apply_cxx_flags target is_vendor)
     elseif(UNIX)
         target_link_libraries(${target} PUBLIC stdc++)
     endif()
+    # A consumer that enables only C links through the C driver, which adds neither
+    # the C++ runtime nor, on Linux, libm.
+    if(MINGW)
+        target_link_libraries(${target} PUBLIC stdc++)
+    elseif(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
+        target_link_libraries(${target} PUBLIC m)
+    endif()
 endfunction()
 
 # Runtime core: Detour query kernel only (zero Recast, zero DetourCrowd, zero STL).
@@ -107,9 +114,6 @@ if(PROJECT_IS_TOP_LEVEL AND NOT EMSCRIPTEN)
     add_executable(test_navigation tests/test_navigation.c)
     set_target_properties(test_navigation PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     target_link_libraries(test_navigation PRIVATE nt::navigation nt::navigation_bake)
-    if(UNIX AND NOT APPLE)
-        target_link_libraries(test_navigation PRIVATE m)
-    endif()
     add_test(NAME navigation_core COMMAND test_navigation)
     set_tests_properties(navigation_core PROPERTIES LABELS "core")
 endif()
