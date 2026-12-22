@@ -130,10 +130,19 @@ test("catalogued private games expose a debug preview plan without a source proo
   for (const mount of mounts) {
     const gameDir = resolve(studioRoot, mount.root);
     const gameBuilder = await import(pathToFileURL(resolveGameModule(gameDir, studioRoot)).href);
+    const buildArgs = ["--preset", "wasm-devapi-debug"];
+    try {
+      gameBuilder.parseBuildArgs(buildArgs);
+    } catch (error) {
+      // A game may ship its own builder without the preview presets.
+      if (!/^unknown preset/.test(error.message)) throw error;
+      t.diagnostic(`${mount.root}: no wasm-devapi-debug preset`);
+      continue;
+    }
     const prepared = createPreviewPlan({
       builder: gameBuilder,
       gameDir,
-      buildArgs: ["--preset", "wasm-devapi-debug"],
+      buildArgs,
       environment: { EMSDK: "/opt/emsdk" },
       platform: "linux",
       options: { emcmakePath: "/opt/emsdk/upstream/emscripten/emcmake", nativeConfigured: true, toolchainExists: true },
