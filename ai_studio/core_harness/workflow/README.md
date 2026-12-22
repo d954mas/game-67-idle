@@ -20,8 +20,8 @@ logs, generated artifacts, and broad design only when task-linked or requested.
 ## Work Loop
 
 1. Interpret the request into one working scope.
-2. Use an existing task when durable tracking is useful. Only the lead creates
-   new Taskboard items, except through lead-invoked `/to-spec` or `/to-tickets`
+2. Use an existing task when durable tracking is useful. New Taskboard items
+   are created only at the lead's request
    (see [hard invariants](../../../AGENTS.md#hard-invariants)).
 3. Read only files needed for the selected scope.
 4. Make the smallest coherent change.

@@ -187,10 +187,9 @@ heads; source working-tree changes are intentionally not transferred.
 - Only the lead creates Taskboard items, because what belongs on the board is the
   lead's decision about what the project is doing. An agent does not run
   `cli.mjs new project|epic|task` and does not write a new item file by hand, in
-  any store. Propose the work in the reply, name it, and wait. Two things stay
-  allowed: updating an item the lead owns (status, log, closure evidence), and
-  creating items inside `/to-spec` or `/to-tickets`, where the lead
-  invoking the skill is the request.
+  any store unless the lead asks for it. Propose the work in the reply, name it,
+  and wait. Updating an item the lead owns (status, log, closure evidence) stays
+  allowed.
 
 ## Editable project sources
 
@@ -274,7 +273,6 @@ the knowledge belongs in `games/<game-id>/design/knowledge/` or the owning
 
 ## Context Routing
 
-- Pi feature-work chain (grill, spec, tickets, implement): `.pi/APPEND_SYSTEM.md`.
 - Workflow and commands: `ai_studio/README.md`.
 - Task/status state: `ai_studio/taskboard/README.md` and the taskboard.
 - AI Studio architecture: `ai_studio/README.md`, `ai_studio/tree.json`, and
