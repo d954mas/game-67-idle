@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 const VERTEX = new Set([".vert", ".vs", ".vsh"]);
 const SKIP = new Set([".git", ".ai_studio", "node_modules", "build", "release", "tmp"]);
-const RULE = "QTECH_002";
+const RULE = "gl_Position";
 
 function tokens(source) {
   // GLSL splices continued lines before comments; retain original diagnostic offsets.
@@ -89,7 +89,7 @@ export function main(args = process.argv.slice(2)) {
   const json = args.includes("--json");
   const paths = args.filter((arg) => arg !== "--json");
   try {
-    if (!paths.length || paths.some((path) => path.startsWith("--"))) throw new Error("Usage: node ai_studio/quality/check_shaders.mjs [--json] <file-or-directory> [...]");
+    if (!paths.length || paths.some((path) => path.startsWith("--"))) throw new Error("Usage: node ai_studio/shaders/check_shaders.mjs [--json] <file-or-directory> [...]");
     const result = checkShaderPaths(paths);
     if (json) console.log(JSON.stringify(result));
     else {

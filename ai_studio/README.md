@@ -84,8 +84,7 @@ public surface, internals, and validation path.
   status, and chat-session reflection ownership.
 - `dev_environment/`: local developer-environment generators such as VS Code
   task and launch file generation.
-- `quality/`: reviewed small quality rules for selecting evidence and checks.
-- `shaders/`: shared offline shader preparation, reference linking, and optional vendor profiling.
+- `shaders/`: shader writing rules and checker, offline shader preparation, reference linking, and optional vendor profiling.
 - `feature_testing/`: independent shared-feature test consumer, separate from
   the blank game starter.
 - `taskboard/`: reviewed durable task state module.
@@ -117,8 +116,6 @@ Load only the route that matches the current task:
   `node ai_studio/core_harness/validation/doc_reference_check.mjs`.
 - Generated Codex/Claude skills and hook surfaces:
   `node ai_studio/core_harness/agent_surfaces/sync.mjs --check`.
-- Quality rule selection, player-facing evidence, clarity checks, and repeated failure
-  stops: `ai_studio/quality/README.md`.
 - Profiling, prototype closeout, or visual/asset routing:
   `ai_studio/core_harness/profiling/README.md`.
 - Durable task state and task commands: `ai_studio/taskboard/README.md` and

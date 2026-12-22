@@ -1,8 +1,8 @@
 # Shader analysis
 
-Shared offline entry point for game shader stages. The shader checker remains
-owned by [Quality](../quality/check_shaders.md); this module prepares a program
-pair, runs that rule, validates GLSL ES 3.00 compilation and linking, and can
+Shared offline entry point for game shader stages. The writing rules and their
+checker are in [check_shaders.md](check_shaders.md); this module prepares a program
+pair, runs that checker, validates GLSL ES 3.00 compilation and linking, and can
 collect vendor profiling output. Games keep their own shader sources and build
 commands. This tool does not change the engine or a game's release pipeline.
 
@@ -20,7 +20,7 @@ node ai_studio/shaders/cli.mjs analyze --root games/private/<game-id>/assets/sha
 
 `--root` can name any game's shader directory. `--vertex` and `--fragment` are
 paths inside that directory. Use a separate `--out` for each program or version.
-`rules` runs the existing QTECH_002 checker over a whole shader directory.
+`rules` runs the checker over a whole shader directory.
 `--glslang PATH` selects a non-PATH reference compiler. On Windows, `doctor`
 and `analyze` find an installed Arm Performance Studio; `MALIOC` or `--malioc`
 can override the path. `--powervr-bvnc` requests offline profiling for one or
@@ -54,7 +54,7 @@ this command can analyze them.
 
 | Check | Establishes | Does not establish |
 | --- | --- | --- |
-| [QTECH_002](../quality/rules/technical/checks/QTECH_002_shader_rules.md) | Known unsafe `gl_Position` patterns are absent | General GLSL validity |
+| [Writing rules checker](check_shaders.md) | Known unsafe `gl_Position` patterns are absent | General GLSL validity |
 | [Game pack builder](../../external/neotolis-engine/tools/builder/nt_builder_shader.c) | GL 3.30 compilation and, when the host supports it, ESSL 3.00 compilation of packed stages | Program linking or another GPU's driver behavior |
 | [glslangValidator](https://www.khronos.org/opengles/sdk/Reference-Compiler/) | Reference ESSL compile and its available link checks | A device driver's acceptance, complete link validation, or GPU instruction count |
 | [Arm Mali Offline Compiler](https://developer.arm.com/documentation/101863/2026-5/Using-Mali-Offline-Compiler/Compiling-OpenGL-ES-shaders) | Model-specific Mali register, occupancy, and cycle estimates | PowerVR behavior |
@@ -84,7 +84,7 @@ GLES diagnosis. These tools do not emulate a retail PowerVR browser driver.
 
 ## Ownership and validation
 
-This module owns source preparation, offline compiler invocation, and report
-format. Quality owns writing rules; Runtime Automation owns browser and device
-captures. Run `node --test ai_studio/shaders/cli.test.mjs` for this module.
-Studio's harness owner check includes the same test.
+This module owns the writing rules, source preparation, offline compiler
+invocation, and report format; Runtime Automation owns browser and device
+captures. Run `node --test ai_studio/shaders/*.test.mjs` for this module.
+Studio's harness owner check includes the same tests.

@@ -11,7 +11,7 @@ timestamp: 2026-06-20T00:00:00Z
 Use this when a game needs screenshots judged for art direction fit, not only for
 blank/broken captures.
 
-The contract is a project-specific taste anchor for `QART_001`. It keeps generic
+The contract is a project-specific taste anchor. It keeps generic
 player clarity checks separate from the question "does this look right for this game?"
 
 When production asset work needs repeatable prompt/exemplar/background and
@@ -23,13 +23,13 @@ of duplicating its audience, fantasy, materials, camera, and UI decisions.
 ## Layering
 
 ```text
-QCLR common/player-clarity checks
+common player-clarity checks
   -> game art contract
-  -> QART_001 art direction fit review
+  -> art direction fit review
   -> lead review when uncertain
 ```
 
-`QCLR` checks catch objective player-facing clarity problems. The art contract carries
+Player-clarity checks catch objective player-facing clarity problems. The art contract carries
 game-specific taste: audience, fantasy, references, palette, materials, and
 what should count as cheap or expensive for this particular game.
 
@@ -88,7 +88,7 @@ curated and explain why each reference belongs there.
 
 ## Review Axes
 
-Use these stable axes in `QART_001` notes when a structured review helps:
+Use these stable axes in review notes when a structured review helps:
 
 - `composition`
 - `readability`
@@ -109,7 +109,7 @@ A new game provides:
 - current runtime screenshots;
 - a live-state matrix when more than one screen/state matters.
 
-The AI agent applies `QART_001` against this evidence. If the result is
+The AI agent judges art direction fit against this evidence. If the result is
 uncertain or contested, route it to lead review instead of inventing certainty.
 
 ## Links

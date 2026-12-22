@@ -15,7 +15,6 @@ import { createArchitectureMapApi } from "../architecture_map/api.mjs";
 import { createItemsViewerApi } from "../assets/items_viewer/api.mjs";
 import { createGamePageApi } from "../game_page/api.mjs";
 import { confinedGamePath, resolveGameMount } from "../game_page/ops.mjs";
-import { loadQualityCatalog } from "../quality/catalog.mjs";
 
 const repoGuess = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const root = findRoot(repoGuess);
@@ -106,13 +105,6 @@ function staticPath(pathname) {
   }
   if (pathname.startsWith("/asset_viewer/")) {
     return safeResolve(assetViewerRoot, pathname.slice("/asset_viewer/".length));
-  }
-
-  if (pathname === "/quality" || pathname === "/quality/") {
-    return join(aiStudioRoot, "quality", "index.html");
-  }
-  if (pathname.startsWith("/quality/")) {
-    return safeResolve(join(aiStudioRoot, "quality"), pathname.slice("/quality/".length));
   }
 
   if (/^\/game\/[^/]+\/?$/.test(pathname)) {
@@ -217,10 +209,6 @@ const server = createServer((req, res) => {
     return;
   }
   if (url.pathname.startsWith("/api/")) {
-    if (url.pathname === "/api/quality-checks") {
-      serveJson(res, loadQualityCatalog(root));
-      return;
-    }
     if (url.pathname === "/api/architecture-tree" || url.pathname === "/api/architecture-validation") {
       handleArchitectureMapApi(req, res, url);
       return;

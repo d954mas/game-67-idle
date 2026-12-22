@@ -79,13 +79,6 @@ Measure edit-to-visible-result separately from test execution and coordination.
 If a small iteration stalls, name the blocking step and take the shortest
 remaining proof path; do not turn iteration timing into another acceptance gate.
 
-Use [quality rules](../../quality/README.md) when a changed player-facing,
-design, asset, runtime or release claim needs evidence. The matching rule's
-`Use When` decides; there is no check at every iteration point.
-
-Do not create project-local quality rules. Tools and templates should capture
-review evidence and acceptance notes, not define or link quality rule IDs.
-
 ## Expansion Boundaries
 
 Before expanding active game feature/content work, check current project state.
@@ -98,8 +91,7 @@ Record any override as explicit lead acceptance, not as an agent decision.
 ## Enforcement Boundary
 
 Mechanical gates are CI `verify --full` on master, `doc_reference_check`,
-`agent_surfaces sync --check`, and the Taskboard quality gate for closing work
-in `store.mjs`. Everything else is advisory; the lead is the backstop.
+`agent_surfaces sync --check`, and the Taskboard closure check in `store.mjs`. Everything else is advisory; the lead is the backstop.
 
 Pin the engine submodule only to reviewed commits from the engine's main branch
 (`master`).

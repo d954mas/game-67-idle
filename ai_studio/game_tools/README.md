@@ -47,7 +47,7 @@ sit in, so loading the CLI from the same checkout adds no new coupling.
   `content/web_budget.json` and checks a census against it; `verify` measures the
   packaged release at startup and, with `after_seconds`, once streamed content is in, on the budget viewport; it fails on overflow or an unsettled point. As a
   CLI it measures any site or package (`--site`/`--zip`, `--play 60`). Rule:
-  `ai_studio/quality/rules/technical/checks/QTECH_003_memory_budget.md`.
+  `ai_studio/game_tools/web_memory_budget.md`.
 - `web_budget.mjs`: the download budget, the `limits` object of the same
   `content/web_budget.json`; see "Download budget" below.
 - `web_shot.mjs`: screenshots and frame times of a packaged ZIP from a plan of

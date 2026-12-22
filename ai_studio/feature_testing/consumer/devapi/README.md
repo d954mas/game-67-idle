@@ -163,7 +163,7 @@ Use it as the pattern for real game bots:
 
 ## Responsive Viewport Evidence
 
-QCLR_002 screenshots come from the Studio tool
+Screenshots come from the Studio tool
 `ai_studio/runtime_automation/responsive_viewports.py`; its options
 (`--viewport`, `--portal`, `--zone-ignore`, `--scenario`, `--audit`) are in
 `ai_studio/runtime_automation/README.md#responsive-viewport-evidence`.

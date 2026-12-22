@@ -4,7 +4,7 @@
 // census (web_memory_census.mjs), measured on a phone viewport at startup and,
 // with "after_seconds", again once the streamed content is in; the verify
 // browser smoke reads it and fails on overflow at either point. Rule and method:
-// ai_studio/quality/rules/technical/checks/QTECH_003_memory_budget.md.
+// ai_studio/game_tools/web_memory_budget.md.
 //
 //   "memory": { "viewport": "390x844@2", "after_seconds": 60,
 //               "limits": { "wasm_bytes": 100663296, "gpu_bytes": 83886080, "wasm_grows": 0 } }

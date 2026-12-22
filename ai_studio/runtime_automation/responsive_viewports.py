@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Capture QCLR_002 responsive viewport evidence for any Studio game.
+"""Capture responsive viewport evidence for any Studio game.
 
 Launches the game's native DevAPI build once per viewport, captures an
 engine-native screenshot, records ui.tree bounds, optionally checks visible ui
 leaves against a portal's reserved zones (--portal), and writes review-ready
-evidence for ai_studio/quality/rules/player_clarity/checks/QCLR_002.
+evidence.
 
 `--game <id>` resolves the game through the workspace catalog and takes the
 executable and launch flags from the game's capture/catalog.json, the same
@@ -37,9 +37,7 @@ from png_io import COLOR_TYPE_RGB, bytes_per_pixel, read_png, write_png_rgb  # n
 import portal_zones  # noqa: E402
 
 
-RULE_ID = "QCLR_002"
-RULE_PATH = "ai_studio/quality/rules/player_clarity/checks/QCLR_002_responsive_viewports.md"
-OUT_SUBDIR = Path("build") / "quality" / "qclr_002_responsive"
+OUT_SUBDIR = Path("build") / "quality" / "responsive"
 
 
 @dataclass(frozen=True)
@@ -381,9 +379,7 @@ def run_matrix(
     contact_sheet = make_contact_sheet(entries, out_dir / "contact_sheet.png")
     summary_path = out_dir / "summary.json"
     summary = {
-        "schema": "ai_studio.qclr_002_responsive.v1",
-        "quality_rule": RULE_ID,
-        "rule_path": RULE_PATH,
+        "schema": "ai_studio.responsive_viewports.v1",
         "evidence": "screenshots + runtime ui.tree bounds",
         "viewports": entries,
         "contact_sheet": contact_sheet,
@@ -404,7 +400,7 @@ def run_matrix(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Capture QCLR_002 responsive viewport screenshots for a Studio game.",
+        description="Capture responsive viewport screenshots for a Studio game.",
         epilog="Pass launch flags that start with a dash as --launch-arg=--no-vsync.",
     )
     target = parser.add_argument_group("game")

@@ -16,14 +16,13 @@ native playable work:
 - Pixel-health checks for blank or flat screenshots.
 - UI readability zoom audit for screenshot evidence.
 - Live-state screenshot coverage and acceptance-matrix helper.
-- QCLR_002 responsive viewport capture and portal reserved-zone check for any game.
+- Responsive viewport capture and portal reserved-zone check for any game.
 - Game-owned window contract capture: all declared windows in portrait and
   landscape, with scene coverage and scroll-policy checks.
 
 This module does not own engine DevAPI implementation, game-specific commands,
-game state schemas, quality rules, or task state. The engine owns DevAPI
-runtime behavior; games own the commands they expose; `ai_studio/quality/`
-owns acceptance rules; `ai_studio/taskboard/` owns durable work state.
+game state schemas, or task state. The engine owns DevAPI runtime behavior;
+games own the commands they expose; `ai_studio/taskboard/` owns durable work state.
 
 Native launch helpers wait eight seconds for DevAPI by default. A scenario may
 pass `running_game(startup_timeout=30.0)` for slower shader or asset startup;
@@ -223,7 +222,7 @@ marker-disable-to-audio-gate delay so A/V timing remains inspectable.
 
 ## Responsive viewport evidence
 
-`responsive_viewports.py` captures QCLR_002 evidence for any live game: one
+`responsive_viewports.py` captures viewport evidence for any live game: one
 launch per viewport (`--window-size`), an engine screenshot, `ui.tree` bounds,
 a contact sheet and `summary.json`.
 
@@ -241,7 +240,7 @@ node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/respo
   `capture_game.py` reads. A game whose CLI rejects `--fresh-state` or
   `--disable-autosave` (the PLW clients, which also need `--solo`) declares
   that in its catalog; there is no per-game code here. It launches in the game
-  root and writes to `<game root>/build/quality/qclr_002_responsive/`.
+  root and writes to `<game root>/build/quality/responsive/`.
 - `--exe` overrides the executable; `--cwd` the launch directory (default: the
   game root, else the current directory). `--fresh-state/--no-fresh-state`,
   `--autosave/--no-autosave` and repeatable `--launch-arg=--no-vsync` override

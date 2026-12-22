@@ -9,7 +9,7 @@ The CLI edits the board of the Studio checkout that contains it, whatever the
 shell's cwd is; a feature workspace therefore logs to its own copy. Set
 `TASKBOARD_ROOT` to point it elsewhere.
 
-`set` is the agent's half of the board — status, log, closure evidence, quality —
+`set` is the agent's half of the board — status, log, closure evidence —
 and is how finished work gets reported. The invariant is in `AGENTS.md`.
 
 `reopen` brings an archived task back to the board, so it is the lead's call too:
@@ -65,8 +65,8 @@ Prefer JSON when an agent needs task state:
   `node ai_studio/taskboard/cli.mjs new epic --title "..." --project P001`,
   `node ai_studio/taskboard/cli.mjs new task --title "..." --project P001 --epic E001 --priority P1`,
   `node ai_studio/taskboard/cli.mjs set T0001 --status doing --log "..." --json`.
-- Close with structured evidence:
-  `node ai_studio/taskboard/cli.mjs set T0001 --status done --quality "QTECH_001=pass" --quality-evidence "tests passed" --json`.
+- Close with evidence in the log:
+  `node ai_studio/taskboard/cli.mjs set T0001 --status done --log "tests passed: <command>" --json`.
 - Validate store shape: `node ai_studio/taskboard/cli.mjs validate --json`.
 
 Taskboard is store-qualified:
@@ -153,17 +153,10 @@ artifacts unless linked.
 
 ## Done And Validation
 
-A new task transition to `done` is guarded by the closure contract (and the
-quality contract when quality is recorded) in `task-store-reference.md`, then waits under ignored
+A new task transition to `done` is guarded by the closure contract
+in `task-store-reference.md`, then waits under ignored
 `archive/pending/` until the next seal. Existing `done` history is
 grandfathered.
 Use the guide for lifecycle, evidence, CLI options, and canonical log formats.
-Quality is optional at closeout: record it when a Quality rule matches the
-change. Every recorded assignment must be `pass`; `block`, `review`, and
-`unverified` keep the task open. New `skip` assignments are rejected.
-
-Validation by change type: `ai_studio/quality/README.md`.
-Repeated quality failures should be visible in task logs and summarized with
-`node ai_studio/quality/profile.mjs`.
 
 Taskboard validation checks task-store structure only.

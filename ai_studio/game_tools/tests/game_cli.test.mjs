@@ -408,7 +408,7 @@ function copyGameToolsCore(root) {
     recursive: true, filter: (source) => !/[\\/]tests([\\/]|$)/.test(source.slice(studioRoot.length)),
   });
   cpSync(join(studioRoot, "ai_studio", "core_harness", "tool_lib"), join(root, "ai_studio", "core_harness", "tool_lib"), { recursive: true });
-  for (const file of [["runtime_automation", "chrome_profile.mjs"], ["quality", "check_shaders.mjs"]]) {
+  for (const file of [["runtime_automation", "chrome_profile.mjs"], ["shaders", "check_shaders.mjs"]]) {
     write(join(root, "ai_studio", ...file), readFileSync(join(studioRoot, "ai_studio", ...file)));
   }
 }

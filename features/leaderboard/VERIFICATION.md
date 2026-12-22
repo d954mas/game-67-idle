@@ -64,6 +64,6 @@ stopped by the tool's clean-template requirement; concurrent template changes
 were preserved and the example was tested through its own generated manifest
 and executable instead.
 
-Quality: QTECH_001=pass for the named module regressions and example;
-QTECH_001=pass for Yandex release build and official local SDK runtime;
-QTECH_001=unverified for production portal acceptance.
+Result: pass for the named module regressions and example;
+pass for Yandex release build and official local SDK runtime;
+unverified for production portal acceptance.

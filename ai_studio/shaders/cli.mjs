@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkShaderPaths } from '../quality/check_shaders.mjs';
+import { checkShaderPaths } from './check_shaders.mjs';
 
 const hash = (source) => createHash('sha256').update(source).digest('hex');
 const runCommand = (binary, args, options = {}) => {
@@ -251,7 +251,7 @@ export function main(args = process.argv.slice(2)) {
       const powerVR = existsSync(join(defaultPowerVRDir(), 'ProfilingCompilerCLIWrapper.exe')) ? 'available' : 'unavailable';
       console.log(JSON.stringify({ glslang: glslang.status, mali: mali.status,
         powerVR,
-        shaderRule: 'ai_studio/quality/check_shaders.mjs' }, null, 2));
+        shaderRule: 'ai_studio/shaders/check_shaders.mjs' }, null, 2));
       return 0;
     }
     if (args[0] === 'rules') {

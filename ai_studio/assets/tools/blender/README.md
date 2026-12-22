@@ -314,7 +314,3 @@ The bake tests build their own palette-atlas model, so they need Blender: set
 They assert that each flat fill comes back as the source colour, that the export
 passes the contract, and that the panel and the command line write the same
 bytes.
-
-Quality reporting must keep dimensions separate. Typical outcomes are
-`QART_001`, `QASSET_001`, and `QTECH_001`; one green result does not override a
-block in another dimension.

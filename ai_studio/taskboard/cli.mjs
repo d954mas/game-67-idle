@@ -18,8 +18,8 @@
 import {
   agentEpicRow, agentProjectRow, agentTaskRow,
   findRoot, listTasks, listEpics, listProjects, findDoc, createTask, createEpic, createProject,
-  reopenTask, sealTaskArchive, updateDoc, canonicalQualityAssignments, CURRENT_TASK_STATUSES,
-  parseQualityAssignments, rankTaskEntries, READY_QUEUE_LIMIT, TASK_STATUSES, ephemeralEvidencePath,
+  reopenTask, sealTaskArchive, updateDoc, CURRENT_TASK_STATUSES,
+  rankTaskEntries, READY_QUEUE_LIMIT, TASK_STATUSES, ephemeralEvidencePath,
   isStaleReview, STALE_REVIEW_DAYS,
 } from "./store.mjs";
 import {
@@ -46,7 +46,7 @@ Commands:
   new epic --title "..." [--store studio|game:<id>] [--game <id>] [--project P001] [--status active] [--tags a,b]
   new task --title "..." [--store studio|game:<id>] [--game <id>] [--project P001] [--epic E001] [--priority P1] [--status backlog] [--tags a,b]
   reopen <T####|store:T####> [--store studio|game:<id>] [--game <id>] [--status backlog|todo|doing|review] [--log "..."] [--json]
-  set <id|store:id> [--store studio|game:<id>] [--game <id>] [--status s] [--project P001] [--epic E001] [--priority P1] [--title "..."] [--log "..."] [--waiver-reason "..."] [--closure-evidence "..."] [--quality "QCLR_001=pass; ..."] [--quality-evidence "..."] [--quality-not-applicable "reason"] [--json]
+  set <id|store:id> [--store studio|game:<id>] [--game <id>] [--status s] [--project P001] [--epic E001] [--priority P1] [--title "..."] [--log "..."] [--waiver-reason "..."] [--closure-evidence "..."] [--json]
   validate [--json]
 `;
 
@@ -97,36 +97,6 @@ function numberArg(value, fallback) {
 
 function textOption(value) {
   return typeof value === "string" && value.trim() ? value.trim() : "";
-}
-
-function suggestedQualityGroups(root, doc, patchFields = {}, options = {}) {
-  const fields = { ...doc.fields, ...patchFields };
-  const project = fields.project ? findDoc(root, fields.project, options) : null;
-  const terms = [fields.target, fields.kind, ...(fields.tags || []), project?.fields.kind, project?.fields.target, ...(project?.fields.tags || [])]
-    .join(" ").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  const has = (...values) => values.some((value) => terms.includes(value));
-  const groups = [];
-  const add = (...values) => values.forEach((value) => { if (!groups.includes(value)) groups.push(value); });
-  if (has("art", "visual", "illustration")) add("QART", "QASSET");
-  if (has("asset", "assets", "pipeline")) add("QASSET", "QTECH");
-  if (has("gdd", "design", "gameplay")) add("QGDD", "QDES");
-  if (has("ui", "hud", "player", "clarity")) add("QTECH", "QCLR");
-  return groups.length ? groups : ["QTECH"];
-}
-
-function structuredQualityChecks(canonicalQuality, evidence) {
-  const assignments = parseQualityAssignments(canonicalQuality);
-  if (!assignments) return null;
-  if (assignments.length === 1) {
-    return assignments.map(({ ruleId: id, outcome }) => ({ id, outcome, evidence }));
-  }
-  const evidenceEntries = String(evidence).split(";").map((entry) => {
-    const separator = entry.indexOf("=");
-    return separator > 0 ? [entry.slice(0, separator).trim(), entry.slice(separator + 1).trim()] : ["", ""];
-  });
-  const evidenceById = new Map(evidenceEntries);
-  if (evidenceEntries.length !== evidenceById.size || evidenceById.size !== assignments.length || assignments.some(({ ruleId }) => !evidenceById.get(ruleId))) return null;
-  return assignments.map(({ ruleId: id, outcome }) => ({ id, outcome, evidence: evidenceById.get(id) }));
 }
 
 function statusCounts(tasks) {
@@ -471,49 +441,11 @@ export function main(argv, {
     if (ephemeralEvidencePath(closureEvidence)) {
       failProblem(args, "closure_input_invalid", "--closure-evidence must not point at tmp/ or scratch paths; keep it in the repo or cite the command");
     }
-    const qualityInputPresent = args.quality !== undefined || args["quality-evidence"] !== undefined;
-    const quality = textOption(args.quality);
-    const qualityEvidence = textOption(args["quality-evidence"]);
-    const qualityNotApplicablePresent = args["quality-not-applicable"] !== undefined;
-    const qualityNotApplicable = textOption(args["quality-not-applicable"]);
-    if (qualityInputPresent && qualityNotApplicablePresent) {
-      failProblem(args, "quality_input_conflict", "--quality-not-applicable cannot be combined with --quality or --quality-evidence");
-    }
-    if (qualityInputPresent && (!quality || !qualityEvidence)) {
-      failProblem(args, "quality_input_invalid", "--quality and --quality-evidence must be provided together");
-    }
-    const canonicalQuality = quality ? canonicalQualityAssignments(quality) : "";
-    if (quality && !canonicalQuality) {
-      let suggestedGroups = ["QTECH"];
-      try {
-        const resolved = findTaskboardDoc(root, id, storeQueryArgs(args));
-        if (resolved) suggestedGroups = suggestedQualityGroups(root, resolved.doc, fields, storeOptions(resolved.store));
-      } catch {
-        // Keep the default suggestion; normal resolution reports the authoritative error later.
-      }
-      failProblem(
-        args,
-        "quality_input_invalid",
-        "--quality must contain unique semicolon-separated Q...=pass|block|review|unverified assignments; use --quality-not-applicable with a reason instead of skip",
-        { suggestedGroups },
-      );
-    }
-    const qualityChecks = canonicalQuality ? structuredQualityChecks(canonicalQuality, qualityEvidence) : null;
-    if (canonicalQuality && !qualityChecks) {
-      failProblem(args, "quality_input_invalid", "multiple Quality checks require per-check evidence: QTECH_001=proof; QCLR_001=review", {});
-    }
-    if (qualityNotApplicablePresent && !qualityNotApplicable) {
-      failProblem(args, "quality_input_invalid", "--quality-not-applicable requires a non-empty reason");
-    }
-    if (qualityChecks) fields.quality = { checks: qualityChecks };
-    if (qualityNotApplicable) fields.quality = { notApplicable: { reason: qualityNotApplicable } };
     const patch = { fields };
     let resolvedForLog = null;
     const logEntries = [];
     if (textOption(args.log)) logEntries.push(textOption(args.log));
     if (waiverReason) logEntries.push(`Closure: waived; reason: ${waiverReason}; evidence: ${closureEvidence}`);
-    if (canonicalQuality) logEntries.push(`Quality: ${canonicalQuality}; evidence: ${qualityEvidence}`);
-    if (qualityNotApplicable) logEntries.push(`Quality: not-applicable; reason: ${qualityNotApplicable}`);
     if (logEntries.length) {
       try {
         resolvedForLog = findTaskboardDoc(root, id, storeQueryArgs(args));

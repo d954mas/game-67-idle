@@ -69,18 +69,12 @@ used for buttons, panels, icons, or other readable UI:
 Do not accept "looks fine in one full screenshot" as proof for generated UI
 assets with transparent/chroma edges.
 
-Use reviewed AI Studio asset-prep tools for source alpha/cutout evidence and
-Quality rules for player-facing proof. Source-sheet and cutout checks live under
-`ai_studio/assets/tools/`; broad player-facing acceptance lives under
-`ai_studio/quality/rules/player_clarity/` and `ai_studio/quality/rules/assets/`.
+Use reviewed AI Studio asset-prep tools for source alpha/cutout evidence:
+source-sheet and cutout checks live under `ai_studio/assets/tools/`.
 
-## Quality Review Usage
+## Review Usage
 
-Use the matrix as evidence for existing rules in `ai_studio/quality/rules`, such
-as `QCLR_001`, `QCLR_002`, or `QART_001`.
-
-Game-specific notes may explain state coverage, references, or debt, but they
-must not define new quality rule IDs outside `ai_studio/quality/rules`.
+Game-specific notes may explain state coverage, references, or debt.
 
 Matrix file example:
 

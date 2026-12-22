@@ -92,6 +92,11 @@ readability, density or touch-target size: look at both captures and use the
 controls. From the same folder: `ui_monkey.py` for transitions, `ui_readability.py`
 for text over the world, `responsive_viewports.py --portal <target>` for HUD.
 
+After a local change, check only the affected surface at the sizes that can break.
+After a change to the root layout, HUD shell, scaling or safe area, run
+`responsive_viewports.py` with its full default set: 4:3, 16:9 and tall phone
+19.5:9, each in portrait and landscape.
+
 Keep `design/ui_window_contracts.json` complete as windows change: one entry per
 window with a stable root ID (`/window` for new ones), its draw function and the
 command that opens it. Schema and the scroll rule:

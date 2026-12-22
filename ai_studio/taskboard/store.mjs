@@ -8,7 +8,6 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, ftruncateSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { loadQualityCatalog } from "../quality/catalog.mjs";
 import { findSealedTasks, listSealedTasks, sealArchiveBatch } from "./archive.mjs";
 
 export const TASK_STATUSES = ["idea", "backlog", "todo", "doing", "review", "done"];
@@ -695,29 +694,16 @@ export function updateDoc(root, id, patch = {}, options = {}) {
         throw new Error(`Invalid project kind "${value}" (allowed: ${PROJECT_KINDS.join(", ")})`);
       }
     }
-    if (key === "quality" && doc.kind !== "task") {
-      throw new Error("Only task docs can have `quality`");
-    }
     fields[key] = value;
   }
   if (doc.kind === "task" && patch.fields && Object.hasOwn(patch.fields, "epic") && !Object.hasOwn(patch.fields, "project")) {
     const epic = fields.epic ? findDoc(root, fields.epic, options) : null;
     fields.project = epic && epic.kind === "epic" ? (epic.fields.project || "") : "";
   }
-  if (doc.kind === "task" && doc.fields.status === "done" && fields.status !== "done") {
-    delete fields.quality;
-  }
-  if (doc.kind === "task" && Object.hasOwn(fields, "quality")) {
-    fields.quality = validatedQualityDecision(root, fields.quality);
-  }
-  const ephemeral = (patch.fields?.quality?.checks || []).filter((check) => ephemeralEvidencePath(check?.evidence)).map((check) => check?.id);
-  if (ephemeral.length) {
-    throw closeoutError("task_quality_invalid", "quality evidence must not point at tmp/ or scratch paths; keep it in the repo or cite the command", { ids: ephemeral });
-  }
   fields.updated = todayStamp();
   const body = patch.body !== undefined ? patch.body : doc.body;
   if (doc.kind === "task" && doc.fields.status !== "done" && fields.status === "done") {
-    assertTaskCloseout(id, fields, body);
+    assertTaskCloseout(id, body);
   }
   let file = doc.file;
   let targetFile = doc.file;
@@ -777,7 +763,6 @@ export function reopenTask(root, id, { status = "backlog", log = "", ...options 
     return { ...updateDoc(root, id, { fields: { status }, body }, { ...options, includeArchive: true }), reopenedFrom };
   }
   const fields = { ...doc.fields, status, updated: stamp, reopened_from: doc.batch };
-  delete fields.quality;
   const file = join(activeTaskDir(root, options), doc.name);
   mkdirSync(dirname(file), { recursive: true });
   // Publish through a temp file so a failed write never leaves a partial copy shadowing the archive.
@@ -790,8 +775,6 @@ export function reopenTask(root, id, { status = "backlog", log = "", ...options 
   }
   return { ...docFromFile(file, "task"), reopenedFrom };
 }
-
-const QUALITY_OUTCOMES = ["pass", "block", "review", "unverified"];
 
 function stripHtmlCommentContent(line, state) {
   let cursor = 0;
@@ -857,7 +840,7 @@ function markdownSectionLines(body, heading) {
   return sectionLines;
 }
 
-export function canonicalTaskLogPayloads(body) {
+function canonicalTaskLogPayloads(body) {
   const payloads = [];
   for (const line of markdownSectionLines(body, "Log")) {
     const record = line.match(/^- \d{4}-\d{2}-\d{2}: (.+)$/);
@@ -868,20 +851,6 @@ export function canonicalTaskLogPayloads(body) {
 
 function canonicalLogPayloads(body, label) {
   return canonicalTaskLogPayloads(body).filter((payload) => payload.startsWith(`${label}:`));
-}
-
-export function canonicalQualityAssignments(value) {
-  const parsed = parseQualityAssignments(value);
-  return parsed ? parsed.map(({ ruleId, outcome }) => `${ruleId}=${outcome}`).join("; ") : null;
-}
-
-export function parseQualityAssignments(value) {
-  const assignments = String(value || "").split(";").map((entry) => entry.trim()).filter(Boolean);
-  const matches = assignments.map((entry) => entry.match(/^(Q[A-Z0-9_]+)=(pass|block|review|unverified)$/));
-  if (!assignments.length || matches.some((match) => !match)) return null;
-  const parsed = matches.map((match) => ({ ruleId: match[1], outcome: match[2] }));
-  if (new Set(parsed.map(({ ruleId }) => ruleId)).size !== parsed.length) return null;
-  return parsed;
 }
 
 function hasClosureWaiver(body) {
@@ -898,52 +867,13 @@ export function ephemeralEvidencePath(text) {
   return EPHEMERAL_EVIDENCE.test(String(text || "").replace(/https?:\/\/\S+/gi, " "));
 }
 
-function qualityCheckIds(root) {
-  return new Set(loadQualityCatalog(root).groups.flatMap((group) => group.checks.map((check) => check.id)));
-}
-
-function validatedQualityDecision(root, value, knownIds = null) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw closeoutError("task_quality_invalid", "quality must be a structured checks or notApplicable object", {});
-  }
-  const hasChecks = Array.isArray(value.checks);
-  const hasNotApplicable = value.notApplicable && typeof value.notApplicable === "object" && !Array.isArray(value.notApplicable);
-  if (hasChecks === Boolean(hasNotApplicable)) {
-    throw closeoutError("task_quality_invalid", "quality requires exactly one of checks or notApplicable", {});
-  }
-  if (hasNotApplicable) {
-    const reason = String(value.notApplicable.reason || "").trim();
-    if (!reason) throw closeoutError("task_quality_invalid", "quality notApplicable requires a reason", {});
-    return { notApplicable: { reason } };
-  }
-  if (!value.checks.length) {
-    throw closeoutError("task_quality_invalid", "quality checks cannot be empty", {});
-  }
-  knownIds ||= qualityCheckIds(root);
-  const checks = value.checks.map((check) => ({
-    id: String(check?.id || "").trim(),
-    outcome: String(check?.outcome || "").trim(),
-    evidence: String(check?.evidence || "").trim(),
-  }));
-  if (checks.some((check) => !check.id || !QUALITY_OUTCOMES.includes(check.outcome) || !check.evidence)) {
-    throw closeoutError("task_quality_invalid", "every quality check requires id, pass|block|review|unverified outcome, and evidence", { allowedOutcomes: QUALITY_OUTCOMES });
-  }
-  if (new Set(checks.map((check) => check.id)).size !== checks.length) {
-    throw closeoutError("task_quality_invalid", "quality check ids must be unique", {});
-  }
-  if (!knownIds.size) throw closeoutError("task_quality_invalid", "Quality catalog must contain checks before task quality can be recorded", {});
-  const unknownIds = checks.map((check) => check.id).filter((id) => !knownIds.has(id));
-  if (unknownIds.length) throw closeoutError("task_quality_invalid", "quality check ids must exist in the Quality catalog", { unknownIds });
-  return { checks };
-}
-
 function closeoutError(code, message, details) {
   const err = new Error(message);
   err.problem = { code, message, details };
   return err;
 }
 
-function assertTaskCloseout(id, fields, body) {
+function assertTaskCloseout(id, body) {
   const criteria = [];
   const malformed = [];
   for (const line of markdownSectionLines(body, "Done when")) {
@@ -962,17 +892,6 @@ function assertTaskCloseout(id, fields, body) {
       `${id} cannot move to done: add and check canonical Done when items or log a canonical closure waiver`,
       { unchecked, malformed, canonicalCriteria: criteria.length },
     );
-  }
-  if (fields.quality?.checks) {
-    const outcomes = Object.fromEntries(fields.quality.checks.map(({ id: ruleId, outcome }) => [ruleId, outcome]));
-    const blocking = fields.quality.checks.filter(({ outcome }) => outcome !== "pass");
-    if (blocking.length) {
-      throw closeoutError(
-        "task_quality_blocked",
-        `${id} cannot move to done: every applicable Quality check must pass`,
-        { outcomes, allowedOutcome: "pass" },
-      );
-    }
   }
 }
 
@@ -995,7 +914,6 @@ export function validateStoreDetailed(root, options = {}) {
   const epics = listEpics(root, options);
   const tasks = [...listTasks(root, options), ...listPendingArchiveTasks(root, options)];
   const seen = new Map();
-  let knownQualityIds = null;
   for (const doc of [...projects, ...epics, ...tasks]) {
     const id = doc.fields.id;
     if (!id) {
@@ -1008,14 +926,6 @@ export function validateStoreDetailed(root, options = {}) {
     seen.set(id, doc.name);
     if (!doc.fields.title) {
       problems.push(problem(`${id}: missing title`, { taskId: id }));
-    }
-    if (doc.kind === "task" && Object.hasOwn(doc.fields, "quality")) {
-      try {
-        knownQualityIds ||= qualityCheckIds(root);
-        validatedQualityDecision(root, doc.fields.quality, knownQualityIds);
-      } catch (error) {
-        problems.push(problem(`${id}: ${error.message}`, { taskId: id, code: error.problem?.code || "task_quality_invalid" }));
-      }
     }
     const statuses = statusesForKind(doc.kind);
     if (!statuses.includes(doc.fields.status)) {

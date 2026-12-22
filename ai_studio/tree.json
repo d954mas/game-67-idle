@@ -719,7 +719,7 @@
         "description": "Canonical project state, task workflows, and scoped profiling.",
         "entry": "ai_studio/taskboard/README.md",
         "store": "ai_studio/taskboard/items",
-        "boundary": "Taskboard owns structured Quality results and Taskboard read profiling.",
+        "boundary": "Taskboard owns durable task state and Taskboard read profiling.",
         "verifyDomain": "work-management",
         "coverage": "subtree"
       },
@@ -904,30 +904,6 @@
         "entry": "ai_studio/shaders/README.md",
         "verifyDomain": "harness",
         "coverage": "subtree"
-      },
-      {
-        "id": "quality",
-        "title": "Quality",
-        "kind": "module",
-        "path": "ai_studio/quality",
-        "owner": "Quality Owner",
-        "description": "Quality definitions, evaluation rules, and verification integration.",
-        "entry": "ai_studio/quality/README.md",
-        "verifyDomain": "harness",
-        "coverage": "subtree",
-        "children": [
-          {
-            "id": "quality-rules",
-            "title": "Quality rules",
-            "kind": "module",
-            "path": "ai_studio/quality/rules",
-            "owner": "Quality Owner",
-            "description": "Versioned reusable rules that define product quality expectations.",
-            "entry": "ai_studio/quality/rules",
-            "verifyDomain": "harness",
-            "coverage": "subtree"
-          }
-        ]
       }
     ]
   }

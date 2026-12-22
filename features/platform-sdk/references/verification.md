@@ -13,7 +13,7 @@ startup and safe-point calls, its progress policy, and world/UI rebinding. Save
 configuration installs migrations and the composed validator once; automatic and
 manual decisions share `game_save_choice_t`.
 
-## QTECH_001: executable contracts
+## Executable contracts
 
 - Native template application builds. Nine focused CTest suites pass: save,
   blocked-save recovery, template composition, save policy, cloud integration,
@@ -69,7 +69,7 @@ The local and Yandex release artifacts are checked against current sources,
 selected compile profile, and compiled WASM fingerprint. The Yandex artifact
 also passes the full release artifact validator.
 
-## QCLR_002: conflict fallback
+## Conflict fallback
 
 The local release was exercised in Chrome at desktop and 390×844 viewports.
 The Settings fallback uses two full-width stacked localized actions. Both

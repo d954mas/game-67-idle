@@ -9,7 +9,6 @@
     { href: "/architecture_map/", icon: "M", iconClass: "map", label: "Architecture Map" },
     { href: "/taskboard/", icon: "T", iconClass: "tasks", label: "Taskboard" },
     { href: "/asset_viewer/", icon: "A", iconClass: "assets", label: "Asset Viewer" },
-    { href: "/quality/", icon: "Q", iconClass: "quality", label: "Quality Checks" },
   ];
 
   function renderNav(nav) {

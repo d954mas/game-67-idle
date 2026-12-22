@@ -44,7 +44,7 @@ node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/ui_re
 ```
 
 The first finds blank or flat frames, the second unreadable text. Many states at once:
-`state_capture.py`. What is enough for acceptance: `ai_studio/quality/README.md`.
+`state_capture.py`.
 
 Read before the work it covers:
 

@@ -78,11 +78,10 @@ class ViewportMatrixTest(unittest.TestCase):
             width, height, _color_type, _pixels = read_png(str(out))
             self.assertEqual((width, height), (7, 4))
 
-    def test_run_matrix_writes_qclr_summary_and_screenshots(self):
+    def test_run_matrix_writes_summary_and_screenshots(self):
         with tempfile.TemporaryDirectory() as tmp:
             viewports = [rv.ViewportCase("wide", 640, 360), rv.ViewportCase("phone", 390, 844)]
             summary = rv.run_matrix(lambda viewport: FakeGame(viewport), viewports, Path(tmp), audit=False, warmup_frames=1)
-            self.assertEqual(summary["quality_rule"], "QCLR_002")
             self.assertEqual(len(summary["viewports"]), 2)
             self.assertTrue(Path(summary["summary"]).exists())
             self.assertTrue(Path(summary["contact_sheet"]).exists())

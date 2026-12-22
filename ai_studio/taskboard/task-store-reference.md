@@ -81,28 +81,19 @@ references and task project/epic mismatches.
 ## Done And Evidence
 
 A transition of a task from any non-`done` status to `done` must satisfy the
-closure check below, and the quality check when quality is recorded, through the
-final document passed to `updateDoc`:
+closure check below, through the final document passed to `updateDoc`:
+`## Done when` contains at least one nonblank canonical `- [x] criterion` and
+every checkbox there is canonical and checked, or `## Log` contains
+`Closure: waived; reason: <non-empty>; evidence: <non-empty>`.
 
-1. `## Done when` contains at least one nonblank canonical `- [x] criterion`,
-   every checkbox there is canonical and checked, or `## Log` contains:
-   `Closure: waived; reason: <non-empty>; evidence: <non-empty>`.
-2. Quality is optional. Record it when a Quality rule matches the change
-   (player-facing UI, art, assets, copy, design); a logic task closes on its
-   checked criteria and logged test evidence. When recorded, frontmatter holds
-   one structured `quality` decision: non-empty `checks` with per-check `id`,
-   `outcome`, and `evidence`, or `notApplicable.reason`. Evidence must outlive
-   the session: paths under `tmp/`, `/tmp/` or an agent scratchpad are rejected.
+Evidence must outlive the session: a waiver whose evidence points under `tmp/`,
+`/tmp/` or an agent scratchpad is rejected. Log test evidence with `--log`.
 
 A closure waiver counts only as a canonical dated bullet outside fenced code
-blocks. Quality log bullets are history only; bare lines and documentation
-examples satisfy neither gate.
+blocks. Bare lines and documentation examples do not satisfy the check.
 
-Only `pass` checks can close a task. `block`, `review`, and `unverified` remain
-valid current decisions but keep it open; new `skip` state is rejected. Check
-IDs must exist in the Quality catalog when the catalog is mounted. Reopening a
-done task removes its old decision; a new one is recorded only if it applies.
-Existing archived tasks without structured state are grandfathered.
+Older tasks may carry a `quality` field and `Quality:` log lines. They are history:
+nothing reads or checks them.
 
 Closed task Markdown is temporary storage, not permanent working context. It is
 written below ignored `items/archive/pending/<epic>/`. Periodically seal it:
@@ -126,7 +117,7 @@ node ai_studio/taskboard/cli.mjs reopen T0001 --status todo --log "regression in
 
 A pending copy moves back to `items/active/`; a sealed copy is copied there and
 records its batch as `reopened_from: <batch>`, leaving the ZIP untouched. Status
-defaults to `backlog`, `quality` is dropped, and one `Reopened from
+defaults to `backlog`, and one `Reopened from
 <pending|batch>` log line is appended. Copies of one id form a single chain: the
 latest is the one no other copy names in `reopened_from`. Lookup, `list
 --archive` and reopen use only that latest copy, and `archive seal` accepts a
@@ -134,46 +125,15 @@ reopened task only when it names the current latest batch. Forks, cycles, or two
 pending copies are errors, never resolved by order. A reopened body may fail
 `validate` (missing parent or sections); fix it by hand.
 
-The persisted form is a compact JSON object in the existing frontmatter, not a
-sidecar or second store:
-
-```yaml
-quality: {"checks":[{"id":"QTECH_001","outcome":"pass","evidence":"node --test ..."}]}
-```
-
-Older closes may carry an explicit not-applicable decision; new closes omit the
-field instead:
-
-```yaml
-quality: {"notApplicable":{"reason":"planning-only task"}}
-```
-
 The CLI can append canonical dated lines before calling the same `updateDoc`
 path:
 
 ```powershell
 node ai_studio/taskboard/cli.mjs set T0001 --status done --waiver-reason "superseded" --closure-evidence "E001 decision" --json
-node ai_studio/taskboard/cli.mjs set T0001 --status done --quality "QCLR_001=pass; QTECH_001=pass" --quality-evidence "QCLR_001=browser review; QTECH_001=node --test" --json
 ```
 
-`--waiver-reason` pairs with `--closure-evidence`; `--quality` pairs with
-`--quality-evidence`. Multiple checks require `Q...=evidence` entries so proof
-cannot leak across judgment groups. `--quality-not-applicable` is mutually
-exclusive with those options. The CLI also appends a dated log summary for
-history/profiling, but logs do not satisfy the transition gate. Missing,
-malformed, or conflicting input fails before write/archive with a concise
-machine-readable problem. When `--quality` is malformed, CLI JSON suggests
-coarse groups from task/project tags and ownership metadata; it never selects
-or waives a rule automatically.
-
-Smallest reliable validation by change type starts from the Quality rules:
-`ai_studio/quality/README.md`.
-
-Repeated quality failures should be visible in task logs and summarized with:
-
-```powershell
-node ai_studio/quality/profile.mjs
-```
+`--waiver-reason` pairs with `--closure-evidence`. Missing or malformed input fails
+before write/archive with a concise machine-readable problem.
 
 If validation is too slow, unavailable, or fails for an unrelated environment
 reason, record that explicitly. Do not silently mark the task done.

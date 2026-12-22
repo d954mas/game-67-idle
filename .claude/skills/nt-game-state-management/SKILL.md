@@ -52,4 +52,3 @@ version. Edit the game's Lua catalog directly; the game build validates it.
 - Contract, save envelope, migrations, DevAPI, domain actions, and tests:
   `features/game-state/references/contract.md`.
 - Runtime proof: `nt-runtime-automation`.
-- Acceptance evidence: `ai_studio/quality/README.md`.

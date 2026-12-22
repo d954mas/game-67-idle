@@ -14,7 +14,7 @@ import {
 } from "./package_web.mjs";
 import { smokePackagedWebArtifact } from "./package_web_smoke.mjs";
 import { memorySummary, readMemoryBudget } from "./web_memory_budget.mjs";
-import { checkShaderPaths } from "../quality/check_shaders.mjs";
+import { checkShaderPaths } from "../shaders/check_shaders.mjs";
 import { assertReleaseBuild, assertReleaseSources } from "./release_opt_flags.mjs";
 import { createRuntimeBuildRecord } from "./lib/runtime_build.mjs";
 import { findStudioRoot } from "./lib/studio_root.mjs";
@@ -286,7 +286,7 @@ export function shaderWarnings(gameDir, check = checkShaderPaths) {
   let found;
   try { found = check([gameDir]).diagnostics; } catch { return ""; }  // a game without shaders
   if (!found.length) return "";
-  return `\nwarning: ${found.length} shader finding(s), QTECH_002; list: node ai_studio/quality/check_shaders.mjs ${gameDir}`;
+  return `\nwarning: ${found.length} shader finding(s); list: node ai_studio/shaders/check_shaders.mjs ${gameDir}`;
 }
 
 const isDirectory = (path) => statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;

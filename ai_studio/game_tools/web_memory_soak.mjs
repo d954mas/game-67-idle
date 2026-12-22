@@ -5,7 +5,7 @@
 // ledger, programs and the JS heap every --sample seconds. After --warmup
 // minutes nothing may keep growing: the peak of the last third of the samples
 // may not exceed the peak of the first post-warm-up third by more than the
-// series' tolerance. Rule: ai_studio/quality/rules/technical/checks/QTECH_003_memory_budget.md.
+// series' tolerance. Rule: ai_studio/game_tools/web_memory_budget.md.
 //
 //   node ai_studio/game_tools/web_memory_soak.mjs --site <dir> | --url <url>
 //     [--driver <module.mjs>] [--minutes 30] [--warmup 10] [--sample 10] [--seed 1]

@@ -245,10 +245,10 @@ if(GAME_DEVAPI_ENABLED AND NOT EMSCRIPTEN)
             COMMAND "${Python3_EXECUTABLE}"
                 "${GAME_REPO_ROOT}/ai_studio/runtime_automation/responsive_viewports.py"
                 "--exe" "$<TARGET_FILE:${GAME_TARGET}>"
-                "--out" "${CMAKE_BINARY_DIR}/quality/qclr_002_responsive"
+                "--out" "${CMAKE_BINARY_DIR}/quality/responsive"
             DEPENDS ${GAME_TARGET}
             WORKING_DIRECTORY "${GAME_REPO_ROOT}"
-            COMMENT "Capturing QCLR_002 responsive viewport evidence"
+            COMMENT "Capturing responsive viewport evidence"
             VERBATIM
         )
     endif()

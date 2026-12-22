@@ -22,7 +22,7 @@ Before adding rendering, UI, physics or audio code, look for a ready module in
 | Routine logic, ready to hand over | `node tools/game.mjs test` (the `core` tier) |
 | Expensive fixtures, packaging | `node tools/game.mjs test --tier slow` |
 | Anything a player sees: UI, layout, art, feel | a run plus a screenshot (below); a unit test does not prove it |
-| Shaders | the `core` run lists shader findings; fix the ones you touched (`ai_studio/quality/check_shaders.md`) |
+| Shaders | the `core` run lists shader findings; fix the ones you touched (`ai_studio/shaders/check_shaders.md`) |
 | What a web game loads or keeps in memory | `node ai_studio/game_tools/web_memory_budget.mjs --site <dir>` against `content/web_budget.json` |
 | Browser-only behaviour | `node ai_studio/runtime_automation/preview_game.mjs --game <id> --preset wasm-devapi-debug`; never release evidence |
 
@@ -35,7 +35,7 @@ Launch or reuse the game's DevAPI build, find commands with `endpoints` and
 `command.describe`, drive the changed scene, wait a frame, and capture with
 `capture.frame` or `capture.region`. Open the image and compare it with accepted
 captures and the Studio's other games. Details: `nt-runtime-automation`; layout
-changes: `nt-game-ui-layout`; what counts as good: `ai_studio/quality/README.md`.
+changes: `nt-game-ui-layout`.
 
 Scratch captures stay in the game's ignored `build/` or `tmp/`; anything cited later
 goes to `design/knowledge/` or `.ai_studio/evidence/`.

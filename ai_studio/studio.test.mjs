@@ -263,7 +263,7 @@ test("an owner domain batches its Node tests into one process", async () => {
   const files = [
     "ai_studio/studio.test.mjs",
     "ai_studio/studio_ci.test.mjs",
-    "ai_studio/quality/tests/profile.test.mjs",
+    "ai_studio/shaders/cli.test.mjs",
   ];
   try {
     for (const path of files) {
@@ -271,7 +271,7 @@ test("an owner domain batches its Node tests into one process", async () => {
       writeFileSync(join(root, path), "");
     }
     const calls = [];
-    const result = await runOwnedDomain({ id: "harness", checks: ["studio.facade", "studio.quality"] }, {
+    const result = await runOwnedDomain({ id: "harness", checks: ["studio.facade", "studio.shaders"] }, {
       root,
       runCommand: async (command, args) => { calls.push([command, ...args]); return { status: 0, tail: "" }; },
     });
@@ -279,7 +279,7 @@ test("an owner domain batches its Node tests into one process", async () => {
     assert.equal(calls.length, 2);
     assert.equal(calls[0][1], "--test");
     for (const path of files) assert.ok(calls[0].includes(path), path);
-    assert.deepEqual(calls[1], ["node", "ai_studio/quality/check_shaders.mjs",
+    assert.deepEqual(calls[1], ["node", "ai_studio/shaders/check_shaders.mjs",
       "templates", "features", "ai_studio/feature_testing/consumer"]);
   } finally {
     rmSync(root, { recursive: true, force: true });

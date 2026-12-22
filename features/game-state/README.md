@@ -306,7 +306,6 @@ node ai_studio/dev_environment/python_run.mjs features/game-state/benchmarks/ben
 - Raw `game.state.*` writes are for debug/editor overrides, fixtures, and
   targeted tests. Bots and gameplay checks should prefer semantic actions.
 - Runtime proof collection belongs to `ai_studio/runtime_automation/`.
-- Quality acceptance belongs to `ai_studio/quality/`.
 - DevAPI dispatch is compiled from this module only when the consumer enables
   `GAME_DEVAPI_ENABLED`; release builds must keep it disabled.
 

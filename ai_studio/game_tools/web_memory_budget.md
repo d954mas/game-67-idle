@@ -1,11 +1,4 @@
----
-id: QTECH_003
-name: Бюджет памяти (Memory Budget)
-group: technical
-description: Web memory limits beside the size budget, measured at startup, after a minute of play and through a bot soak.
----
-
-# QTECH_003 Бюджет памяти (Memory Budget)
+# Web memory budget
 
 ## Use When
 

@@ -57,24 +57,8 @@ test("the CLI acts on the Studio that owns the script, not on the caller's cwd",
   assert.match(pinned.stdout, /Decoy cwd project/);
 });
 
-function tempRoot(t, options = {}) {
+function tempRoot(t) {
   const dir = mkdtempSync(join(tmpdir(), "taskboard-test-"));
-  if (options.qualityCatalog) {
-    for (const [group, id] of [["technical", "QTECH_001"], ["player_clarity", "QCLR_001"]]) {
-      const checksRoot = join(dir, "ai_studio", "quality", "rules", group, "checks");
-      mkdirSync(checksRoot, { recursive: true });
-      writeFileSync(join(checksRoot, `${id}_test.md`), `---\nid: ${id}\ngroup: ${group}\n---\n# ${id} Test\n`, "utf8");
-    }
-    writeFileSync(join(dir, "ai_studio", "quality", "README.md"), `# Quality
-
-## Rule Catalog
-
-| Group | Rule | Use when | Do not use for |
-| --- | --- | --- | --- |
-| Technical | [QTECH_001](rules/technical/checks/QTECH_001_test.md) | technical behavior changes | presentation-only work |
-| Player Clarity | [QCLR_001](rules/player_clarity/checks/QCLR_001_test.md) | player state can be unclear | technical-only work |
-`, "utf8");
-  }
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -141,7 +125,7 @@ function spawnConcurrentCloser(root, workerId) {
     while (!existsSync(join(root, ".close-go"))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     try {
       const doc = updateDoc(root, "T0001", {
-        fields: { status: "done", quality: { notApplicable: { reason: "concurrent close fixture" } } },
+        fields: { status: "done" },
       });
       process.stdout.write(JSON.stringify({ ok: true, file: doc.file }));
     } catch (error) {
@@ -481,9 +465,9 @@ test("done tasks stay pending until an immutable ZIP batch is sealed", (t) => {
     title: "Archive me",
     epic: "E001",
     status: "todo",
-    body: "## Done when\n\n- [x] archived\n\n## Log\n\n- 2026-07-11: Quality: not-applicable; reason: storage behavior fixture\n",
+    body: "## Done when\n\n- [x] archived\n\n## Log\n\n",
   });
-  const updated = updateDoc(root, "T0001", { fields: { status: "done", quality: { notApplicable: { reason: "storage behavior fixture" } } } });
+  const updated = updateDoc(root, "T0001", { fields: { status: "done" } });
   assert.match(updated.file, /ai_studio[\\/]taskboard[\\/]items[\\/]archive[\\/]pending[\\/]E001[\\/]T0001\.md$/);
   assert.equal(existsSync(updated.file), true);
   assert.equal(listTasks(root).length, 0);
@@ -525,7 +509,7 @@ test("archive sealing refuses overwrite before deleting pending sources", (t) =>
     status: "todo",
     body: "## Done when\n\n- [x] safe\n\n## Log\n",
   });
-  const updated = updateDoc(root, "T0001", { fields: { status: "done", quality: { notApplicable: { reason: "fixture" } } } });
+  const updated = updateDoc(root, "T0001", { fields: { status: "done" } });
   const archiveRoot = join(root, "ai_studio", "taskboard", "items", "archive");
   writeFileSync(join(archiveRoot, "occupied.zip"), createStoreZip([
     { path: "MANIFEST.md", bytes: Buffer.from("# Existing archive\n") },
@@ -1073,7 +1057,7 @@ test("updateDoc rejects invalid status", (t) => {
   assert.throws(() => updateDoc(root, "T0001", { fields: { status: "dropped" } }), /Invalid status/);
 });
 
-test("updateDoc requires truthful closure and treats quality as optional for a new done task", (t) => {
+test("updateDoc requires truthful closure for a new done task", (t) => {
   const root = tempRoot(t);
   const task = createTask(root, {
     title: "Close truthfully",
@@ -1097,44 +1081,19 @@ test("updateDoc requires truthful closure and treats quality as optional for a n
     body: task.body.replace("- [ ] behavior is proven", "- [x] behavior is proven"),
   });
   assert.equal(closed.fields.status, "done");
-  assert.equal(Object.hasOwn(closed.fields, "quality"), false);
 });
 
-test("updateDoc accepts checked criteria plus passing canonical quality evidence", (t) => {
-  const root = tempRoot(t, { qualityCatalog: true });
+test("updateDoc accepts checked criteria", (t) => {
+  const root = tempRoot(t);
   createTask(root, {
     title: "Checked close",
     status: "review",
-    body: "## Done when\n\n- [x] implementation\n- [x] tests\n\n## Log\n\n- 2026-07-11: Quality: QCLR_001=pass; QTECH_001=pass; evidence: focused tests and review\n",
+    body: "## Done when\n\n- [x] implementation\n- [x] tests\n\n## Log\n\n",
   });
 
-  const updated = updateDoc(root, "T0001", { fields: { status: "done", quality: { checks: [
-    { id: "QCLR_001", outcome: "pass", evidence: "player clarity review" },
-    { id: "QTECH_001", outcome: "pass", evidence: "focused tests" },
-  ] } } });
+  const updated = updateDoc(root, "T0001", { fields: { status: "done" } });
   assert.equal(updated.fields.status, "done");
   assert.match(updated.file, /archive/);
-});
-
-test("updateDoc blocks non-pass Quality outcomes and rejects removed skip", (t) => {
-  for (const outcome of ["block", "review", "unverified"]) {
-    const root = tempRoot(t, { qualityCatalog: true });
-    createTask(root, {
-      title: `Blocked ${outcome}`,
-      status: "review",
-      body: `## Done when\n\n- [x] implementation\n\n## Log\n\n- 2026-07-11: Quality: QTECH_001=${outcome}; evidence: explicit ${outcome} decision\n`,
-    });
-    assert.throws(
-      () => updateDoc(root, "T0001", { fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome, evidence: `explicit ${outcome} decision` }] } } }),
-      (error) => error.problem.code === "task_quality_blocked" && error.problem.details.outcomes.QTECH_001 === outcome,
-    );
-  }
-  const root = tempRoot(t, { qualityCatalog: true });
-  createTask(root, { title: "Removed skip", status: "review", body: "## Done when\n\n- [x] implementation\n\n## Log\n" });
-  assert.throws(
-    () => updateDoc(root, "T0001", { fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome: "skip", evidence: "not run" }] } } }),
-    (error) => error.problem.code === "task_quality_invalid",
-  );
 });
 
 test("updateDoc requires a non-empty canonical checked Done when list unless waived", (t) => {
@@ -1152,7 +1111,7 @@ test("updateDoc requires a non-empty canonical checked Done when list unless wai
     createTask(root, {
       title: `Invalid criteria ${index}`,
       status: "review",
-      body: `${section}\n## Log\n\n- 2026-07-11: Quality: QTECH_001=pass; evidence: isolated closure test\n`,
+      body: `${section}\n## Log\n\n`,
     });
     assert.throws(
       () => updateDoc(root, "T0001", { fields: { status: "done" } }),
@@ -1161,27 +1120,23 @@ test("updateDoc requires a non-empty canonical checked Done when list unless wai
     );
   }
 
-  const root = tempRoot(t, { qualityCatalog: true });
+  const root = tempRoot(t);
   createTask(root, {
     title: "Criterion continuation",
     status: "review",
-    body: "## Done when\n\n- [x] primary criterion\n      with legitimate continuation text\n\n## Log\n\n- 2026-07-11: Quality: QTECH_001=pass; evidence: continuation test\n",
+    body: "## Done when\n\n- [x] primary criterion\n      with legitimate continuation text\n\n## Log\n\n",
   });
-  assert.equal(updateDoc(root, "T0001", { fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome: "pass", evidence: "continuation test" }] } } }).fields.status, "done");
+  assert.equal(updateDoc(root, "T0001", { fields: { status: "done" } }).fields.status, "done");
 });
 
-test("historical Quality logs never satisfy current state and closure examples stay inert", (t) => {
-  const historyRoot = tempRoot(t);
-  createTask(historyRoot, { title: "Historical quality", status: "review", body: "## Done when\n\n- [x] done\n\n## Log\n\n- 2026-07-11: Quality: QTECH_001=pass; evidence: old cycle\n" });
-  assert.equal(Object.hasOwn(updateDoc(historyRoot, "T0001", { fields: { status: "done" } }).fields, "quality"), false);
-
+test("closure examples in the log stay inert", (t) => {
   const closureVariants = [
     "Closure: waived; reason: bare; evidence: example",
     "```text\n- 2026-07-11: Closure: waived; reason: fenced; evidence: example\n```",
   ];
   for (const [index, closureLog] of closureVariants.entries()) {
     const root = tempRoot(t);
-    createTask(root, { title: `Invalid closure log ${index}`, status: "review", body: `## Done when\n\n- [ ] open\n\n## Log\n\n${closureLog}\n- 2026-07-11: Quality: QTECH_001=pass; evidence: isolated closure log test\n` });
+    createTask(root, { title: `Invalid closure log ${index}`, status: "review", body: `## Done when\n\n- [ ] open\n\n## Log\n\n${closureLog}\n` });
     assert.throws(
       () => updateDoc(root, "T0001", { fields: { status: "done" } }),
       (error) => error.problem.code === "task_closure_required",
@@ -1194,7 +1149,7 @@ test("closeout discovery ignores an entire fenced fake task document", (t) => {
   createTask(root, {
     title: "Fenced fake document",
     status: "review",
-    body: "```markdown\n## Done when\n\n- [x] fake criterion\n\n## Log\n\n- 2026-07-11: Quality: QTECH_001=pass; evidence: fake fenced evidence\n```\n",
+    body: "```markdown\n## Done when\n\n- [x] fake criterion\n\n## Log\n\n```\n",
   });
 
   assert.throws(
@@ -1208,7 +1163,7 @@ test("closeout discovery ignores fake sections and records inside HTML comments"
   createTask(multilineRoot, {
     title: "Commented fake document",
     status: "review",
-    body: "<!--\n## Done when\n\n- [x] fake criterion\n\n## Log\n\n- 2026-07-11: Quality: QTECH_001=pass; evidence: fake comment evidence\n-->\n",
+    body: "<!--\n## Done when\n\n- [x] fake criterion\n\n## Log\n\n-->\n",
   });
   assert.throws(
     () => updateDoc(multilineRoot, "T0001", { fields: { status: "done" } }),
@@ -1222,7 +1177,7 @@ test("closeout discovery ignores fake sections and records inside HTML comments"
     body: "## Done when\n\n- [ ] open\n\n## Log\n\n<!-- - 2026-07-11: Closure: waived; reason: fake; evidence: comment -->\n",
   });
   assert.throws(
-    () => updateDoc(sameLineRoot, "T0001", { fields: { status: "done", quality: { notApplicable: { reason: "scanner fixture" } } } }),
+    () => updateDoc(sameLineRoot, "T0001", { fields: { status: "done" } }),
     (error) => error.problem.code === "task_closure_required",
   );
 });
@@ -1235,17 +1190,17 @@ test("closeout H2 sections end at the next H1 or H2 outside comments and fences"
     body: "## Done when\n\n- [ ] open\n\n## Log\n\n### Notes\n\nNo decision yet.\n\n# Appendix\n\n- 2026-07-11: Closure: waived; reason: appendix; evidence: example only\n",
   });
   assert.throws(
-    () => updateDoc(root, "T0001", { fields: { status: "done", quality: { notApplicable: { reason: "scanner fixture" } } } }),
+    () => updateDoc(root, "T0001", { fields: { status: "done" } }),
     (error) => error.problem.code === "task_closure_required",
   );
 
-  const hashesRoot = tempRoot(t, { qualityCatalog: true });
+  const hashesRoot = tempRoot(t);
   createTask(hashesRoot, {
     title: "ATX closing hashes",
     status: "review",
-    body: "## Done when ##\n\n- [x] real criterion\n\n## Log ###\n\n- 2026-07-11: Quality: QTECH_001=pass; evidence: closing hash regression\n",
+    body: "## Done when ##\n\n- [x] real criterion\n\n## Log ###\n\n",
   });
-  assert.equal(updateDoc(hashesRoot, "T0001", { fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome: "pass", evidence: "heading regression" }] } } }).fields.status, "done");
+  assert.equal(updateDoc(hashesRoot, "T0001", { fields: { status: "done" } }).fields.status, "done");
 });
 
 test("closeout fences require the same marker and sufficient opening length with no suffix", (t) => {
@@ -1257,25 +1212,25 @@ test("closeout fences require the same marker and sufficient opening length with
   });
 
   assert.throws(
-    () => updateDoc(root, "T0001", { fields: { status: "done", quality: { notApplicable: { reason: "scanner fixture" } } } }),
+    () => updateDoc(root, "T0001", { fields: { status: "done" } }),
     (error) => error.problem.code === "task_closure_required",
   );
 });
 
 test("Done when ignores fenced and indented examples but rejects ordered checkbox forms", (t) => {
-  const ignoredRoot = tempRoot(t, { qualityCatalog: true });
+  const ignoredRoot = tempRoot(t);
   createTask(ignoredRoot, {
     title: "Ignored examples",
     status: "review",
-    body: "## Done when\n\n```markdown\n- [ ] fenced example\n```\n    - [ ] indented code example\n- [x] real criterion\n\n## Log\n\n- 2026-07-11: Quality: QTECH_001=pass; evidence: scanner regression\n",
+    body: "## Done when\n\n```markdown\n- [ ] fenced example\n```\n    - [ ] indented code example\n- [x] real criterion\n\n## Log\n\n",
   });
-  assert.equal(updateDoc(ignoredRoot, "T0001", { fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome: "pass", evidence: "scanner regression" }] } } }).fields.status, "done");
+  assert.equal(updateDoc(ignoredRoot, "T0001", { fields: { status: "done" } }).fields.status, "done");
 
   const orderedRoot = tempRoot(t);
   createTask(orderedRoot, {
     title: "Ordered checkbox",
     status: "review",
-    body: "## Done when\n\n- [x] real criterion\n1. [ ] ordered open criterion\n\n## Log\n\n- 2026-07-11: Quality: QTECH_001=pass; evidence: ordered regression\n",
+    body: "## Done when\n\n- [x] real criterion\n1. [ ] ordered open criterion\n\n## Log\n\n",
   });
   assert.throws(
     () => updateDoc(orderedRoot, "T0001", { fields: { status: "done" } }),
@@ -1284,98 +1239,49 @@ test("Done when ignores fenced and indented examples but rejects ordered checkbo
 });
 
 test("closeout headings consistently allow up to three leading spaces", (t) => {
-  const root = tempRoot(t, { qualityCatalog: true });
+  const root = tempRoot(t);
   createTask(root, {
     title: "Indented headings",
     status: "review",
-    body: "   ## Done when\n\n   - [x] real criterion\n\n   ## Log\n\n- 2026-07-11: Quality: QTECH_001=pass; evidence: heading indentation regression\n",
+    body: "   ## Done when\n\n   - [x] real criterion\n\n   ## Log\n\n",
   });
 
-  assert.equal(updateDoc(root, "T0001", { fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome: "pass", evidence: "heading indentation regression" }] } } }).fields.status, "done");
+  assert.equal(updateDoc(root, "T0001", { fields: { status: "done" } }).fields.status, "done");
 });
 
-test("quality CLI rejects duplicate rule ids", (t) => {
-  const root = tempRoot(t);
-  createTask(root, { title: "Duplicate quality", status: "review" });
-
-  const cli = runCliDirect(root, "set", "T0001", "--quality", "QTECH_001=pass; QTECH_001=pass", "--quality-evidence", "duplicate", "--json");
-  assert.notEqual(cli.status, 0);
-  assert.equal(JSON.parse(cli.stdout).problem.code, "quality_input_invalid");
-});
-
-test("updateDoc accepts canonical closure waiver and quality not-applicable decision", (t) => {
+test("updateDoc accepts a canonical closure waiver", (t) => {
   const root = tempRoot(t);
   createTask(root, {
     title: "Waived close",
     status: "review",
-    body: "## Done when\n\n- [ ] obsolete criterion\n\n## Log\n\n- 2026-07-11: Closure: waived; reason: superseded by T0002; evidence: decision recorded in E001\n- 2026-07-11: Quality: not-applicable; reason: planning-only replacement\n",
+    body: "## Done when\n\n- [ ] obsolete criterion\n\n## Log\n\n- 2026-07-11: Closure: waived; reason: superseded by T0002; evidence: decision recorded in E001\n",
   });
 
-  assert.equal(updateDoc(root, "T0001", { fields: { status: "done", quality: { notApplicable: { reason: "planning-only replacement" } } } }).fields.status, "done");
+  assert.equal(updateDoc(root, "T0001", { fields: { status: "done" } }).fields.status, "done");
 });
 
-test("updateDoc keeps a task open while a recorded quality check does not pass", (t) => {
-  const root = tempRoot(t, { qualityCatalog: true });
-  createTask(root, { title: "Blocked quality close", status: "review", body: "## Done when\n\n- [x] done\n\n## Log\n" });
-
-  assert.throws(
-    () => updateDoc(root, "T0001", { fields: { status: "done", quality: { checks: [{ id: "QCLR_001", outcome: "block", evidence: "copy unreadable" }] } } }),
-    (error) => {
-      assert.equal(error.problem.code, "task_quality_blocked");
-      assert.equal(error.problem.details.allowedOutcome, "pass");
-      return true;
-    },
-  );
-  assert.equal(findDoc(root, "T0001").fields.status, "review");
-});
-
-test("quality evidence must outlive the session", (t) => {
-  const ephemeral = [
+test("closure evidence must outlive the session", (t) => {
+  const waive = (evidence) => {
+    const root = tempRoot(t);
+    createTask(root, { title: "Waived close", status: "review", body: `## Done when\n\n- [ ] open\n\n## Log\n\n- 2026-07-11: Closure: waived; reason: superseded; evidence: ${evidence}\n` });
+    return () => updateDoc(root, "T0001", { fields: { status: "done" } });
+  };
+  for (const evidence of [
     "tmp/capture/shot.png", "see ./tmp\\run.log", "log at /tmp/out.log", "games/x/tmp/shot.png",
     "C:/projects/studio/tmp/x.png", "C:\\Users\\x\\AppData\\Local\\Temp\\claude\\s\\scratchpad\\a.png",
     "%TEMP%\\x.png", "$TMPDIR/x",
-  ];
-  for (const evidence of ephemeral) {
-    const root = tempRoot(t, { qualityCatalog: true });
-    createTask(root, { title: "Ephemeral evidence", status: "review", body: "## Done when\n\n- [x] done\n\n## Log\n" });
-    assert.throws(
-      () => updateDoc(root, "T0001", { fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome: "pass", evidence }] } } }),
-      (error) => error.problem.code === "task_quality_invalid",
-      evidence,
-    );
-  }
-  const root = tempRoot(t, { qualityCatalog: true });
-  createTask(root, { title: "Durable evidence", status: "review", body: "## Done when\n\n- [x] done\n\n## Log\n" });
-  const durable = "node --test features/x; games/x/tmp_build.log; https://e.com/tmp/a; design/knowledge/attempts/shot.png";
-  assert.equal(updateDoc(root, "T0001", { fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome: "pass", evidence: durable }] } } }).fields.status, "done");
+  ]) assert.throws(waive(evidence), (error) => error.problem.code === "task_closure_required", evidence);
+  assert.equal(waive("node --test features/x; games/x/tmp_build.log; https://e.com/tmp/a; design/knowledge/attempts/shot.png")().fields.status, "done");
 });
 
-test("structured quality rejects empty, duplicate, and evidence-free check state", (t) => {
-  const invalid = [
-    { checks: [] },
-    { checks: [{ id: "QTECH_001", outcome: "pass", evidence: "" }] },
-    { checks: [
-      { id: "QTECH_001", outcome: "pass", evidence: "one" },
-      { id: "QTECH_001", outcome: "pass", evidence: "two" },
-    ] },
-    { checks: [{ id: "QTECH_001", outcome: "pass", evidence: "proof" }], notApplicable: { reason: "conflict" } },
-    { notApplicable: { reason: "" } },
-  ];
-  for (const [index, quality] of invalid.entries()) {
-    const root = tempRoot(t);
-    createTask(root, { title: `Invalid structured quality ${index}`, status: "review" });
-    assert.throws(
-      () => updateDoc(root, "T0001", { fields: { quality } }),
-      (error) => error.problem.code === "task_quality_invalid",
-    );
-  }
-
-  const catalogRoot = tempRoot(t, { qualityCatalog: true });
-  createTask(catalogRoot, { title: "Unknown catalog id", status: "review" });
-  assert.throws(
-    () => updateDoc(catalogRoot, "T0001", { fields: { quality: { checks: [{ id: "QFAKE_999", outcome: "pass", evidence: "fake" }] } } }),
-    (error) => error.problem.code === "task_quality_invalid" && error.problem.details.unknownIds[0] === "QFAKE_999",
-  );
+test("a task closed with an old quality record stays valid and keeps it", (t) => {
+  const root = tempRoot(t);
+  const task = createTask(root, { title: "Old record", status: "review", body: "## Done when\n\n- [x] done\n\n## Log\n" });
+  const quality = { checks: [{ id: "QTECH_001", outcome: "pass", evidence: "node --test" }] };
+  const { fields, body } = parseDoc(readFileSync(task.file, "utf8"));
+  writeFileSync(task.file, serializeDoc({ ...fields, quality }, body));
+  assert.equal(validateStoreDetailed(root).some((entry) => /quality/i.test(entry.message)), false);
+  assert.deepEqual(updateDoc(root, "T0001", { fields: { status: "done" } }).fields.quality, quality);
 });
 
 test("updateDoc grandfathers existing done tasks and leaves other document transitions unaffected", (t) => {
@@ -1387,17 +1293,8 @@ test("updateDoc grandfathers existing done tasks and leaves other document trans
   assert.equal(updateDoc(root, "E001", { fields: { status: "done" } }).fields.status, "done");
 });
 
-test("reopening a task clears its structured quality", (t) => {
-  const root = tempRoot(t, { qualityCatalog: true });
-  createTask(root, { title: "Reopen", status: "review", body: "## Done when\n\n- [x] done\n\n## Log\n" });
-  updateDoc(root, "T0001", { fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome: "pass", evidence: "first cycle" }] } } });
-  const reopened = updateDoc(root, "T0001", { fields: { status: "review" } }, { includeArchive: true });
-  assert.equal(Object.hasOwn(reopened.fields, "quality"), false);
-  assert.equal(Object.hasOwn(updateDoc(root, "T0001", { fields: { status: "done" } }).fields, "quality"), false);
-});
-
-test("taskboard cli appends passing structured closeout log lines before updateDoc", (t) => {
-  const root = tempRoot(t, { qualityCatalog: true });
+test("taskboard cli logs the closure waiver before updateDoc", (t) => {
+  const root = tempRoot(t);
   createTask(root, {
     title: "CLI close",
     status: "review",
@@ -1405,27 +1302,11 @@ test("taskboard cli appends passing structured closeout log lines before updateD
   });
 
   const result = runCliDirect(root, "set", "T0001", "--status", "done",
-    "--waiver-reason", "criterion superseded", "--closure-evidence", "E001 decision",
-    "--quality", "QCLR_001=pass; QTECH_001=pass", "--quality-evidence", "QCLR_001=scope review; QTECH_001=tests", "--json");
+    "--waiver-reason", "criterion superseded", "--closure-evidence", "E001 decision", "--json");
 
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const closed = findDoc(root, "T0001", { includeArchive: true });
   assert.match(closed.body, /Closure: waived; reason: criterion superseded; evidence: E001 decision/);
-  assert.deepEqual(closed.fields.quality, { checks: [
-    { id: "QCLR_001", outcome: "pass", evidence: "scope review" },
-    { id: "QTECH_001", outcome: "pass", evidence: "tests" },
-  ] });
-  assert.match(closed.body, /Quality: QCLR_001=pass; QTECH_001=pass; evidence: QCLR_001=scope review; QTECH_001=tests/);
-});
-
-test("taskboard cli rejects skip and unions coarse suggestions for multi-domain work", (t) => {
-  const root = tempRoot(t);
-  createTask(root, { title: "Player HUD polish", status: "review", tags: ["ui", "art"], body: "## Done when\n\n- [x] HUD reviewed\n\n## Log\n" });
-  const result = runCliDirect(root, "set", "T0001", "--quality", "QTECH_001=skip", "--quality-evidence", "not run", "--json");
-  assert.notEqual(result.status, 0);
-  const problem = JSON.parse(result.stdout).problem;
-  assert.equal(problem.code, "quality_input_invalid");
-  assert.deepEqual(problem.details.suggestedGroups, ["QART", "QASSET", "QTECH", "QCLR"]);
 });
 
 test("taskboard cli rejects incomplete or conflicting structured closeout inputs early", (t) => {
@@ -1435,46 +1316,28 @@ test("taskboard cli rejects incomplete or conflicting structured closeout inputs
   assert.notEqual(incomplete.status, 0);
   assert.equal(JSON.parse(incomplete.stdout).problem.code, "closure_input_invalid");
 
-  const conflicting = runCliDirect(root, "set", "T0001", "--quality", "QCLR_001=pass", "--quality-evidence", "proof", "--quality-not-applicable", "docs only", "--json");
-  assert.notEqual(conflicting.status, 0);
-  assert.equal(JSON.parse(conflicting.stdout).problem.code, "quality_input_conflict");
-
   const ephemeralWaiver = runCliDirect(root, "set", "T0001", "--waiver-reason", "because", "--closure-evidence", "tmp/run.log", "--json");
   assert.notEqual(ephemeralWaiver.status, 0);
   assert.equal(JSON.parse(ephemeralWaiver.stdout).problem.code, "closure_input_invalid");
-
-  const duplicateEvidence = runCliDirect(root, "set", "T0001", "--quality", "QCLR_001=pass; QTECH_001=pass", "--quality-evidence", "QCLR_001=one; QCLR_001=two; QTECH_001=tests", "--json");
-  assert.notEqual(duplicateEvidence.status, 0);
-  assert.equal(JSON.parse(duplicateEvidence.stdout).problem.code, "quality_input_invalid");
-});
-
-test("taskboard cli appends a structured quality not-applicable decision", (t) => {
-  const root = tempRoot(t);
-  createTask(root, { title: "CLI not applicable", status: "review", body: "## Done when\n\n- [x] docs updated\n\n## Log\n" });
-
-  const result = runCliDirect(root, "set", "T0001", "--status", "done", "--quality-not-applicable", "documentation-only", "--json");
-
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.deepEqual(findDoc(root, "T0001", { includeArchive: true }).fields.quality, { notApplicable: { reason: "documentation-only" } });
-  assert.match(findDoc(root, "T0001", { includeArchive: true }).body, /Quality: not-applicable; reason: documentation-only/);
 });
 
 test("Taskboard API guards raw final task body and returns the machine problem", async (t) => {
-  const root = tempRoot(t, { qualityCatalog: true });
+  const root = tempRoot(t);
   createTask(root, { title: "API close", status: "review", body: "## Done when\n\n- [x] done\n\n## Log\n" });
   const handler = createTaskboardApi(root);
 
   const response = await invokeApi(handler, "PATCH", "/api/tasks/T0001", {
-    fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome: "unverified", evidence: "not run yet" }] } },
+    fields: { status: "done" },
+    body: "## Done when\n\n- [ ] not done\n\n## Log\n",
   });
 
   assert.equal(response.status, 400);
-  assert.equal(response.data.problem.code, "task_quality_blocked");
+  assert.equal(response.data.problem.code, "task_closure_required");
   assert.equal(findDoc(root, "T0001").fields.status, "review");
 
   const accepted = await invokeApi(handler, "PATCH", "/api/tasks/T0001", {
-    fields: { status: "done", quality: { checks: [{ id: "QTECH_001", outcome: "pass", evidence: "API contract test" }] } },
-    body: "## Done when\n\n- [x] done\n\n## Log\n\n- 2026-07-11: Quality: QTECH_001=pass; evidence: API contract test\n",
+    fields: { status: "done" },
+    body: "## Done when\n\n- [x] done\n\n## Log\n\n",
   });
   assert.equal(accepted.status, 200);
   assert.equal(accepted.data.fields.status, "done");
@@ -1486,7 +1349,7 @@ test("updateDoc checks archive move conflicts before rewriting source", (t) => {
     title: "Conflict move",
     status: "doing",
     epic: "E001",
-    body: "## What\n\nKeep source stable.\n\n## Done when\n\n- [x] source unchanged on move conflict\n\n## Log\n\n- 2026-07-11: Quality: not-applicable; reason: storage conflict fixture\n",
+    body: "## What\n\nKeep source stable.\n\n## Done when\n\n- [x] source unchanged on move conflict\n\n## Log\n\n",
   });
   const original = readFileSync(task.file, "utf8");
   const archiveDir = join(root, "ai_studio", "taskboard", "items", "archive", "pending", "E001");
@@ -1494,7 +1357,7 @@ test("updateDoc checks archive move conflicts before rewriting source", (t) => {
   writeFileSync(join(archiveDir, "T0001.md"), "existing archive task\n");
 
   assert.throws(
-    () => updateDoc(root, "T0001", { fields: { status: "done", quality: { notApplicable: { reason: "storage conflict fixture" } } } }),
+    () => updateDoc(root, "T0001", { fields: { status: "done" } }),
     /target already exists/,
   );
   assert.equal(readFileSync(task.file, "utf8"), original);
@@ -1510,7 +1373,7 @@ test("updateDoc archives an unsafe epic reference under unassigned", (t) => {
   });
 
   const updated = updateDoc(root, task.fields.id, {
-    fields: { status: "done", quality: { notApplicable: { reason: "path safety fixture" } } },
+    fields: { status: "done" },
   });
 
   const expected = join(root, "ai_studio", "taskboard", "items", "archive", "pending", "unassigned", basename(task.file));
@@ -1528,7 +1391,7 @@ test("updateDoc maps a qualified epic reference to its canonical archive group",
   });
 
   const updated = updateDoc(root, task.fields.id, {
-    fields: { status: "done", quality: { notApplicable: { reason: "qualified path fixture" } } },
+    fields: { status: "done" },
   });
 
   const expected = join(root, "ai_studio", "taskboard", "items", "archive", "pending", "E007", basename(task.file));
@@ -1552,7 +1415,7 @@ test("updateDoc prepares the archive destination before rewriting source", (t) =
 
   assert.throws(
     () => updateDoc(root, task.fields.id, {
-      fields: { status: "done", quality: { notApplicable: { reason: "destination failure fixture" } } },
+      fields: { status: "done" },
     }),
   );
   assert.equal(readFileSync(task.file, "utf8"), original);
@@ -1738,11 +1601,11 @@ test("context flags review cards nobody has touched for a week", (t) => {
 
 function closedTask(root, title, options = {}) {
   const doc = createTask(root, { title, status: "todo", body: "## What\n\nFixture.\n\n## Done when\n\n- [x] shipped\n\n## Log\n" }, options);
-  return updateDoc(root, doc.fields.id, { fields: { status: "done", quality: { notApplicable: { reason: "fixture" } } } }, options);
+  return updateDoc(root, doc.fields.id, { fields: { status: "done" } }, options);
 }
 
 function closeAgain(root, id, options = {}) {
-  return updateDoc(root, id, { fields: { status: "done", quality: { notApplicable: { reason: "fixture" } } } }, options);
+  return updateDoc(root, id, { fields: { status: "done" } }, options);
 }
 
 function treeSnapshot(dir) {
@@ -1783,7 +1646,6 @@ test("reopen moves a pending task back to active with its id, history and a log 
   const doc = findDoc(root, "T0001");
   assert.equal(doc.fields.created, closed.fields.created);
   assert.equal(doc.fields.updated, today());
-  assert.equal(doc.fields.quality, undefined);
   assert.equal(doc.fields.reopened_from, undefined);
   assert.match(doc.body, /## What\n\nFixture\./);
   assert.equal(doc.body.match(/Reopened from/g).length, 1);
@@ -1809,7 +1671,6 @@ test("reopen copies the sealed head without touching ZIPs and re-closed copies c
   const active = findDoc(root, "T0001");
   assert.equal(active.fields.status, "todo");
   assert.equal(active.fields.reopened_from, "b1");
-  assert.equal(active.fields.quality, undefined);
   assert.match(active.body, new RegExp(`- ${today()}: Reopened from b1\\n$`));
   const archiveRows = JSON.parse(runCliDirect(root, "list", "--archive", "--json").stdout).tasks;
   assert.deepEqual(archiveRows.map((row) => row.id), ["T0001"], "the active copy is not an archive row");

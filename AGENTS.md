@@ -180,8 +180,8 @@ heads; source working-tree changes are intentionally not transferred.
   lead's decision about what the project is doing. An agent does not run
   `cli.mjs new project|epic|task` and does not write a new item file by hand, in
   any store. Propose the work in the reply, name it, and wait. Two things stay
-  allowed: updating an item the lead owns (status, log, closure evidence,
-  quality), and creating items inside `/to-spec` or `/to-tickets`, where the lead
+  allowed: updating an item the lead owns (status, log, closure evidence), and
+  creating items inside `/to-spec` or `/to-tickets`, where the lead
   invoking the skill is the request.
 
 ## Editable project sources

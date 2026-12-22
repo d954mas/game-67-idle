@@ -77,8 +77,8 @@ Use the existing game design folder and relevant accepted decisions. When a new
 game folder is required, choose visibility and use
 `node games/new_game.mjs --id <id> --visibility public|private --require-visibility`.
 Check the working tree before edits and keep temporary/generated output ignored.
-Define the requested result and accepted evidence; load references and quality
-rules from `ai_studio/quality/README.md` only for the work in scope.
+Define the requested result and accepted evidence; load references only for
+the work in scope.
 
 ## Rehydrate
 

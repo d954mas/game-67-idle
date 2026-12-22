@@ -135,10 +135,9 @@ const CHECKS = Object.freeze([
   { id: "studio.skills.python", pythonRoots: [".codex/skills"] },
   { id: "studio.dev-environment", testRoots: ["ai_studio/dev_environment"] },
   {
-    id: "studio.quality", testRoots: ["ai_studio/quality"],
-    commands: [["node", "ai_studio/quality/check_shaders.mjs", "templates", "features", "ai_studio/feature_testing/consumer"]],
+    id: "studio.shaders", testRoots: ["ai_studio/shaders"],
+    commands: [["node", "ai_studio/shaders/check_shaders.mjs", "templates", "features", "ai_studio/feature_testing/consumer"]],
   },
-  { id: "studio.shaders", testRoots: ["ai_studio/shaders"] },
   {
     id: "studio.runtime-automation",
     pythonRoots: ["ai_studio/runtime_automation"],
@@ -210,7 +209,7 @@ const CHECKS = Object.freeze([
 ]);
 
 const DOMAINS = Object.freeze([
-  { id: "harness", checks: ["studio.facade", "studio.config", "studio.core-harness", "studio.skills.python", "studio.dev-environment", "studio.quality", "studio.shaders"] },
+  { id: "harness", checks: ["studio.facade", "studio.config", "studio.core-harness", "studio.skills.python", "studio.dev-environment", "studio.shaders"] },
   { id: "workspace", checks: ["studio.workspace", "workspace.game-create"] },
   { id: "architecture", checks: ["studio.architecture-map"] },
   { id: "shell", checks: ["studio.shell"] },
@@ -292,7 +291,6 @@ function domainForPath(path) {
     || path.startsWith("ai_studio/core_harness/")
     || path.startsWith("ai_studio/dev_environment/")
     || path.startsWith("ai_studio/python/")
-    || path.startsWith("ai_studio/quality/")
     || path.startsWith("ai_studio/shaders/")
     || path.startsWith(".codex/")
     || path.startsWith(".agents/")
