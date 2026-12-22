@@ -27,6 +27,9 @@ sit in, so loading the CLI from the same checkout adds no new coupling.
   the path of its executable; `build`, `run` and `playable` are web.
   PC debug trees, tests included, compile at `-O1` with asserts and symbols on;
   set `GAME_DEBUG_O0=1` for one at `-O0` when a debugger must see every variable.
+  Before packaging, `verify` runs every test twice: in the debug tree, then in
+  `build/native-release-tests`, for bugs only full optimization shows. `test --release`
+  repeats the second run alone.
   `clean` removes build variants and keeps `build/native-debug`; `clean --all`
   removes the whole `build/`.
 - `build_web.mjs`: the web build plan and runtime build fingerprint.

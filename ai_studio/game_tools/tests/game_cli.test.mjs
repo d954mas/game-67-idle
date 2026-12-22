@@ -312,6 +312,7 @@ test("verify composes doctor tests and one package without discovering workspace
     verifyDependencies: () => { calls.push("dependencies"); },
     nodeTest: () => { calls.push("node"); },
     nativeTest: () => { calls.push("native"); },
+    nativeReleaseTest: () => { calls.push("native release"); },
     package: (options) => { calls.push(["package", options.build, options.target]); return { zipPath: "release/template-local.zip" }; },
     smoke: ({ zipPath, expectedTarget, frameExpectation }) => {
       assert.equal(frameExpectation, "blank");
@@ -319,7 +320,7 @@ test("verify composes doctor tests and one package without discovering workspace
     },
   }, NO_RELEASE_TREE);
   assert.deepEqual(calls, [
-    "doctor", "dependencies", "node", "native",
+    "doctor", "dependencies", "node", "native", "native release",
     ["package", false, "local"], ["smoke", "release/template-local.zip", "local"],
   ]);
   assert.match(result.message, /template-local\.zip/);
@@ -338,6 +339,7 @@ test("game test and plain verify require dependency proof plus Node and native C
       verifyDependencies: (metadata, opts) => calls.push(opts?.cleanliness === "warn" ? "dependencies:warn" : "dependencies"),
       nodeTest: () => calls.push("node"),
       nativeTest: () => calls.push("native"),
+      nativeReleaseTest: () => calls.push("native release"),
       package: () => { calls.push("package"); return { zipPath: "example.zip" }; },
       smoke: ({ frameExpectation, readinessAsset }) => {
         assert.equal(frameExpectation, "rendered");
@@ -347,7 +349,7 @@ test("game test and plain verify require dependency proof plus Node and native C
     }, NO_RELEASE_TREE);
     assert.deepEqual(calls, command === "test"
       ? ["dependencies:warn", "node", "native"]
-      : ["dependencies", "node", "native", "package", "smoke"]);
+      : ["dependencies", "node", "native", "native release", "package", "smoke"]);
   }
 });
 
@@ -569,7 +571,8 @@ test("a red test run shows the failing step's tail and where the full log is", a
     runTestSuites(gameDir, { nodeTest: () => {}, nativeTest, selection: {} }),
     (error) => /exited 8\n[\s\S]*test_save \(Failed\)\nfull log: /.test(error.message) && error.message.split("\n").length < 90,
   );
-  assert.deepEqual(summarizeTestCapture({ steps: [{ output: "ℹ pass 3\n" }, { output: "ℹ pass 2\n90% tests passed, 1 tests failed out of 10\n" }] }), { nodePassed: 5, nativePassed: 9 });
+  assert.deepEqual(summarizeTestCapture({ steps: [{ output: "ℹ pass 3\n" }, { output: "ℹ pass 2\n90% tests passed, 1 tests failed out of 10\n" }] }), { nodePassed: 5, nativePassed: 9, releasePassed: null });
+  assert.deepEqual(summarizeTestCapture({ steps: [{ output: "100% tests passed, 0 tests failed out of 10\n" }, { output: "100% tests passed, 0 tests failed out of 8\n" }] }), { nodePassed: 0, nativePassed: 10, releasePassed: 8 });
 });
 
 test("clean drops build variants and keeps the native debug tree unless --all", (t) => {
@@ -793,4 +796,11 @@ test("debug trees move to -O1 once and keep their debug information", () => {
   assert.deepEqual(debugOptimizationArgs(cache("Debug", "-g", "-g -O1"), {}), ["-DCMAKE_C_FLAGS_DEBUG=-g -O1"]);
   assert.deepEqual(debugOptimizationArgs(cache("Debug", "-O1", "-O1"), { GAME_DEBUG_O0: "1" }), ["-DCMAKE_C_FLAGS_DEBUG=-O0", "-DCMAKE_CXX_FLAGS_DEBUG=-O0"]);
   assert.deepEqual(debugOptimizationArgs(cache("Release", "-O0", "-O0"), {}), []);
+});
+
+test("release tests configure and run the release tree", () => {
+  const plan = nativeTestPlan("game", "linux", false, { mode: "all", release: true });
+  assert.ok(plan[0].includes("-DCMAKE_BUILD_TYPE=Release"));
+  assert.ok(!plan[0].some((arg) => arg.includes("-fsanitize")));
+  assert.ok(plan.every((step) => step.some((arg) => arg.endsWith("native-release-tests"))));
 });

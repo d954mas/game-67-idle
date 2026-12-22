@@ -32,7 +32,7 @@ const COMMANDS = new Set(["doctor", "native", "build", "run", "test", "playable"
 // The tier vocabulary is shared with cmake/GameTests.cmake; CTest labels carry it.
 export const TEST_TIERS = ["core", "slow", "taste"];
 export const TEST_TIER_DEFAULT = "core";
-const USAGE = "usage: node tools/game.mjs <doctor|native|build|run|test|playable|package|portal-check|verify|clean> [native: --devapi] [--release] [--target local|itch|poki|yandex|playgama|crazygames|wavedash|pikabu|gamepush] [--assert-text] [--no-build] [--out <dir>] [--template-proof] [--skip-tests] [test: --tier core|slow|taste | --all | --only <test>] [--update-goldens] [test|verify: --verbose] [clean: --all]";
+const USAGE = "usage: node tools/game.mjs <doctor|native|build|run|test|playable|package|portal-check|verify|clean> [native: --devapi] [native|test: --release] [--target local|itch|poki|yandex|playgama|crazygames|wavedash|pikabu|gamepush] [--assert-text] [--no-build] [--out <dir>] [--template-proof] [--skip-tests] [test: --tier core|slow|taste | --all | --only <test>] [--update-goldens] [test|verify: --verbose] [clean: --all]";
 
 function readJson(path, label) {
   let value;
@@ -84,7 +84,8 @@ export function parseGameArgs(argv, { tiers = [] } = {}) {
   if ((args.only.length > 0 || args.updateGoldens || args.tier) && command !== "test") {
     throw new Error(`--only, --tier and --update-goldens are valid only for test\n${USAGE}`);
   }
-  if ((args.devapi || args.release) && command !== "native") throw new Error(`--devapi and --release are valid only for native\n${USAGE}`);
+  if (args.devapi && command !== "native") throw new Error(`--devapi is valid only for native\n${USAGE}`);
+  if (args.release && !["native", "test"].includes(command)) throw new Error(`--release is valid only for native and test\n${USAGE}`);
   if (args.all && !["test", "clean"].includes(command)) throw new Error(`--all is valid only for test and clean\n${USAGE}`);
   if (args.tier && !TEST_TIERS.includes(args.tier) && !tiers.includes(args.tier)) throw new Error(`unknown test tier: ${args.tier}\n${USAGE}`);
   if ((args.tier ? 1 : 0) + (args.all ? 1 : 0) + (args.only.length > 0 ? 1 : 0) > 1) {
@@ -210,8 +211,8 @@ function runNodeTests(gameDir, capture = null) {
 export function summarizeTestCapture(capture) {
   const text = capture.steps.map((step) => step.output).join("\n");
   const nodePassed = [...text.matchAll(/^(?:ℹ|#) pass (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0);
-  const native = [...text.matchAll(/(\d+)% tests passed, (\d+) tests? failed out of (\d+)/g)].at(-1);
-  return { nodePassed, nativePassed: native ? Number(native[3]) - Number(native[2]) : 0 };
+  const passed = [...text.matchAll(/(\d+)% tests passed, (\d+) tests? failed out of (\d+)/g)].map((match) => Number(match[3]) - Number(match[2]));
+  return { nodePassed, nativePassed: passed[0] ?? 0, releasePassed: passed[1] ?? null };
 }
 
 // Advisory: CTest runs tests side by side, so the longest one sets how long the
@@ -222,7 +223,8 @@ export function slowestTests(capture) {
   return [...text.matchAll(/ Test +#\d+: (\S+) [. ]*\**[A-Za-z][A-Za-z ]* +([\d.]+) sec/g)]
     .map(([, name, seconds]) => ({ name, seconds: Number(seconds) }))
     .filter((row) => row.seconds >= SLOW_TEST_SECONDS)
-    .sort((a, b) => b.seconds - a.seconds).slice(0, 3);
+    .sort((a, b) => b.seconds - a.seconds)
+    .filter((row, index, rows) => rows.findIndex((other) => other.name === row.name) === index).slice(0, 3);
 }
 
 function writeTestLog(gameDir, capture) {
@@ -268,14 +270,19 @@ function treeBytes(path) {
 // Runs the game's Node and native suites; quiet unless verbose.
 // The Node suite starts first and runs while the native build and CTest do; a
 // native failure is reported ahead of a Node one.
-export async function runTestSuites(gameDir, { nodeTest, nativeTest, selection, updateGoldens = false, includeNode = true, verbose = false }) {
+// nativeReleaseTest repeats the native selection in the release build, for bugs
+// that only full optimization shows.
+export async function runTestSuites(gameDir, { nodeTest, nativeTest, nativeReleaseTest = null, selection, updateGoldens = false, includeNode = true, verbose = false }) {
   const capture = verbose ? null : { steps: [] };
   const started = Date.now();
   try {
     let nodeRun = null;
     if (includeNode) nodeRun = Promise.resolve(nodeTest(gameDir, capture));
     let nativeError = null;
-    try { nativeTest(gameDir, { selection, updateGoldens, capture }); } catch (error) { nativeError = error; }
+    try {
+      nativeTest(gameDir, { selection, updateGoldens, capture });
+      nativeReleaseTest?.(gameDir, { selection, capture });
+    } catch (error) { nativeError = error; }
     let nodeError = null;
     try { await nodeRun; } catch (error) { nodeError = error; }
     if (nativeError && nodeError) {
@@ -292,10 +299,10 @@ export async function runTestSuites(gameDir, { nodeTest, nativeTest, selection, 
   }
   if (!capture) return "";
   const log = writeTestLog(gameDir, capture);
-  const { nodePassed, nativePassed } = summarizeTestCapture(capture);
+  const { nodePassed, nativePassed, releasePassed } = summarizeTestCapture(capture);
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   const slow = slowestTests(capture);
-  return `node ${nodePassed} passed, native ${nativePassed} passed in ${seconds}s; log: ${log}${slow.length ? `\nslowest: ${slow.map((row) => `${row.name} ${row.seconds.toFixed(0)}s`).join(", ")}` : ""}`;
+  return `node ${nodePassed} passed, native ${nativePassed} passed${releasePassed === null ? "" : `, native release ${releasePassed} passed`} in ${seconds}s; log: ${log}${slow.length ? `\nslowest: ${slow.map((row) => `${row.name} ${row.seconds.toFixed(0)}s`).join(", ")}` : ""}`;
 }
 
 // Advisory: known shader driver hazards are reported beside the test result and never fail it.
@@ -412,14 +419,17 @@ function settleDebugOptimization(buildDir, runCmake) {
   if (args.length) runCmake([...args, buildDir]);
 }
 
+const nativeTestDir = (gameDir, release) => join(gameDir, "build", release ? "native-release-tests" : "native-debug");
+
 export function nativeTestPlan(gameDir, platform = process.platform, configured = false, selection = {}) {
-  const buildDir = join(gameDir, "build", "native-debug");
+  const buildDir = nativeTestDir(gameDir, selection.release);
   const mode = selection.mode || "tier";
   const targets = selection.targets || [];
   return [
     ...(configured ? [] : [
-      ["cmake", "-S", gameDir, "-B", buildDir, "-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++", "-DCMAKE_BUILD_TYPE=Debug",
-        ...(platform === "linux" ? ["-DCMAKE_EXE_LINKER_FLAGS_DEBUG=-fsanitize=address,undefined"] : [])],
+      ["cmake", "-S", gameDir, "-B", buildDir, "-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
+        `-DCMAKE_BUILD_TYPE=${selection.release ? "Release" : "Debug"}`,
+        ...(platform === "linux" && !selection.release ? ["-DCMAKE_EXE_LINKER_FLAGS_DEBUG=-fsanitize=address,undefined"] : [])],
     ]),
     ["cmake", "--build", buildDir, ...(targets.length > 0 ? ["--target", ...targets] : [])],
     ["ctest", "--test-dir", buildDir, "--output-on-failure", "-j", String(ctestParallelism()),
@@ -446,10 +456,10 @@ export function goldenEnvironment(gameDir, updateGoldens, env = process.env) {
 export function runNativeTests(gameDir, options = {}, dependencies = {}) {
   const runCommand = dependencies.run || run;
   const catalogue = dependencies.catalogue || ctestCatalogue;
-  const buildDir = join(gameDir, "build", "native-debug");
   const env = goldenEnvironment(gameDir, options.updateGoldens === true);
   mkdirSync(env.GAME_GOLDENS_DIR, { recursive: true });
   const selection = { ...options.selection };
+  const buildDir = nativeTestDir(gameDir, selection.release);
   let configured = true;
   if (dependencies.settle) {
     dependencies.settle((command, args, label) => runCommand(command, args, gameDir, label, env, options.capture), env);
@@ -468,6 +478,12 @@ export function runNativeTests(gameDir, options = {}, dependencies = {}) {
     // once it has run.
     if (command === "cmake" && args[0] === "--build") assertTiersLabelled(catalogue(buildDir));
   }
+}
+
+// Has a tree of its own: a game may configure build/native-release for shipping.
+// A game's own nativeTest configures a debug tree, so this run bypasses it.
+export function runNativeReleaseTests(gameDir, options = {}) {
+  return runNativeTests(gameDir, { ...options, updateGoldens: false, selection: { ...options.selection, release: true } });
 }
 
 // The PC build for everyday work. The plain debug tree is the one `test` uses, so
@@ -686,6 +702,7 @@ export async function executeGameCommand(args, dependencies = {}, gates = {}) {
   const doctor = dependencies.doctor || doctorGame;
   const nodeTest = dependencies.nodeTest || runNodeTests;
   const nativeTest = dependencies.nativeTest || runNativeTests;
+  const nativeReleaseTest = dependencies.nativeReleaseTest || runNativeReleaseTests;
   const loadMetadata = dependencies.loadMetadata || gamePackageMetadata;
   const verifyDependencies = dependencies.verifyDependencies || ((metadata, proofOptions) => verifyDependencySources({ studioRoot: findStudioRoot(gameDir), dependencies: metadata.dependencies, ...proofOptions }));
   const packageGameOwned = dependencies.package || ((options, metadata) => packageGame(
@@ -754,7 +771,7 @@ export async function executeGameCommand(args, dependencies = {}, gates = {}) {
     // The Node suite is core-tier logic: a focused or a wider-tier run leaves it out.
     const includeNode = selection.mode === "all" || (selection.mode === "tier" && selection.tier === TEST_TIER_DEFAULT);
     const summary = await runTestSuites(gameDir, {
-      nodeTest, nativeTest, selection, updateGoldens: args.updateGoldens, includeNode, verbose: args.verbose,
+      nodeTest, nativeTest: args.release ? nativeReleaseTest : nativeTest, selection, updateGoldens: args.updateGoldens, includeNode, verbose: args.verbose,
     });
     const verdict = args.updateGoldens ? "goldens recorded" : "game tests passed";
     const shaders = includeNode ? shaderWarnings(gameDir) : "";
@@ -778,7 +795,7 @@ export async function executeGameCommand(args, dependencies = {}, gates = {}) {
   }
   const metadata = prepare(args.templateProof);
   const memoryBudget = (dependencies.memoryBudget || readMemoryBudget)(gameDir);
-  const summary = args.skipTests ? "" : await runTestSuites(gameDir, { nodeTest, nativeTest, selection: { mode: "all" }, verbose: args.verbose });
+  const summary = args.skipTests ? "" : await runTestSuites(gameDir, { nodeTest, nativeTest, nativeReleaseTest, selection: { mode: "all" }, verbose: args.verbose });
   const result = await packageReleased(args, metadata);
   const observation = await smokePackage({
     zipPath: result.zipPath, expectedTarget: args.target, mode: "full", frameExpectation: args.templateProof ? "blank" : "rendered",
