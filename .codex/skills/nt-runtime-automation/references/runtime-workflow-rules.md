@@ -5,8 +5,8 @@ or changing the local automation helpers.
 
 ## Workflow
 
-Use the game's runbook to launch or reuse its native DevAPI build. The engine
-default port is `17890`; the runbook may override it. Consult relevant module
+Use the game's `README.md` to launch or reuse its native DevAPI build. The engine
+default port is `17890`; the game's `README.md` may override it. Consult relevant module
 README sections for unfamiliar helpers or helper maintenance. Capture launch
 stdout/stderr under an ignored path such as `build/logs/`.
 

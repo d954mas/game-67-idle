@@ -22,7 +22,7 @@ Collect runtime evidence or maintain helpers in `ai_studio/runtime_automation/`.
 
 ## Collect Evidence
 
-Use the game's runbook for launch/reuse and the DevAPI port. Discover
+Use the game's `README.md` for launch/reuse and the DevAPI port. Discover
 `endpoints` and describe unfamiliar commands; live registration is the contract.
 Choose shared helpers from `ai_studio/runtime_automation/README.md` as needed.
 

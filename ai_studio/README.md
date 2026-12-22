@@ -31,7 +31,7 @@ minutes. Overlapping runs oversubscribe the CPU and fail on timeouts. Add
 During ordinary game edits, use the game's documented native build/run path and
 run tests for the changed contract. Some games already expose a native `dev`
 loop; others retain a web-oriented `build/run` CLI. Check the selected game's
-runbook before choosing a command. The shared `iterate.py` is a proof loop for
+`README.md` before choosing a command. The shared `iterate.py` is a proof loop for
 the independent feature consumer, not a universal game launcher.
 
 In a game root, `node tools/game.mjs test --only <ctest-name>` selects a native
