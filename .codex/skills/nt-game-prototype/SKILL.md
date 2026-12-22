@@ -43,7 +43,7 @@ differs, and install the modules below from the start.
 | Saves | `features/game-state` |
 | Items, currencies, progression | `features/items-core`, `features/progression-core`, `features/game-events` |
 | Languages and fonts | `features/localization` with real TTF fonts |
-| Portals and web | `features/platform-sdk`; browser check: `node tools/build_web.mjs --preset wasm-debug --preview` |
+| Portals and web | `features/platform-sdk`; before a portal release only: `node tools/build_web.mjs --preset wasm-debug --preview` |
 
 `features/README.md` lists the rest.
 
@@ -61,7 +61,7 @@ the lead's references and the Studio's finished games:
 
 - hero objects and the world are real models, grounded by shadows and lighting;
 - text is readable, and the HUD leaves the portal's reserved zones free;
-- a web build runs without console errors.
+- the PC build runs without errors; a web build only before a portal release.
 
 If the frame looks like programmer art, fix it or ask the lead which game or kit to
 reuse; do not hand it over as finished.

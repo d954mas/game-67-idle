@@ -7,7 +7,9 @@ or portal behavior.
 
 ## Start here
 
-For local iteration, run `node tools/build_web.mjs --preset wasm-debug --preview`.
+For local iteration, run `node tools/game.mjs native` and start the `game.exe` it
+names; `--devapi` builds the one automation drives. Build web for browser questions
+and before a portal release.
 Use `node tools/game.mjs test --only <ctest-name>` for a changed native contract;
 this focused mode skips unrelated tooling suites. Ordinary `test` retains them.
 

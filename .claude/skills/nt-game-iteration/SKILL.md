@@ -31,7 +31,8 @@ log instead of rerunning with `--verbose`.
 
 ## Look at it
 
-Launch or reuse the game's DevAPI build, find commands with `endpoints` and
+Launch or reuse the PC DevAPI build (`node tools/game.mjs native --devapi`, then
+`game.exe --devapi 17890`; web only for a browser question), find commands with `endpoints` and
 `command.describe`, drive the changed scene, wait a frame, and capture with
 `capture.frame` or `capture.region`. Open the image and compare it with accepted
 captures and the Studio's other games. Details: `nt-runtime-automation`; layout

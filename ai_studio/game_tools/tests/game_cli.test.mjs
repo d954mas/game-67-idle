@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { buildRemoteEndpoints, cleanBuild, ctestCatalogue, ctestParallelism, doctorGame, executeGameCommand, goldenEnvironment, nativeTestPlan, parseGameArgs, portalCheckPlan, runNativeTests, runTestSuites, selectTests, shaderWarnings, summarizeTestCapture } from "../game_cli.mjs";
+import { buildRemoteEndpoints, cleanBuild, ctestCatalogue, ctestParallelism, doctorGame, executeGameCommand, goldenEnvironment, nativeBuildPlan, nativeTestPlan, parseGameArgs, portalCheckPlan, runNativeTests, runTestSuites, selectTests, shaderWarnings, summarizeTestCapture } from "../game_cli.mjs";
 import { findStudioRoot } from "../lib/studio_root.mjs";
 import { createRuntimeBuildRecord, runtimeBuildWitness } from "../lib/runtime_build.mjs";
 import { retainWasmSymbols } from "../lib/wasm_symbol_artifact.mjs";
@@ -81,7 +81,7 @@ function git(cwd, args) {
 test("game CLI exposes game-owned lifecycle commands with fail-closed arguments", () => {
   assert.deepEqual(parseGameArgs(["verify", "--target", "poki", "--no-build", "--template-proof", "--skip-tests"]), {
     command: "verify", target: "poki", build: false, assertText: false, templateProof: true, skipTests: true, outDir: "",
-    only: [], tier: "", all: false, updateGoldens: false, verbose: false,
+    only: [], tier: "", all: false, updateGoldens: false, verbose: false, devapi: false, release: false,
   });
   assert.deepEqual(parseGameArgs(["test", "--only", "test_game_save", "--update-goldens"]).only, ["test_game_save"]);
   assert.equal(parseGameArgs(["test", "--template-proof"]).templateProof, true);
@@ -759,4 +759,19 @@ test("verify hands the game's memory budget to the smoke and reports what it mea
   const plain = await run(null, null);
   assert.equal(seen, undefined);
   assert.doesNotMatch(plain.message, /memory:/);
+});
+
+test("native builds the PC game in the tree its variant owns", async () => {
+  assert.throws(() => parseGameArgs(["build", "--devapi"]), /only for native/);
+  const plan = nativeBuildPlan("game", { devapi: true });
+  assert.equal(plan.buildDir, join("game", "build", "devapi-debug"));
+  assert.ok(plan.steps[0].includes("-DGAME_DEVAPI_ENABLED=ON"));
+  assert.equal(nativeBuildPlan("game", {}, true).steps.length, 1);
+  const checked = [];
+  const run = (argv) => executeGameCommand(parseGameArgs(argv), { gameDir: "game", nativeBuild: (_dir, options) => nativeBuildPlan("game", options).buildDir },
+    { releaseBuild: (dir) => checked.push(dir) });
+  assert.match((await run(["native"])).message, /native-debug/);
+  assert.deepEqual(checked, []);
+  await run(["native", "--release"]);
+  assert.deepEqual(checked, [join("game", "build", "native-release")]);
 });

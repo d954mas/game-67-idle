@@ -28,6 +28,9 @@ before presenting the draft as ready or publishing it.
 
 ## Fast Iteration
 
+Develop on the PC build: `node tools/game.mjs native --devapi` builds it. Use web
+and Chrome only for a browser question or before a portal release.
+
 Fast local feedback is a priority. Use incremental builds, local preview and
 the smallest relevant test selection while editing. Run owner checks when the
 change is ready; reserve complete Studio and release proof for their CI/release

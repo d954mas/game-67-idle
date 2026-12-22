@@ -28,11 +28,11 @@ const TARGET_CONFIG = await import(pathToFileURL(join(
 )).href);
 const PACKAGE_TARGETS = new Set(TARGET_CONFIG.portalTargetNames());
 const BUILD_TARGETS = new Set(TARGET_CONFIG.targetNames());
-const COMMANDS = new Set(["doctor", "build", "run", "test", "playable", "package", "portal-check", "verify", "clean"]);
+const COMMANDS = new Set(["doctor", "native", "build", "run", "test", "playable", "package", "portal-check", "verify", "clean"]);
 // The tier vocabulary is shared with cmake/GameTests.cmake; CTest labels carry it.
 export const TEST_TIERS = ["core", "slow", "taste"];
 export const TEST_TIER_DEFAULT = "core";
-const USAGE = "usage: node tools/game.mjs <doctor|build|run|test|playable|package|portal-check|verify|clean>[--target local|itch|poki|yandex|playgama|crazygames|wavedash|pikabu|gamepush] [--assert-text] [--no-build] [--out <dir>] [--template-proof] [--skip-tests] [test: --tier core|slow|taste | --all | --only <test>] [--update-goldens] [test|verify: --verbose] [clean: --all]";
+const USAGE = "usage: node tools/game.mjs <doctor|native|build|run|test|playable|package|portal-check|verify|clean> [native: --devapi] [--release] [--target local|itch|poki|yandex|playgama|crazygames|wavedash|pikabu|gamepush] [--assert-text] [--no-build] [--out <dir>] [--template-proof] [--skip-tests] [test: --tier core|slow|taste | --all | --only <test>] [--update-goldens] [test|verify: --verbose] [clean: --all]";
 
 function readJson(path, label) {
   let value;
@@ -60,6 +60,8 @@ export function parseGameArgs(argv, { tiers = [] } = {}) {
     all: false,
     updateGoldens: false,
     verbose: false,
+    devapi: false,
+    release: false,
   };
   for (let index = 1; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -74,12 +76,15 @@ export function parseGameArgs(argv, { tiers = [] } = {}) {
     else if (arg === "--all") args.all = true;
     else if (arg === "--update-goldens") args.updateGoldens = true;
     else if (arg === "--verbose") args.verbose = true;
+    else if (arg === "--devapi") args.devapi = true;
+    else if (arg === "--release") args.release = true;
     else throw new Error(`unknown option: ${arg}\n${USAGE}`);
   }
   if (args.only.some((name) => !/^[A-Za-z0-9_.-]+$/.test(name))) throw new Error(`--only takes CTest names\n${USAGE}`);
   if ((args.only.length > 0 || args.updateGoldens || args.tier) && command !== "test") {
     throw new Error(`--only, --tier and --update-goldens are valid only for test\n${USAGE}`);
   }
+  if ((args.devapi || args.release) && command !== "native") throw new Error(`--devapi and --release are valid only for native\n${USAGE}`);
   if (args.all && !["test", "clean"].includes(command)) throw new Error(`--all is valid only for test and clean\n${USAGE}`);
   if (args.tier && !TEST_TIERS.includes(args.tier) && !tiers.includes(args.tier)) throw new Error(`unknown test tier: ${args.tier}\n${USAGE}`);
   if ((args.tier ? 1 : 0) + (args.all ? 1 : 0) + (args.only.length > 0 ? 1 : 0) > 1) {
@@ -429,6 +434,30 @@ export function runNativeTests(gameDir, options = {}, dependencies = {}) {
   }
 }
 
+// The PC build for everyday work. The plain debug tree is the one `test` uses, so
+// a configured tree is only built: Ninja reconfigures it when its inputs change.
+export function nativeBuildPlan(gameDir, { devapi = false, release = false } = {}, configured = false) {
+  const variant = release ? (devapi ? "native-devapi-release" : "native-release") : devapi ? "devapi-debug" : "native-debug";
+  const buildDir = join(gameDir, "build", variant);
+  return {
+    buildDir,
+    steps: [
+      ...(configured ? [] : [
+        ["cmake", "-S", gameDir, "-B", buildDir, "-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
+          `-DCMAKE_BUILD_TYPE=${release ? "Release" : "Debug"}`, ...(devapi ? ["-DGAME_DEVAPI_ENABLED=ON"] : [])],
+      ]),
+      ["cmake", "--build", buildDir, "--target", "game"],
+    ],
+  };
+}
+
+function buildNative(gameDir, options) {
+  const { buildDir } = nativeBuildPlan(gameDir, options);
+  const configured = existsSync(join(buildDir, "CMakeCache.txt")) && existsSync(join(buildDir, "build.ninja"));
+  for (const [command, ...args] of nativeBuildPlan(gameDir, options, configured).steps) run(command, args, gameDir, "native build");
+  return buildDir;
+}
+
 const releasePreset = (assertText) => assertText ? "wasm-release-asserts" : "wasm-release";
 
 function buildGame(gameDir, target, assertText = false) {
@@ -665,6 +694,11 @@ export async function executeGameCommand(args, dependencies = {}, gates = {}) {
     (dependencies.build || buildGame)(gameDir, args.target, args.assertText);
     checkReleaseBuild(args.target, args.assertText);
     return { message: `built ${releasePreset(args.assertText)}-${args.target}` };
+  }
+  if (args.command === "native") {
+    const buildDir = (dependencies.nativeBuild || buildNative)(gameDir, { devapi: args.devapi, release: args.release });
+    if (args.release) releaseBuild(buildDir);
+    return { message: `built ${join(buildDir, "bin", process.platform === "win32" ? "game.exe" : "game")}` };
   }
   if (args.command === "run") {
     run(process.execPath, [join(TOOLS_DIR, "serve_web.mjs"), "--preset", releasePreset(args.assertText), "--target", args.target], gameDir, "game server");
