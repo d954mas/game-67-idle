@@ -125,6 +125,18 @@ It keeps what Git tracks, what holds a link, a `tmp/` entry that a committed fil
 of the game names, editable sources such as `.blend` or `.psd`, and a folder with a
 `.keep` file. Deleting needs the lead's yes.
 
+An agent deletes its own fresh temporary files by name:
+
+```powershell
+node ai_studio/workspace/remove_temp.mjs <file or folder>...
+```
+
+It follows links in the path and deletes only what really lies inside `tmp/` or
+`build/` of the Studio, a game or a workspace, or inside a Claude session
+scratchpad; those folders themselves stay. It refuses, with the reason and exit
+code 1, whatever Git tracks and anything that holds a link, a Git repository, an
+editable source or a `.keep` file.
+
 The default base is the sibling `<studio-folder>-workspaces`; pass `--base` to
 every command when using another location. Each active workspace owns a
 DevAPI/web port pair and records its immutable source commits in

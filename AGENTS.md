@@ -173,6 +173,10 @@ heads; source working-tree changes are intentionally not transferred.
   the agent that made it keeps the accepted variant and deletes the rest. For what
   is left, `node ai_studio/workspace/clean_drafts.mjs` lists old drafts and builds;
   its `--apply` needs the lead's yes.
+- Delete your own temporary files with
+  `node ai_studio/workspace/remove_temp.mjs <path>...`, as a separate command. It
+  works only inside `tmp/`, `build/` and the session scratchpad. It cannot tell
+  whose files they are, so name only what you made.
 - A script that launches headless Chrome takes its `--user-data-dir` from
   `ai_studio/runtime_automation/chrome_profile.{mjs,py}` and disposes it in
   `finally`; never a bare `mkdtemp`. Windows will not delete a profile until

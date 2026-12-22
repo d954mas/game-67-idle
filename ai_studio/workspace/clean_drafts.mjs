@@ -8,8 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { defaultWorkspaceBase } from "./feature_workspaces.mjs";
 
 const STUDIO_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-const DRAFT_DIRS = ["tmp", "build"];
-const EDITABLE_SOURCE = /[.](blend|psd|psb|kra|xcf|ase|aseprite|afphoto|afdesign|spp|aep|prproj|drp|rpp)$/i;
+export const DRAFT_DIRS = ["tmp", "build"];
+export const EDITABLE_SOURCE = /[.](blend|psd|psb|kra|xcf|ase|aseprite|afphoto|afdesign|spp|aep|prproj|drp|rpp)$/i;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_DAYS = Object.freeze({ workspace: 3, game: 14 });
 
