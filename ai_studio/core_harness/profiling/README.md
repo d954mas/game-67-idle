@@ -54,7 +54,6 @@ query instead of re-running it wider.
 
 - `agent_surfaces/` owns generated hook config for Codex and Claude.
 - `profiling/` owns the recorder commands that those hooks run.
-- `workflow/` may route retrospectives to profiling output.
 - Taskboard store/domain code does not know about session profiling.
 
 ## Commands
@@ -96,6 +95,10 @@ Review the complete current Codex session across date boundaries:
 node ai_studio/core_harness/profiling/status.mjs --complete --verbose
 ```
 
+`--complete` reads Codex rollouts only; for another harness use `--verbose`.
+In a session review, state which intervals the records do not cover and do not
+fill them in from memory.
+
 `--complete` resolves the rollout by `CODEX_THREAD_ID`; use
 `--transcript <path>` only for an older or explicitly selected session.
 It also reports a workflow advisory from session age, top-level tool-call count,
@@ -135,7 +138,3 @@ its README owns the required Python 3.12 bootstrap command.
 - `agent_rollup.mjs`: optional subagent transcript rollup.
 - `profile_lib.mjs`: session-log readers and CLI argument helpers.
 - `tests/profiling.test.mjs`: focused profiling tests.
-
-Session-retrospective instructions live in
-`.codex/skills/nt-chat-session-reflection/SKILL.md`; Profiling owns the
-telemetry commands those instructions use.

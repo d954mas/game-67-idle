@@ -71,9 +71,6 @@ Reviewed profiling files:
 - `ai_studio/core_harness/profiling/hook_record_fast.c`
 - `ai_studio/core_harness/profiling/tests/profiling.test.mjs`
 
-The reflection skill that consumes profiling output lives in
-`.codex/skills/nt-chat-session-reflection/SKILL.md`.
-
 ## Validation Module
 
 Core Harness validation owns only fast mechanical checks for agent-facing docs
