@@ -5,58 +5,31 @@ description: "Extract or integrate reusable game capabilities; choose shared mod
 
 # NT Game Feature
 
-Use the owning feature's contract for extraction, integration, or maintenance.
+`features/README.md` lists the existing modules and decides what is a shared
+module, a copyable reference or game code. Each module's `README.md` holds its
+contract, `INSTALL.md` its wiring, `feature.json` its version and dependencies.
+Copyable references: `ai_studio/feature_testing/consumer/src/features/README.md`.
 
-## Start
+## Shape
 
-Use `features/README.md` to select an owner or find existing modules. Read the
-owner's relevant `README.md` sections; consult `INSTALL.md` for wiring and
-`feature.json` for versions/dependencies. For copyable references, use
-`ai_studio/feature_testing/consumer/src/features/README.md`.
+- A shared module is universal: a game adopts it in a few calls and customizes it
+  through its own data and callbacks, never by editing module code. Defaults work.
+- No game names, balance or copy inside. The game supplies kinds, numbers, art and
+  behavior.
+- Add a customization point only for a real consumer, not in advance.
 
-## Choose the owner
+## Extraction
 
-- Byte-identical reusable code configured through data belongs under
-  `features/`.
-- A reusable reference games are expected to repaint or hand-edit belongs
-  in an optional copyable feature example; keep it out of default startup.
-- Game-specific seed, verbs, save history, and composition remain game-owned.
+- When an API changes, migrate every caller in the same change; no compatibility
+  adapter, because the lead is the only user of these APIs.
+- Record where the code came from inside the private game. Private identifiers and
+  restricted assets never enter tracked Studio files.
+- Remove the game's old implementation only after the module works in an isolated
+  consumer (`games/new_game.mjs` makes one) and in the source game.
 
-Consumer count does not decide the category. Do not add speculative switches,
-registries, or hooks without a real consumer need.
+## Before merging
 
-## Workflow
+Run the module's own checks and `node ai_studio/game_tools/live_games.mjs`, and
+update the version and the games' dependency records.
 
-- For a new owner, create local contract files and register it through
-  `features/README.md`. Keep versions and consumer dependency records aligned.
-- Keep layer edges downward and declare dependencies in `feature.json`.
-- For relocation, preserve byte identity and public include spelling; verify
-  generated-output identity and run the affected consumer checks.
-- Prove a new or changed root-module contract through an isolated consumer;
-  reuse a suitable fixture or create one with `games/new_game.mjs`.
-- Keep increments buildable. Before merging shared-feature changes, run
-  `node ai_studio/game_tools/live_games.mjs` and update dependency records.
-
-For extraction, identify the candidate's dependencies and ownership across
-lifecycle, state, content, assets, tooling, and platform bindings. Compare
-existing engine APIs and feature packs before creating an owner.
-Extract a concrete invariant API, not the game's composition or balance.
-Record source provenance inside the private game; keep private identifiers and
-restricted assets out of tracked Studio files. Prove the shared module with an
-isolated consumer and the source game's focused checks before claiming it has
-been integrated there.
-
-Define the files being moved and excluded. When a source game's include/API
-boundary changes, migrate its callers in the same change instead of keeping a
-compatibility adapter: the lead is the only user of these APIs.
-For a renamed or parameterized API, prove behavioral equivalence and invariants;
-byte identity alone applies only to relocation. Verify the shared module and
-adapted source consumer before removing the replaced implementation.
-Run the owner's relevant checks and report integration evidence and gaps.
-
-## Routing
-
-- Items catalog/runtime workflow: `nt-game-items`.
-- State schemas, generation, saves, and migrations: `nt-game-state-management`.
-- Live runtime proof: `nt-runtime-automation`.
-- Acceptance evidence: `ai_studio/quality/README.md`.
+Items: `nt-game-items`. State, saves and migrations: `nt-game-state-management`.
