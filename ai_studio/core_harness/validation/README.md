@@ -26,6 +26,8 @@ Not checked here:
 
 - `doc_reference_check.mjs`: checks agent-facing Markdown for stale local file
   references.
+- `verify_queue.mjs`: lets one `studio.mjs verify` run at a time per machine;
+  used by the Studio CLI, not run directly.
 
 ## When To Use
 

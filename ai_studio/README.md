@@ -20,6 +20,12 @@ native, web/package, and platform release proof. Checks inside one domain remain
 ordered. Blocked/setup exits `2`, executed failures exit `1`, and passes exit
 `0`.
 
+Runs queue per machine, across sessions and worktrees: a second `verify` prints
+which run it waits for and starts when that run ends or dies, or after 20
+minutes. Overlapping runs oversubscribe the CPU and fail on timeouts. Add
+`--no-wait` to start anyway. To verify several domains, pass them to one run:
+`--domain assets,features`.
+
 ## Fast local feedback
 
 During ordinary game edits, use the game's documented native build/run path and

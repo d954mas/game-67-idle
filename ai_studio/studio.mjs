@@ -2,6 +2,7 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { enterVerifyQueue } from "./core_harness/validation/verify_queue.mjs";
 import { basename, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
@@ -598,11 +599,12 @@ export async function verifyStudio(options = {}, dependencies = {}) {
 function parseCli(argv) {
   const [command, ...rest] = argv;
   const json = rest.includes("--json");
-  const args = rest.filter((arg) => arg !== "--json");
+  const noWait = command === "verify" && rest.includes("--no-wait");
+  const args = rest.filter((arg) => arg !== "--json" && !(noWait && arg === "--no-wait"));
   if (command === "describe" && args.length === 0) return { command, json };
-  if (command === "verify" && args.length === 1 && ["--changed", "--full"].includes(args[0])) return { command, json, mode: args[0].slice(2) };
-  if (command === "verify" && args.length === 2 && args[0] === "--domain") return { command, json, mode: "domain", domain: args[1] };
-  throw new Error("usage: node ai_studio/studio.mjs describe [--json] | verify (--changed|--domain <id[,id...]>|--full) [--json]");
+  if (command === "verify" && args.length === 1 && ["--changed", "--full"].includes(args[0])) return { command, json, noWait, mode: args[0].slice(2) };
+  if (command === "verify" && args.length === 2 && args[0] === "--domain") return { command, json, noWait, mode: "domain", domain: args[1] };
+  throw new Error("usage: node ai_studio/studio.mjs describe [--json] | verify (--changed|--domain <id[,id...]>|--full) [--no-wait] [--json]");
 }
 
 function printText(result) {
@@ -623,11 +625,21 @@ function errorEnvelope(error) {
   return { schema: "ai_studio.studio.error.v1", ok: false, error: { code, message }, exitCode: 2 };
 }
 
+async function verifyQueued({ mode, domain, noWait }, dependencies) {
+  const label = `verify ${domain || mode} (pid ${process.pid}, ${ROOT})`;
+  const leave = noWait || !dependencies.enterQueue ? async () => {} : await dependencies.enterQueue({ label });
+  try {
+    return await verifyStudio({ mode, domain }, dependencies);
+  } finally {
+    await leave();
+  }
+}
+
 export async function main(argv = process.argv.slice(2), dependencies = {}) {
   const wantsJson = argv.includes("--json");
   try {
     const args = parseCli(argv);
-    const result = args.command === "describe" ? describeStudio() : await verifyStudio({ mode: args.mode, domain: args.domain }, dependencies);
+    const result = args.command === "describe" ? describeStudio() : await verifyQueued(args, dependencies);
     if (args.json) console.log(JSON.stringify(result));
     else printText(result);
     return args.command === "verify" ? result.exitCode : 0;
@@ -640,5 +652,5 @@ export async function main(argv = process.argv.slice(2), dependencies = {}) {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-  process.exitCode = await main();
+  process.exitCode = await main(process.argv.slice(2), { enterQueue: enterVerifyQueue });
 }

@@ -625,7 +625,7 @@ test("CLI contract returns stable JSON usage and setup envelopes", async () => {
     assert.deepEqual(JSON.parse(lines.at(-1)), {
       schema: "ai_studio.studio.error.v1",
       ok: false,
-      error: { code: "usage", message: "usage: node ai_studio/studio.mjs describe [--json] | verify (--changed|--domain <id[,id...]>|--full) [--json]" },
+      error: { code: "usage", message: "usage: node ai_studio/studio.mjs describe [--json] | verify (--changed|--domain <id[,id...]>|--full) [--no-wait] [--json]" },
       exitCode: 2,
     });
     lines.length = 0;
