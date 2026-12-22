@@ -38,8 +38,8 @@ test("pack input receipt binds discovered source paths to all staged packs", (t)
   put(join(artifactDir, "assets", "game.ntpack"), "game pack");
   put(music, "music pack");
   put(trace, "assets/models/lin.glb\r\nassets/models/lin.glb\n");
-  const font = "ai_studio/assets/canvas/site/fonts/Inter/Inter-SemiBold.ttf";
-  const notice = "ai_studio/assets/canvas/site/fonts/Inter/OFL.txt";
+  const font = "ai_studio/assets/fonts/Inter/Inter-SemiBold.ttf";
+  const notice = "ai_studio/assets/fonts/Inter/OFL.txt";
   put(join(studioRoot, font), "inter bits");
   put(join(studioRoot, notice), "font license");
   put(join(gameDir, "cmake", "GameAssets.cmake"), `set(GAME_UI_FONT "\${GAME_REPO_ROOT}/${font}")`);

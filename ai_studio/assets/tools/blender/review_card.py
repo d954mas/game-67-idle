@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-FONT_DIR = Path(__file__).resolve().parents[2] / "canvas" / "site" / "fonts"
+FONT_DIR = Path(__file__).resolve().parents[2] / "fonts"
 BACKGROUND = (24, 26, 30)
 PANEL = (34, 37, 43)
 CHECKER = ((46, 49, 56), (40, 43, 49))

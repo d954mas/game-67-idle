@@ -43,6 +43,15 @@
       "reason": "Existing public starter asset from templates/template/assets/meshes/cube.glb, retained byte-for-byte in the independent feature consumer. The game copy and consumer share the same starter/source asset; the Studio maintenance request relocates its public owner.",
       "approved_by": "lead (Studio maintenance request)",
       "approved_on": "2026-10-18"
+    },
+    {
+      "path": "ai_studio/assets/fonts/Rubik/Rubik-Bold.ttf",
+      "game_id": "love-on-4090",
+      "private_path": "assets/ui/fonts/Rubik-Bold.ttf",
+      "sha256": "43694f2f5191656a4c05366cbfdfe26ab95deeb8dbe6aa449acb0d6cfcfdad09",
+      "reason": "The Studio font is the source: the game's prepare_ui_art.py copies it byte-for-byte into the game. The Studio font only moved to a new folder.",
+      "approved_by": "lead (shared fonts move)",
+      "approved_on": "2026-12-22"
     }
   ]
 }

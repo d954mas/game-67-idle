@@ -16,7 +16,7 @@ Top-level groups:
   Blender scene work routes through `tools/blender/`, whose feedback loop keeps
   technical integrity, art-direction fidelity, completion, and evidence
   freshness as separate fail-closed gates.
-- `canvas/`: fonts left by the retired image editor; see `canvas/README.md`.
+- `fonts/`: shared OFL fonts that games build from; see `fonts/README.md`.
 - `style_lock/`: game-owned operational art-direction schema, validator
   and example.
 - `catalog/`: compact search/index operations and generated SQLite catalog

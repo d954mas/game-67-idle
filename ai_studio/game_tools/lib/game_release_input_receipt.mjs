@@ -79,7 +79,7 @@ function studioFontHashes(gameDir, studioRoot, contract) {
   }
   return fonts.map(({ path, license, license_file: noticePath, sha256 }) => {
     const configured = definitions[0][1].trim();
-    if (!/^ai_studio\/assets\/canvas\/site\/fonts\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\.ttf$/.test(path)
+    if (!/^ai_studio\/assets\/fonts\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\.ttf$/.test(path)
         || configured !== `"\${GAME_REPO_ROOT}/${path}"` || license !== "OFL-1.1"
         || noticePath !== path.replace(/[^/]+$/, "OFL.txt")) {
       throw new Error("Studio UI font path or OFL notice does not match the pack configuration");

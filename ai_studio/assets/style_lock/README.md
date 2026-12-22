@@ -46,8 +46,8 @@ the accepted asset.
 - `model_checkpoint` stays `null`.
 
 Locks accepted before the Canvas editor was retired keep their `canvas://` refs
-and stay valid; the images are on the lead's synchronized disk
-(`../canvas/README.md`).
+and stay valid. They name projects on the lead's synchronized disk;
+`canvas_names.tsv` beside `canvas_projects/` there maps image names to files.
 
 The formulas behind `technical_gate` are in the
 [post-cutout quality gate](../tools/image/quality_gate/README.md). Accept a

@@ -1,6 +1,6 @@
 {
-  "schema": "ai_studio.canvas.fonts.v1",
-  "note": "Static TTF instances produced from Google Fonts variable sources with fontTools varLib.instancer (fontTools 4.63.0, all axes pinned). OFL-1.1 per family (see each <Family>/OFL.txt). Both the browser page (@font-face / FontFace API) and render_group.py (PIL ImageFont) load these exact files, so canvas preview and PNG export share one font — the parity contract.",
+  "schema": "ai_studio.fonts.v1",
+  "note": "Static TTF instances produced from Google Fonts variable sources with fontTools varLib.instancer (fontTools 4.63.0, all axes pinned). OFL-1.1 per family (see each <Family>/OFL.txt).",
   "families": [
     {
       "family": "Inter",

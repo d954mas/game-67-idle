@@ -116,7 +116,7 @@ function normalizeRecord(raw, { sourceScope, metadataPath, pathPrefix = "", rest
 
 function fontRecords(root, source) {
   const data = readJson(join(root, source.path));
-  if (data.schema !== "ai_studio.canvas.fonts.v1") throw new Error(`unsupported fonts metadata schema '${data.schema || ""}'`);
+  if (data.schema !== "ai_studio.fonts.v1") throw new Error(`unsupported fonts metadata schema '${data.schema || ""}'`);
   const base = normalizeRepoPath(source.path).split("/").slice(0, -1).join("/");
   return (data.families || []).flatMap((family) => (family.fonts || []).map((font) => normalizeRecord({
     asset_id: `${family.family}-${font.weight}-${font.style || "normal"}`,

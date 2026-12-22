@@ -490,7 +490,7 @@
         "kind": "module",
         "path": "ai_studio/game_page",
         "owner": "Shell Owner",
-        "description": "Read-only per-game Studio surface: overview, builds, packs, balance, canvases, captures.",
+        "description": "Read-only per-game Studio surface: overview, builds, packs, balance, captures.",
         "entry": "ai_studio/game_page/README.md",
         "contract": "ai_studio/game_page/README.md",
         "verifyDomain": "shell",

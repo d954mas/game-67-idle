@@ -39,8 +39,8 @@
     },
     {
       "type": "fonts-json",
-      "path": "ai_studio/assets/canvas/site/fonts/fonts.json",
-      "scope": "ai-studio:canvas-fonts"
+      "path": "ai_studio/assets/fonts/fonts.json",
+      "scope": "ai-studio:fonts"
     },
     {
       "type": "records-json",
@@ -86,49 +86,49 @@
   ],
   "entries": [
     {
-      "path": "ai_studio/assets/canvas/site/fonts/Bitter/Bitter-Bold.ttf",
+      "path": "ai_studio/assets/fonts/Bitter/Bitter-Bold.ttf",
       "classification": "font",
-      "metadata_scope": "ai-studio:canvas-fonts"
+      "metadata_scope": "ai-studio:fonts"
     },
     {
-      "path": "ai_studio/assets/canvas/site/fonts/Bitter/Bitter-Regular.ttf",
+      "path": "ai_studio/assets/fonts/Bitter/Bitter-Regular.ttf",
       "classification": "font",
-      "metadata_scope": "ai-studio:canvas-fonts"
+      "metadata_scope": "ai-studio:fonts"
     },
     {
-      "path": "ai_studio/assets/canvas/site/fonts/Inter/Inter-Bold.ttf",
+      "path": "ai_studio/assets/fonts/Inter/Inter-Bold.ttf",
       "classification": "font",
-      "metadata_scope": "ai-studio:canvas-fonts"
+      "metadata_scope": "ai-studio:fonts"
     },
     {
-      "path": "ai_studio/assets/canvas/site/fonts/Inter/Inter-Regular.ttf",
+      "path": "ai_studio/assets/fonts/Inter/Inter-Regular.ttf",
       "classification": "font",
-      "metadata_scope": "ai-studio:canvas-fonts"
+      "metadata_scope": "ai-studio:fonts"
     },
     {
-      "path": "ai_studio/assets/canvas/site/fonts/Inter/Inter-SemiBold.ttf",
+      "path": "ai_studio/assets/fonts/Inter/Inter-SemiBold.ttf",
       "classification": "font",
-      "metadata_scope": "ai-studio:canvas-fonts"
+      "metadata_scope": "ai-studio:fonts"
     },
     {
-      "path": "ai_studio/assets/canvas/site/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf",
+      "path": "ai_studio/assets/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf",
       "classification": "font",
-      "metadata_scope": "ai-studio:canvas-fonts"
+      "metadata_scope": "ai-studio:fonts"
     },
     {
-      "path": "ai_studio/assets/canvas/site/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf",
+      "path": "ai_studio/assets/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf",
       "classification": "font",
-      "metadata_scope": "ai-studio:canvas-fonts"
+      "metadata_scope": "ai-studio:fonts"
     },
     {
-      "path": "ai_studio/assets/canvas/site/fonts/Rubik/Rubik-Bold.ttf",
+      "path": "ai_studio/assets/fonts/Rubik/Rubik-Bold.ttf",
       "classification": "font",
-      "metadata_scope": "ai-studio:canvas-fonts"
+      "metadata_scope": "ai-studio:fonts"
     },
     {
-      "path": "ai_studio/assets/canvas/site/fonts/Rubik/Rubik-Medium.ttf",
+      "path": "ai_studio/assets/fonts/Rubik/Rubik-Medium.ttf",
       "classification": "font",
-      "metadata_scope": "ai-studio:canvas-fonts"
+      "metadata_scope": "ai-studio:fonts"
     },
     {
       "path": "ai_studio/assets/items_viewer/tests/fixtures/icon_pack/game.ntpack",
