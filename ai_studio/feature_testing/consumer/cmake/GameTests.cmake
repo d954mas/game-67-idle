@@ -2,6 +2,8 @@
 
 if(NOT EMSCRIPTEN)
     add_subdirectory("${GAME_REPO_ROOT}/features/limb-ik" "${CMAKE_BINARY_DIR}/_limb_ik")
+    set(CHARACTER_CONTROLS_TESTS ON)
+    add_subdirectory("${GAME_REPO_ROOT}/features/character-controls" "${CMAKE_BINARY_DIR}/_character_controls")
 endif()
 
 # The tier vocabulary is fixed for every game so a runner, a CI lane and a

@@ -149,7 +149,7 @@ test("feature docs and runtime paths stay in the same owner domain", () => {
 test("full plan exposes owner domains and marks template release proof", () => {
   const result = describeStudio();
   assert.equal(result.verification.execution, "owner-domains");
-  assert.equal(result.verification.nodeTestConcurrency, 4);
+  assert.ok(result.verification.nodeTestConcurrency >= 1 && result.verification.nodeTestConcurrency <= 8);
   assert.equal(result.verification.domains.length, 10);
   assert.equal(result.verification.domains.find((domain) => domain.id === "template-release").releaseProof, true);
   assert.equal(result.verification.domains.find((domain) => domain.id === "features").releaseProof, true);

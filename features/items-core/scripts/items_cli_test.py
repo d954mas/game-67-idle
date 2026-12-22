@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -104,10 +106,7 @@ class ItemsCliTests(unittest.TestCase):
             self.assertIn("#define ITEMS_CATALOG_ITEM_COUNT UINT32_C(6)", header)
 
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(SCRIPT), "--project-root", str(PROJECT), *args],
-            text=True, capture_output=True, encoding="utf-8", timeout=20,
-        )
+        return self.run_project(PROJECT, *args)
 
     def payload(self, *args: str) -> dict:
         result = self.run_cli(*args)
@@ -643,10 +642,15 @@ class ItemsCliTests(unittest.TestCase):
         self.assertEqual(json.loads(escaped.stderr)["error"]["code"], "cli.manifest")
 
     def run_project(self, project: Path, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(SCRIPT), "--project-root", str(project), *args],
-            text=True, capture_output=True, encoding="utf-8", timeout=20,
-        )
+        """The command in this process; the tests that call the script itself cover its start."""
+        argv = ["--project-root", str(project), *args]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                code = CLI.main(argv)
+            except SystemExit as stop:
+                code = stop.code
+        return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
 
 
 if __name__ == "__main__":

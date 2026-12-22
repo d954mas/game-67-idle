@@ -1,8 +1,8 @@
 // Shared Git fixtures for the feature workspace tests, split across files so
 // node --test runs them in parallel.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { hostname, tmpdir } from "node:os";
 import { createServer } from "node:net";
 
@@ -40,7 +40,7 @@ export function taskDoc(id, status = "backlog", { project = "P001", epic = "E001
 
 export function repoFixture() {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "feature-workspace-contract-")));
-  git(root, "init", "-b", "main");
+  git(root, "init", "--template=", "-b", "main");
   git(root, "config", "user.name", "Fixture");
   git(root, "config", "user.email", "fixture@example.invalid");
   write(root, ".ai_studio/taskboard/items/projects/P001.md", "---\nid: P001\ntitle: Fixture\nstatus: active\nkind: game\ntarget: games/private/fixture-game\n---\n");
@@ -53,13 +53,35 @@ export function repoFixture() {
   return root;
 }
 
+const pairs = new Map();
+process.on("exit", () => {
+  for (const pair of pairs.values()) rmSync(pair.fixtureRoot, { recursive: true, force: true });
+});
+
+// Git builds the repositories once per process; every test works in its own copy.
 export function pairFixture({ withPython = false } = {}) {
+  if (!pairs.has(withPython)) pairs.set(withPython, buildPair({ withPython }));
+  const source = pairs.get(withPython);
+  const fixtureRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "feature-workspace-create-")));
+  cpSync(source.fixtureRoot, fixtureRoot, { recursive: true, preserveTimestamps: true });
+  const moved = (path) => join(fixtureRoot, relative(source.fixtureRoot, path));
+  const engineRoot = moved(source.engineRoot);
+  git(join(fixtureRoot, "studio/external/neotolis-engine"), "remote", "set-url", "origin", engineRoot);
+  return {
+    fixtureRoot, engineRoot, studioRoot: moved(source.studioRoot), gameRoot: moved(source.gameRoot),
+    engineCommit: source.engineCommit, base: moved(source.base),
+  };
+}
+
+function buildPair({ withPython }) {
   const fixtureRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "feature-workspace-create-")));
   const engineRoot = join(fixtureRoot, "engine-source");
   mkdirSync(engineRoot);
-  git(engineRoot, "init", "-b", "main");
+  git(engineRoot, "init", "--template=", "-b", "main");
   git(engineRoot, "config", "user.name", "Fixture");
   git(engineRoot, "config", "user.email", "fixture@example.invalid");
+  // A copy keeps size and mtime only; compared in full, its files look changed and Git runs the LFS filter on them.
+  git(engineRoot, "config", "core.checkStat", "minimal");
   write(engineRoot, "engine.txt", "engine\n");
   write(engineRoot, ".gitattributes", "missing.bin filter=lfs diff=lfs merge=lfs -text\n");
   write(engineRoot, "missing.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:0000000000000000000000000000000000000000000000000000000000000000\nsize 1\n");
@@ -72,7 +94,7 @@ export function pairFixture({ withPython = false } = {}) {
 
   const studioRoot = join(fixtureRoot, "studio");
   mkdirSync(studioRoot);
-  git(studioRoot, "init", "-b", "main");
+  git(studioRoot, "init", "--template=", "-b", "main");
   git(studioRoot, "config", "user.name", "Fixture");
   git(studioRoot, "config", "user.email", "fixture@example.invalid");
   write(studioRoot, ".gitignore", "games/private/\n.vite/\n.venv/\n__pycache__/\nbuild/\n**/src/generated/\n**/release/artifacts/\n");
@@ -87,7 +109,7 @@ export function pairFixture({ withPython = false } = {}) {
   git(studioRoot, "update-index", "--add", "--cacheinfo", `160000,${engineCommit},external/neotolis-engine`);
   git(studioRoot, "commit", "-m", "studio");
   mkdirSync(join(studioRoot, "external"), { recursive: true });
-  execFileSync("git", ["clone", "--quiet", engineRoot, join(studioRoot, "external/neotolis-engine")], {
+  execFileSync("git", ["clone", "--quiet", "--template=", engineRoot, join(studioRoot, "external/neotolis-engine")], {
     env: { ...process.env, GIT_LFS_SKIP_SMUDGE: "1" },
   });
   if (withPython) {
@@ -96,7 +118,7 @@ export function pairFixture({ withPython = false } = {}) {
 
   const gameRoot = join(studioRoot, "games/private/fixture-game");
   mkdirSync(gameRoot, { recursive: true });
-  git(gameRoot, "init", "-b", "main");
+  git(gameRoot, "init", "--template=", "-b", "main");
   git(gameRoot, "config", "user.name", "Fixture");
   git(gameRoot, "config", "user.email", "fixture@example.invalid");
   write(gameRoot, "game.json", '{"schema":"ai_studio.game.v1","id":"fixture-game","title":"Fixture Game","storageNamespace":"fixture-game"}\n');

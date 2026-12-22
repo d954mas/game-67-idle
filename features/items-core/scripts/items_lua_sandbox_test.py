@@ -1,4 +1,6 @@
+from contextlib import redirect_stderr, redirect_stdout
 import copy
+import io
 import json
 import importlib.util
 from pathlib import Path
@@ -7,6 +9,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).with_name("items_lua_sandbox.py")
@@ -61,10 +64,11 @@ class ItemsLuaSandboxTests(unittest.TestCase):
                 request = {"root": str(root), "manifest": str(manifest)}
                 for index in range(0, len(extra_args), 2):
                     request[option_names[extra_args[index]]] = int(extra_args[index + 1])
-                return subprocess.run(
-                    [sys.executable, str(SCRIPT), "--worker"], input=json.dumps(request),
-                    text=True, capture_output=True, encoding="utf-8", timeout=10,
-                )
+                # The worker in this process; the tests that go through "evaluate" cover the isolated one.
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(request))), redirect_stdout(out), redirect_stderr(err):
+                    code = SANDBOX._worker()
+                return subprocess.CompletedProcess(["--worker"], code, out.getvalue(), err.getvalue())
             return subprocess.run(
                 [
                     sys.executable, str(SCRIPT), "evaluate", "--root", str(root),

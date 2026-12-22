@@ -9,7 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const slash = (value) => String(value || "").replaceAll("\\", "/");
-const NODE_TEST_CONCURRENCY = 4;
+const NODE_TEST_CONCURRENCY = Math.min(8, availableParallelism());
 const PYTHON_TEST_CONCURRENCY = Math.min(8, availableParallelism());
 const CTEST_CONCURRENCY = String(Math.min(8, availableParallelism()));
 // Stands for the ctest filter that a run without --release adds: only the core tier.

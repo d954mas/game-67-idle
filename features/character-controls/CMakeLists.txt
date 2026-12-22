@@ -8,7 +8,7 @@ if(UNIX)
     target_link_libraries(character_controls PUBLIC m)
 endif()
 
-if(PROJECT_IS_TOP_LEVEL)
+if(PROJECT_IS_TOP_LEVEL OR CHARACTER_CONTROLS_TESTS)
     include(CTest)
     add_executable(test_character_controls tests/test_character_controls.c)
     target_link_libraries(test_character_controls PRIVATE character_controls)
