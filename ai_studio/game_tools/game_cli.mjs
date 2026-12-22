@@ -214,6 +214,17 @@ export function summarizeTestCapture(capture) {
   return { nodePassed, nativePassed: native ? Number(native[3]) - Number(native[2]) : 0 };
 }
 
+// Advisory: CTest runs tests side by side, so the longest one sets how long the
+// whole run takes. Names those worth splitting or speeding up.
+const SLOW_TEST_SECONDS = 5;
+export function slowestTests(capture) {
+  const text = capture.steps.map((step) => step.output).join("\n");
+  return [...text.matchAll(/ Test +#\d+: (\S+) [. ]*\**[A-Za-z][A-Za-z ]* +([\d.]+) sec/g)]
+    .map(([, name, seconds]) => ({ name, seconds: Number(seconds) }))
+    .filter((row) => row.seconds >= SLOW_TEST_SECONDS)
+    .sort((a, b) => b.seconds - a.seconds).slice(0, 3);
+}
+
 function writeTestLog(gameDir, capture) {
   const path = join(gameDir, "build", "logs", "game-test.log");
   mkdirSync(dirname(path), { recursive: true });
@@ -283,7 +294,8 @@ export async function runTestSuites(gameDir, { nodeTest, nativeTest, selection, 
   const log = writeTestLog(gameDir, capture);
   const { nodePassed, nativePassed } = summarizeTestCapture(capture);
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
-  return `node ${nodePassed} passed, native ${nativePassed} passed in ${seconds}s; log: ${log}`;
+  const slow = slowestTests(capture);
+  return `node ${nodePassed} passed, native ${nativePassed} passed in ${seconds}s; log: ${log}${slow.length ? `\nslowest: ${slow.map((row) => `${row.name} ${row.seconds.toFixed(0)}s`).join(", ")}` : ""}`;
 }
 
 // Advisory: known shader driver hazards are reported beside the test result and never fail it.

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { buildRemoteEndpoints, cleanBuild, ctestCatalogue, ctestParallelism, doctorGame, executeGameCommand, goldenEnvironment, nativeBuildPlan, nativeTestPlan, parseGameArgs, portalCheckPlan, runNativeTests, runTestSuites, selectTests, shaderWarnings, summarizeTestCapture } from "../game_cli.mjs";
+import { buildRemoteEndpoints, cleanBuild, ctestCatalogue, ctestParallelism, doctorGame, executeGameCommand, goldenEnvironment, nativeBuildPlan, nativeTestPlan, parseGameArgs, portalCheckPlan, runNativeTests, runTestSuites, selectTests, shaderWarnings, slowestTests, summarizeTestCapture } from "../game_cli.mjs";
 import { findStudioRoot } from "../lib/studio_root.mjs";
 import { createRuntimeBuildRecord, runtimeBuildWitness } from "../lib/runtime_build.mjs";
 import { retainWasmSymbols } from "../lib/wasm_symbol_artifact.mjs";
@@ -774,4 +774,14 @@ test("native builds the PC game in the tree its variant owns", async () => {
   assert.deepEqual(checked, []);
   await run(["native", "--release"]);
   assert.deepEqual(checked, [join("game", "build", "native-release")]);
+});
+
+test("the test summary names only tests long enough to set the pace", () => {
+  const output = [
+    " 1/3 Test  #7: test_quick .......................   Passed    0.94 sec",
+    " 2/3 Test #12: test_save ........................***Failed   30.30 sec",
+    " 3/3 Test  #3: map_cli ..........................   Passed   33.19 sec",
+  ].join("\n");
+  assert.deepEqual(slowestTests({ steps: [{ output }] }).map((row) => row.name), ["map_cli", "test_save"]);
+  assert.deepEqual(slowestTests({ steps: [{ output: "" }] }), []);
 });

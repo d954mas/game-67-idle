@@ -22,7 +22,7 @@ sit in, so loading the CLI from the same checkout adds no new coupling.
 - `game_cli.mjs`: `doctor`, `native`, `build`, `run`, `test`, `playable`, `package`,
   `portal-check`, `verify`; test tiers come from CTest labels. `test` and
   `verify` run the Node suite beside the native build and CTest, keep test output in `build/logs/game-test.log` and print one summary
-  line, or the failing step's tail and the log path; `--verbose` streams it all.
+  line, with the tests over 5 seconds named, or the failing step's tail and the log path; `--verbose` streams it all.
   `native [--devapi] [--release]` builds the PC game for everyday work and prints
   the path of its executable; `build`, `run` and `playable` are web.
   `clean` removes build variants and keeps `build/native-debug`; `clean --all`
