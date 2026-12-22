@@ -29,7 +29,10 @@ function listen(path, label) {
       socket.write(`${label}\n`);
     });
     server.once("error", () => resolveListen(null));
-    server.listen(path, () => {
+    // Agent sandboxes run as another Windows user and must be able to wait on this pipe.
+    // libuv would chmod a path for these flags, which an abstract Linux socket lacks.
+    const shared = process.platform === "win32";
+    server.listen({ path, readableAll: shared, writableAll: shared }, () => {
       server.unref();
       resolveListen(() => new Promise((done) => {
         server.close(() => done());
@@ -85,7 +88,7 @@ export async function enterVerifyQueue({ label, name = DEFAULT_NAME, env = proce
       return async () => {};
     }
     unreachable = reached ? 0 : unreachable + 1;
-    // Another user's sandbox can own the endpoint without letting us connect.
+    // An older checkout run by another user owns the endpoint without letting us connect.
     if (unreachable >= 10) {
       notify("verify: another run holds the queue but cannot be reached; running now");
       return async () => {};
