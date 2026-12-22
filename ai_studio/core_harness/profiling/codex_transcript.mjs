@@ -352,6 +352,8 @@ export function parseCodexTranscript(file) {
       const original = runningCells.get(waitCell);
       const totalDuration = Date.parse(endTs) - Date.parse(original.__start_ts);
       if (Number.isFinite(totalDuration) && totalDuration >= 0) original.duration_ms = totalDuration;
+      // The agent works on while a cell runs; only the calls that wait for it hold the agent up.
+      if (Number.isFinite(durationMs) && durationMs >= 0) original.blocked_ms = (original.blocked_ms || 0) + durationMs;
       const metrics = outputMetrics(text);
       original.output_chars = Number(original.output_chars || 0) + Number(metrics.output_chars || 0);
       original.output_lines = Number(original.output_lines || 0) + Number(metrics.output_lines || 0);
@@ -402,6 +404,7 @@ export function parseCodexTranscript(file) {
     if (runningCell) {
       record.result = "unknown";
       record.value = "necessary_overhead";
+      record.blocked_ms = record.duration_ms || 0;
       runningCells.set(runningCell[1], record);
     }
     records.push(record);

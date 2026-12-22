@@ -75,7 +75,8 @@ commands by output, and test-versus-source lines written in the window.
 `where the time went` names the program behind every call. A call that edits,
 builds and captures in one go counts as `build and look`; a Codex helper stored in
 an earlier cell is named by what it runs. Claude calls sent together answer
-together, so their shared time is charged once. The names come from text patterns:
+together, so their shared time is charged once. A Codex command left running in a
+cell counts only while the agent waits for it, not while it works on. The names come from text patterns:
 trust the order of magnitude, not the last digit.
 
 Output volume sits next to time on purpose: every tool result is re-read on each

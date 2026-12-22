@@ -126,3 +126,15 @@ test("calls through a stored helper are named by what the helper runs", (t) => {
     ["store helper", "tooling"], ["store helper", "tooling"], ["rg", "research"], ["build and look", "running the game"], ["tools.web__run", "web"],
   ]);
 });
+
+test("a command left running holds the agent up only while it is waited for", (t) => {
+  const line = (time, payload) => JSON.stringify({ timestamp: `2026-08-10T10:${time}.000Z`, type: "response_item", payload });
+  const { records } = parseCodexTranscript(fixture(t, [
+    line("00:00", { type: "custom_tool_call", call_id: "a", name: "exec", input: 'await tools.exec_command({cmd:"node tools/game.mjs test"})' }),
+    line("00:01", { type: "custom_tool_call_output", call_id: "a", output: "Script running with cell ID 7\n" }),
+    line("05:00", { type: "function_call", call_id: "b", name: "wait", arguments: '{"cell_id":"7"}' }),
+    line("05:02", { type: "function_call_output", call_id: "b", output: "Script completed\n" }),
+  ].join("\n")));
+  const [record] = records.filter((item) => item.program);
+  assert.deepEqual([record.duration_ms, record.blocked_ms], [302_000, 3_000]);
+});

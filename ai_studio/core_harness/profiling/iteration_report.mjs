@@ -38,7 +38,7 @@ function emptyBucket() {
 
 function add(bucket, record) {
   bucket.calls += 1;
-  bucket.ms += Math.min(Number(record.duration_ms) || 0, MAX_TOOL_MS);
+  bucket.ms += Math.min(Number(record.blocked_ms ?? record.duration_ms) || 0, MAX_TOOL_MS);
   bucket.chars += Number(record.output_chars) || 0;
   bucket.truncatedTokens += Number(record.output_truncated_tokens) || 0;
   if (record.result === "fail") bucket.fails += 1;
