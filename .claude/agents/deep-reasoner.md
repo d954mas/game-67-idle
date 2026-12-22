@@ -1,6 +1,6 @@
 ---
 name: deep-reasoner
-description: Use for reasoning-heavy phases - architecture design, debugging complex issues, algorithm design, research synthesis, tricky trade-off analysis. Returns a concise conclusion the orchestrator can act on.
+description: Use for reasoning-heavy phases - architecture design, debugging complex issues, algorithm design, research synthesis, tricky trade-off analysis. Not for applying a decided plan, builds, test runs or screenshots - use fast-worker. Returns a concise conclusion the orchestrator can act on.
 model: opus
 effort: high
 disallowedTools: Agent
