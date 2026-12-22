@@ -34,21 +34,18 @@ before anyone read them.
 
 The bytes come from the shell, not from studio commands -- of 196 MB in that
 week, taskboard, `game.mjs`, devapi and the rest of the studio produced 21 MB
-together. Three habits carry the remainder:
+together. Two habits carry the remainder:
 
 - Do not walk a tree by naming it. `rg --files tmp` lists 70k files even though
   `tmp/` is ignored, because an explicit path overrides ignore rules. Search
   with a glob and a limit, or list with `git ls-files <dir> | head -50`.
-- Read every place you know you need in one call, each function whole, but not a
-  large file whole. Reading in slices costs more than it saves: in the three
-  largest Codex sessions of one week a typical read returned 500-800 tokens, each
-  step re-read a conversation of some 140k, and 47% of the reads went back to a
-  file read within the last ten steps.
 - Build through `tools/game.mjs`, which keeps compiler chatter out of the
   transcript. Raw `cmake --build` put 30 MB into it in that same week.
 
-Waiting costs steps as well: in those sessions 738 of 2041 waits found the command
-still running, mostly after one second of patience.
+Steps cost as well, because each one re-reads the conversation, some 140k tokens in
+the three largest Codex sessions of the week to 2026-12-22. There 738 of 2041 waits
+found the command still running, mostly after one second of patience, and 47% of
+the file reads went back to a file read within the last ten steps.
 
 Keep binaries out of the transcript, patch through the harness edit tool rather
 than shell-escaped strings, and when a result comes back truncated, narrow the

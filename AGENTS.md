@@ -242,9 +242,6 @@ recurring charge. Most bytes come from the shell, not from studio commands:
 
 - Do not walk a tree by naming it (`rg --files tmp` overrides ignore rules);
   search with a glob and a limit, or `git ls-files <dir> | head -50`.
-- Every step re-reads the conversation too, so a few hundred extra lines cost less
-  than coming back for them. In one call, read every place you already know you
-  need, across files, each function whole. Do not dump whole large files or logs.
 - When nothing is left to do but wait for a running command, wait long: in Codex
   `yield_time_ms` of 30000 or more, never 1000. The answer comes as soon as the
   command ends.
