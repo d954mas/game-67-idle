@@ -20,7 +20,7 @@ model, or checking a texture. They are not a separate top-level asset group.
 - `image/`: the 2D image pipeline, decomposed per media type over a shared
   `_bridge` (background normalization, region detection, slicing, key-matte and
   dual-plate alpha,
-  routing). Used by agents and the `../canvas/` module: source images in `tmp`,
+  routing). Source images in `tmp`,
   region JSON, sliced images, review sheets, and ZIP/PNG exports.
 - `conversion/`: format conversion helpers such as OBJ/MTL to GLB.
 - `model/`: 3D-model preparation and provider integrations. The Meshy client

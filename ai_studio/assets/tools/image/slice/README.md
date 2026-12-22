@@ -13,9 +13,6 @@ an optional review sheet, and an optional ZIP.
   `polygon`, write PNG outputs + a manifest, optionally build `review_sheet.png`,
   and optionally write a ZIP archive.
 
-Interactive Canvas slicing is owned by `canvas/ops/image_pipeline.mjs` and
-`canvas/tools/crop_regions.py`. This folder owns the batch CLI.
-
 Region `id` is the technical key; optional region `name` is the human export
 label (used for slice filenames and review-sheet labels, de-duplicated with a
 numeric suffix). Polygon points are source-image coordinates; the crop rect stays

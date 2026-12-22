@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { encodePng, solidPng } from "../../../canvas/tests/png_fixture.mjs";
+import { encodePng, solidPng } from "../_bridge/png_fixture.mjs";
 import { runAssetQualityGate } from "./api.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("../../../../..", import.meta.url)));

@@ -12,9 +12,7 @@ import { createTaskboardApi } from "../taskboard/api.mjs";
 import { findRoot } from "../taskboard/store.mjs";
 import { createAssetViewerApi, resolveAssetViewerGalleryPath } from "../assets/gallery/api.mjs";
 import { createArchitectureMapApi } from "../architecture_map/api.mjs";
-import { createCanvasApi } from "../assets/canvas/api.mjs";
 import { createItemsViewerApi } from "../assets/items_viewer/api.mjs";
-import { createChatApi } from "../assets/canvas/chat/api.mjs";
 import { createGamePageApi } from "../game_page/api.mjs";
 import { confinedGamePath, resolveGameMount } from "../game_page/ops.mjs";
 import { loadQualityCatalog } from "../quality/catalog.mjs";
@@ -30,14 +28,8 @@ const allowedHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
 const handleTaskboardApi = createTaskboardApi(root);
 const handleAssetViewerApi = createAssetViewerApi(root);
 const handleArchitectureMapApi = createArchitectureMapApi(root);
-const handleCanvasApi = createCanvasApi(root);
 const handleItemsViewerApi = createItemsViewerApi(root, { allowedHosts });
 const handleGamePageApi = createGamePageApi(root);
-// Chat owns its per-launch token internally. The server only supplies the exact loopback
-// hosts for this launch; chat owns the subscription-authenticated app-server transport.
-const handleChatApi = createChatApi(root, {
-  allowedHosts,
-});
 const stateDir = join(root, "tmp", "ai_studio");
 const pidFile = join(stateDir, `studio_shell_${port}.pid`);
 
@@ -74,15 +66,8 @@ function safeResolve(base, relativePath) {
   return full;
 }
 
-// Short deep-link route: /canvas(/) redirects to the canvas site page, keeping
-// the query string so deep links like /canvas?project=<id> still land there.
-function canvasRedirectLocation(pathname, search) {
-  if (pathname !== "/canvas" && pathname !== "/canvas/") return null;
-  return `/ai_studio/assets/canvas/site/canvas.html${search || ""}`;
-}
-
 // Short deep-link route: /items(/) redirects to the Items Viewer site page,
-// keeping the query string, mirroring canvasRedirectLocation above.
+// keeping the query string.
 function itemsViewerRedirectLocation(pathname, search) {
   if (pathname !== "/items" && pathname !== "/items/") return null;
   return `/ai_studio/assets/items_viewer/site/items.html${search || ""}`;
@@ -225,12 +210,6 @@ const server = createServer((req, res) => {
     res.end("bad request");
     return;
   }
-  const canvasRedirect = canvasRedirectLocation(url.pathname, url.search);
-  if (canvasRedirect) {
-    res.writeHead(302, { location: canvasRedirect });
-    res.end();
-    return;
-  }
   const itemsViewerRedirect = itemsViewerRedirectLocation(url.pathname, url.search);
   if (itemsViewerRedirect) {
     res.writeHead(302, { location: itemsViewerRedirect });
@@ -246,20 +225,12 @@ const server = createServer((req, res) => {
       handleArchitectureMapApi(req, res, url);
       return;
     }
-    if (url.pathname.startsWith("/api/canvas/")) {
-      handleCanvasApi(req, res, url);
-      return;
-    }
     if (url.pathname.startsWith("/api/items-viewer/")) {
       handleItemsViewerApi(req, res, url);
       return;
     }
     if (url.pathname.startsWith("/api/game-page/")) {
       handleGamePageApi(req, res, url);
-      return;
-    }
-    if (url.pathname.startsWith("/api/chat/")) {
-      handleChatApi(req, res, url);
       return;
     }
 
@@ -305,7 +276,7 @@ async function shutdown(signal) {
   let exitCode = 0;
   try {
     await Promise.race([
-      Promise.all([Promise.resolve(handleChatApi.shutdown()), closeServer]),
+      closeServer,
       timeout,
     ]);
   } catch (error) {

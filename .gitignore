@@ -45,12 +45,7 @@ games/private/
 ai_studio/taskboard/items/archive/pending/
 games/*/.ai_studio/taskboard/items/archive/pending/
 
-# Local Canvas project working copies. The committed studio config keeps the
-# canonical projects root outside the repo.
-ai_studio/assets/canvas/projects/
-
-# Raw Canvas project folders must not enter game/template repositories. Canvas
-# ownership is stored in each shared-root project.json instead.
+# Project folders of the retired Canvas editor hold raw source images.
 games/*/.ai_studio/canvas/
 templates/*/.ai_studio/canvas/
 

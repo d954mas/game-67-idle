@@ -26,10 +26,10 @@ node games/new_game.mjs --id <private-game-id> --visibility private
 The private flow creates `games/private/<private-game-id>/`, initializes its
 nested Git repository, installs the parent repository's pre-commit privacy
 preflight, creates the
-game-owned `.ai_studio/` scaffold, and skips parent Taskboard, Canvas, and
+game-owned `.ai_studio/` scaffold, and skips parent Taskboard and
 generated `.vscode` entries. The committed `games/private/` ignore keeps the
 whole root out of parent Git. Do not put private game ids, remotes, task logs,
-canvas refs, or evidence paths in tracked Studio files.
+or evidence paths in tracked Studio files.
 
 To create a separate private derivative, pass `--from games/private/<source-id>`
 with a fresh `--id`, `--title` and optional `--storage-namespace`. The source

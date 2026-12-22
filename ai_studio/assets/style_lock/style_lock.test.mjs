@@ -6,12 +6,22 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { validateStyleLock, validateStyleLockFile } from "./validate.mjs";
-import { resolveAcceptedGameStyleLock, resolveAutomaticGameStyleLock, resolveGenerationOrigin } from "./generation_origin.mjs";
 
 const readJson = (relative) => JSON.parse(readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8"));
 const example = readJson("./style_lock.example.json");
 const schema = readJson("./style_lock.schema.json");
 const clone = (value) => structuredClone(value);
+const canvasLock = () => {
+  const lock = clone(example);
+  lock.canvas_ref = "canvas://style-board/group/grp_style";
+  lock.exemplar_refs[0].ref = "canvas://style-board/element/el_world";
+  lock.exemplar_refs[1].ref = "canvas://style-board/element/el_gui";
+  return lock;
+};
+const writeExemplars = (gameRoot) => {
+  mkdirSync(join(gameRoot, "design", "art", "exemplars"), { recursive: true });
+  for (const { ref } of example.exemplar_refs) writeFileSync(join(gameRoot, ref), "image\n");
+};
 
 test("committed example and schema expose the v1 style-lock contract", () => {
   assert.equal(schema.$id, "https://ai-studio.local/schemas/game-style-lock-v1.json");
@@ -25,86 +35,7 @@ test("committed example and schema expose the v1 style-lock contract", () => {
   assert.deepEqual(validateStyleLock(example), example);
 });
 
-test("generation origin distinguishes explore, locked production, and explicit no-lock taint", () => {
-  const root = mkdtempSync(join(tmpdir(), "style-lock-origin-"));
-  try {
-    const unowned = resolveGenerationOrigin(root, {});
-    assert.deepEqual(unowned, {
-      schema: "ai_studio.asset.generation_origin.v1",
-      source: "ai",
-      mode: "explore",
-      game_id: null,
-      style_lock_id: null,
-      tainted: false,
-      taint_reason: null,
-    });
-    assert.throws(() => resolveAcceptedGameStyleLock(root, {}), /requires a game-owned Canvas project/);
-    assert.equal(resolveAutomaticGameStyleLock(root, {}), null, "Explore has no trusted automatic thresholds");
-
-    const ownedProject = { ownership: { kind: "game", gameId: example.game_id } };
-    assert.throws(
-      () => resolveGenerationOrigin(root, { ownership: { kind: "other", gameId: example.game_id } }),
-      /ownership must be.*kind:game/i,
-    );
-    assert.throws(
-      () => resolveGenerationOrigin(root, { ownership: { kind: "game", gameId: "private/example-game" } }),
-      /ownership\.gameId must be a lowercase slug/i,
-    );
-    assert.throws(
-      () => resolveGenerationOrigin(root, { ownership: { kind: "game", gameId: "" } }, { noLock: true }),
-      /ownership\.gameId must be a lowercase slug/i,
-    );
-    assert.throws(
-      () => resolveGenerationOrigin(root, ownedProject),
-      /production generation requires.*style_lock\.json.*--no-lock/i,
-    );
-    assert.equal(resolveAutomaticGameStyleLock(root, ownedProject), null, "a missing lock keeps automatic output quarantined");
-    assert.deepEqual(resolveGenerationOrigin(root, ownedProject, { noLock: true }), {
-      schema: "ai_studio.asset.generation_origin.v1",
-      source: "ai",
-      mode: "explore",
-      game_id: example.game_id,
-      style_lock_id: null,
-      tainted: true,
-      taint_reason: "no-lock",
-    });
-
-    const designDir = join(root, "games", example.game_id, "design");
-    mkdirSync(join(designDir, "art"), { recursive: true });
-    writeFileSync(join(designDir, "art", "art_contract.json"), "{}\n");
-    const lockPath = join(designDir, "style_lock.json");
-    writeFileSync(lockPath, `${JSON.stringify(example, null, 2)}\n`);
-    assert.deepEqual(resolveGenerationOrigin(root, ownedProject), {
-      schema: "ai_studio.asset.generation_origin.v1",
-      source: "ai",
-      mode: "production",
-      game_id: example.game_id,
-      style_lock_id: example.id,
-      tainted: false,
-      taint_reason: null,
-    });
-    assert.deepEqual(resolveAcceptedGameStyleLock(root, ownedProject), {
-      gameId: example.game_id,
-      lock: example,
-      lockPath,
-    });
-    assert.deepEqual(resolveAutomaticGameStyleLock(root, ownedProject), {
-      gameId: example.game_id,
-      lock: example,
-      lockPath,
-    });
-
-    const draft = clone(example);
-    draft.status = "draft";
-    writeFileSync(lockPath, `${JSON.stringify(draft, null, 2)}\n`);
-    assert.throws(() => resolveGenerationOrigin(root, ownedProject), /requires an accepted style lock/i);
-    assert.equal(resolveAutomaticGameStyleLock(root, ownedProject), null, "draft thresholds cannot authorize checked art");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("style lock requires 2-3 owned Canvas exemplars covering world and GUI", () => {
+test("style lock requires 2-3 owned exemplars covering world and GUI", () => {
   const tooFew = clone(example);
   tooFew.exemplar_refs = tooFew.exemplar_refs.slice(0, 1);
   assert.throws(() => validateStyleLock(tooFew), /2-3 owned exemplar/i);
@@ -113,7 +44,12 @@ test("style lock requires 2-3 owned Canvas exemplars covering world and GUI", ()
   sourced.exemplar_refs[0].origin = "sourced";
   assert.throws(() => validateStyleLock(sourced), /origin must be owned/i);
 
-  const crossProject = clone(example);
+  const escaped = clone(example);
+  escaped.exemplar_refs[0].ref = "design/../../other/world.png";
+  assert.throws(() => validateStyleLock(escaped), /image under design\/ or assets\//i);
+
+  assert.doesNotThrow(() => validateStyleLock(canvasLock()), "locks accepted before Canvas was retired stay valid");
+  const crossProject = canvasLock();
   crossProject.exemplar_refs[0].ref = "canvas://other-board/element/el_world";
   assert.throws(() => validateStyleLock(crossProject), /same Canvas store\/project/i);
 
@@ -123,7 +59,7 @@ test("style lock requires 2-3 owned Canvas exemplars covering world and GUI", ()
 
   const duplicateRef = clone(example);
   duplicateRef.exemplar_refs[1].ref = duplicateRef.exemplar_refs[0].ref;
-  assert.throws(() => validateStyleLock(duplicateRef), /unique Canvas elements/i);
+  assert.throws(() => validateStyleLock(duplicateRef), /must be unique/i);
 });
 
 test("style lock confines references and rejects ambiguous palette/background rules", () => {
@@ -179,6 +115,8 @@ test("file validation binds a lock to its game path and existing art contract", 
     mkdirSync(join(designDir, "art"), { recursive: true });
     writeFileSync(contractPath, "{}\n");
     writeFileSync(lockPath, `${JSON.stringify(example, null, 2)}\n`);
+    assert.throws(() => validateStyleLockFile(lockPath, { workspaceRoot: root }), /exemplar does not exist/i);
+    writeExemplars(join(root, "games", example.game_id));
     assert.deepEqual(validateStyleLockFile(lockPath, { workspaceRoot: root }), example);
 
     const privateCanvas = clone(example);

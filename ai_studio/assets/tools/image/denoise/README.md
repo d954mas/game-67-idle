@@ -1,10 +1,7 @@
 # image/denoise — light median denoise (RGB only)
 
-Deliberately simple median-filter denoise for noisy AI art — no ML restorer, no
-opencv/skimage (cut in the T0207 research pass,
-`ai_studio/assets/canvas/contracts/alpha-and-cleanup.md`). One of the two Cleanup tools on the
-canvas (the other is `../quantize/`); bg-solidify is NOT a standalone tool here —
-it stays an internal pre-pass of the alpha keyer only.
+Deliberately simple median-filter denoise for noisy AI art: no ML restorer, no
+opencv/skimage. Its sibling is `../quantize/`.
 
 ## Entry
 
@@ -31,9 +28,3 @@ numpy, Pillow (studio `.venv`).
 
 `denoise_test.py`
 (`.venv/Scripts/python.exe -m unittest ai_studio.assets.tools.image.denoise.denoise_test`).
-
-## Canvas integration
-
-`ai_studio/assets/canvas/ops.mjs` (`cleanupPreview`/`cleanupApply`) spawns this
-script through the shared image-tools warm worker; see that module's "cleanup"
-section for the non-destructive preview/apply contract.

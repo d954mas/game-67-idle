@@ -65,8 +65,8 @@ matching environment variable wins):
 wholesale-deletable** video-gen experiment: the portable ComfyUI stack,
 the `draft_workflow_api.json` / `final_workflow_api.json` profiles, and the
 MatAnyone reserve venv. `corridorKeyRoot` (env `CORRIDOR_KEY_ROOT`) points at
-the **permanent** CorridorKey install shared with Canvas glow/translucency
-alpha. Both accessors throw loudly when unset and a stage needs them.
+the **permanent** CorridorKey install shared with
+`../image/corridorkey/`. Both accessors throw loudly when unset and a stage needs them.
 
 ## Profiles
 

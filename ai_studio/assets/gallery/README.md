@@ -101,4 +101,4 @@ node ai_studio/assets/gallery/pull.mjs --ids <asset-ids> --to <game>/assets
 
 The broader intake, conversion, and validators are separate asset modules. The
 raster image tools (region detection, slicing, alpha) live in
-`../tools/image/` and the multi-image canvas editor lives in `../canvas/`.
+`../tools/image/`.

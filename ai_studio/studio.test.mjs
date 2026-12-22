@@ -35,8 +35,6 @@ test("describe exposes stable owner routes without a Studio game proxy", () => {
   assert.equal(result.routes.game.commands.some((entry) => entry.owner === "ai_studio/studio.mjs"), false);
   assert.deepEqual(result.routes.game.commands.find((entry) => entry.id === "package").route, ["node", "<game-root>/tools/game.mjs", "package"]);
   assert.match(result.routes.game.commands.find((entry) => entry.id === "package").note, /build_web\.mjs only builds/);
-  assert.equal(result.routes.canvas.surface, "/canvas/");
-  assert.deepEqual(result.routes.canvas.cli, ["node", "ai_studio/assets/canvas/cli.mjs"]);
   assert.equal(result.routes.taskboard.surface, "/taskboard/");
   assert.equal(result.routes.assets.surface, "/asset_viewer/");
   assert.deepEqual(result.routes.assets.tools.meshy, ["node", "ai_studio/assets/tools/model/meshy/cli.mjs"]);
@@ -80,6 +78,7 @@ test("changed selection hard-excludes games while preserving the new_game root e
     "ai_studio/taskboard/store.mjs",
   ]), ["work-management"]);
   assert.deepEqual(selectChangedDomains(["games/new_game.mjs"]), ["workspace"]);
+  assert.deepEqual(selectChangedDomains(["games/new_game_canvas.mjs"]), ["workspace"]);
   assert.throws(
     () => selectChangedDomains(["games/root-shared.txt"]),
     /unowned shared path: games\/root-shared\.txt/,
@@ -92,8 +91,8 @@ test("changed selection is coarse and unknown shared paths fail ownership", () =
   assert.deepEqual(selectChangedDomains(["ai_studio/game_tools/package_web.mjs"]), ["template-release"]);
   assert.deepEqual(selectChangedDomains(["templates/template/devapi/smoke_bot.py"]), ["template-release"]);
   assert.deepEqual(selectChangedDomains(["features/audio-core/src/audio.c"]), ["features"]);
-  assert.deepEqual(selectChangedDomains(["ai_studio/assets/canvas/site/workspace.js"]), ["assets"]);
-  assert.deepEqual(selectChangedDomains([".codex/skills/nt-asset-image-generation/scripts/test_expand_jobs.py"]), ["harness"]);
+  assert.deepEqual(selectChangedDomains(["ai_studio/assets/gallery/index.html"]), ["assets"]);
+  assert.deepEqual(selectChangedDomains([".codex/skills/nt-example/scripts/test_example.py"]), ["harness"]);
   assert.deepEqual(selectChangedDomains(["ai_studio/studio.config.json"]), ["harness"]);
   assert.deepEqual(selectChangedDomains(["ai_studio/studio.config.local.json"]), ["harness"]);
   assert.deepEqual(selectChangedDomains(["ai_studio/config.mjs", "ai_studio/config.test.mjs"]), ["harness"]);
@@ -342,8 +341,8 @@ test("assets owner executes the fail-closed tracked binary integrity guard", asy
 test("owner Node and Python test lanes overlap before explicit validation commands", async () => {
   const root = mkdtempSync(join(tmpdir(), "studio-domain-lanes-"));
   const files = [
-    "ai_studio/assets/canvas/example.test.mjs",
-    "ai_studio/assets/canvas/tools/example_test.py",
+    "ai_studio/assets/catalog/example.test.mjs",
+    "ai_studio/assets/tools/example_test.py",
     "ai_studio/architecture_map/example.test.mjs",
   ];
   try {
@@ -354,7 +353,7 @@ test("owner Node and Python test lanes overlap before explicit validation comman
     const events = [];
     const result = await runOwnedDomain({
       id: "mixed-owner",
-      checks: ["studio.assets.canvas", "studio.assets.canvas-python", "studio.architecture-map"],
+      checks: ["studio.assets", "studio.assets.python", "studio.architecture-map"],
     }, {
       root,
       runCommand: async (_command, args) => {
@@ -379,8 +378,8 @@ test("owner Node and Python test lanes overlap before explicit validation comman
 test("parallel owner test lanes report Node failure first and skip validation", async () => {
   const root = mkdtempSync(join(tmpdir(), "studio-domain-lane-failure-"));
   const files = [
-    "ai_studio/assets/canvas/example.test.mjs",
-    "ai_studio/assets/canvas/tools/example_test.py",
+    "ai_studio/assets/catalog/example.test.mjs",
+    "ai_studio/assets/tools/example_test.py",
     "ai_studio/architecture_map/example.test.mjs",
   ];
   try {
@@ -391,7 +390,7 @@ test("parallel owner test lanes report Node failure first and skip validation", 
     const calls = [];
     const result = await runOwnedDomain({
       id: "mixed-owner",
-      checks: ["studio.assets.canvas", "studio.assets.canvas-python", "studio.architecture-map"],
+      checks: ["studio.assets", "studio.assets.python", "studio.architecture-map"],
     }, {
       root,
       runCommand: async (_command, args) => {
@@ -506,7 +505,7 @@ test("full verification runs at most three independent owner domains concurrentl
 });
 
 test("every tracked deterministic shared test is assigned to an owner suite", () => {
-  assert.equal(isDeterministicTestPath(".codex/skills/nt-asset-image-generation/scripts/test_expand_jobs.py"), true);
+  assert.equal(isDeterministicTestPath(".codex/skills/nt-example/scripts/test_example.py"), true);
   assert.deepEqual(unassignedDeterministicTests(), []);
 });
 

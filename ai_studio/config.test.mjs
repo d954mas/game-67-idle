@@ -32,8 +32,8 @@ test("loadStudioConfig merges the ignored local override over committed defaults
 
 test("loadStudioConfig accepts a local-only config and reports missing or malformed JSON", (t) => {
   const localOnly = fixture(t);
-  writeConfig(localOnly, "studio.config.local.json", { canvasProjectsRoot: "C:/local" });
-  assert.equal(loadStudioConfig(localOnly).canvasProjectsRoot, "C:/local");
+  writeConfig(localOnly, "studio.config.local.json", { machineRoot: "C:/local" });
+  assert.equal(loadStudioConfig(localOnly).machineRoot, "C:/local");
 
   const missing = fixture(t);
   assert.throws(() => loadStudioConfig(missing), /missing studio config/);

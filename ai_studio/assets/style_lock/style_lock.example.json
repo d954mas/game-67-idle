@@ -3,7 +3,7 @@
   "id": "example-game-style-v1",
   "game_id": "example-game",
   "status": "accepted",
-  "canvas_ref": "canvas://style-board/group/grp_style",
+  "canvas_ref": null,
   "art_contract_ref": "design/art/art_contract.json",
   "prompt_preamble": "Bold readable toy-like forms, shared warm lighting, authored silhouettes, and one cohesive world-and-GUI palette.",
   "negative_prompt": "No photorealism, thin grey UI, muddy gradients, baked labels, random letters, watermarks, or mixed icon styles.",
@@ -21,12 +21,12 @@
   },
   "exemplar_refs": [
     {
-      "ref": "canvas://style-board/element/el_world",
+      "ref": "design/art/exemplars/world.png",
       "origin": "owned",
       "domain": "world"
     },
     {
-      "ref": "canvas://style-board/element/el_gui",
+      "ref": "design/art/exemplars/gui.png",
       "origin": "owned",
       "domain": "gui"
     }

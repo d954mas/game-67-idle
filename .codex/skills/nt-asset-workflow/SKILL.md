@@ -51,6 +51,5 @@ and engine integration distinct. Choose the work needed for the requested target
 ## Handoff
 
 Report the accepted files, provenance/license status, verification evidence,
-and remaining preparation or integration gaps. Canvas-to-game promotion uses
-Canvas's acceptance and promotion operations; a preview/export alone is not
+and remaining preparation or integration gaps. A preview alone is not
 asset acceptance.

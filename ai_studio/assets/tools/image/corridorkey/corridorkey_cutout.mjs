@@ -16,83 +16,36 @@ import { runPython } from "../_bridge/bridge.mjs";
 
 const HUE_SHIFT = "ai_studio/assets/tools/image/corridorkey/hue_shift.py";
 
-// CorridorKey's shipped checkpoints key GREEN (and blue); GREEN works natively. This
-// green test mirrors corridorkey_prep.py's rough_chroma_hint dominance rule EXACTLY (g - max(r,b) >
-// 40 AND g > 110) so the op-level gate and the coarse AlphaHint agree on what "green" means (single
-// source of the green definition; the two constants below are the only duplication, and are pinned
-// to that file).
-export const CK_GREEN_DOMINANCE = 40;
-export const CK_GREEN_MIN = 110;
+// Same dominance rule as corridorkey_prep.py's rough_chroma_hint, so this check and the coarse
+// alpha hint agree on what "green" means. Magenta mirrors it across the opposite channels.
+const DOMINANCE = 40;
+const FLOOR = 110;
+
 export function isCorridorKeyGreenKey(key) {
   if (!Array.isArray(key) || key.length < 3) return false;
-  const [r, g, b] = key.map((value) => Number(value));
-  return g - Math.max(r, b) > CK_GREEN_DOMINANCE && g > CK_GREEN_MIN;
+  const [r, g, b] = key.map(Number);
+  return g - Math.max(r, b) > DOMINANCE && g > FLOOR;
 }
 
-// MAGENTA border-key test, via the hue180 shim (not a second CorridorKey checkpoint). Rule:
-// (min(r,b) - g > 40 AND min(r,b) > 110) — the
-// same dominance/floor pair as the green rule above, mirrored across the opposite channels (r,b
-// dominant over g instead of g dominant over r,b).
-export const CK_MAGENTA_DOMINANCE = 40;
-export const CK_MAGENTA_MIN = 110;
 export function isCorridorKeyMagentaKey(key) {
   if (!Array.isArray(key) || key.length < 3) return false;
-  const [r, g, b] = key.map((value) => Number(value));
-  return Math.min(r, b) - g > CK_MAGENTA_DOMINANCE && Math.min(r, b) > CK_MAGENTA_MIN;
+  const [r, g, b] = key.map(Number);
+  return Math.min(r, b) - g > DOMINANCE && Math.min(r, b) > FLOOR;
 }
 
-// Classify the element's border key for CorridorKey: "green" (native checkpoint), "magenta" (hue180
-// shim), or null (neither — a LOUD refusal, no silent fallback).
-export function classifyCorridorKeyBorder(key) {
-  if (isCorridorKeyGreenKey(key)) return "green";
-  if (isCorridorKeyMagentaKey(key)) return "magenta";
-  return null;
-}
-
-// LOUD refusal (before the ~15s GPU call) for a key CorridorKey cannot process: names the detected
-// key and the methods to use instead — never a silent fringe. Returns the classification ("green" |
-// "magenta") for the caller to route on.
-export function assertCorridorKeySupportedKey(key) {
-  const classified = classifyCorridorKeyBorder(key);
-  if (classified) return classified;
-  const [r, g, b] = Array.isArray(key) ? key : [];
-  throw new Error(
-    `corridorkey supports green screens natively and magenta via a hue180 shim — the border key of ` +
-      `this image is rgb(${r}, ${g}, ${b}), which is neither. Use method "matte" (key_matte) for ` +
-      `other flat keys, or generate.py --cut plates for a neutral background.`,
-  );
-}
-
-// Estimate the element's flat-key colour the SAME way the auto router does: route_cutout.py returns
-// the border-estimated key (lib/color.estimate_border_key — the one shared convention), through the
-// warm repo-venv worker (no GPU, sub-second) — the cheap gate BEFORE the expensive neural call.
-// `gate` labels the error with the METHOD that asked (corridorkey or vitmatte both gate through
-// here) so a failure is never blamed on a method the caller did not request.
-export async function estimateBorderKeyRgb(root, sourceAbs, gate = "corridorkey green gate") {
-  const stdout = await runPython(root, [
-    "ai_studio/assets/tools/image/route/route_cutout.py",
-    "--image",
-    sourceAbs,
-    "--json",
-  ]);
-  const line = String(stdout).trim().split(/\r?\n/).filter(Boolean).pop();
-  let decision;
-  try {
-    decision = JSON.parse(line);
-  } catch (error) {
-    throw new Error(`${gate}: could not parse route_cutout output (${error.message}): ${stdout}`);
-  }
-  const key = decision && decision.key;
-  if (!Array.isArray(key) || key.length < 3) {
-    throw new Error(`${gate}: route_cutout returned no border key`);
-  }
-  return [Number(key[0]), Number(key[1]), Number(key[2])];
+async function borderKey(root, sourceAbs) {
+  const stdout = await runPython(root, ["ai_studio/assets/tools/image/route/route_cutout.py", "--image", sourceAbs, "--json"]);
+  return JSON.parse(String(stdout).trim().split("\n").pop()).key.map(Number);
 }
 
 // Whole-frame only. `sourceAbs` -> straight RGBA at `outAbs`; returns the run report.
-export async function defaultCorridorKeyInvoke(root, { sourceAbs, outAbs }) {
-  const key = await estimateBorderKeyRgb(root, sourceAbs);
-  const magenta = assertCorridorKeySupportedKey(key) === "magenta";
+async function cutOut(root, { sourceAbs, outAbs }) {
+  const key = await borderKey(root, sourceAbs);
+  const magenta = isCorridorKeyMagentaKey(key);
+  // Refused before the slow model load.
+  if (!magenta && !isCorridorKeyGreenKey(key)) {
+    throw new Error(`the background is rgb(${key.join(", ")}), neither green nor magenta: use alpha_matte, or generate.py --cut plates`);
+  }
   const workDir = mkdtempSync(join(tmpdir(), "nt-corridorkey-"));
   const transfer = (from, to) =>
     magenta ? runPython(root, [HUE_SHIFT, "--image", from, "--out", to]) : copyFileSync(from, to);
@@ -108,19 +61,14 @@ export async function defaultCorridorKeyInvoke(root, { sourceAbs, outAbs }) {
     if (!existsSync(outFrame)) throw new Error(`CorridorKey produced no RGBA frame at ${outFrame}`);
     await transfer(outFrame, outAbs);
     return {
-      schema: "ai_studio.canvas.alpha_cutout_report.v1",
-      method: "corridorkey",
+      schema: "ai_studio.corridorkey_cutout.v1",
       tool: "corridorkey",
-      key_color: key,
-      screen_color: "green",
+      key,
       ...(magenta ? { shim: "hue180" } : {}),
       commit: ck.commit,
       license: ck.license,
       settings: ck.settings,
       wall_seconds: ck.wall_seconds,
-      per_frame_seconds: ck.per_frame_seconds,
-      region_count: 0,
-      regions: [{ id: "*element*", method: "corridorkey", routed: "corridorkey", key }],
     };
   } finally {
     rmSync(workDir, { recursive: true, force: true });
@@ -135,10 +83,9 @@ async function main() {
   if (!existsSync(sourceAbs)) throw new Error(`image not found: ${sourceAbs}`);
   if (existsSync(outAbs) && !args.force) throw new Error(`${outAbs} exists; pass --force to replace it`);
   mkdirSync(dirname(outAbs), { recursive: true });
-  const { key_color, shim, commit, license, settings, wall_seconds } = await defaultCorridorKeyInvoke(REPO_ROOT, { sourceAbs, outAbs });
-  const report = { schema: "ai_studio.corridorkey_cutout.v1", tool: "corridorkey", key: key_color, shim, commit, license, settings, wall_seconds };
+  const report = await cutOut(REPO_ROOT, { sourceAbs, outAbs });
   writeFileSync(`${outAbs}.matte.json`, `${JSON.stringify(report, null, 2)}\n`);
-  console.log(`OK ${args.out} key=${key_color.join(",")} ${wall_seconds.toFixed(0)}s`);
+  console.log(`OK ${args.out} key=${report.key.join(",")} ${report.wall_seconds.toFixed(0)}s`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

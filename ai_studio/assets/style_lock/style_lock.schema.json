@@ -26,7 +26,7 @@
     "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "game_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "status": { "enum": ["draft", "accepted"] },
-    "canvas_ref": { "$ref": "#/$defs/canvasGroupRef" },
+    "canvas_ref": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/canvasGroupRef" }] },
     "art_contract_ref": { "type": "string", "pattern": "^design/(?:[A-Za-z0-9_-]+/)*art_contract\\.json$" },
     "prompt_preamble": { "type": "string", "minLength": 1, "pattern": "\\S" },
     "negative_prompt": { "type": "string", "minLength": 1, "pattern": "\\S" },
@@ -87,7 +87,7 @@
         "additionalProperties": false,
         "required": ["ref", "origin", "domain"],
         "properties": {
-          "ref": { "$ref": "#/$defs/canvasElementRef" },
+          "ref": { "anyOf": [{ "$ref": "#/$defs/imageFileRef" }, { "$ref": "#/$defs/canvasElementRef" }] },
           "origin": { "const": "owned" },
           "domain": { "enum": ["world", "gui"] }
         }
@@ -149,6 +149,10 @@
     }
   ],
   "$defs": {
+    "imageFileRef": {
+      "type": "string",
+      "pattern": "^(?:design|assets)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\\.(?:png|webp|jpe?g)$"
+    },
     "canvasGroupRef": {
       "type": "string",
       "pattern": "^canvas://(?:(?:game/[a-z][a-z0-9-]*/)?[A-Za-z0-9_-]+)/group/[A-Za-z0-9_-]+$"

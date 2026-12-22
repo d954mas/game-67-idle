@@ -41,7 +41,8 @@ game or explicitly request private mounts. The committed `games/private/`
 ignore protects the parent repository; every private game keeps nested Git
 metadata. Creating a private game installs a parent-repository pre-commit hook
 that runs the privacy preflight. The preflight validates nested Git and scans
-tracked parent text for private tokens. A private Canvas projects junction may
+tracked parent text for private tokens. Private games may keep project
+folders of the retired Canvas editor, which hold source images. Their junction may
 resolve outside its game only when its canonical game id and physical projects
 root are registered in ignored `ai_studio/studio.config.local.json`; the hook
 scans that external root directly and rejects unregistered or nested reparse

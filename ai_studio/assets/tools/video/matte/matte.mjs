@@ -21,10 +21,7 @@
 // Writes <runDir>/matte/frame_%03d.png (RGBA) + report.json (tool, settings,
 // per-frame + wall timing). LOUD if the chosen tool is not installed.
 //
-// Cross-module reuse: the canvas alpha op imports runCorridorKey() from here as the
-// ONE source of truth for the CorridorKey invocation (prep -> corridorkey_cli -> EXR->RGBA)
-// — the canvas "corridorkey" alpha method keys a single element by staging its pixels as a
-// 1-frame ClipsForInference shot. See ai_studio/assets/canvas/ops.mjs.
+// ../../image/corridorkey/ imports runCorridorKey() to cut single images.
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,8 +51,6 @@ function countPngs(dir) {
   return existsSync(dir) ? readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".png")).length : 0;
 }
 
-// Exported so the canvas alpha op can reuse the EXACT CorridorKey invocation for its
-// single-element "corridorkey" method — one source of truth for prep -> inference -> EXR->RGBA.
 export async function runCorridorKey({ root, framesDir, outDir, runDir, screenColor }) {
   const ckDir = corridorKeyDir(root);
   const ckPython = corridorKeyPython(root); // LOUD if the venv is missing

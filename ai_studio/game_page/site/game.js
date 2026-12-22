@@ -643,27 +643,6 @@
   }
   // #endregion
 
-  async function loadCanvases(game) {
-    const response = await fetch(`/api/canvas/projects?store=${encodeURIComponent(game.storeId)}`, { cache: "no-store" });
-    if (!response.ok) throw new Error(`canvas request failed: ${response.status}`);
-    const payload = await response.json();
-    const body = byId("canvasesBody");
-    body.textContent = "";
-    for (const project of payload.projects || []) {
-      const row = linkRow(
-        "Canvas",
-        project.title || project.id,
-        formatDate(project.updatedAt || project.updated || 0) || "canvas project",
-        `/canvas?project=${encodeURIComponent(project.id)}&store=${encodeURIComponent(game.storeId)}`,
-        "Open",
-      );
-      row.title = project.id;
-      body.append(row);
-    }
-    dashboardCard("canvases", "canvases", String((payload.projects || []).length), "#sectionCanvases");
-    if (!body.childElementCount) body.append(placeholder("No canvas projects for this game."));
-  }
-
   // #region Save — the parsed player save, rendered as a collapsible tree.
   function jsonTree(key, value, depth) {
     if (value === null || typeof value !== "object") {
@@ -848,7 +827,6 @@
     await Promise.all([
       loadBuilds().catch((error) => sectionError("buildsBody", String(error?.message || error))),
       loadEconomy(game).catch((error) => sectionError("economyBody", String(error?.message || error))),
-      loadCanvases(game).catch((error) => sectionError("canvasesBody", String(error?.message || error))),
       loadSave().catch((error) => sectionError("saveBody", String(error?.message || error))),
       loadCaptures().catch((error) => sectionError("capturesBody", String(error?.message || error))),
     ]);

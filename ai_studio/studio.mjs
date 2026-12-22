@@ -46,7 +46,6 @@ const ROUTES = Object.freeze({
       { id: "verify", availability: "game-owned", owner: "<game-root>/tools/game.mjs", route: ["node", "<game-root>/tools/game.mjs", "verify"] },
     ],
   },
-  canvas: { owner: "ai_studio/assets/canvas", surface: "/canvas/", cli: ["node", "ai_studio/assets/canvas/cli.mjs"] },
   taskboard: { owner: "ai_studio/taskboard", surface: "/taskboard/", cli: ["node", "ai_studio/taskboard/cli.mjs"] },
   shaders: { owner: "ai_studio/shaders", cli: ["node", "ai_studio/shaders/cli.mjs"] },
   assets: {
@@ -55,7 +54,6 @@ const ROUTES = Object.freeze({
     tools: {
       search: ["node", "ai_studio/assets/catalog/search.mjs"],
       intake: ["node", "ai_studio/assets/intake/stage.mjs"],
-      canvas: ["node", "ai_studio/assets/canvas/cli.mjs"],
       meshy: ["node", "ai_studio/assets/tools/model/meshy/cli.mjs"],
     },
   },
@@ -108,8 +106,6 @@ const CHECKS = Object.freeze([
     testRoots: ["ai_studio/architecture_map"],
     commands: [["node", "ai_studio/architecture_map/validate_map.mjs", "--strict", "--report", "tmp/studio-verify-map-report.json"]],
   },
-  { id: "studio.assets.canvas", testRoots: ["ai_studio/assets/canvas"] },
-  { id: "studio.assets.canvas-python", pythonRoots: ["ai_studio/assets/canvas/tools"] },
   {
     id: "studio.assets",
     testRoots: [
@@ -218,7 +214,7 @@ const DOMAINS = Object.freeze([
   { id: "workspace", checks: ["studio.workspace", "workspace.game-create"] },
   { id: "architecture", checks: ["studio.architecture-map"] },
   { id: "shell", checks: ["studio.shell"] },
-  { id: "assets", checks: ["studio.assets.canvas", "studio.assets.canvas-python", "studio.assets", "studio.assets.python"] },
+  { id: "assets", checks: ["studio.assets", "studio.assets.python"] },
   { id: "work-management", checks: ["studio.taskboard"] },
   { id: "design", checks: [] },
   { id: "runtime", checks: ["studio.runtime-automation", "studio.runtime-automation.live"] },
@@ -275,7 +271,7 @@ function isGameOwned(path) {
 }
 
 function domainForPath(path) {
-  if (["games/new_game.mjs", "games/new_game.test.mjs", "games/README.md"].includes(path)) return "workspace";
+  if (path === "games/README.md" || /^games\/new_game[^/]*\.mjs$/.test(path)) return "workspace";
   if (isGameOwned(path)) return null;
   if (path === "ai_studio/tree.json" || path.startsWith("ai_studio/architecture_map/")) return "architecture";
   if (path.startsWith("ai_studio/assets/")) return "assets";

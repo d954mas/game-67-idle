@@ -22,12 +22,10 @@ const activeContracts = [
   "templates/template/README.md",
   "ai_studio/feature_testing/consumer/devapi/README.md",
   "ai_studio/assets/items_viewer/README.md",
-  "ai_studio/assets/canvas/README.md",
   "ai_studio/assets/tools/image/README.md",
   "ai_studio/assets/tools/image/_bridge/README.md",
   "ai_studio/assets/tools/image/alpha_dualplate/dual_plate_pair_gate.py",
-  ".codex/skills/nt-asset-image-generation/scripts/slice_pack.py",
-  ".codex/skills/nt-asset-image-generation/references/throughput-and-handoff.md",
+  ".codex/skills/nt-asset-image-generation/SKILL.md",
 ];
 
 function pythonFixture(t, pythonPath = ".venv") {
@@ -79,14 +77,6 @@ test("feature command metadata uses the canonical Studio Python runner", () => {
       assert.ok(command.startsWith(`${runner} `), `${file} commands.${name}`);
     }
   }
-});
-
-test("asset pack slicing delegates interpreter policy to the canonical runner", () => {
-  const script = readFileSync(join(root, ".codex/skills/nt-asset-image-generation/scripts/slice_pack.py"), "utf8");
-  const contract = readFileSync(join(root, ".codex/skills/nt-asset-image-generation/references/throughput-and-handoff.md"), "utf8");
-  assert.match(script, /Path\(sys\.executable\)\.resolve\(\)/);
-  assert.doesNotMatch(script, /studio\.config|_load_studio_config|resolve_python/);
-  assert.match(contract, /node ai_studio\/dev_environment\/python_run\.mjs .*slice_pack\.py/);
 });
 
 test("ordinary Python requirements state their direct-only reproducibility boundary", () => {

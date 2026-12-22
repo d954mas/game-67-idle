@@ -12,10 +12,7 @@ import { writeVscodeProjectFiles } from "../ai_studio/dev_environment/vscode_pro
 import { ensureProject, updateDoc } from "../ai_studio/taskboard/store.mjs";
 import { listGameMounts, runPrivateGamePreflight } from "../ai_studio/workspace/games.mjs";
 import { copyGitSourceTree, copyTrackedGameSourceTree } from "../ai_studio/workspace/copy_source_tree.mjs";
-import {
-  ensureGameCanvasProject, readGameCanvasLink, rollbackGameCanvasMutation,
-  rollbackPrivateCanvasStoreTransfer, transferPrivateCanvasStore,
-} from "./new_game_canvas.mjs";
+import { rollbackPrivateCanvasStoreTransfer, transferPrivateCanvasStore } from "./new_game_canvas.mjs";
 
 const defaultRepoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const preflightScript = fileURLToPath(new URL("../ai_studio/workspace/games.mjs", import.meta.url));
@@ -252,14 +249,14 @@ function pathsAreClean(root, paths) {
 function ensureGameStudioScaffold(gameDir, identity, visibility) {
   const studioDir = join(gameDir, ".ai_studio");
   if (visibility === "private") {
-    for (const rel of ["taskboard/items", "canvas/projects", "evidence"]) mkdirSync(join(studioDir, rel), { recursive: true });
+    for (const rel of ["taskboard/items", "evidence"]) mkdirSync(join(studioDir, rel), { recursive: true });
   } else {
     rmSync(join(studioDir, "taskboard"), { recursive: true, force: true });
     rmSync(join(studioDir, "canvas"), { recursive: true, force: true });
     mkdirSync(join(studioDir, "evidence"), { recursive: true });
   }
   const stores = visibility === "private"
-    ? { taskboard: ".ai_studio/taskboard/items", canvas: ".ai_studio/canvas/projects", evidence: ".ai_studio/evidence", assets: "assets" }
+    ? { taskboard: ".ai_studio/taskboard/items", evidence: ".ai_studio/evidence", assets: "assets" }
     : { evidence: ".ai_studio/evidence", assets: "assets" };
   writeJson(join(studioDir, "workspace.json"), {
     schema: "ai_studio.game.workspace.v1", gameId: identity.id, visibility,
@@ -267,7 +264,6 @@ function ensureGameStudioScaffold(gameDir, identity, visibility) {
   });
   const docs = [
     ["taskboard/items/README.md", "Game-local taskboard items live here for private or game-owned work.\n"],
-    ["canvas/projects/README.md", "Game-local canvas projects live here when they must stay with this game.\n"],
     ["evidence/README.md", "Game-local validation evidence, screenshots, and reports live here.\n"],
   ];
   for (const [rel, text] of docs) {
@@ -578,9 +574,6 @@ const dependencies = gameSource ? gameSource.dependencies : {
   })),
   compatibility: `${dependencySeed.compatibility}; created from ${fromRel} at exact Studio revision ${repoRevision}`,
 };
-let previousCanvasLink = null;
-try { previousCanvasLink = existsSync(finalDir) ? readGameCanvasLink(finalDir) : null; }
-catch (error) { fail(error.message); }
 let itemsLockReset = false;
 try {
   if (gameSource) copyTrackedGameSourceTree(fromDir, stagingDir);
@@ -612,7 +605,6 @@ catch (error) {
 const external = snapshotExternal(repoRoot);
 let externalWrites = [];
 let taskboardMutation = null;
-let canvasMutation = null;
 let privateCanvasTransfer = null;
 let parentHookMutation = null;
 let backupMade = false;
@@ -629,14 +621,6 @@ try {
   if (isPrivate && backupMade) {
     privateCanvasTransfer = transferPrivateCanvasStore(backupDir, finalDir);
   }
-
-  canvasMutation = ensureGameCanvasProject(repoRoot, finalDir, identity, visibility, previousCanvasLink);
-  maybeFail("after-canvas");
-  registrationMessages.push(
-    `${canvasMutation.created ? "created" : "existing"} canvas project: ${canvasMutation.project.id}`,
-    `canvas ref: ${canvasMutation.ref}`,
-    `canvas browser: ${canvasMutation.browserUrl}`,
-  );
 
   if (isPrivate) {
     const mount = listGameMounts(repoRoot, { activeGameId: identity.id, skipPreflight: true, warnings: [] })
@@ -682,7 +666,6 @@ try {
     catch (rollbackError) { residuals.push(`${label}: ${rollbackError.message}`); }
   };
   rollbackPhase("taskboard", () => rollbackTaskboardMutation(taskboardMutation));
-  rollbackPhase("canvas", () => rollbackGameCanvasMutation(repoRoot, canvasMutation));
   let preservePrivateCanvasRecovery = false;
   try { rollbackPrivateCanvasStoreTransfer(privateCanvasTransfer); }
   catch (rollbackError) {

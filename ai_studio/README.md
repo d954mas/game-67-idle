@@ -1,7 +1,7 @@
 # AI Studio
 
 The root command is a routing-only verification facade; domain behavior stays
-in the owning Canvas, Taskboard, asset, workspace, feature, and template tools:
+in the owning Taskboard, asset, workspace, feature, and template tools:
 
 ```powershell
 node ai_studio/studio.mjs describe --json
@@ -136,8 +136,8 @@ Load only the route that matches the current task:
 - Blender modeling, lookdev, scene auditing, and review-ready feedback loop:
   `ai_studio/assets/tools/blender/README.md` and the
   `nt-blender-production` skill.
-- Multi-image canvas, region detect/slice, and composite export:
-  `http://127.0.0.1:8765/canvas`.
+- Image generation, cutouts, region detection and slicing:
+  `ai_studio/assets/tools/image/README.md`.
 - Architecture map validation report:
   `node ai_studio/architecture_map/validate_map.mjs`.
 

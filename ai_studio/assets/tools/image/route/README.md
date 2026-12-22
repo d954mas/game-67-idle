@@ -13,7 +13,7 @@ a thin-but-deep glow ring). CPU + numpy/scipy only; no ML.
 ## Что и когда (alpha routing, lead-ratified)
 
 This module's own discriminator only decides **key_matte vs dual_plate** for a
-flat-key source (UNCHANGED). The wider alpha-method portfolio the canvas exposes
+flat-key source (UNCHANGED). The wider set of alpha tools
 routes as below (alpha bench 2026-07-07, lead-ratified). Pick the earliest row
 whose condition matches:
 
@@ -25,17 +25,14 @@ whose condition matches:
 | Arbitrary / unknown background, NO key | `birefnet` (`../birefnet_cutout/`) | ~10-30s CPU, shared venv | MIT; weak on flat line-art (SOD training distribution is photographic). |
 | Translucent uniform interior (ghost / glass) | **dual-plate ONLY** (`../alpha_dualplate/`) | 2 generations at the GENERATION stage | Fractional alpha is unrecoverable from one plate — needs a white+black pair; this CHANGES the art (re-generation), not a post cut. |
 
-Verdicts: alpha bench 2026-07-07, lead-ratified. Evidence: canvas project
-`alpha-bench-2026-07-07-t0335-329849` + YandexDisk
+Verdicts: alpha bench 2026-07-07, lead-ratified. Evidence: YandexDisk
 `gamedev/ai_studio/alpha_bench_2026-07-07`. `corridorkey`/`vitmatte`/`birefnet`
-are EXPLICIT-ONLY canvas alpha methods — this auto router never yields them; it
-still only emits `key_matte` or `dual_plate`.
+are separate commands — this router never yields them; it only emits `key_matte` or `dual_plate`.
 
 ## Entry
 
 - `route_cutout.py` -> `route_cutout(image, key=None) -> RouteDecision` and
-  `soft_metrics(image, key=None) -> dict`. CLI `--auto-dual` launches
-  `.codex/skills/nt-asset-image-generation/scripts/gen_dual_plate.sh` when soft.
+  `soft_metrics(image, key=None) -> dict`. CLI: `--image <png> [--key r,g,b] [--json]`.
 
 ## Python deps
 

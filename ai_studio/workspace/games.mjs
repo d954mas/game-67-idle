@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { TextDecoder } from "node:util";
 
 import { BINARY_EXTENSIONS } from "../assets/manifests/integrity.mjs";
-import { canvasPrivateGameProjectsRoots } from "../assets/canvas/config.mjs";
+import { canvasPrivateGameProjectsRoots } from "./canvas_stores.mjs";
 import { listWorkspaceMounts } from "./catalog.mjs";
 import {
   assertGitRelativePath,

@@ -7,10 +7,10 @@ Two cutout paths, disjoint problems:
   * dual_plate (path 2) -- art with a WIDE soft/semi-transparent zone (glow,
     aura, smoke, glass, soft cast shadow). That fractional alpha is
     mathematically unrecoverable from ONE background, so it needs a white+black
-    plate pair (gen_dual_plate.sh) instead.
+    plate pair (generate.py --cut plates) instead.
 
-Beyond these two, the canvas exposes EXPLICIT-only neural alpha methods this
-router never emits: corridorkey (glow on a green/magenta key, first choice),
+Beyond these two there are explicit-only neural alpha tools this router never
+emits: corridorkey (glow on a green/magenta key, first choice),
 vitmatte (thin detail / fur / mesh on a key), and birefnet (arbitrary background,
 NO key). See README.md "Что и когда" for the full routing table. Those do not affect
 the key_matte-vs-dual_plate discriminator below.
@@ -44,7 +44,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -177,26 +176,12 @@ def _parse_crop(text: str) -> tuple[int, int, int, int]:
     return (parts[0], parts[1], parts[2], parts[3])
 
 
-def _launch_dual_plate(source: Path, name: str, out_dir: Path) -> int:
-    script = ROOT / ".codex" / "skills" / "nt-asset-image-generation" / "scripts" / "gen_dual_plate.sh"
-    cmd = ["bash", str(script), "--source", str(source), "--name", name, "--out-dir", str(out_dir)]
-    print(">>> auto-trigger:", " ".join(cmd))
-    try:
-        return subprocess.run(cmd, check=False).returncode
-    except FileNotFoundError:
-        print("error: could not launch bash; run the command above manually", file=sys.stderr)
-        return 127
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Route a flat-key source to key_matte or dual_plate.")
     parser.add_argument("--image", required=True, type=Path)
     parser.add_argument("--key", type=_parse_rgb, default=None, help="flat-key color r,g,b (default: auto from border)")
     parser.add_argument("--crop", type=_parse_crop, default=None, help="x,y,w,h sub-crop to route")
     parser.add_argument("--json", action="store_true", help="emit the decision as JSON")
-    parser.add_argument("--auto-dual", action="store_true", help="if soft, launch gen_dual_plate.sh automatically")
-    parser.add_argument("--name", default=None, help="asset name for --auto-dual (default: image stem)")
-    parser.add_argument("--out-dir", type=Path, default=Path("tmp/dual"), help="--auto-dual output dir")
     args = parser.parse_args(argv)
 
     image = Image.open(args.image).convert("RGBA")
@@ -213,9 +198,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"metrics  : soft_score={decision.soft_score} depth90={decision.depth90} "
               f"core={decision.n_core} partial={decision.n_partial} key={decision.key}")
 
-    if decision.needs_dual and args.auto_dual:
-        name = args.name or args.image.stem
-        return _launch_dual_plate(args.image, name, args.out_dir)
     return 0
 
 

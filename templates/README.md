@@ -31,13 +31,13 @@ node games/new_game.mjs --id <game-id> --template <template-id> --visibility pri
 Use `--visibility public` for a tracked game with parent Taskboard and generated
 VS Code entries. Use `--visibility private` for a nested private repository
 under `games/private/<game-id>/`; that ignored path keeps game-local taskboard,
-canvas, evidence, and workspace state inside the game.
+evidence, and workspace state inside the game.
 
 The template includes a `design/` scaffold with `concept.md`, `gdd.md`,
 `knowledge/`, and starter structured data. It also includes a game-owned
-`.ai_studio/` scaffold with `workspace.json`, `taskboard/items/`,
-`canvas/projects/`, and `evidence/`. A new game gets its private GDD,
-knowledge base, local task/canvas/evidence roots, and asset workspace contract
+`.ai_studio/` scaffold with `workspace.json`, `taskboard/items/`
+and `evidence/`. A new game gets its private GDD,
+knowledge base, local task/evidence roots, and asset workspace contract
 by copying this template.
 
 Feature ownership rules live in `features/README.md`. Reusable `*-core` modules

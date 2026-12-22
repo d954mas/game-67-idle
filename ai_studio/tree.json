@@ -781,18 +781,6 @@
             ]
           },
           {
-            "id": "canvas",
-            "title": "Canvas",
-            "kind": "module",
-            "path": "ai_studio/assets/canvas",
-            "owner": "Canvas Owner",
-            "description": "Canvas project store, editing operations, and export boundary.",
-            "entry": "ai_studio/assets/canvas/README.md",
-            "contract": "ai_studio/assets/canvas/config.mjs",
-            "verifyDomain": "assets",
-            "coverage": "subtree"
-          },
-          {
             "id": "asset-catalog",
             "title": "Asset catalog",
             "kind": "module",

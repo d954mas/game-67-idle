@@ -1,12 +1,12 @@
 # Game Page
 
 Read-only Studio Shell surface for one game: overview, builds, pack contents,
-balance, canvases, state schemas, and captures in one place.
+balance, state schemas, and captures in one place.
 
 ## Role
 
 The page aggregates what the studio already knows about a game and links into
-the owning tools (Items Workbench, Canvas, Asset Viewer, Taskboard). It never
+the owning tools (Items Workbench, Asset Viewer, Taskboard). It never
 mutates game data and never launches builds or games.
 
 ## Owned Here
@@ -36,5 +36,5 @@ section — there is no per-game configuration.
 ## Boundary
 
 Game data parsing that has an owning module stays there (items via the Items
-Workbench ops, canvases via the canvas stores). This module only reads folder
+Workbench ops). This module only reads folder
 facts nobody else owns: build configs, pack files, capture files, schemas.

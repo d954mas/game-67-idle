@@ -1,10 +1,8 @@
 # image/quantize — palette quantization (color-count reduction)
 
 Reduce an image's RGB color count (MEDIANCUT, alpha untouched) — the fix for
-AI-generated color-banding/gradient-noise artifacts (T0207 research,
-`ai_studio/assets/canvas/contracts/alpha-and-cleanup.md`). One of the two Cleanup tools on the
-canvas (the other is `../denoise/`); bg-solidify is NOT a standalone tool here —
-it stays an internal pre-pass of the alpha keyer only.
+AI-generated color-banding/gradient-noise artifacts.
+Its sibling is `../denoise/`.
 
 ## Entry
 
@@ -33,9 +31,3 @@ numpy, Pillow (studio `.venv`).
 
 `quantize_test.py`
 (`.venv/Scripts/python.exe -m unittest ai_studio.assets.tools.image.quantize.quantize_test`).
-
-## Canvas integration
-
-`ai_studio/assets/canvas/ops.mjs` (`cleanupPreview`/`cleanupApply`) spawns this
-script through the shared image-tools warm worker; see that module's "cleanup"
-section for the non-destructive preview/apply contract.

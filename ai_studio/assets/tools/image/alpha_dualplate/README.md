@@ -27,7 +27,7 @@ redrawn/misaligned pair.
   returns a shift worse than doing nothing. CLI: `--light`, `--dark`,
   `--max-shift`, `--output` (aligned dark plate), `--json-output`.
 
-Paired with `.codex/skills/nt-asset-image-generation/scripts/gen_dual_plate.sh`
+Paired with `../generate/generate.py --cut plates`
 (generates the white/black pair and calls the gate).
 
 ## Python deps

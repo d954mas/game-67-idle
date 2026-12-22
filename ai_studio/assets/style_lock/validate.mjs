@@ -10,6 +10,7 @@ const SLUG = /^[a-z][a-z0-9-]*$/;
 const COLOR = /^#[0-9A-F]{6}$/;
 const CANVAS_GROUP = /^canvas:\/\/(?:(?:game\/[a-z][a-z0-9-]*\/)?[A-Za-z0-9_-]+)\/group\/[A-Za-z0-9_-]+$/;
 const CANVAS_ELEMENT = /^canvas:\/\/(?:(?:game\/[a-z][a-z0-9-]*\/)?[A-Za-z0-9_-]+)\/element\/[A-Za-z0-9_-]+$/;
+const IMAGE_FILE = /^(?:design|assets)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.(?:png|webp|jpe?g)$/;
 const ART_CONTRACT = /^design\/(?:[A-Za-z0-9_-]+\/)*art_contract\.json$/;
 const TOP_LEVEL_KEYS = [
   "schema",
@@ -73,8 +74,9 @@ export function validateStyleLock(value) {
   if (!SLUG.test(value.id || "")) throw new Error("style lock id must be a lowercase slug");
   if (!SLUG.test(value.game_id || "")) throw new Error("style lock game_id must be a lowercase slug");
   if (!["draft", "accepted"].includes(value.status)) throw new Error("style lock status must be draft or accepted");
-  if (!CANVAS_GROUP.test(value.canvas_ref || "")) throw new Error("style lock canvas_ref must identify a Canvas group");
-  const privateGame = /^canvas:\/\/game\/([^/]+)\//.exec(value.canvas_ref)?.[1];
+  // Null in new locks, whose exemplars are game files; older locks name a retired Canvas project.
+  if (value.canvas_ref !== null && !CANVAS_GROUP.test(value.canvas_ref || "")) throw new Error("style lock canvas_ref must be null or identify a Canvas group");
+  const privateGame = /^canvas:\/\/game\/([^/]+)\//.exec(value.canvas_ref || "")?.[1];
   if (privateGame && privateGame !== value.game_id) throw new Error("style lock private canvas_ref game id must match game_id");
   if (!ART_CONTRACT.test(value.art_contract_ref || "") || value.art_contract_ref.includes("..")) {
     throw new Error("style lock art_contract_ref must be a confined design/.../art_contract.json path");
@@ -107,14 +109,19 @@ export function validateStyleLock(value) {
   const exemplarRefs = new Set();
   for (const [index, exemplar] of value.exemplar_refs.entries()) {
     exactKeys(exemplar, ["ref", "origin", "domain"], `style lock exemplar_refs[${index}]`);
-    if (!CANVAS_ELEMENT.test(exemplar.ref || "")) throw new Error(`style lock exemplar_refs[${index}].ref must identify a Canvas element`);
-    if (canvasScope(exemplar.ref) !== canvasScope(value.canvas_ref)) throw new Error("style lock exemplar_refs must use the same Canvas store/project as canvas_ref");
+    if (value.canvas_ref === null) {
+      if (!IMAGE_FILE.test(exemplar.ref || "") || exemplar.ref.includes("..")) throw new Error(`style lock exemplar_refs[${index}].ref must be an image under design/ or assets/`);
+    } else if (!CANVAS_ELEMENT.test(exemplar.ref || "")) {
+      throw new Error(`style lock exemplar_refs[${index}].ref must identify a Canvas element`);
+    } else if (canvasScope(exemplar.ref) !== canvasScope(value.canvas_ref)) {
+      throw new Error("style lock exemplar_refs must use the same Canvas store/project as canvas_ref");
+    }
     if (exemplar.origin !== "owned") throw new Error(`style lock exemplar_refs[${index}].origin must be owned`);
     if (!["world", "gui"].includes(exemplar.domain)) throw new Error(`style lock exemplar_refs[${index}].domain must be world or gui`);
     exemplarRefs.add(exemplar.ref);
     domains.add(exemplar.domain);
   }
-  if (exemplarRefs.size !== value.exemplar_refs.length) throw new Error("style lock exemplar_refs must identify unique Canvas elements");
+  if (exemplarRefs.size !== value.exemplar_refs.length) throw new Error("style lock exemplar_refs must be unique");
   if (!domains.has("world") || !domains.has("gui")) throw new Error("style lock exemplar_refs must cover both world and gui domains");
 
   exactKeys(value.asset_size, ["width", "height"], "style lock asset_size");
@@ -163,11 +170,19 @@ export function validateStyleLockFile(filePath, options = {}) {
   const value = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
   validateStyleLock(value);
   if (ownership[1] !== value.game_id) throw new Error("style lock path game id must match game_id");
-  const usesPrivateCanvas = value.canvas_ref.startsWith("canvas://game/");
-  if (privateOwnership && !usesPrivateCanvas) throw new Error("private game lock must use private Canvas refs");
-  if (!privateOwnership && usesPrivateCanvas) throw new Error("public game lock must use public Canvas refs");
+  if (value.canvas_ref !== null) {
+    const usesPrivateCanvas = value.canvas_ref.startsWith("canvas://game/");
+    if (privateOwnership && !usesPrivateCanvas) throw new Error("private game lock must use private Canvas refs");
+    if (!privateOwnership && usesPrivateCanvas) throw new Error("public game lock must use public Canvas refs");
+  }
 
   const gameRoot = dirname(dirname(path));
+  if (value.canvas_ref === null) {
+    for (const { ref } of value.exemplar_refs) {
+      const image = resolve(gameRoot, ref);
+      if (!existsSync(image) || !isInside(gameRoot, realpathSync(image))) throw new Error(`style lock exemplar does not exist in the game: ${ref}`);
+    }
+  }
   const designRoot = realpathSync(resolve(gameRoot, "design"));
   const requestedArtContract = resolve(gameRoot, value.art_contract_ref);
   if (!existsSync(requestedArtContract)) throw new Error("style lock art_contract_ref does not exist");

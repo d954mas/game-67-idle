@@ -13,8 +13,7 @@
 //               [--force] [--force-stage generate|frames|matte|sheet]
 //
 // v1 does NOT autostart ComfyUI (boot it yourself first — generate errors loud
-// with the start command if it is down) and touches nothing under
-// ai_studio/assets/canvas.
+// with the start command if it is down).
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
