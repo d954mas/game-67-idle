@@ -6,76 +6,37 @@ description: "Run repeated building and independent criticism when the user asks
 <!-- skill folder: .codex/skills/nt-gauntlet-loop/ -- resolve plain references/, scripts/ and agents/ paths below against it -->
 # NT Gauntlet Loop
 
-Improve the requested game-quality goal against concrete references, using
-independent criticism to judge the result.
+A builder improves the result, a separate critic judges it against a reference,
+and the loop runs until the critic passes it.
 
-## Set the bar
+## Bar
 
-Use the request, accepted project targets, and relevant sources to define the
-scope and an observable quality bar. References may be shipped games, supplied
-images/video, or accepted captures. Reuse current matched evidence; capture a
-new baseline when existing evidence is stale or incomparable.
+The bar is a reference someone can inspect: a shipped game, supplied images or
+video, or an accepted capture. If there is none, get one before building.
 
-Do not start from a vague quality claim when no artifact can be inspected. Obtain or create comparable evidence first.
+## Round
 
-## Preserve the rules
+1. Build, then capture the result as the player sees it. Tests do not replace
+   seeing player-facing output.
+2. Give a separate read-only critic the reference, the previous round, the last
+   approved look and the current result, side by side at the same viewport,
+   camera, state and scale. Leave out the builder's rationale. Without the
+   previous round, a fix that breaks its neighbours goes unnoticed.
+3. The critic names the winner, the largest gap, the evidence for it, and the
+   smallest change likely to close it.
+4. Close that gap, recapture, and get a fresh verdict. If rounds stop improving
+   the result, change the approach.
 
-Give builders and critics the goal, reference paths, acceptance criteria,
-applicable project rules, owned scope, and evidence required. Preserve this
-working state across context resets; recover missing constraints before
-continuing.
+When the run tests a method, prompt or skill, only the critic sees the accepted
+solution: a builder that sees it copies it, and the run proves nothing.
+
+When separately built parts come together, a critic judges the whole as well.
+
+## Stop
+
+Stop when critics pass every part and the whole on current evidence, when the
+budget ends, or when a blocker needs the user. "Better than before" is not a
+pass, and a builder never approves its own work. Report the verdicts and name
+any bar that was not met.
 
 Never invoke ultracode as part of this skill.
-
-## Choose the work split
-
-Keep coupled work with one builder, which may be the lead agent. Delegate
-independent parts when parallel work reduces time or review risk. Give each
-builder file/subsystem ownership and tell it to preserve other agents' changes.
-Require changes, runnable/viewable evidence, checks, and remaining weaknesses
-in its return.
-
-## Run each gauntlet
-
-1. Build the scoped result. Capture changed player-visible output; use targeted
-   checks for internal changes.
-2. Use a separate read-only critic to inspect the reference and current result.
-   Keep the builder's rationale and self-review out of the critic's packet.
-   When the run tests a method, prompt or skill rather than producing a
-   result, give the accepted solution to the critic only: a builder that
-   sees it copies it, and the run proves nothing.
-   Compare visuals side by side at matching viewport, camera, state, and scale;
-   use neutral labels when practical.
-3. Ask which result wins, the largest gap, concrete evidence, and the smallest
-   change likely to close it.
-4. Address the gap and obtain a fresh judgment of changed evidence. Recapture
-   when the change affects the judged pixels or interaction. If attempts stop
-   improving the result, revise the approach rather than repeat unchanged work.
-5. Continue toward the agreed bar within the user's scope and any supplied
-   budget. Report an unmet bar honestly if the budget ends or a blocker remains.
-
-A builder cannot approve its own work. Tests cannot substitute for seeing player-facing output. A critic cannot pass work it did not inspect.
-
-## Integrate the wave
-
-When independently changed parts are combined, use an independent integration
-critic to inspect the whole experience for inconsistencies and regressions.
-Fix those while preserving accepted work.
-
-Run the game’s fast gate and the targeted checks for changed subsystems. Replay
-and capture the target experience only for player-visible work. Run the full
-release gate once at a release boundary or when the user requests it.
-
-## Stop honestly
-
-Do not stop because the work is merely better, the diff is large, or a builder says it is done. Stop only when:
-
-- independent critics judge every scoped part at the bar;
-- the integrated experience still holds together;
-- required runtime and mechanical checks pass;
-- evidence is current;
-- or the user stops the run, a supplied budget ends, or a real blocker needs
-  the user's decision.
-
-Report the achieved result, evidence, critic verdicts, and any surviving gap. Never call an uninspected result “perfect.”
-
