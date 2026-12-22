@@ -36,7 +36,8 @@ windows), do not extend that code: report it to the lead.
   design. Small fixes inside an approved layout go straight to code.
 - Read the game's own UI rules first (`design/knowledge/`, its window
   contract); some games add stricter ones (no scroll at all, icon-first tiles).
-- One composition scales across desktop, portrait and landscape. Never fix a
+- One composition scales across every size and orientation the game supports; a
+  PC-only game needs no portrait here or in the checks below. Never fix a
   failing size with a size- or device-specific branch. `portrait`/`in_hand`
   may change arrangement only, with the reason in the window contract.
 - Scroll only where content can outgrow the window, declared in the contract.
@@ -71,7 +72,7 @@ How-to for each: [`references/recipes.md`](../../../.codex/skills/nt-game-ui-lay
 Per edit:
 
 1. The smallest native test for changed logic.
-2. Screenshots of the changed surface in portrait and landscape (desktop size
+2. Screenshots of the changed surface in each supported orientation (desktop size
    included); check density, not only fit.
 3. State matrix for a list or grid window: 0, 1, typical and maximum items,
    removing an item while it is open, and a double press. Capture each case.

@@ -75,8 +75,8 @@ high-risk finding or contract change.
 
 Current game context lives under `games/<game-id>/`.
 
-When the task is about a specific game, use the explicit game id from the user or
-infer it only when there is exactly one game folder. Do not store game lore,
+When the task is about a specific game, use the game id the user names or the task
+makes clear; otherwise ask. Do not store game lore,
 balance, roadmap, GDD detail, or per-game task state in `AGENTS.md`.
 
 Game-specific knowledge, GDDs, reference lessons, playtest findings, and accepted

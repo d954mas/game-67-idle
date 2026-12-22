@@ -19,7 +19,8 @@ output or behavior must change.
 
 - For storage/API changes, edit the schema or generator and regenerate; never
   hand-edit generated state files. Add migrations and fixtures for persisted
-  shape changes.
+  shape changes when the game has real players; before that, reset old saves.
+  The game's `design/` says which it is; if it does not, ask.
 - For gameplay or semantic DevAPI behavior, change domain actions and callers;
   change the schema only when the state contract needs it.
 - Verify affected save/runtime behavior. Run generator tests when generator or
@@ -42,7 +43,8 @@ version. Edit the game's Lua catalog directly; the game build validates it.
 - Change what a player owns only through the module's functions, never in the raw
   saved state.
 - Reason tags and the new-game set belong to the game.
-- Before removing or renaming a shipped item, write the migration for old saves.
+- Before removing or renaming an item real players own, write the migration for
+  old saves.
 - `seal-receipt` records the released item list. Run it only after the migration
   and its checks pass.
 
