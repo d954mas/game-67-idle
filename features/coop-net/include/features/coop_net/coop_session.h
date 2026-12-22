@@ -429,6 +429,10 @@ typedef struct coop_seat_stats {
     float rtt_ms;
     float rtt_jitter_ms; /* smoothed deviation of the samples */
     float loss;          /* share of recent state packets never acknowledged, the session's empty ones too, 0..1 */
+    float ping_ms;       /* the link's own round trip, without what waits in its queue (net_link_stats) */
+    /* What became of this side's state packets since the seat was taken, the empty ones too. */
+    uint32_t state_arrived;
+    uint32_t state_lost;
     uint32_t state_sent;     /* the game's state packets; the session's empty ones are not counted */
     uint32_t state_received; /* the game's state packets delivered */
     uint32_t state_stale;    /* any state packet received again or too old to place: dropped */

@@ -41,6 +41,11 @@ typedef struct net_link_conditions {
        Zero: twice delay_ms plus 50. */
     float retransmit_ms;
     uint32_t rate_bytes_per_s; /* zero: no limit */
+    /* A narrow place past the sender, a router's queue: packets wait there in the order they
+       left and are lost once the wait passes bottleneck_queue_ms (zero: 250). net_link_stats
+       shows none of it, as on a real path. Zero: none. */
+    uint32_t bottleneck_bytes_per_s;
+    float bottleneck_queue_ms;
 } net_link_conditions_t;
 
 typedef struct net_link_sim_config {
@@ -90,6 +95,9 @@ typedef enum net_link_sim_direction {
    waiting for the rate or for a retransmit takes the new conditions when it goes. `guest` is a
    link from net_link_sim_guest. */
 void net_link_sim_set_conditions(net_link_sim_t *sim, const net_link_t *guest, net_link_sim_direction_t direction, const net_link_conditions_t *conditions);
+
+/* The same narrow place on the host's own connection: what it sends to every guest shares it. */
+void net_link_sim_set_uplink(net_link_sim_t *sim, uint32_t bytes_per_s, float queue_ms);
 
 /* A cut path passes nothing either way: unreliable packets are lost, reliable ones wait and
    arrive in order when the cut ends before the timeout. The cut stops transmissions; a packet

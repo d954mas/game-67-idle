@@ -19,9 +19,9 @@ The feature has three parts and no dependency beyond libc:
 
 | Header | What it gives |
 |---|---|
-| `features/net_link/net_link.h` | `net_link_send`, `poll`, `flush`, `close`, `destroy`, size limits, lane count, `stats`, `identity`, and `set_fake`: a development fake network (lag, loss) on a link's sends where its transport has one (the simulator adds it to that link's own paths; Steam's is the process's). Events: `CONNECTED`, `MESSAGE`, `DISCONNECTED` with a reason; each carries the peer's identity. |
+| `features/net_link/net_link.h` | `net_link_send`, `poll`, `flush`, `close`, `destroy`, size limits, lane count, `stats`, `identity`, `set_rate` (how many bytes a second one path may send, zero for the transport's own; what does not fit waits in the link's queue, where the lanes share it), and `set_fake`: a development fake network (lag, loss) on a link's sends where its transport has one (the simulator adds it to that link's own paths; Steam's is the process's). Events: `CONNECTED`, `MESSAGE`, `DISCONNECTED` with a reason; each carries the peer's identity. |
 | `features/net_link/net_link_transport.h` | For a transport author: embed `net_link_t` first, fill it with `net_link_init` and an ops table. The front calls check lanes, flags, empty messages, size limits and null arguments before an op runs. |
-| `features/net_link/net_link_sim.h` | `net_link_sim_create` (one allocation), a host link, guest links, `advance` (time belongs to the caller), per-direction conditions and a cut. |
+| `features/net_link/net_link_sim.h` | `net_link_sim_create` (one allocation), a host link, guest links, `advance` (time belongs to the caller), per-direction conditions, a cut, and `set_uplink`: the host's own connection, one queue every guest shares. |
 | `features/net_link/net_link_capture.h` | `NLCP` file, version 1: one record per message sent or polled (time, direction, identity, tag, lane, kind, size, optional bytes) and a reader that treats the file as untrusted. |
 | `tests/net_link_contract.h` | The contract suite: cases written against `net_link.h` alone, run through an environment of function pointers. A Steam link runs the same cases in real time. |
 
@@ -95,6 +95,11 @@ What it models, per direction of each host-guest path:
   `pending_unreliable_bytes` what the rate still holds back (Steam's pending
   unreliable bytes: not yet on the wire), so it grows only on a saturated
   path.
+
+Narrow places come in two kinds. `rate_bytes_per_s` is the link's own pacing: what it
+holds is in the stats. A bottleneck (`bottleneck_bytes_per_s` of one path,
+`net_link_sim_set_uplink` of the host) is a router: no stat shows its queue, the
+round trip grows with it, and past its length packets are lost.
 
 Guarantees: the same seed, calls and times give the same deliveries. Each
 direction of each guest place draws from its own stream, so one guest's

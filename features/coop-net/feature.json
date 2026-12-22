@@ -1,7 +1,7 @@
 {
   "schema": "ai_studio.feature.v1",
   "id": "coop-net",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "title": "Coop net",
   "status": "opt-in",
   "kind": "network-foundation",
@@ -17,6 +17,7 @@
     "coop_session_poll: WELCOME, SEAT_JOINED, SEAT_LEFT, CLOSED, STATE, RECORD, BASELINE, the host's records on their side of its cut; EXTRA, the game's own lanes (config.extra_lanes) passed through from seated peers; JOIN_DROPPED, a connected peer the host refused or lost before it took a seat, with the reason",
     "coop_session_send_state / send_record / send_baseline / baseline_progress / packet_fate / state_max / record_max",
     "coop_session_seat_stats / coop_session_stats / coop_session_stats_format / coop_session_stats_format_compact / coop_session_peer / coop_close_name: per-path measurements and their overlay text",
+    "coop_rate_reset / coop_rate_update / coop_rate_bytes_per_s: how many bytes a second one path carries, from its round trip and loss, for net_link_set_rate",
     "coop_capture_report_read / coop_capture_report_format and the coop_capture_report tool: traffic per endpoint from a net-link capture",
     "coop_lobby_card_write / coop_lobby_card_check / coop_lobby_admit / coop_lobby_flow_*: the way in through any lobby service, with COOP_CLOSE_NOT_INVITED and COOP_LOBBY_END_* reasons; a lobby event never ends a seated run (a seated guest whose host left only leaves the lobby), and a refused service call ends the flow with its reason"
   ],
@@ -25,5 +26,5 @@
     "owner": "node ai_studio/feature_testing/run.mjs",
     "test_core": "ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R \"^test_coop\" --output-on-failure"
   },
-  "registers": {"cmake_targets": ["coop_net"], "ctest_targets": ["test_coop_net_wire_format", "test_coop_wire", "test_coop_session", "test_coop_traffic", "test_coop_hostile", "test_coop_stats", "test_coop_lobby", "test_coop_extra_lanes"]}
+  "registers": {"cmake_targets": ["coop_net"], "ctest_targets": ["test_coop_net_wire_format", "test_coop_wire", "test_coop_session", "test_coop_traffic", "test_coop_hostile", "test_coop_stats", "test_coop_lobby", "test_coop_extra_lanes", "test_coop_rate"]}
 }

@@ -26,6 +26,8 @@ typedef struct sim_conditions {
     double duplicate;
     double reorder;
     uint32_t rate_bytes_per_s;
+    uint32_t bottleneck_bytes_per_s;
+    int64_t bottleneck_queue_us;
 } sim_conditions_t;
 
 /* Clamps every value into range; NULL gives a plain loopback. */
@@ -39,6 +41,11 @@ typedef struct sim_fate {
 } sim_fate_t;
 
 void sim_fate_draw(sim_rng_t *rng, const sim_conditions_t *conditions, bool reliable, sim_fate_t *out);
+
+/* A queue in the network: moves `time_us` to when the packet has left it, or returns false when
+   the queue is full. `free_us` is when what came earlier has left. */
+bool sim_bottleneck_pass(int64_t *free_us, uint32_t bytes_per_s, int64_t queue_us, uint32_t bytes, int64_t *time_us);
+int64_t sim_bottleneck_queue_us(float queue_ms);
 
 /* Token bucket in micro-bytes. A packet may leave while the balance is not negative and takes
    its whole size, so a message larger than the bucket still goes and the debt delays the next. */

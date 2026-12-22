@@ -471,6 +471,24 @@ path's interval and budget into the stats, and the overlay prints them (the
 compact line only when the interval is not 1). Any sender may use it or
 replace it: the session never reads it.
 
+## Finding what a channel carries
+
+Steam sends at a fixed rate whatever the channel, so on a narrow one the queue
+stands in a router where nothing on this side sees it. `coop_rate.h` finds the
+rate, one path per seat: the game feeds `coop_rate_update` the wire's round
+trip, the bytes handed to the link and still queued there, and the state packets
+that arrived and were lost (`coop_seat_stats_t`), and gives the answer to
+`net_link_set_rate`. The queue then stands in the link, where lanes share it by
+weight and `coop_pace` and the state queue cap see it.
+
+The round trip over the least of the last 15 to 30 seconds is time spent in
+queues. Over 60 ms twice in a row, or with 15 % loss, the rate falls to what the path
+was measured to carry; under 30 ms it climbs, fast while the traffic uses it and
+slowly while it does not. Loss after a second of silence is a peer that froze
+and does not count; a round trip that four cuts did not shorten is a new route. Guests who
+share the host's connection see the same queue and converge on equal shares.
+Plain data like `coop_pace`: a room on a local network needs neither.
+
 ## Kept seats
 
 A host created with `keep_seats` keeps a guest's seat for its player when the

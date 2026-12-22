@@ -546,6 +546,7 @@ const net_link_ops_t OTHER_OPS = {
     [](const net_link_t *, net_link_peer_t, net_link_stats_t *) { return false; },
     [](const net_link_t *, net_link_peer_t) { return uint64_t{0}; },
     nullptr,
+    nullptr,
 };
 
 void test_a_connected_ip_peer_has_a_route_and_nothing_else_does(void) {

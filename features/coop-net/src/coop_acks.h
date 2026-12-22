@@ -23,6 +23,7 @@ typedef struct coop_send_window {
     uint32_t newest_ack;  /* the newest packet the peer named as its newest received */
     double send_time[COOP_FATE_WINDOW];
     uint8_t fate[COOP_FATE_WINDOW]; /* coop_packet_fate_t */
+    uint32_t arrived, lost; /* fates resolved since the reset */
 } coop_send_window_t;
 
 /* What this side received: the newest number and which of the 32 before it arrived. */

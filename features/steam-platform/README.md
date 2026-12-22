@@ -333,6 +333,9 @@ in hand, keepalives, ledger and certificate wait. What differs:
   platform: it is refused while the platform is not ready, and cleared at the
   start's first use of the module and at the stop, whether or not a link was
   ever opened.
+- `net_link_set_rate` sets `SendRateMin` and `SendRateMax` of one connection to the
+  same value and applies to what is already queued; zero returns to Steam's
+  default. Steam does not estimate the channel: `coop_rate` of `coop-net` does.
 - The route is a call of its own rather than a field of `net_link_stats_t`:
   those fields are what every transport fills, and a Steam-only one there would
   be a value the other transports could only leave empty.

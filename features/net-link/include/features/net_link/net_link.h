@@ -99,7 +99,7 @@ typedef struct net_link_event {
 
 /* Unknown values are negative: a transport may need traffic before it can measure. */
 typedef struct net_link_stats {
-    float ping_ms; /* round trip */
+    float ping_ms; /* round trip on the wire: the network's queues count, this link's own does not */
     float quality; /* share of packets that arrive, 0..1 */
     float out_bytes_per_s;
     float in_bytes_per_s;
@@ -145,6 +145,13 @@ float net_link_timeout_s(const net_link_t *link);
 
 /* False when `peer` is not connected. */
 bool net_link_stats(const net_link_t *link, net_link_peer_t peer, net_link_stats_t *out);
+
+/* The most this end sends to `peer` from now on, in bytes a second, every lane together. What it
+   holds back waits in the link's own queue, where lanes share it and net_link_stats shows it;
+   without a limit a transport that cannot tell the path is full (Steam) queues inside the
+   network instead, unseen. Zero restores the transport's own rate. False when `peer` is not
+   connected or the transport has no such limit. */
+bool net_link_set_rate(net_link_t *link, net_link_peer_t peer, uint32_t bytes_per_s);
 
 /* Who the peer is beyond this connection: a SteamID on Steam, the number its link was opened
    with in the simulator. Zero when `peer` is not connected. */

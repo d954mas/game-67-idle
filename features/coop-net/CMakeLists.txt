@@ -11,6 +11,7 @@ add_library(coop_net STATIC
     src/coop_acks.c
     src/coop_stats_format.c
     src/coop_pace.c
+    src/coop_rate.c
     src/coop_slots.c
     src/coop_capture_report.c
     src/coop_lobby.c)

@@ -4607,7 +4607,7 @@ static bool flood_stats(const net_link_t *l, net_link_peer_t peer, net_link_stat
 }
 static uint64_t flood_identity(const net_link_t *l, net_link_peer_t peer) { return net_link_identity(((const flood_link_t *)l)->inner, peer); }
 static bool flood_fake(net_link_t *l, const net_link_fake_t *fake) { return net_link_set_fake(((flood_link_t *)l)->inner, fake); }
-static const net_link_ops_t FLOOD_OPS = {flood_send, flood_poll, flood_flush, flood_close, flood_destroy, flood_stats, flood_identity, flood_fake};
+static const net_link_ops_t FLOOD_OPS = {flood_send, flood_poll, flood_flush, flood_close, flood_destroy, flood_stats, flood_identity, flood_fake, NULL};
 
 static flood_link_t *flood_wrap(net_link_t *inner) {
     flood_link_t *f = calloc(1, sizeof(*f));

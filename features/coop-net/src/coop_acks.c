@@ -45,6 +45,7 @@ coop_packet_fate_t coop_send_window_fate(const coop_send_window_t *window, uint3
 static void arrive(coop_send_window_t *window, uint32_t number) {
     if (in_window(window, number) && window->fate[slot_of(number)] == COOP_PACKET_PENDING) {
         window->fate[slot_of(number)] = COOP_PACKET_ARRIVED;
+        window->arrived++;
     }
 }
 
@@ -60,6 +61,7 @@ double coop_send_window_ack(coop_send_window_t *window, uint32_t ack, uint32_t m
     uint32_t slot = slot_of(ack);
     if (window->fate[slot] == COOP_PACKET_PENDING) {
         window->fate[slot] = COOP_PACKET_ARRIVED;
+        window->arrived++;
         if (wait != COOP_WIRE_ACK_WAIT_TOO_LONG) {
             double rtt = now_s - window->send_time[slot] - (double)wait / (double)COOP_WIRE_ACK_WAIT_UNITS_PER_S;
             sample = rtt >= 0.0 ? rtt : -1.0;
@@ -77,6 +79,7 @@ double coop_send_window_ack(coop_send_window_t *window, uint32_t ack, uint32_t m
         uint32_t behind = window->newest_ack - number;
         if (window->fate[slot_of(number)] == COOP_PACKET_PENDING && behind > COOP_ACK_MASK_BITS && behind < 0x80000000U) {
             window->fate[slot_of(number)] = COOP_PACKET_LOST;
+            window->lost++;
         }
     }
     return sample;

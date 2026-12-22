@@ -29,7 +29,7 @@ static uint64_t no_identity(const net_link_t *l, net_link_peer_t p) {
     (void)l, (void)p;
     return 0;
 }
-static const net_link_ops_t OPS = {no_send, no_poll, no_flush, no_close, no_flush, no_stats, no_identity, NULL};
+static const net_link_ops_t OPS = {no_send, no_poll, no_flush, no_close, no_flush, no_stats, no_identity, NULL, NULL};
 
 /* The numbers a Steam link opened with `config` reports (steam_net_link.cpp's open). */
 static void steam_like(net_link_t *link, const steam_net_link_config_t *config, bool host) {

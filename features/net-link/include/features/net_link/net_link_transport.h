@@ -25,6 +25,8 @@ typedef struct net_link_ops {
     uint64_t (*identity)(const net_link_t *link, net_link_peer_t peer);
     /* NULL: the transport has no fake network. */
     bool (*fake)(net_link_t *link, const net_link_fake_t *fake);
+    /* NULL: the transport has no send rate to set. */
+    bool (*set_rate)(net_link_t *link, net_link_peer_t peer, uint32_t bytes_per_s);
 } net_link_ops_t;
 
 struct net_link_capture;

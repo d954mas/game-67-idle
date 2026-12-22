@@ -30,6 +30,7 @@ typedef enum { PICK_NONE, PICK_CONNECTED, PICK_MESSAGE, PICK_DISCONNECTED } pick
 
 typedef struct sim_record {
     int64_t time_us; /* TIMED: when it arrives or is sent again; INBOX: when it was released */
+    int64_t left_us; /* when it was put on the wire */
     uint64_t serial; /* send order across the network */
     uint32_t next;
     uint32_t payload; /* first chunk; SIM_NONE for control */
@@ -63,6 +64,14 @@ typedef struct sim_window {
     uint64_t bytes[SIM_WINDOW_SLOTS];
 } sim_window_t;
 
+/* One way of a round trip as Steam measures it: the least of each 100 ms, then the mean of the
+   two best of the last three. */
+typedef struct sim_transit {
+    int64_t best_us[3];
+    int64_t since_us;
+    uint32_t count;
+} sim_transit_t;
+
 typedef struct sim_dir {
     /* Fates are drawn per message and attempt from these (sim_rng_attempt): the order messages
        leave in, which priorities, weights and the rate decide, must never move which one the link
@@ -70,6 +79,8 @@ typedef struct sim_dir {
     uint64_t fate_seed, fate_stream;
     uint32_t next_lane_serial[NET_LINK_LANES_MAX];
     sim_conditions_t conditions;
+    uint32_t send_rate; /* net_link_set_rate: zero is none */
+    int64_t bottleneck_free_us;
     sim_bucket_t bucket;
     sim_record_t *records;
     uint32_t *heap;
@@ -111,6 +122,7 @@ typedef struct sim_dir {
     bool receiver_gone;
     sim_window_t sent;
     sim_window_t received;
+    sim_transit_t transit;
 } sim_dir_t;
 
 typedef struct sim_guest {
@@ -160,6 +172,9 @@ struct net_link_sim {
     uint32_t record_capacity;
     uint32_t chunk_capacity;
     uint32_t arena_capacity;
+    uint32_t uplink_bytes_per_s;
+    int64_t uplink_queue_us;
+    int64_t uplink_free_us;
     sim_host_t host;
     sim_peer_t *peers;
     sim_guest_t *guests;
@@ -329,6 +344,9 @@ static void dir_reset(net_link_sim_t *sim, sim_dir_t *dir, uint64_t stream) {
     dir->reliable_wire_at_us = 0;
     dir->reliable_wire_rate = 0;
     dir->close_sent = dir->close_arrived = dir->receiver_gone = false;
+    dir->transit = (sim_transit_t){0};
+    dir->send_rate = 0;
+    dir->bottleneck_free_us = 0;
     dir->fate_seed = sim->config.seed;
     dir->fate_stream = stream;
     memset(dir->next_lane_serial, 0, sizeof(dir->next_lane_serial));
@@ -366,6 +384,28 @@ static float window_rate(const sim_window_t *window, int64_t now_us) {
 }
 
 // #endregion
+
+static void transit_add(sim_transit_t *transit, int64_t time_us, int64_t took_us) {
+    if (transit->count == 0 || time_us - transit->since_us >= 100000) {
+        transit->best_us[2] = transit->best_us[1];
+        transit->best_us[1] = transit->best_us[0];
+        transit->best_us[0] = took_us;
+        transit->since_us = time_us;
+        transit->count += transit->count < 3 ? 1U : 0U;
+    } else if (took_us < transit->best_us[0]) {
+        transit->best_us[0] = took_us;
+    }
+}
+
+/* Negative until something crossed the path. */
+static int64_t transit_us(const sim_transit_t *transit) {
+    if (transit->count < 3) {
+        return transit->count > 0 ? transit->best_us[0] : -1;
+    }
+    const int64_t a = transit->best_us[0], b = transit->best_us[1], c = transit->best_us[2];
+    const int64_t most = a > b ? (a > c ? a : c) : (b > c ? b : c);
+    return (a + b + c - most) / 2;
+}
 
 // #region path
 
@@ -426,6 +466,21 @@ static sim_conditions_t sent_conditions(const sim_guest_t *guest, uint32_t d) {
     return c;
 }
 
+/* What holds messages back at the sender: the tighter of the path's rate and the one it was set. */
+static uint32_t dir_rate(const sim_dir_t *dir) {
+    const uint32_t path = dir->conditions.rate_bytes_per_s;
+    return path == 0 || (dir->send_rate > 0 && dir->send_rate < path) ? dir->send_rate : path;
+}
+
+static bool bottlenecks_pass(sim_guest_t *guest, uint32_t d, uint32_t bytes, int64_t *time_us) {
+    net_link_sim_t *sim = guest->sim;
+    sim_dir_t *dir = &guest->dir[d];
+    if (d == NET_LINK_SIM_TO_GUEST && !sim_bottleneck_pass(&sim->uplink_free_us, sim->uplink_bytes_per_s, sim->uplink_queue_us, bytes, time_us)) {
+        return false;
+    }
+    return sim_bottleneck_pass(&dir->bottleneck_free_us, dir->conditions.bottleneck_bytes_per_s, dir->conditions.bottleneck_queue_us, bytes, time_us);
+}
+
 static void transmit(sim_guest_t *guest, uint32_t d, uint32_t index, int64_t time_us) {
     sim_dir_t *dir = &guest->dir[d];
     sim_record_t *record = &dir->records[index];
@@ -438,6 +493,14 @@ static void transmit(sim_guest_t *guest, uint32_t d, uint32_t index, int64_t tim
         const sim_conditions_t conditions = sent_conditions(guest, d);
         sim_fate_draw(&rng, &conditions, record->kind == KIND_RELIABLE, &fate);
         record->attempt += record->attempt < UINT32_MAX ? 1U : 0U;
+        const int64_t left_us = time_us;
+        if (bottlenecks_pass(guest, d, record->size, &time_us)) {
+            fate.delay_us += time_us - left_us;
+            fate.twice_delay_us += time_us - left_us;
+        } else {
+            fate.lost = true;
+        }
+        time_us = left_us;
     }
     if (fate.lost) {
         if (record->kind == KIND_RELIABLE) {
@@ -451,6 +514,7 @@ static void transmit(sim_guest_t *guest, uint32_t d, uint32_t index, int64_t tim
         return;
     }
     record->on_wire = true;
+    record->left_us = time_us;
     record->time_us = time_us + fate.delay_us;
     heap_push(dir, index);
     if (fate.twice) {
@@ -465,7 +529,7 @@ static void transmit(sim_guest_t *guest, uint32_t d, uint32_t index, int64_t tim
 }
 
 static int64_t backlog_ready_us(const net_link_sim_t *sim, const sim_dir_t *dir) {
-    const int64_t ready = sim_bucket_ready_us(&dir->bucket, dir->conditions.rate_bytes_per_s);
+    const int64_t ready = sim_bucket_ready_us(&dir->bucket, dir_rate(dir));
     return ready > sim->now_us ? ready : sim->now_us;
 }
 
@@ -526,13 +590,13 @@ static void backlog_depart(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, 
     if (dir->records[index].kind == KIND_UNRELIABLE) {
         dir->unsent_unreliable_bytes -= dir->records[index].size;
     }
-    const uint32_t rate = dir->conditions.rate_bytes_per_s;
+    const uint32_t rate = dir_rate(dir);
     if (dir->records[index].kind == KIND_RELIABLE && rate > 0) {
         wire_rebase(dir, time_us);
         dir->reliable_wire_bytes += (double)dir->records[index].size;
         dir->reliable_wire_rate = rate;
     }
-    sim_bucket_take(&dir->bucket, dir->conditions.rate_bytes_per_s, time_us, dir->records[index].size);
+    sim_bucket_take(&dir->bucket, rate, time_us, dir->records[index].size);
     transmit(guest, d, index, time_us);
 }
 
@@ -696,6 +760,7 @@ static void arrive(net_link_sim_t *sim, sim_guest_t *guest, uint32_t d, uint32_t
         }
         return;
     }
+    transit_add(&dir->transit, time_us, time_us - record->left_us);
     /* A guest has its peer only from the accept on; host messages that overtake it wait. */
     const bool ready = d == NET_LINK_SIM_TO_HOST || guest->state == END_ALIVE;
     if (record->kind == KIND_UNRELIABLE) {
@@ -788,7 +853,7 @@ static void dir_close(net_link_sim_t *sim, sim_dir_t *dir, uint32_t reason) {
    byte not yet on the wire on lanes of its priority number or lower. Weights are ignored, so
    the wait is an upper bound among equal priorities. */
 static int64_t departure_wait_us(const net_link_sim_t *sim, const sim_dir_t *dir, uint8_t lane) {
-    const uint32_t rate = dir->conditions.rate_bytes_per_s;
+    const uint32_t rate = dir_rate(dir);
     if (rate == 0) {
         return 0;
     }
@@ -1177,8 +1242,12 @@ static uint64_t guest_identity(const net_link_t *link, net_link_peer_t handle) {
 
 static void path_stats(const net_link_sim_t *sim, const sim_guest_t *guest, uint32_t out_dir, net_link_stats_t *out) {
     const sim_dir_t *send = &guest->dir[out_dir], *recv = &guest->dir[1 - out_dir];
-    const int64_t round_trip_us = send->conditions.delay_us + recv->conditions.delay_us + (send->conditions.jitter_us + recv->conditions.jitter_us) / 2 +
-                                  guest->fake.lag_us + sim->host.fake.lag_us;
+    int64_t round_trip_us = 0;
+    for (uint32_t d = 0; d < 2; d++) {
+        const sim_conditions_t conditions = sent_conditions(guest, d);
+        const int64_t measured_us = transit_us(&guest->dir[d].transit);
+        round_trip_us += measured_us >= 0 ? measured_us : conditions.delay_us + conditions.jitter_us / 2;
+    }
     out->ping_ms = (float)((double)round_trip_us / 1000.0);
     out->quality = guest->cut ? 0.0F : (float)(1.0 - recv->conditions.loss);
     out->out_bytes_per_s = window_rate(&send->sent, sim->now_us);
@@ -1231,8 +1300,37 @@ static bool guest_fake(net_link_t *link, const net_link_fake_t *fake) {
     return true;
 }
 
-static const net_link_ops_t host_ops = {host_send, host_poll, host_flush, host_close, host_destroy, host_stats, host_identity, host_fake};
-static const net_link_ops_t guest_ops = {guest_send, guest_poll, guest_flush, guest_close, guest_destroy, guest_stats, guest_identity, guest_fake};
+/* A change of what holds messages back; `old_rate` is dir_rate before it. */
+static void rate_changed(const net_link_sim_t *sim, sim_dir_t *dir, uint32_t old_rate) {
+    const uint32_t rate = dir_rate(dir);
+    if (rate == 0) {
+        dir->reliable_wire_bytes = 0.0;
+    }
+    sim_bucket_set_rate(&dir->bucket, old_rate, rate, sim->now_us);
+}
+
+static bool dir_set_rate(const net_link_sim_t *sim, sim_dir_t *dir, uint32_t bytes_per_s) {
+    const uint32_t old_rate = dir_rate(dir);
+    wire_rebase(dir, sim->now_us); /* what left keeps the debt it owed at its own rate */
+    dir->send_rate = bytes_per_s;
+    rate_changed(sim, dir, old_rate);
+    return true;
+}
+
+static bool host_set_rate(net_link_t *link, net_link_peer_t handle, uint32_t bytes_per_s) {
+    net_link_sim_t *sim = ((sim_host_t *)link)->sim;
+    const sim_peer_t *peer = host_peer(link, handle, NULL);
+    return peer && peer->guest != SIM_NONE && dir_set_rate(sim, &sim->guests[peer->guest].dir[NET_LINK_SIM_TO_GUEST], bytes_per_s);
+}
+
+static bool guest_set_rate(net_link_t *link, net_link_peer_t handle, uint32_t bytes_per_s) {
+    sim_guest_t *guest = (sim_guest_t *)link;
+    return handle != NET_LINK_PEER_NONE && handle == guest->handle && guest_alive(guest->sim, guest) &&
+           dir_set_rate(guest->sim, &guest->dir[NET_LINK_SIM_TO_HOST], bytes_per_s);
+}
+
+static const net_link_ops_t host_ops = {host_send, host_poll, host_flush, host_close, host_destroy, host_stats, host_identity, host_fake, host_set_rate};
+static const net_link_ops_t guest_ops = {guest_send, guest_poll, guest_flush, guest_close, guest_destroy, guest_stats, guest_identity, guest_fake, guest_set_rate};
 
 // #region network
 
@@ -1455,13 +1553,17 @@ void net_link_sim_set_conditions(net_link_sim_t *sim, const net_link_t *guest_li
         return;
     }
     sim_dir_t *dir = &guest->dir[direction];
-    const uint32_t old_rate = dir->conditions.rate_bytes_per_s;
+    const uint32_t old_rate = dir_rate(dir);
     wire_rebase(dir, sim->now_us); /* what left keeps the debt it owed at its own rate */
     sim_conditions_set(&dir->conditions, conditions);
-    if (dir->conditions.rate_bytes_per_s == 0) {
-        dir->reliable_wire_bytes = 0.0;
+    rate_changed(sim, dir, old_rate);
+}
+
+void net_link_sim_set_uplink(net_link_sim_t *sim, uint32_t bytes_per_s, float queue_ms) {
+    if (sim) {
+        sim->uplink_bytes_per_s = bytes_per_s;
+        sim->uplink_queue_us = sim_bottleneck_queue_us(queue_ms);
     }
-    sim_bucket_set_rate(&dir->bucket, old_rate, dir->conditions.rate_bytes_per_s, sim->now_us);
 }
 
 void net_link_sim_set_cut(net_link_sim_t *sim, const net_link_t *guest_link, bool cut) {

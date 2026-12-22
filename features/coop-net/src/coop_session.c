@@ -907,6 +907,9 @@ bool coop_session_seat_stats(const coop_session_t *session, uint8_t seat, coop_s
         .rtt_ms = rtt_ms,
         .rtt_jitter_ms = measured ? (float)(path->rtt.deviation * 1000.0) : -1.0F,
         .loss = coop_send_window_loss(&path->send),
+        .ping_ms = -1.0F,
+        .state_arrived = path->send.arrived,
+        .state_lost = path->send.lost,
         .state_sent = path->state_sent,
         .state_received = path->state_received,
         .state_stale = path->state_stale,
@@ -916,6 +919,7 @@ bool coop_session_seat_stats(const coop_session_t *session, uint8_t seat, coop_s
     memcpy(out->received_bytes, path->received_bytes, sizeof(out->received_bytes));
     net_link_stats_t link;
     if (net_link_stats(session->link, path->peer, &link)) {
+        out->ping_ms = link.ping_ms;
         out->reliable_queued_bytes = link.pending_reliable_bytes;
         out->unreliable_queued_bytes = link.pending_unreliable_bytes;
     }

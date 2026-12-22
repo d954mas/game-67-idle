@@ -467,7 +467,25 @@ bool link_fake(net_link_t *, const net_link_fake_t *fake) {
     return true;
 }
 
-const net_link_ops_t LINK_OPS = {link_send, link_poll, link_flush, link_close, link_destroy, link_stats, link_identity, link_fake};
+/* Steam sends at a fixed rate, SendRateMin == SendRateMax, and estimates nothing itself. */
+bool link_set_rate(net_link_t *base, net_link_peer_t handle, uint32_t bytes_per_s) {
+    link *l = of(base);
+    const peer *p = l->orphaned ? nullptr : find(l, handle);
+    if (p == nullptr || p->state != peer_state::live || p->conn == k_HSteamNetConnection_Invalid) {
+        return false;
+    }
+    if (bytes_per_s == 0) {
+        const bool max = utils()->SetConfigValue(k_ESteamNetworkingConfig_SendRateMax, k_ESteamNetworkingConfig_Connection, p->conn, k_ESteamNetworkingConfig_Int32, nullptr);
+        const bool min = utils()->SetConfigValue(k_ESteamNetworkingConfig_SendRateMin, k_ESteamNetworkingConfig_Connection, p->conn, k_ESteamNetworkingConfig_Int32, nullptr);
+        return max && min;
+    }
+    const int32 rate = bytes_per_s < 0x7fffffffU ? static_cast<int32>(bytes_per_s) : 0x7fffffff;
+    const bool max = utils()->SetConnectionConfigValueInt32(p->conn, k_ESteamNetworkingConfig_SendRateMax, rate);
+    const bool min = utils()->SetConnectionConfigValueInt32(p->conn, k_ESteamNetworkingConfig_SendRateMin, rate);
+    return max && min;
+}
+
+const net_link_ops_t LINK_OPS = {link_send, link_poll, link_flush, link_close, link_destroy, link_stats, link_identity, link_fake, link_set_rate};
 
 // #endregion
 

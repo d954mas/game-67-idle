@@ -69,6 +69,7 @@ const net_link_ops_t WRAPPED_OPS = {
     [](const net_link_t *l, net_link_peer_t p, net_link_stats_t *out) { return net_link_stats(inner(l), p, out); },
     [](const net_link_t *l, net_link_peer_t p) { return net_link_identity(inner(l), p); },
     [](net_link_t *l, const net_link_fake_t *fake) { return net_link_set_fake(inner(l), fake); },
+    [](net_link_t *l, net_link_peer_t p, uint32_t bytes_per_s) { return net_link_set_rate(inner(l), p, bytes_per_s); },
 };
 
 constexpr int OPENED_MAX = 64;

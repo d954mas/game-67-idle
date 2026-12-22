@@ -83,3 +83,7 @@ bool net_link_stats(const net_link_t *link, net_link_peer_t peer, net_link_stats
 uint64_t net_link_identity(const net_link_t *link, net_link_peer_t peer) { return link ? link->ops->identity(link, peer) : 0; }
 
 bool net_link_set_fake(net_link_t *link, const net_link_fake_t *fake) { return link && link->ops->fake && link->ops->fake(link, fake); }
+
+bool net_link_set_rate(net_link_t *link, net_link_peer_t peer, uint32_t bytes_per_s) {
+    return link && link->ops->set_rate && link->ops->set_rate(link, peer, bytes_per_s);
+}

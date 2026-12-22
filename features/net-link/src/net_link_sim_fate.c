@@ -59,6 +59,23 @@ void sim_conditions_set(sim_conditions_t *out, const net_link_conditions_t *in) 
     out->duplicate = clamp_share(in->duplicate);
     out->reorder = clamp_share(in->reorder);
     out->rate_bytes_per_s = in->rate_bytes_per_s;
+    out->bottleneck_bytes_per_s = in->bottleneck_bytes_per_s;
+    out->bottleneck_queue_us = sim_bottleneck_queue_us(in->bottleneck_queue_ms);
+}
+
+int64_t sim_bottleneck_queue_us(float queue_ms) { return queue_ms > 0.0F ? clamp_us(queue_ms) : 250000; }
+
+bool sim_bottleneck_pass(int64_t *free_us, uint32_t bytes_per_s, int64_t queue_us, uint32_t bytes, int64_t *time_us) {
+    if (bytes_per_s == 0) {
+        return true;
+    }
+    const int64_t start = *free_us > *time_us ? *free_us : *time_us;
+    if (start - *time_us > queue_us) {
+        return false;
+    }
+    *free_us = start + ((int64_t)bytes * 1000000 + (int64_t)bytes_per_s - 1) / (int64_t)bytes_per_s;
+    *time_us = *free_us;
+    return true;
 }
 
 static int64_t even_draw(double unit, int64_t span_us) { return span_us > 0 ? (int64_t)(unit * (double)(span_us + 1)) : 0; }
