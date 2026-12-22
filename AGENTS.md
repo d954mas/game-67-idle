@@ -234,6 +234,14 @@ runner, lane or reader keeps a second list:
 `node tools/game.mjs test` runs `core`; `--tier slow|taste` and `--all` widen it,
 and a game's release lane runs everything.
 
+Keep a `core` test within a few seconds. CTest runs tests side by side, so the
+whole run waits for the longest one; `game.mjs test` names those over 5 seconds.
+
+- Split a long test file into several tests by topic.
+- Use the smallest data that still shows the bug: a small map, not the full one.
+- Step game time; never wait for real time.
+- Move a check that is needed but cannot be fast to `slow`; never drop it for speed.
+
 Removing a knob-pinning test is maintenance, not lost coverage. Propose the list;
 the lead approves it.
 
