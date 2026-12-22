@@ -55,7 +55,7 @@ committed asset still needs license, provenance, integrity and `origin`.
 UI icons are the exception: no CC-BY (game-icons.net and similar) and no
 agent-drawn SVG unless the lead explicitly allows it for that game or icon set;
 record the permission in the asset provenance. By default use ui-kit glyphs,
-CC0/MIT/ISC sets, or raster generation through the Studio Canvas.
+CC0/MIT/ISC sets, or raster generation through `nt-asset-image-generation`.
 
 For other assets, CC-BY is publishable but attribution-bearing. It may be used during development
 without final credit metadata, but release validation must fail until the asset

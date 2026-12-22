@@ -5,52 +5,45 @@ description: "Generate raster game art after source search, or when explicitly r
 
 # NT Asset Image Generation
 
-Create real raster source art, inspect the result, then hand off accepted work
-through Canvas and `nt-asset-workflow`.
+Search the shared library and free CC0/OFL sources first, unless the user asked
+for generation. Then generate, look at the result, and hand it to
+`nt-asset-workflow`.
 
-## Source And Route
+## Generate
 
-Search the shared library and practical free CC0/OFL sources before generation
-unless the user explicitly directs generation. Record the source decision in
-existing task or game-owned asset notes.
+In Codex, use the built-in image tool. Elsewhere run the Studio command, which
+calls the official Codex CLI in a read-only sandbox on the lead's subscription:
 
-Prefer the available official native image tool. Choose a documented CLI/API
-fallback only when it supplies a needed capability or the native tool is absent;
-follow `references/generation-paths.md`. Preserve the host's permission boundary.
-Use supported transparency when required and inspect its edges; a tool-specific
-opaque-placeholder contract does not prohibit importing a genuine RGBA result.
+```powershell
+node ai_studio/dev_environment/python_run.mjs ai_studio/assets/tools/image/generate/generate.py --prompt "<subject and style>" --ref <style.png> --cut magenta --out tmp/<work>/<name>.png
+```
 
-## Conditional References
+- `--cut magenta|green` asks for a flat key background and removes it; choose the
+  colour the subject does not contain. Without `--cut` the image stays opaque.
+- `--ref` repeats. For a family of icons pass the game's own accepted icon as the
+  style reference and keep the style text word for word the same.
+- An image takes about 40 seconds. Independent ones may run in parallel, two or
+  three at a time.
+- `<name>.png.provenance.json` records the prompt, references, model and hashes.
+- Do not send a raw request with the Codex login token, and do not run an agent
+  CLI with its sandbox or permission checks switched off.
 
-- Tool selection and fallback prerequisites: `references/generation-paths.md`.
-- Prompting, output validation and failed attempts:
-  `references/verification-and-prompts.md`.
-- Batch/sheet work and asset handoff: `references/throughput-and-handoff.md`.
+## Other cutouts
 
-## Verification
+The key matte suits hard edges. The command prints a note when it finds soft
+ones; `ai_studio/assets/tools/image/route/README.md` then says which tool fits
+glow, thin detail, glass or a background without a key colour.
 
-- Use real image generation, not code-drawn SVG/shapes or rasterized substitutes.
-- Inspect the actual image and tool provenance; validate decoding, dimensions,
-  transparency and visual fit. File size alone proves neither origin nor quality.
-- Produce composable runtime parts unless the requested output is a fake shot.
-- Retry with a changed prompt or route only when evidence supports it. Respect
-  the requested scope and spending limits; report unavailable capabilities.
-- Judge assembled game screens with applicable quality evidence before claiming
-  integration; a clean source image only proves the source-art step.
+`ai_studio/assets/tools/image/README.md` lists the rest: region detection and
+slicing for sheets, quantize, denoise and the quality gate.
 
-## Canvas Handoff
+## Game-use rules
 
-Every accepted generation belongs in the task's Canvas project through its
-CLI/ops facade. Reuse the relevant project or create one when none fits.
-Preserve `{origin: "ai", tool, prompt, refs, generated, license}` and source
-integrity in durable provenance. Raw rejects remain in `tmp/`.
-
-Use Canvas's real review states and promotion gates; do not stamp a result as
-accepted or game-ready merely because generation succeeded. Keep valid source
-alpha. If an opaque source needs cleanup, select the matching method from
-`ai_studio/assets/canvas/contracts/alpha-and-cleanup.md`. Canvas AI generation,
-including `alpha-dual-generate`, also requires a permitted generation adapter;
-otherwise generate through the native tool and import the source for preparation.
-
-Report output, tool, visual/technical evidence, Canvas reference and handoff
-status, including failed attempts that affect readiness.
+- Generate the empty frame of a bar and draw the fill in the engine. Keep text
+  and changing content out of slots, panels and buttons.
+- Code-drawn SVG or shapes never replace a raster-art request.
+- Open the result on a dark and a light background, then in the assembled game
+  screen, before calling it ready.
+- Show candidates to the lead on an Artifact page. Generation does not accept an
+  asset: rejects stay in `tmp/`, and an accepted image enters the game with its
+  provenance and license through `nt-asset-workflow`.

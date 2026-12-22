@@ -31,6 +31,8 @@ Pinned dependency versions live in `ai_studio/python/requirements.direct.txt`.
 - `_bridge/` — shared Node plumbing for interpreter resolution, tmp confinement,
   session dirs, and JSON/image helpers. Not a tool itself; imported by the
   per-tool bridges.
+- `generate/` — one raster image through the official Codex CLI, with an optional
+  key cutout and a provenance record.
 - `alpha_matte/` — single-background known-key cutout (path 1): opaque art and
   flat-key holes. `key_matte.py` + the `chroma_key_alpha.py` keying primitive.
 - `alpha_dualplate/` — fractional alpha from an aligned white/black plate pair

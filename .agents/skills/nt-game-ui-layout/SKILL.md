@@ -45,7 +45,7 @@ windows), do not extend that code: report it to the lead.
   scroll or make the content fit.
 - HUD stays inside `ui_metrics()` safe insets and out of portal reserved zones
   (Poki Pill, top-left); one inset conversion, no guessed device margins.
-- UI icons: ui-kit glyphs, CC0/MIT/ISC sets, or Canvas generation. CC-BY and
+- UI icons: ui-kit glyphs, CC0/MIT/ISC sets, or `nt-asset-image-generation`. CC-BY and
   agent-drawn SVG only with the lead's explicit permission for that game or
   icon set; record it in the asset provenance. One symbol, one meaning; an
   action icon shows the action.

@@ -13,8 +13,7 @@
 // recipe.params and one --input-image per ref path (generate_image.py
 // forwards --input-image on BOTH credential paths — gen_codex AND gen_rest).
 //
-// gemini -> shells the agy (Antigravity) CLI per the skill's Path B (references/
-// generation-paths.md): a headless, agentic image-gen call verified by OUTPUT FILE
+// gemini -> shells the agy (Antigravity) CLI: a headless, agentic image-gen call verified by OUTPUT FILE
 // EXISTENCE, never stdout (agy "can be quiet under non-TTY" per the skill notes; gen_both.sh
 // uses the same file-existence check). agy ref support is verified: agy
 // has no image-attach flag, but as a multimodal AGENT it can open/view a local ref file (given
@@ -242,7 +241,7 @@ export async function generateImageGemini({ prompt, refPaths = [], params = {} }
     await runAgy(command, args, AGY_TIMEOUT_MS);
     if (!existsSync(outPath)) {
       throw new Error(
-        `agy produced no output file (expected ${outPath}) — see .codex/skills/nt-asset-image-generation/references/generation-paths.md Path B`,
+        `agy produced no output file (expected ${outPath})`,
       );
     }
     verifyAgyRefProof(outPath, refPaths);

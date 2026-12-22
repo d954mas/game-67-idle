@@ -18,9 +18,8 @@ when needed and load the contract relevant to the request:
 
 Discover unfamiliar commands with `node ai_studio/assets/canvas/cli.mjs`.
 Mutations use the CLI/ops facade and journal, never direct project-file edits.
-For generation, check adapter permissions against
-`.codex/skills/nt-asset-image-generation/references/generation-paths.md`;
-Canvas's legacy generator defaults need the same checks as direct generation.
+Do not generate through Canvas: its adapters send the Codex login token directly
+or run an agent without permission checks. Use `nt-asset-image-generation`.
 Resolve public `canvas://<projectId>[/group/<id>|/element/<id>[/region/<id>]]`
 and private `canvas://game/<gameId>/<projectId>/...` references; private calls
 include `--store game:<gameId>`. Ignore the readable tail after ` — `.
