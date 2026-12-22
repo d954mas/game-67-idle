@@ -169,64 +169,15 @@ class DevApiClient:
             return response
 
     def capture_frame_and_step(self, step_count: int) -> tuple[Any, Any]:
-        """Capture the current framebuffer and then advance manual time atomically.
+        """Capture the current framebuffer, then advance manual time.
 
-        ``capture.frame`` is deferred until a frame is presented. Sending its
-        paired ``time.step`` in the same flush prevents manual-idle deadlocks.
-        The server may emit the two responses in either order.
+        The engine holds one deferred reply at a time, so the step waits for the capture.
         """
         if isinstance(step_count, bool) or not isinstance(step_count, int) or step_count <= 0:
             raise ValueError("step_count must be a positive integer")
-
         with self._exchange_lock:
-            capture_id = str(self.next_request_id)
-            step_id = str(self.next_request_id + 1)
-            self.next_request_id += 2
-            payload = (
-                json.dumps(
-                    {"request_id": capture_id, "method": "capture.frame", "params": {}},
-                    separators=(",", ":"),
-                )
-                + "\n"
-                + json.dumps(
-                    {"request_id": step_id, "method": "time.step", "params": {"count": step_count}},
-                    separators=(",", ":"),
-                )
-                + "\n"
-            ).encode("utf-8")
-            self.file.write(payload)
-            self.file.flush()
-
-            expected_ids = {capture_id, step_id}
-            responses: dict[str, dict[str, Any]] = {}
-            for _ in range(2):
-                response = self._read_response("capture.frame/time.step exchange")
-                if not isinstance(response, dict):
-                    raise DevApiError(
-                        "expected object response during capture.frame/time.step exchange, "
-                        f"got {type(response).__name__}"
-                    )
-                response_id = response.get("request_id")
-                if not isinstance(response_id, str) or response_id not in expected_ids:
-                    raise DevApiError(f"unexpected response id during capture.frame/time.step exchange: {response_id!r}")
-                if response_id in responses:
-                    raise DevApiError(f"duplicate response id during capture.frame/time.step exchange: {response_id}")
-                responses[response_id] = response
-
-            missing_ids = expected_ids.difference(responses)
-            if missing_ids:
-                raise DevApiError(
-                    "missing response ids during capture.frame/time.step exchange: "
-                    + ", ".join(sorted(missing_ids))
-                )
-
-            capture_response = responses[capture_id]
-            step_response = responses[step_id]
-            if capture_response.get("ok") is not True:
-                raise DevApiError(f"capture.frame failed: {capture_response.get('error', capture_response)}")
-            if step_response.get("ok") is not True:
-                raise DevApiError(f"time.step failed: {step_response.get('error', step_response)}")
-            return capture_response.get("result"), step_response.get("result")
+            capture = self.result("capture.frame")
+            return capture, self.result("time.step", {"count": step_count})
 
     def batch_results(self, requests: Iterable[DevApiRequest | tuple[str, dict[str, Any] | None]]) -> list[Any]:
         responses = self.batch(requests)
