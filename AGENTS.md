@@ -142,7 +142,7 @@ heads; source working-tree changes are intentionally not transferred.
   cylinders, or unlit shapes are forbidden for hero objects, vehicles,
   characters, weapons, or environments unless the lead explicitly asked for a
   greybox-only mechanics blockout. Pull ready GLB/texture/audio assets from the
-  shared library or author/adapt them via `nt-blender-production`, and check
+  shared library or author/adapt them in Blender, and check
   live screenshots against existing Studio games before handoff.
 - SVG/vector/procedurally drawn art is a direction mockup only. It never becomes a
   game asset unless the lead explicitly asked for or approved it; real game art

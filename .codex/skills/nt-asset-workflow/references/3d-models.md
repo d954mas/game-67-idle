@@ -7,9 +7,32 @@ node ai_studio/assets/catalog/search.mjs --kind <model|texture|material> --query
 node ai_studio/assets/gallery/pull.mjs --ids <asset-id> --to <game>/assets --apply
 ```
 
-If nothing fits, take a free CC0/OFL source, or make the model through
-`nt-blender-production`. Store an accepted model or texture through intake so
+If nothing fits, take a free CC0/OFL source, or make the model
+in Blender (below). Store an accepted model or texture through intake so
 the next game can reuse it.
+
+## Blender
+
+Build it your own way in headless Blender 5.2; `ai_studio/assets/tools/blender/`
+has optional helpers, and its `production_lessons.md` says what went wrong before.
+
+- Judge the model from the game's camera beside models the game already ships. A
+  `blender_review.json` in the game holds that camera.
+- Before handing it over, run the check. It reports holes, flipped or loose pieces,
+  pivot and export faults; it does not judge looks, so look at the renders too:
+
+```powershell
+node ai_studio/dev_environment/python_run.mjs ai_studio/assets/tools/blender/review.py <model.glb> --no-render
+```
+
+Characters:
+
+- Start from a rigged, professionally made base, and swap the base rather than
+  sculpting a pack mesh. If local fixes damage the whole, rebuild from a clean model.
+- Judge in the game's pose, light and camera, and in motion, not in the bind pose.
+- Keep human proportions; do not enlarge, raise or tilt a face to suit a high camera.
+- A small textured face needs a flat face region, skin color kept in fully transparent
+  texels, and normals bent up and forward so the light does not draw a dark beard.
 
 ## Meshy (paid)
 

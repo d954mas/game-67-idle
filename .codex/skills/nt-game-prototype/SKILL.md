@@ -71,7 +71,7 @@ verify:
 - Reuse matrix and commands: [reuse stack](references/reuse-stack.md).
 - Feature extraction/integration: `nt-game-feature`.
 - Asset search, licensing, and import: `nt-asset-workflow`.
-- 3D modeling, recoloring, and review cards: `nt-blender-production`.
+- 3D modeling and recoloring: the 3D models reference of `nt-asset-workflow`.
 - HUD, windows, and responsive layout proof: `nt-game-ui-layout`.
 - Day-to-day build/test/screenshot loop: `nt-game-iteration`.
 - DevAPI captures and browser verification: `nt-runtime-automation`.

@@ -98,6 +98,25 @@ class Floating(unittest.TestCase):
         self.assertIn("floating", found(contact_check.check(b.to_glb(), floating=True, split_components=True)))
 
 
+class Detached(unittest.TestCase):
+    def merged(self, *boxes):
+        b = G.GlbBuilder()
+        points = np.vstack([box(lo, hi) for lo, hi in boxes])
+        b.add_node("merged", mesh=b.add_mesh("merged", points, np.vstack([FACES + 8 * k for k in range(len(boxes))])))
+        return contact_check.check(b.to_glb(), detached=True)
+
+    def test_loose_piece_inside_one_mesh_is_found_once(self):
+        body = ((-0.5, 1, -0.5), (0.5, 1.7, 0.5))
+        self.assertEqual(found(self.merged(body, ((-0.05, 1.7, -0.05), (0.05, 1.8, 0.05)))), set())
+        loose = self.merged(body, ((-0.05, 1.9, -0.05), (0.05, 2.0, 0.05)), ((-0.05, 2.0, -0.05), (0.05, 2.1, 0.05)))
+        self.assertEqual([(f["check"], f["value"]) for f in loose["findings"]], [("detached", 1)])
+
+    def test_pieces_on_the_floor_and_layers_without_a_body_are_fine(self):
+        self.assertEqual(found(self.merged(((-1, 0, -1), (1, 2, 1)), ((3, 0, 3), (3.2, 0.2, 3.2)))), set())
+        lamps = [((k, 1, 0), (k + 0.2, 1.2, 0.2)) for k in range(4)]
+        self.assertEqual(found(self.merged(*lamps)), set())
+
+
 class FloatingAssemblies(unittest.TestCase):
     def test_table_hovering_with_legs_sunk_into_its_top(self):
         legs = {f"Leg{k}": ((x - 0.04, 1.0, z - 0.04), (x + 0.04, 1.72, z + 0.04))

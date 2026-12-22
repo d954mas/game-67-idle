@@ -28,7 +28,11 @@ from ai_studio.assets.tools.blender.lib import glb as G, rays, report as R  # no
 
 TOOL = "contact_check"
 DEFAULTS = {"contract": None, "floating": False, "floor_y": None, "tolerance": 0.01, "margin": 0.05, "ignore": [],
-            "max_samples": 2000, "split_components": False}
+            "max_samples": 2000, "split_components": False, "detached": False}
+# Shell pairs grow with the square of the count; beyond this the check would take minutes.
+MAX_SHELLS = 400
+# Share of the surface one connected body must hold before the pieces off it count as loose.
+BODY = 0.8
 DOWN = np.array([0.0, -1.0, 0.0])
 SIDEWAYS = (np.array([1.0, 0, 0]), np.array([-1.0, 0, 0]), np.array([0, 0, 1.0]), np.array([0, 0, -1.0]),
             np.array([0, 1.0, 0]))
@@ -322,6 +326,61 @@ def check_floating(parts, opts, out, rows):
                              {"skipped": skipped, "ignore": list(opts["ignore"])}))
 
 
+def _touching(piece, other, tol, max_samples):
+    if not ((other.lo - tol <= piece.hi).all() and (other.hi + tol >= piece.lo).all()):
+        return False
+    if _attached(piece, other, tol, max_samples) or _attached(other, piece, tol, max_samples):
+        return True
+    sink = max(tol, 0.05)
+    gaps = (_gap_below(piece, other, sink, max_samples), _gap_below(other, piece, sink, max_samples))
+    return any(g is not None and g <= tol for g in gaps)
+
+
+def check_detached(glb, opts, out):
+    """Pieces that touch neither the body of the model nor the floor. Works on connected shells, so it
+    sees loose geometry inside one joined mesh and does not care where the whole model stands."""
+    if glb.json.get("skins"):
+        return
+    shells = [p for name, p in pieces(glb, True).items() if not _ignored(name, opts["ignore"])]
+    if len(shells) > MAX_SHELLS:
+        out.append(R.finding("detached", "info", f"{len(shells)} separate shells: too many to look for loose pieces"))
+        return
+    group = list(range(len(shells)))
+
+    def root(k):
+        while group[k] != k:
+            k = group[k]
+        return k
+
+    for i, piece in enumerate(shells):
+        for j in range(i):
+            a, b = root(i), root(j)
+            if a != b and _touching(piece, shells[j], opts["tolerance"], opts["max_samples"]):
+                group[max(a, b)] = min(a, b)
+    floor_y = 0.0 if opts["floor_y"] is None else opts["floor_y"]
+    size, lowest, members = {}, {}, {}
+    for k, piece in enumerate(shells):
+        a, b, c = piece.tris
+        g = root(k)
+        size[g] = size.get(g, 0.0) + float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum())
+        lowest[g] = min(lowest.get(g, np.inf), float(piece.lo[1]))
+        members.setdefault(g, []).append(piece)
+    if not size:
+        return
+    body = max(size, key=size.get)
+    if size[body] < BODY * sum(size.values()):
+        return  # no main body: a layer (glass, glow, trim) or a set of separate things
+    loose = [g for g in size if g != body and lowest[g] > floor_y + opts["tolerance"]]
+    if loose:
+        centres = [_r((np.min([p.lo for p in members[g]], axis=0) + np.max([p.hi for p in members[g]], axis=0)) / 2)
+                   for g in loose]
+        names = sorted({p.name.split("#")[0] for g in loose for p in members[g]})
+        out.append(R.finding("detached", "medium", f"{len(loose)} piece(s) touch neither the rest of the model nor the "
+                             f"floor, in {', '.join(names[:5])}", "move them onto their support; if they hang by "
+                             "design, add the node to contact_check ignore",
+                             {"parts": names[:5], "centres": centres[:5]}, len(loose), 0))
+
+
 def check(path_or_glb, **options):
     opts = R.resolve_options(TOOL, DEFAULTS, overrides=options)
     try:
@@ -334,7 +393,7 @@ def check(path_or_glb, **options):
     if isinstance(contract, (str, Path)):
         contract = R.guarded(findings, "contract file", lambda: json.loads(Path(opts["contract"]).read_text(
             encoding="utf-8")))
-    if contract is None and not opts["floating"]:
+    if contract is None and not opts["floating"] and not opts["detached"]:
         findings.append(R.finding("contract", "info", "no contract and no --floating: nothing measured",
                                   "pass --contract contacts.json or --floating"))
     if contract is not None:
@@ -342,6 +401,8 @@ def check(path_or_glb, **options):
     floating = []
     if opts["floating"]:
         R.guarded(findings, "floating", check_floating, parts, opts, findings, floating)
+    if opts["detached"]:
+        R.guarded(findings, "detached", check_detached, glb, opts, findings)
     metrics = {"parts": len(parts), "contacts": rows, "floating": floating}
     shown = {k: v for k, v in opts.items() if k != "contract"}
     shown["contract"] = str(opts["contract"]) if isinstance(opts["contract"], (str, Path)) else bool(contract)
@@ -352,6 +413,8 @@ def _configure(parser):
     parser.add_argument("models", nargs="+", help="GLB files")
     parser.add_argument("--contract", help="contact contract JSON")
     parser.add_argument("--floating", action="store_true", default=None, help="find parts hanging in the air")
+    parser.add_argument("--detached", action="store_true", default=None,
+                        help="find pieces, inside joined meshes too, that touch neither the model nor the floor")
     parser.add_argument("--floor-y", type=float, help="floor height (default: contract floor_y, else 0)")
     parser.add_argument("--tolerance", type=float, help="floating gap tolerance in metres (default 0.01)")
     parser.add_argument("--margin", type=float, help="negative-control shift past the window (default 0.05)")

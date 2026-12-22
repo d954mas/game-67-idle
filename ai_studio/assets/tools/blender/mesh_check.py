@@ -44,6 +44,8 @@ SEVERITY = {
 # an edge (box flaps, trim on a panel) are common in game props and render fine.
 SEVERITY["auto_volume"] = {**SEVERITY["volume"], "non_manifold": "low", "touching": "info"}
 SAMPLES = 5
+# Largest opening, as a share of its shell's area, that reads as a hole rather than an open form.
+PIERCED = 0.2
 
 
 def _r(point):
@@ -128,13 +130,38 @@ def inward_faces(points, faces, component, closed, limit):
 
 
 def _inside_rest(t, k):
-    """Whether shell k lies inside the rest of its part: an inward-facing shell there is a cavity."""
+    """Whether shell k lies wholly inside the rest of its part: an inward-facing shell there is a
+    cavity. One that sticks out is a flipped piece sunk into its neighbour."""
     rest = t["faces"][t["component"] != k]
     if not len(rest):
         return False
-    probe = t["points"][t["faces"][t["component"] == k][0, 0]][None]
-    return bool(rays.crossings(probe, np.array([0.3, 0.9, 0.1]) / np.linalg.norm([0.3, 0.9, 0.1]),
-                               rays.triangles(t["points"], rest))[0] % 2)
+    probe = t["points"][np.unique(t["faces"][t["component"] == k])]
+    probe = probe[::max(1, len(probe) // 64)]
+    return bool((rays.crossings(probe, np.array([0.3, 0.9, 0.1]) / np.linalg.norm([0.3, 0.9, 0.1]),
+                                rays.triangles(t["points"], rest)) % 2).all())
+
+
+def pierced_shells(t):
+    """Per face: it belongs to a shell that is closed but for small openings. Openings are measured
+    one by one, so a tube open at both ends, like a card, cloth or a box without a side, is an open form."""
+    points, faces, component = t["points"], t["faces"], t["component"]
+    n = len(t["component_open"])
+    area = 0.5 * np.linalg.norm(np.cross(points[faces[:, 1]] - points[faces[:, 0]],
+                                         points[faces[:, 2]] - points[faces[:, 0]]), axis=1)
+    edges = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    owner = np.repeat(component, 3)
+    size = len(points)
+    rim = np.isin(edges.min(axis=1) * size + edges.max(axis=1),
+                  t["boundary"].min(axis=1) * size + t["boundary"].max(axis=1))
+    edges, owner = edges[rim], owner[rim]
+    loop = M.face_components(np.c_[edges, edges[:, 1]], size)
+    count = int(loop.max()) + 1 if len(loop) else 0
+    swept = 0.5 * np.cross(points[edges[:, 0]], points[edges[:, 1]])
+    opening = np.linalg.norm(np.stack([np.bincount(loop, swept[:, k], count) for k in range(3)], axis=1), axis=1)
+    shell = np.zeros(count, np.int64)
+    shell[loop] = owner
+    missing = np.bincount(shell, opening, n)
+    return (t["component_open"] & (missing < PIERCED * np.bincount(component, area, n)))[component]
 
 
 def _double_sided(glb, part, option):
@@ -448,6 +475,17 @@ def check_part(group, opts):
     level = winding_severity(share, inside_out and not surface)
     impact = f"culling changes {100 * share:.1f}% of its silhouette from game-like views"
     row["culled_silhouette_pct"] = round(100 * share, 2)
+    hole = pierced_shells(t) & ~suspect & ~degenerate if t["boundary_edges"] and profile == "surface" and not (
+        surface or double) else np.zeros(len(wf), bool)
+    seen = culled_share(wp, wf, hole, t["component"], grid=120)
+    row["hole_silhouette_pct"] = round(100 * seen, 2)
+    if seen > 0:
+        findings.append(R.finding(
+            "hole", winding_severity(seen, False), f"{name}: a nearly closed shell has an opening the camera looks "
+            f"into; {100 * seen:.2f}% of the silhouette shows through", f"fill the hole on {name}, or declare the part "
+            "with --profile surface if it is meant to be open",
+            {**where, "shell_centres": [_r(wp[wf[t["component"] == k].reshape(-1)].mean(0))
+                                        for k in np.unique(t["component"][hole])[:SAMPLES]]}, round(100 * seen, 2), 0))
     if len(miswound):
         findings.append(R.finding(
             "miswound", level, f"{name}: {len(miswound)} edges where neighbouring faces wind the same way "

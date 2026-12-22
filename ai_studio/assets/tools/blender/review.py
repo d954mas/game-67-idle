@@ -47,7 +47,7 @@ DEFAULT_VIEWS = ("front", "right", "three_quarter")
 OPTIONS = {"views": None, "passes": None, "size": 768, "light": "studio_hdr", "game_camera": None,
            "turntable": 0, "beside": [], "lineup_views": None, "animation": None, "time": 0.0,
            "pose_views": None, "max_poses": 4, "filmstrip": 8, "max_filmstrips": 3, "pose_size": 384, "profile": None, "pivot": None, "contacts": None,
-           "floating": False, "clip_model": None, "game_crop": None, "model_scale": None, "atlas": None,
+           "floating": None, "clip_model": None, "game_crop": None, "model_scale": None, "atlas": None,
            "tint": None, "shipped": None}
 PATH_OPTIONS = ("contacts", "clip_model", "game_crop", "atlas")
 RENDER_OPTIONS = ("views", "passes", "size", "light", "game_camera", "turntable", "beside",
@@ -241,9 +241,11 @@ def run_checks(model, opts, config):
         reports.append(R.make_report("clip_check", model, [R.finding(
             "clip_only", "info", "animation-only file: nothing to pose or render",
             hint="pass --clip-model <model.glb> to check these clips on a body")]))
-    if opts.contacts or opts.floating:
+    # Loose pieces are looked for by default; a preset's `"floating": false` turns that off.
+    detached = has_mesh and opts.floating is not False
+    if opts.contacts or opts.floating or detached:
         reports.append(contact_check.check(glb, **tool_options(
-            "contact_check", config, contract=opts.contacts, floating=opts.floating)))
+            "contact_check", config, contract=opts.contacts, floating=opts.floating, detached=detached)))
     if animated and (skinned or clip_model):
         reports.append(clip_check.check(glb, **tool_options("clip_check", config, model=clip_model)))
     return reports
@@ -595,7 +597,8 @@ def parser():
     p.add_argument("--profile", help="mesh_check profile: auto (default), volume or surface")
     p.add_argument("--pivot", help="glb_check pivot rule: floor, floor-center, center, top or any")
     p.add_argument("--contacts", help="contact_check contract JSON")
-    p.add_argument("--floating", action="store_true", help="look for parts hanging in the air")
+    p.add_argument("--floating", action="store_true", help="also require every mesh node to stand on the floor or on "
+                        "another node (pieces loose from the model are always reported)")
     p.add_argument("--clip-model", help="model GLB to play this clip-only GLB on")
     p.add_argument("--config", help="JSON option overrides, flat or {tool name: {option: value}}")
     p.add_argument("--preset", help=f"use this preset file instead of the nearest {PRESET_NAME}")

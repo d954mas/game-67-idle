@@ -13,9 +13,7 @@ Top-level groups:
   `alpha_matte`, `alpha_dualplate`, `route`, over a shared `_bridge`), used by
   agents. Older source-sheet, crop, and review tools stay
   in place until replaced stage by stage.
-  Blender scene work routes through `tools/blender/`, whose feedback loop keeps
-  technical integrity, art-direction fidelity, completion, and evidence
-  freshness as separate fail-closed gates.
+  Blender scene work uses `tools/blender/`: optional helpers and advisory model checks.
 - `fonts/`: shared OFL fonts that games build from; see `fonts/README.md`.
 - `style_lock/`: game-owned operational art-direction schema, validator
   and example.

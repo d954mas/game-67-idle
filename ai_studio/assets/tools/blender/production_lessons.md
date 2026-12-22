@@ -200,11 +200,8 @@ not appear in Studio files is named by a short description instead.
   had been written by Python on Windows, which writes CRLF, while the repositories store and
   check out LF (`.gitattributes eol=lf`); every recorded hash was of bytes no clone would ever
   have.
-- **Tip:** Hash text files by their LF content (replace `
-` with `
-` before hashing), or
-  hash only after a fresh checkout. Binary assets hash as they are.
-
+- **Tip:** Hash text files by their LF content (turn CRLF into LF before hashing), or hash only
+  after a fresh checkout. Binary assets hash as they are.
 
 ### 16. Every game rewrote the same plumbing
 - **What happened:** Six games hold about 900 `bpy` scripts: ~320 own render setups, ~115 GLB
@@ -230,9 +227,8 @@ not appear in Studio files is named by a short description instead.
 - **What happened:** The six-stage fail-closed gate was used by four games until late October;
   the two newest Blender-heavy games never called it and wrote their own fast checks. The
   vertex-colour bake, with a one-line CLI and an add-on, stayed in steady use.
-- **Tip:** Reach for the one-command `review.py`; keep the full gate (below in the README) for
-  hero or named-reference scenes where fresh-hash evidence matters.
-- **Tools:** `review.py`, `gate.py`.
+- **Tip:** Reach for the one-command `review.py`; the staged gate has been removed.
+- **Tools:** `review.py`.
 
 ### 19. What worked for speed
 - One script per prop (250–350 lines, flat-matte, low-poly) on shared helpers shipped fast.
@@ -242,47 +238,20 @@ not appear in Studio files is named by a short description instead.
 - **Evidence:** tram game (private): tools/blender_district_barrier/;
   co-op jam game (private): design/knowledge/character-modeling-guide.md; runner game (private) design/knowledge/evidence/gem-model-v002/README.md.
 
-## Full-gate incidents
+## Architecture and materials
 
-The full gate in the README (Stages 0–6) grew out of these architecture-scene
-incidents. They stay as regression examples for that gate.
+Three rounds of one city square passed every technical check and were still rejected on sight.
 
-### Incident Regression — City Square M02 v002
-
-This pipeline exists because M02 v002 passed a render/count/modifier-order
-check while deeper inspection found 208 degenerate faces after bevel, 76 open
-boundary edges across volumetric arch pieces, six dirty modifier stages, 13
-bevel policies, and a dormer visually overlaid on the roof.
-
-`blender_scene_audit.py` reproduces that failure and returns `block`. Keep this
-scene report as a regression example; never weaken the gates merely to make the
-old artifact pass.
-
-### Incident Regression — City Square M02 v004 r15
-
-M02 v004 r15 had assigned material families and Noise/Bump nodes, but the Pale
-Ochre facade still read as a uniform fill in the master frame. A roof-focused
-review packet omitted a fitted facade material view and a dedicated material
-review lane, so `QART_001` and `QASSET_002` were incorrectly reported as pass.
-
-Keep the M02 v004 gate regression: it must require explicit material-surface
-and material-scale art checks, fitted facade and colored-oblique renders, a
-distinct material reviewer with named claims, and evidence-bearing quality
-records. Technical shader construction cannot substitute for visual proof.
-
-### Incident Regression — City Square M02 v004 r16
-
-M02 v004 r16 passed topology and three independent report lanes, but the lead
-still found two visible failures: the side roof read as disconnected planes and
-the plaster/stone response disappeared in the approved master frame. The full-
-depth roof had preserved a shallow front-only ridge position, leaving one rear
-plane visually dominant from three-quarter views. The material reviewer judged
-close-up construction without separately proving master, 640-pixel and
-front-versus-side consistency.
-
-Keep this regression fail-closed. A completed architectural roof needs dedicated
-left/right colored side evidence and explicit reviewer claims for continuous
-side planes plus intact eave/ridge read. Finished facade materials need fitted,
-oblique, master-crop and 640-crop evidence, with explicit claims for target-
-camera visibility and front/side consistency. A close-up PASS cannot override a
-flat target frame, and a watertight roof cannot override a broken silhouette.
+- **Hidden modifier damage:** bevels after booleans left 208 zero-area faces and 76 open edges the
+  final render did not show. Cut with one watertight profile that passes fully through the wall,
+  avoid tangent rectangle-plus-ellipse cutters, and run `blender_scene_audit.py` when they stack.
+- **Buildings must read as built:** check that parts carry each other (threshold, jamb, arch;
+  console, slab, post, rail), that rails and rows end on purpose, and that dormers cut the roof
+  instead of hiding a collision from one camera.
+- **Look from the side:** a roof was right from the front and fell apart into separate planes at
+  three-quarter view.
+- **Assigned is not visible:** plaster and stone had shader nodes yet read as a flat fill at the game
+  camera. Judge a material in neutral light up close, at an angle, and at gameplay size.
+- **Transparent parts** need a coloured angled view: opaque wedges, sorting splits and black voids
+  do not show in clay or from the front.
+- **A dark patch is not proof of a hole:** confirm it from a second view or with a check.

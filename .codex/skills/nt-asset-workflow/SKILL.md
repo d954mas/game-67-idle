@@ -1,6 +1,6 @@
 ---
 name: nt-asset-workflow
-description: "Source, import, prepare, promote, or validate game assets and licenses through the Studio asset library. Use for asset manifests and viewer workflows."
+description: "Source, model in Blender, import, prepare, promote, or validate game assets and licenses through the Studio asset library. Use for asset manifests and viewer workflows."
 ---
 
 # NT Asset Workflow
@@ -24,8 +24,8 @@ and engine integration distinct. Choose the work needed for the requested target
 
 ## Conditional References
 
-- Models and textures: reuse, paid generation, conversion, seam checks, engine
-  loading: `references/3d-models.md`.
+- Models and textures: reuse, modeling and checking in Blender, paid
+  generation, conversion, seam checks, engine loading: `references/3d-models.md`.
 - Character clips and retargeting: `references/animation.md`.
 - License decisions, credit, paid or account-gated files:
   `references/restricted-assets.md` before moving binaries.

@@ -7,7 +7,7 @@ Humanoid skeletal clips for a game character: walk, jump, punch, wave, idle.
 1. Library first: `node ai_studio/assets/catalog/search.mjs --query "<action> animation" --json`.
    Mixamo-skeleton packs cover most locomotion and combat basics.
 2. A gap the library cannot fill is authored in Blender on the character's own
-   rig, through `nt-blender-production`.
+   rig.
 
 ## Retarget and check
 

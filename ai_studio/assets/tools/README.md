@@ -38,5 +38,5 @@ model, or checking a texture. They are not a separate top-level asset group.
   and writes GLB without Blender and holds `bpy` scene, export and palette
   helpers; `mesh_check.py`, `glb_check.py`, `contact_check.py` and
   `clip_check.py` are advisory checks with an opt-in `--strict` gate. Also holds
-  `vertex_color_bake.py` (palette-atlas colour into `COLOR_0`), the optional
-  fail-closed gate for hero scenes, and `production_lessons.md`.
+  `vertex_color_bake.py` (palette-atlas colour into `COLOR_0`) and
+  `production_lessons.md`.

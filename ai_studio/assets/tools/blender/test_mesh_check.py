@@ -56,6 +56,20 @@ class MeshCheck(unittest.TestCase):
         self.assertEqual(len(opening), 1)
         self.assertEqual(opening[0]["centre"], [0.5, 0.5, 1.0])
 
+    def test_visible_hole_in_a_closed_shape(self):
+        top = next(k for k, f in enumerate(FACES) if (CUBE[f][:, 1] == 1).all())
+        self.assertIn("hole", serious(mesh_check.check(scene(np.delete(FACES, top, 0)))))
+        bottom = next(k for k, f in enumerate(FACES) if (CUBE[f][:, 1] == 0).all())
+        self.assertNotIn("hole", checks(mesh_check.check(scene(np.delete(FACES, bottom, 0)))))
+        tube = [f for f in FACES if not (CUBE[f][:, 1] == CUBE[f][0, 1]).all()]
+        self.assertNotIn("hole", checks(mesh_check.check(scene(np.array(tube)))))
+
+    def test_flipped_piece_sunk_into_its_neighbour_is_not_a_cavity(self):
+        for shift, expected in ((0.7, "inverted_shell"), (0.25, "cavity")):
+            piece = CUBE * 0.5 + [shift, 0.25, 0.25]
+            report = mesh_check.check(scene(np.vstack([FACES, FACES[:, ::-1] + 8]), np.vstack([CUBE, piece])))
+            self.assertIn(expected, checks(report))
+
     def test_inside_out_cube(self):
         self.assertIn("inside_out", checks(mesh_check.check(scene(FACES[:, ::-1])), "high"))
 
