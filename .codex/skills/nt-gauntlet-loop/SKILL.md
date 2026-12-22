@@ -24,7 +24,7 @@ applicable project rules, owned scope, and evidence required. Preserve this
 working state across context resets; recover missing constraints before
 continuing.
 
-Never invoke ultracode or a GSD workflow as part of this skill.
+Never invoke ultracode as part of this skill.
 
 ## Choose the work split
 

@@ -16,6 +16,8 @@ Collect runtime evidence or maintain helpers in `ai_studio/runtime_automation/`.
   frame sync, and capture flow.
 - `references/visual-qa-checklist.md`: only when the task asks for visible
   runtime evidence; quality acceptance rules live in `ai_studio/quality/`.
+- [GPU measurements](../../../.codex/skills/nt-runtime-automation/references/gpu-measurements.md): read before measuring or
+  reporting GPU pass times, GL call counts, upload sizes or bandwidth.
 - [Game video capture](../../../.codex/skills/nt-runtime-automation/references/game-video-capture.md): native audiovisual
   recording, decoded-media checks, and draft/master acceptance.
 
@@ -30,14 +32,6 @@ Use observe -> act -> `frame.wait` -> observe. Wrap interactive injection
 put synthetic input in a non-primary slot. Capture after the state is stable.
 Inspect screenshots and relevant runtime state before claiming the behavior.
 Report evidence paths, failures, and coverage gaps.
-
-## Native GPU measurements
-
-Trace each reported metric from its DevAPI field to the engine timer or counter and its draw boundaries. Keep the scope, units and raw field name with the samples. A whole-frame GPU query cannot establish the absolute cost of a single pass. When a host returns the last resolved pass time, accept it only when its sample sequence advances. Treat unsupported, stale and missing results as unavailable.
-
-Validate a new pass timer with a matching run that omits just the draws inside its scope. The segment should approach its empty cost while the frame still includes other work. Compare equal simulation steps, camera, resolution, census and poses on the verified adapter. Record binary and pack identity, warm-up and capture mode. Repeat timing comparisons in both orders and report the spread.
-
-Use a separate frame capture to count actual GL calls and inspect their draw ranges, buffers and upload sizes. Check frame identity, trace coverage and overflow before summing. Label submitted upload bytes, calculated payload sizes and hardware memory traffic separately. Report DRAM bandwidth only when an appropriate hardware counter supplies the bytes and the measurement interval.
 
 ## Boundaries
 

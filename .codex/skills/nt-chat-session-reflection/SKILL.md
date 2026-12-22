@@ -19,6 +19,8 @@ the question; follow links or inspect specific tasks only when needed.
   crossings. Use `--transcript <path>` for another explicitly selected session.
 - For a non-Codex harness, use
   `node ai_studio/core_harness/profiling/status.mjs --verbose` and report coverage.
+- For a trend across sessions (iteration cost, noisiest commands), run
+  `node ai_studio/core_harness/profiling/iteration_report.mjs --since 7d`.
 - Inspect relevant task logs, validation output, diffs, screenshots, and
   conversation context to connect events to the resulting work.
 
