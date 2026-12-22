@@ -43,9 +43,7 @@
   },
   "manuals": {
     "install": "features/game-state/INSTALL.md",
-    "contract": "features/game-state/references/contract.md",
-    "workflow": "features/game-state/references/workflow.md",
-    "review": "features/game-state/references/review.md"
+    "contract": "features/game-state/references/contract.md"
   },
   "outputs": [
     "<id>_state.h",

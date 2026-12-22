@@ -49,9 +49,7 @@ version. Edit the game's Lua catalog directly; the game build validates it.
 
 ## Routing
 
-- Contract, save envelope, DevAPI, and domain actions:
+- Contract, save envelope, migrations, DevAPI, domain actions, and tests:
   `features/game-state/references/contract.md`.
-- Schema workflow and migrations: `features/game-state/references/workflow.md`.
-- Review checklist: `features/game-state/references/review.md`.
 - Runtime proof: `nt-runtime-automation`.
 - Acceptance evidence: `ai_studio/quality/README.md`.

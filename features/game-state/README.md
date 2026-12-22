@@ -96,8 +96,6 @@ features/game-state/
     game_storage_web.c
   references/
     contract.md
-    workflow.md
-    review.md
   scripts/
     generate_state.py
     generate_state_test.py

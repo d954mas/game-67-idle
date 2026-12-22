@@ -23,14 +23,18 @@ paths in `reserved`; strings require `max_length`, and lists/maps require
 
 `u32` fields declare integer `default`, `min`, and `max` within
 `0..4294967295`. They use `uint32_t` in C and an exact JSON number on the wire;
-strings, fractions, negative values, and overflow are rejected.
+strings, fractions, negative values, and overflow are rejected. Other integers
+and enums reject fractions too.
+
+Do not put state with different owners into one fragment.
 
 Schema v2 has one bounded aggregate extension: a fragment may declare one
 top-level `list<Object>` whose object type declares exactly one nested
 `list<Object>`. Both lists require `max_count` and a non-empty `order_by` over
 canonical primitive fields. The generated state uses separate fixed pools;
 the nested pool stores only an internal parent index, while JSON/DevAPI nests
-children under their parent. Every aggregate object field is required during
+children under their parent. The nested `max_count` is the budget for all
+parents together, not for each. Every aggregate object field is required during
 parse. Deeper recursion, heap-backed state, type reuse as a map, and multiple
 aggregate roots are rejected. Removed fields remain in the owning fragment or
 type `reserved` list.
@@ -195,19 +199,31 @@ Load and reset emit `REPLACE` with a null fragment id.
 
 ## Dirty State, Migrations, And Actions
 
-Mark dirty only after a validated mutation reaches live state. Autosave runs at
+Validate a mutation on a copy, then replace the live fragment, so a failed one
+changes nothing. Mark dirty only after a validated mutation reaches live state. Autosave runs at
 a frame boundary with debounce and maximum-interval limits. Clear dirty only
 after durable save; retain it after failure. Web builds synchronously flush on
 visibility/pagehide events.
 
 Per-fragment migrations transform a copy from vN to vN+1 before current-schema
 parsing. They must not call domain actions or depend on network, wall-clock
-time, live balance, or mutable external data. Moving shipped data between
+time, live balance, or mutable external data; a constant a migration needs is
+copied into it with its version. Each renamed, deleted, or moved field gets a
+migration and a fixture. Moving shipped data between
 fragments requires incrementing `GAME_SAVE_DOC_VERSION` and adding a
 document-level migration over raw `features`. A clean break is valid only
 before shipped saves and must explicitly accept data loss.
 
 Generated state stores and serializes data. Gameplay rules belong in
-hand-written domain actions. Raw `game.state.*` mutations are for debug/editor
-overrides, fixtures, and targeted tests; gameplay and bots should prefer
-semantic actions.
+hand-written domain actions, including uniqueness and ownership across objects;
+gameplay and UI never write generated fields directly. Raw `game.state.*`
+mutations are for debug/editor overrides, fixtures, and targeted tests; gameplay
+and bots should prefer semantic actions.
+
+Refer to an owned object by its id, never by its place in a list, and check that
+the object still exists: an equipped item must be in the inventory.
+
+## Tests
+
+Tests never touch the player's real save. Cover a restart: save, initialize
+again, load.
