@@ -55,7 +55,7 @@ include(cmake/GameTests.cmake)
 if(GAME_DEVAPI_ENABLED)
     target_sources(${GAME_TARGET} PRIVATE "${GAME_STATE_SRC}/game_save_devapi.c")
     if(EMSCRIPTEN)
-        target_link_libraries(${GAME_TARGET} PRIVATE nt_devapi_default nt_http nt_platform_web nt_ui)
+        target_link_libraries(${GAME_TARGET} PRIVATE nt_devapi_default nt_devapi_web nt_http nt_platform_web nt_ui)
     else()
         target_link_libraries(${GAME_TARGET} PRIVATE
             nt_devapi_default nt_devapi_net nt_fs nt_http_stub nt_platform nt_ui)
