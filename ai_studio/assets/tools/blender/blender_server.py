@@ -43,10 +43,9 @@ SOURCE = Path(__file__).resolve()
 STATE = Path("tmp") / "blender_server.json"
 LOCK = Path("tmp") / "blender_server.lock"
 SERVER_LOG = Path("tmp") / "blender_server.log"
-# An idle server answers in a millisecond, but it resets the scene right after replying to the
-# previous job (30-60 ms), so a tighter ping would send back-to-back jobs to a cold Blender.
 PING_SECONDS = 0.5
-# Before replacing a server, give a slow scene reset ample time to finish.
+# A server resets its scene right after replying to a job: 30-60 ms, but over 0.5 s on a loaded
+# machine. The lock holder waits this long before running cold or replacing the server.
 HUNG_SECONDS = 5.0
 CONNECT_SECONDS = 0.2
 WATCHDOG_MARGIN = 2.0
@@ -261,7 +260,7 @@ def try_run(blender, script, script_args=(), log=None, timeout=3600, quiet=False
 def _run_locked(state, root, blender, script, script_args, log, timeout, quiet):
     started = time.monotonic()
     try:
-        if not _request(state, {"op": "ping"}, PING_SECONDS).get("ok"):
+        if not _request(state, {"op": "ping"}, HUNG_SECONDS).get("ok"):
             return None
     except (OSError, ValueError):
         return None
