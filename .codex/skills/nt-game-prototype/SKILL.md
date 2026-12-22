@@ -5,73 +5,63 @@ description: "Build a new playable game prototype fast at Studio visual quality 
 
 # NT Game Prototype
 
-Build playable prototypes quickly without dropping below the Studio's visual or
-architectural bar. The reuse and no-primitives rules in `AGENTS.md` ("Hard
-Invariants") apply in full; this skill says how to meet them.
+The reuse and no-primitives rules in `AGENTS.md` ("Hard Invariants") apply in full;
+this skill says how to meet them.
 
-## 1. Audit before writing code
+## Before code
 
-Read the [reuse stack](references/reuse-stack.md): it names the owner to reuse
-for each need and ends with a two-minute discovery checklist. Then:
+- Read the lead's decisions about similar games: agent memory, and
+  `design/knowledge/` of the closest sibling. Do not repeat what was rejected.
+- Open one or two runtime screenshots of that sibling and its `dependencies.json`:
+  they set the visual bar and the module list.
+- Search the asset library for every hero model, texture, icon and sound. Agree with
+  the lead what to do about hero art it lacks.
+- Keep private game names, paths and evidence out of tracked Studio files.
 
-- Take the visual bar from the most mature sibling game: its
-  `dependencies.json`, lighting stack, HUD theme and runtime screenshots.
-- Check `features/README.md` for shared modules and
-  `ai_studio/feature_testing/consumer/src/features/` for copyable references.
-- Search the shared asset library before making anything:
-  ```powershell
-  node ai_studio/assets/catalog/search.mjs --query "<need>" --kind model --json
-  node ai_studio/assets/gallery/pull.mjs --ids <asset-id> --to <game>/assets --apply
-  ```
+## Starting base
 
-## 2. Pick the starting base
+Prefer a derivative of the game whose 3D look, lighting or HUD is closest; ask the
+lead which one when it is unclear:
 
-- **Prefer an existing visual stack.** When the prototype shares the 3D
-  presentation, shaders, lighting or HUD style of a private game, derive from it:
-  `node games/new_game.mjs --from games/private/<source-id> --id <new-id> --visibility private --require-visibility`.
-  Ask the lead which game to use when it is unclear, or port its proven
-  render/lighting/UI shell before building gameplay.
-- **Use the blank starter (`templates/template`) only when the architecture
-  genuinely differs.** Even then install `ui-kit`, `shader-programs`,
-  `shadow-cascades` and `audio-core` from the start, plus `box3d` when rigid
-  bodies are core.
-- Always confirm public or private visibility with `--require-visibility`.
+```powershell
+node games/new_game.mjs --from games/private/<source-id> --id <new-id> --visibility private --require-visibility
+```
 
-## 3. Fast playable slice loop
+Use the blank starter (`--template template`) only when the architecture genuinely
+differs, and install the modules below from the start.
 
-1. **Lock the visual direction early:** capture a first scene frame (or a cheap
-   fake shot) with real meshes, shadows, grading and a `ui-kit` HUD before
-   expanding content tables or secondary menus.
-2. **One tight loop first:** the first 30 seconds -> tactile feedback -> reward
-   -> first upgrade -> immediate power jump, before adding extra zones.
-3. **Iterate fast** through `nt-game-iteration`: `core` tests for math and saves,
-   a live run and screenshots for visuals and feel, and
-   `node tools/build_web.mjs --preset wasm-debug --preview` for browser checks.
+## What to reuse
 
-## 4. Visual gate before handoff
+| Need | Take |
+| --- | --- |
+| Models, textures, icons, sounds | `node ai_studio/assets/catalog/search.mjs --query "<need>" --kind <model\|texture\|audio> --json`, then `node ai_studio/assets/gallery/pull.mjs --ids <id> --to <game>/assets --apply`; licenses and own models: `nt-asset-workflow` |
+| Mesh rendering | engine `nt_mesh_renderer`, `nt_skinned_mesh_renderer` with `nt_mesh_comp`, `nt_transform_comp`, `nt_material_comp` |
+| Light, shadows, color grading | `features/shader-programs`, `features/shadow-cascades`, `features/graphics-quality`, and the sibling game's scene lighting |
+| HUD, windows, world labels | `features/ui-kit`, `features/scenes-core`, `nt_text_renderer`; layout: `nt-game-ui-layout` |
+| Rigid bodies, debris | `features/box3d` |
+| Sound and music | `features/audio-core` |
+| Saves | `features/game-state` |
+| Items, currencies, progression | `features/items-core`, `features/progression-core`, `features/game-events` |
+| Languages and fonts | `features/localization` with real TTF fonts |
+| Portals and web | `features/platform-sdk`; browser check: `node tools/build_web.mjs --preset wasm-debug --preview` |
 
-Inspect live screenshots (desktop, plus portrait phone for web targets) and
-verify:
+`features/README.md` lists the rest.
 
-- Hero objects, props and world geometry are real sourced or Blender GLB meshes,
-  unless the lead asked for a greybox.
-- Shadows, hemisphere/rim lighting, color grading and grounded contact are
-  visibly active.
-- HUD and windows run on `features/ui-kit` with readable text in real fonts,
-  proper icons and clear portal reserved zones (e.g. Poki Pill top-left).
-- Hits, UI and world actions have sound when the genre needs it.
-- WebGL2 loads with zero console or runtime errors.
-- Side by side with the lead's references and existing Studio games, the frame
-  belongs to the same visual quality tier. If it looks like programmer art, fix
-  the visual stack or ask the lead which game or art kit to reuse; never hand off
-  an ugly build as finished.
+## Order
 
-## Routing
+1. First frame: real meshes, shadows, grading and a `ui-kit` HUD, or a cheap fake
+   shot, before content tables and secondary menus.
+2. One short playable loop of this game, with sound and feedback, before more content.
+3. Everyday edits and checks: `nt-game-iteration`.
 
-- Reuse matrix and commands: [reuse stack](references/reuse-stack.md).
-- Feature extraction/integration: `nt-game-feature`.
-- Asset search, licensing, and import: `nt-asset-workflow`.
-- 3D modeling and recoloring: the 3D models reference of `nt-asset-workflow`.
-- HUD, windows, and responsive layout proof: `nt-game-ui-layout`.
-- Day-to-day build/test/screenshot loop: `nt-game-iteration`.
-- DevAPI captures and browser verification: `nt-runtime-automation`.
+## Before showing it
+
+Look at live screenshots, portrait phone too when the game targets phones, beside
+the lead's references and the Studio's finished games:
+
+- hero objects and the world are real models, grounded by shadows and lighting;
+- text is readable, and the HUD leaves the portal's reserved zones free;
+- a web build runs without console errors.
+
+If the frame looks like programmer art, fix it or ask the lead which game or kit to
+reuse; do not hand it over as finished.
