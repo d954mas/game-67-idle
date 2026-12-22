@@ -1,15 +1,18 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { __promoteAssetToGameForTest, __withPromotionLockForTest } from "../ops/asset_promotion.mjs";
 
 const [mode, root, ...args] = process.argv.slice(2);
 
 if (mode === "lock") {
-  const [gameId, holdMs, staleMs] = args;
+  const [gameId, holdMs, staleMs, name] = args;
+  const record = (event) => appendFileSync(join(root, "lock-events.log"), `${name} ${event}\n`);
   await __withPromotionLockForTest(root, gameId, async () => {
-    process.stdout.write(`acquired ${Date.now()}\n`);
+    record("acquired");
+    process.stdout.write("acquired\n");
     await new Promise((resolveWait) => setTimeout(resolveWait, Number(holdMs)));
-    process.stdout.write(`released ${Date.now()}\n`);
+    record("releasing");
   }, { staleMs: Number(staleMs), retryTotalMs: 3000, retryIntervalMs: 20 });
 } else if (mode === "crash-after-destination" || mode === "crash-after-prepared-cleanup") {
   const [projectId, elementId, metadataPath, lockPath] = args;

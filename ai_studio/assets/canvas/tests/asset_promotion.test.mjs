@@ -344,22 +344,19 @@ test("cross-process game lock keeps a live holder past the stale threshold", asy
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const helper = fileURLToPath(new URL("./promotion_process_fixture.mjs", import.meta.url));
   const env = { ...process.env, CANVAS_LOCAL_CACHE_ROOT: join(root, "cache") };
-  const first = spawn(process.execPath, [helper, "lock", root, "demo-game", "500", "100"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const first = spawn(process.execPath, [helper, "lock", root, "demo-game", "500", "100", "first"], { env, stdio: ["ignore", "pipe", "pipe"] });
   let firstOutput = "";
   first.stdout.setEncoding("utf8");
   first.stdout.on("data", (chunk) => { firstOutput += chunk; });
   while (!firstOutput.includes("acquired")) await new Promise((resolveWait) => setTimeout(resolveWait, 10));
 
-  const second = spawn(process.execPath, [helper, "lock", root, "demo-game", "0", "100"], { env, stdio: ["ignore", "pipe", "pipe"] });
-  let secondOutput = "";
-  second.stdout.setEncoding("utf8");
-  second.stdout.on("data", (chunk) => { secondOutput += chunk; });
+  const second = spawn(process.execPath, [helper, "lock", root, "demo-game", "0", "100", "second"], { env, stdio: ["ignore", "pipe", "pipe"] });
   const [[firstCode], [secondCode]] = await Promise.all([once(first, "exit"), once(second, "exit")]);
   assert.equal(firstCode, 0);
   assert.equal(secondCode, 0);
-  const firstRelease = Number(/released (\d+)/.exec(firstOutput)?.[1]);
-  const secondAcquire = Number(/acquired (\d+)/.exec(secondOutput)?.[1]);
-  assert.ok(secondAcquire >= firstRelease, `${secondOutput} must acquire after ${firstOutput}`);
+  // Date.now() differs by milliseconds between processes, so order comes from one shared log.
+  const events = readFileSync(join(root, "lock-events.log"), "utf8").trim().split("\n");
+  assert.deepEqual(events, ["first acquired", "first releasing", "second acquired", "second releasing"]);
 });
 
 test("promotion lock recovers an abandoned zero-byte lock by file age", async (t) => {
