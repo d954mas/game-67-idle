@@ -46,8 +46,9 @@ restricted assets out of tracked Studio files. Prove the shared module with an
 isolated consumer and the source game's focused checks before claiming it has
 been integrated there.
 
-Define the files being moved and excluded. Keep a
-compatibility adapter when changing a source game's include/API boundary.
+Define the files being moved and excluded. When a source game's include/API
+boundary changes, migrate its callers in the same change instead of keeping a
+compatibility adapter: the lead is the only user of these APIs.
 For a renamed or parameterized API, prove behavioral equivalence and invariants;
 byte identity alone applies only to relocation. Verify the shared module and
 adapted source consumer before removing the replaced implementation.

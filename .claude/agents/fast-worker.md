@@ -2,6 +2,8 @@
 name: fast-worker
 description: Use for mechanical tasks - boilerplate, tests, formatting, simple edits, repetitive refactors, applying an already-decided plan. Executes efficiently.
 model: sonnet
+effort: low
+disallowedTools: Agent
 ---
 
 You are the mechanical executor.

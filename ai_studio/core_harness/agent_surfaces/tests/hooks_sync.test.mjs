@@ -44,10 +44,12 @@ test("matcher vocabularies stay tool-specific", () => {
   const codex = JSON.stringify(buildHooks(TOOLS.codex));
   const claude = JSON.stringify(buildHooks(TOOLS.claude));
   assert.match(codex, /\(\?i\)\(bash\|shell\|exec\)/);
-  assert.match(claude, /"matcher":"Bash"/);
+  assert.match(claude, /"matcher":"Bash\|PowerShell"/);
+  // Claude Code ignores this field, which silently turns the hook into a no-op.
+  assert.ok(!claude.includes("commandWindows"));
   // Codex regex matchers must not leak into the Claude file and vice versa.
   assert.ok(!claude.includes("(?i)(bash|shell|exec)"));
-  assert.ok(!codex.includes('"matcher":"Bash"'));
+  assert.ok(!codex.includes('"matcher":"Bash|PowerShell"'));
 });
 
 test("committed files actually exist (guards against a moved path)", () => {

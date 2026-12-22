@@ -65,6 +65,13 @@ from `ai_studio/runtime_automation/` when the layout or target changes.
 - Leave submission, age ratings, categories, platform flags, and video slots to
   the lead. Prepare the files and identify their destinations.
 
+## Playgama Preferences
+
+For the lead's games on Playgama, enable distribution to all available partner
+platforms and leave partner exclusions empty. Select Plain JS for Studio HTML5
+builds, including builds with a WebAssembly runtime. Verify both settings after
+saving a draft.
+
 ## Invariants And Handoff
 
 - Take dimensions and limits from cited official docs or the live form; record

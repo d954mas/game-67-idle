@@ -9,7 +9,7 @@ Build playable prototypes quickly without dropping below the Studio's visual or
 architectural bar. Reuse proven Studio modules, sibling game visual stacks, and
 real 3D/2D/audio assets before writing new code.
 
-## 0. Audit Before Writing Code (Mandatory)
+## 0. Audit Before Writing Code
 
 Never write a custom renderer, lighting shader, 2D HUD shader, physics loop, or
 code-built primitive scene from scratch before checking what already exists:

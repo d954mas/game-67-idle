@@ -20,7 +20,8 @@ Keep in the game repository:
 
 Keep in the external game workspace:
 
-- Blender, Maya, Substance, Photoshop and similar authoring masters;
+- Blender, Maya, Substance, Photoshop and similar authoring masters, except
+  the approved ones below;
 - raw video/audio captures and editable media projects;
 - large source references and review renders;
 - simulation, bake, render and application caches;
@@ -28,6 +29,27 @@ Keep in the external game workspace:
 
 Keep disposable, reproducible output under repository `tmp/`; it is neither a
 durable external workfile nor a committed asset.
+
+## Approved Masters In Git LFS
+
+- Preserve the editable source of approved work that the team may need to
+  revise. In a private game, put project-owned binary masters in
+  `art-source/binary/<area>/<work>/` for Git LFS, regardless of extension.
+  This covers 3D, layered artwork, animation, video, audio and other projects.
+  Store scripts, text-based sources, rebuild instructions, provenance and
+  checksums outside the binary subtree in ordinary Git.
+- Keep shipping assets and approved exports (including Steam PNGs, logos,
+  clean renders and PNG layers) in their normal Git paths. Use stable names
+  for revisions. Both Git and LFS preserve history. Never migrate history
+  or turn on repository-wide filters just to archive a master.
+- Check rights and embedded content before committing. The directory grants
+  no redistribution rights. Never include third-party restricted originals,
+  purchased source packs, secrets, caches, autosaves or rejected experiments.
+  A new public game must explicitly clear its sources for publication.
+- Run `git lfs install --local` once in the game repo before adding masters.
+  Verify `git check-attr filter -- <path>`, `git lfs ls-files` and the staged
+  pointer before pushing. Verify retrieval with `git lfs pull` and compare
+  hashes. Document the editing application, dependencies and export paths.
 
 ## Required Layout
 
@@ -68,4 +90,4 @@ File size alone does not decide whether something belongs in Git. A small
 `.blend` remains an authoring master; a large `.glb` may remain in Git when it
 is the licensed, approved asset consumed by the game. Paid,
 non-redistributable, or unknown-license binaries remain outside Git regardless
-of role.
+of role, except the per-game purchased-export grant in `AGENTS.md`.

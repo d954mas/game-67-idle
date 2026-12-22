@@ -26,13 +26,6 @@ limits tied to prior posts, and open the actual links to confirm they meet the
 rules. If a rule blocks the post or compliance cannot be verified, explain that
 before presenting the draft as ready or publishing it.
 
-## Playgama Publishing Preferences
-
-For the lead's games on Playgama, enable distribution to all available partner
-platforms and leave partner exclusions empty. Select Plain JS for Studio HTML5
-builds, including builds with a WebAssembly runtime. Verify both settings after
-saving a draft.
-
 ## Fast Iteration
 
 Fast local feedback is a priority. Use incremental builds, local preview and
@@ -46,10 +39,6 @@ the engine pin or a shared feature runs `node ai_studio/game_tools/live_games.mj
 before it merges, and the games' dependency records move with it.
 
 ## AI Studio
-
-`ai_studio/` is the target home for reviewed AI pipeline architecture: core
-harness, agents, skills, tools, architecture maps, asset workflows, technical
-workflows, and future production modules.
 
 Reviewed AI pipeline modules live in `ai_studio/`. New AI-pipeline docs/tools
 belong in the owning `ai_studio/` module; do not add new root-level compatibility
@@ -179,25 +168,12 @@ heads; source working-tree changes are intentionally not transferred.
 
 ## Editable project sources
 
-- Preserve the editable source of approved work that the team may need to
-  revise. In a private game, put project-owned binary masters in
-  `art-source/binary/<area>/<work>/` for Git LFS, regardless of extension.
-  This covers 3D, layered artwork, animation, video, audio and other projects.
-  Store scripts, text-based sources, rebuild instructions, provenance and
-  checksums outside the binary subtree in ordinary Git.
-- Keep shipping assets and approved exports (including Steam PNGs, logos,
-  clean renders and PNG layers) in their normal Git paths. Use stable names
-  for revisions. Both Git and LFS preserve history. Never migrate history
-  or turn on repository-wide filters just to archive a master.
-- Check rights and embedded content before committing. The directory grants
-  no redistribution rights. Never include third-party restricted originals,
-  purchased source packs, secrets, caches, autosaves or rejected experiments.
-  A new public game must explicitly clear its sources for publication.
-- Run `git lfs install --local` once in the game repo before adding masters.
-  Verify `git check-attr filter -- <path>`, `git lfs ls-files` and the staged
-  pointer before pushing. Verify retrieval with `git lfs pull` and compare
-  hashes. Document the editing application, dependencies and export paths.
-
+Preserve the editable source of approved work that the team may need to revise.
+In a private game, project-owned binary masters go to
+`art-source/binary/<area>/<work>/` through Git LFS. Before adding or committing
+a master, follow
+`ai_studio/assets/external_game_workfiles.md#approved-masters-in-git-lfs`: it
+owns the rights check, LFS setup and pre-push verification.
 
 ## Game Test Policy
 

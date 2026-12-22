@@ -27,15 +27,26 @@ const HOOK_SOURCE = {
   PostToolUse: [{ match: "shell", record: "fast" }],
 };
 
-// Recorder command templates. `label` (the agent name) is appended as the last
-// arg on Windows. Other hosts degrade profiling hooks to a no-op; CI can still
-// build and test the C source explicitly without introducing a second recorder.
+// Recorder hooks per tool. Other hosts degrade profiling hooks to a no-op; CI can
+// still build and test the C source explicitly without a second recorder.
+// Claude Code has no `commandWindows` field and runs `command` in Git Bash on
+// Windows. The recorder writes relative to its cwd, which follows the session's
+// `cd`, so the Claude command returns to the project root first.
 const RECORDERS = {
-  fast: (label) => ({
-    type: "command",
-    command: ":",
-    commandWindows: `ai_studio\\core_harness\\profiling\\hook_record_fast.exe ${label}`,
-  }),
+  codex: {
+    fast: {
+      type: "command",
+      command: ":",
+      commandWindows: "ai_studio\\core_harness\\profiling\\hook_record_fast.exe codex",
+    },
+  },
+  claude: {
+    fast: {
+      type: "command",
+      command:
+        'case "$OSTYPE" in msys*|cygwin*) cd "$CLAUDE_PROJECT_DIR" && exec ./ai_studio/core_harness/profiling/hook_record_fast.exe claude;; esac',
+    },
+  },
 };
 
 // Per-tool rendering config.
@@ -50,7 +61,7 @@ const TOOLS = {
   claude: {
     file: ".claude/settings.json",
     label: "claude",
-    matchers: { shell: "Bash" },
+    matchers: { shell: "Bash|PowerShell" },
     // Preserve every existing Claude-only key (e.g. $comment); replace only hooks.
     render: (hooks, existing) => {
       const out = existing && typeof existing === "object" ? { ...existing } : {};
@@ -64,9 +75,9 @@ function buildHooks(tool) {
   const events = {};
   for (const [event, entries] of Object.entries(HOOK_SOURCE)) {
     events[event] = entries.map((entry) => {
-      const recorder = RECORDERS[entry.record];
-      if (!recorder) throw new Error(`unknown recorder "${entry.record}"`);
-      const hook = recorder(tool.label);
+      const recorder = RECORDERS[tool.label]?.[entry.record];
+      if (!recorder) throw new Error(`tool ${tool.label}: unknown recorder "${entry.record}"`);
+      const hook = { ...recorder };
       if (entry.match) {
         const matcher = tool.matchers[entry.match];
         if (!matcher) throw new Error(`tool ${tool.label}: no matcher for "${entry.match}"`);

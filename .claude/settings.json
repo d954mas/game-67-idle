@@ -1,5 +1,5 @@
 {
-  "$comment": "Passive profiling uses the native hook_record_fast.exe on Windows; non-Windows hooks are a no-op. Pre+PostToolUse record start/result so `status` derives each command's duration_ms (the native hot path keeps overhead ~1-2ms/call); successful read-only plumbing/search commands are skipped. Records append per-session to tmp/session_profiles/sessions/ for `node ai_studio/core_harness/profiling/status.mjs`. Mirror config for Codex: .codex/hooks.json.",
+  "$comment": "Passive profiling runs the native hook_record_fast.exe through Git Bash on Windows; elsewhere the hook is a no-op. Pre+PostToolUse record start/result so `status` derives each command's duration_ms (the recorder takes ~1-2ms; starting Git Bash adds roughly 50ms per hook); successful read-only plumbing/search commands are skipped. Records append per-session to tmp/session_profiles/sessions/ for `node ai_studio/core_harness/profiling/status.mjs`. Mirror config for Codex: .codex/hooks.json.",
   "permissions": {
     "$comment": "Creating Taskboard items is the lead's call (AGENTS.md, Hard Invariants). Ask rather than deny, so /to-spec and /to-tickets still work -- there the lead invoking the skill is the request.",
     "ask": [
@@ -13,32 +13,29 @@
         "hooks": [
           {
             "type": "command",
-            "command": ":",
-            "commandWindows": "ai_studio\\core_harness\\profiling\\hook_record_fast.exe claude"
+            "command": "case \"$OSTYPE\" in msys*|cygwin*) cd \"$CLAUDE_PROJECT_DIR\" && exec ./ai_studio/core_harness/profiling/hook_record_fast.exe claude;; esac"
           }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": ":",
-            "commandWindows": "ai_studio\\core_harness\\profiling\\hook_record_fast.exe claude"
+            "command": "case \"$OSTYPE\" in msys*|cygwin*) cd \"$CLAUDE_PROJECT_DIR\" && exec ./ai_studio/core_harness/profiling/hook_record_fast.exe claude;; esac"
           }
         ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
-            "command": ":",
-            "commandWindows": "ai_studio\\core_harness\\profiling\\hook_record_fast.exe claude"
+            "command": "case \"$OSTYPE\" in msys*|cygwin*) cd \"$CLAUDE_PROJECT_DIR\" && exec ./ai_studio/core_harness/profiling/hook_record_fast.exe claude;; esac"
           }
         ]
       }

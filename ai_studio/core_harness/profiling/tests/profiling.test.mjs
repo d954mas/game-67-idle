@@ -1052,10 +1052,11 @@ test("hook configs (.claude/settings.json and .codex/hooks.json) stay in sync", 
   const codex = JSON.parse(readFileSync(join(root, ".codex", "hooks.json"), "utf8"));
   const events = (cfg) => Object.keys(cfg.hooks || {}).sort();
   assert.deepEqual(events(claude), events(codex), "hook EVENTS differ between .claude/settings.json and .codex/hooks.json");
+  // The hosts take different command fields; what must match is the recorder run.
   const norm = (cfg, ev, harness) =>
     (cfg.hooks[ev] || [])
-      .flatMap((group) => (group.hooks || []).map((h) => `${h.command}|${h.commandWindows}`))
-      .map((s) => s.split(harness).join("<H>"))
+      .flatMap((group) => (group.hooks || []).map((h) => h.commandWindows ?? h.command))
+      .map((s) => s.match(/hook_record_fast\.exe \w+/)?.[0].replace(harness, "<H>"))
       .sort();
   for (const ev of events(claude)) {
     assert.deepEqual(

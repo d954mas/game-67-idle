@@ -1,0 +1,39 @@
+name: Studio docs
+
+# studio-verify skips Markdown-only changes; skills and agent instructions are
+# Markdown, so their sync and reference checks run here.
+on:
+  pull_request:
+    paths: ['**/*.md']
+  push:
+    branches: [master]
+    paths: ['**/*.md']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+          fetch-depth: 1
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Agent surfaces in sync
+        run: node ai_studio/core_harness/agent_surfaces/sync.mjs --check
+      - name: Document references
+        run: node ai_studio/core_harness/validation/doc_reference_check.mjs
+      - name: Architecture map
+        run: node ai_studio/architecture_map/validate_map.mjs --strict
