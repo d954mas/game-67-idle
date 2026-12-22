@@ -18,7 +18,7 @@ function parseArgs(argv) {
     query: "",
     limit: 24,
     offset: 0,
-    sort: "name",
+    sort: "relevance",
     filters: {},
     refresh: false,
     json: false,
@@ -115,7 +115,7 @@ export async function searchAssets(root, options = {}) {
   return queryIndexedAssets(root, source, {
     query: options.query || "",
     pack: options.pack || "",
-    sort: options.sort || "name",
+    sort: options.sort || "relevance",
     offset: options.offset || 0,
     limit: options.limit || 24,
     filters: options.filters || {},
@@ -123,7 +123,8 @@ export async function searchAssets(root, options = {}) {
 }
 
 function printText(result) {
-  console.log(`assets: ${result.total} match(es)`);
+  const partial = result.match === "any" ? "; no asset has every word, best partial matches first" : "";
+  console.log(`assets: ${result.total} match(es)${partial}`);
   for (const asset of result.assets) {
     const tags = asset.tags.length ? ` tags=${asset.tags.join(",")}` : "";
     console.log(`${asset.id} [${asset.kind || "asset"} | ${asset.origin || "origin?"} | ${asset.license || "license?"}]${tags}`);

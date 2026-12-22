@@ -255,6 +255,19 @@ test("queryIndexedAssets supports paging, search, filters, facets, and model loo
   assert.equal(model.model, "lib/packs/furniture/files/kenney__red-sofa__cc0/sofa.glb");
 });
 
+test("queryIndexedAssets falls back to partial matches, the best one first", async (t) => {
+  const { root, library } = tempLibrary();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  await rebuildAssetIndex(root, source(library));
+  const search = (q) => queryIndexedAssets(root, source(library), { q, sort: "relevance", filters: { kind: ["model"] }, limit: 24 });
+
+  const exact = await search("red sofa");
+  assert.deepEqual([exact.match, exact.assets.map((asset) => asset.name)], ["all", ["Red Sofa"]]);
+  const partial = await search("velvet sofa furniture");
+  assert.deepEqual([partial.match, partial.assets.map((asset) => asset.name)], ["any", ["Red Sofa", "Blue Chair"]]);
+  assert.equal((await search("velvet")).total, 0);
+});
+
 test("queryIndexedAssets returns global facets and narrowed facets", async (t) => {
   const { root, library } = tempLibrary();
   t.after(() => rmSync(root, { recursive: true, force: true }));

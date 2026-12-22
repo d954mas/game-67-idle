@@ -58,7 +58,9 @@ template/game asset folder for raw folder-backed sources.
 - `refreshAssetIndex(root, source)`: explicit refresh that skips the full
   rebuild when the source snapshot signature is unchanged.
 - `rebuildAssetIndex(root, source)`: full source rebuild.
-- `queryIndexedAssets(root, source, query)`: paged assets, facets, totals.
+- `queryIndexedAssets(root, source, query)`: paged assets, facets, totals. When no
+  asset has every query word it returns partial matches and `match: "any"`.
+  `sort: "relevance"` (the `search.mjs` default) puts the best match first.
 - `listIndexedPacks(root, source)`: pack-first summaries for the viewer.
 - `resolveIndexedModel(root, source, assetId)`: model path lookup.
 

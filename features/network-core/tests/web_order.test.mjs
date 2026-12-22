@@ -52,21 +52,25 @@ test("browser client drains 64 records before slow close", { skip: !emcc && "nee
   // Ubuntu's AppArmor denies Chrome's sandbox the namespaces it needs; the page is a local fixture.
   const browser = spawn(chrome, ["--headless=new", "--disable-gpu", "--no-first-run",
     "--disable-background-networking", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
-    ...(windows ? [] : ["--no-sandbox"]), `--user-data-dir=${profile.dir}`, "about:blank"], { windowsHide: true, stdio: "ignore" });
+    ...(windows ? [] : ["--no-sandbox"]), `--user-data-dir=${profile.dir}`, "about:blank"], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+  let chromeLog = "";
+  browser.stderr.on("data", chunk => { chromeLog = (chromeLog + chunk).slice(-2000); });
+  browser.on("error", error => { chromeLog += error.message; });
   let ws;
   const pending = new Map();
   let nextId = 1;
   const pause = milliseconds => new Promise(resolvePause => setTimeout(resolvePause, milliseconds));
   try {
     let cdpPort;
-    for (let attempt = 0; attempt < 100; ++attempt) {
+    // A cold CI runner can be slow to start Chrome.
+    for (let attempt = 0; attempt < 600 && browser.exitCode === null; ++attempt) {
       const active = join(profile.dir, "DevToolsActivePort");
       // Chrome may still hold the file open (EBUSY on Windows) or have written only part of it.
       try { cdpPort = Number(readFileSync(active, "utf8").split(/\r?\n/)[0]); } catch {}
       if (cdpPort > 0) break;
       await pause(100);
     }
-    assert.ok(cdpPort > 0, "Chrome did not publish DevToolsActivePort");
+    assert.ok(cdpPort > 0, `Chrome did not publish DevToolsActivePort (exit ${browser.exitCode}): ${chromeLog}`);
     let target;
     for (let attempt = 0; attempt < 100; ++attempt) {
       const targets = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json();

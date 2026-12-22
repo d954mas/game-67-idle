@@ -3,10 +3,9 @@ import { ensureAssetIndex } from "./index.mjs";
 import { initSchema, openIndex } from "./store.mjs";
 import { facetKeys, list, parseJsonList, relPosix, uniqueList } from "./shared.mjs";
 
-function ftsQuery(value) {
-  const terms = String(value || "").toLowerCase().match(/[\p{L}\p{N}_]+/gu);
-  if (!terms || !terms.length) return "";
-  return terms.map((term) => `"${term.replace(/"/g, '""')}"*`).join(" AND ");
+function ftsTerms(value) {
+  const terms = String(value || "").toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
+  return [...new Set(terms)].map((term) => `"${term}"*`);
 }
 
 function filterParams(filters = {}) {
@@ -18,7 +17,7 @@ function filterParams(filters = {}) {
   return out;
 }
 
-function buildWhere({ sourceId, pack = "", query = "", filters = {} } = {}) {
+function buildWhere({ sourceId, pack = "", fts = "", filters = {} } = {}) {
   const clauses = ["a.source_id = ?"];
   const params = [sourceId];
   if (pack) {
@@ -30,7 +29,6 @@ function buildWhere({ sourceId, pack = "", query = "", filters = {} } = {}) {
     )`);
     params.push(pack);
   }
-  const fts = ftsQuery(query);
   if (fts) {
     clauses.push(`a.id IN (
       SELECT asset_id FROM asset_search_fts
@@ -39,12 +37,13 @@ function buildWhere({ sourceId, pack = "", query = "", filters = {} } = {}) {
     params.push(sourceId, fts);
   }
   for (const [key, value] of filterParams(filters)) {
+    // The unary plus keeps SQLite on the per-asset index; by key and value it walks the whole kind for every hit.
     clauses.push(`EXISTS (
       SELECT 1 FROM asset_terms t
       WHERE t.source_id = a.source_id
         AND t.asset_id = a.id
-        AND t.key = ?
-        AND t.value = ?
+        AND +t.key = ?
+        AND +t.value = ?
     )`);
     params.push(key, value);
   }
@@ -256,15 +255,35 @@ export async function queryIndexedAssets(root, source, options = {}) {
   const offset = Math.max(0, Number.parseInt(String(options.offset || 0), 10) || 0);
   const limit = Math.min(500, Math.max(1, Number.parseInt(String(options.limit || 240), 10) || 240));
   const query = options.query ?? options.q ?? "";
-  const { where, params } = buildWhere({ sourceId: source.id, ...options, query });
+  const terms = ftsTerms(query);
+  let fts = terms.join(" AND ");
+  let { where, params } = buildWhere({ ...options, sourceId: source.id, fts });
   const order = options.sort === "origin"
     ? "a.origin COLLATE NOCASE, a.title COLLATE NOCASE, a.id"
     : options.sort === "random"
       ? "a.random_key, a.id"
       : "a.title COLLATE NOCASE, a.id";
   try {
-    const total = db.prepare(`SELECT COUNT(*) AS count FROM assets a WHERE ${where}`).get(...params)?.count || 0;
-    const rows = db.prepare(`SELECT a.* FROM assets a WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset);
+    const count = () => db.prepare(`SELECT COUNT(*) AS count FROM assets a WHERE ${where}`).get(...params)?.count || 0;
+    let total = count();
+    let match = "all";
+    if (!total && terms.length > 1) {
+      fts = terms.join(" OR ");
+      ({ where, params } = buildWhere({ ...options, sourceId: source.id, fts }));
+      total = count();
+      match = "any";
+    }
+    const rows = options.sort === "relevance" && fts
+      ? db.prepare(`
+          SELECT a.* FROM (
+            SELECT asset_id, bm25(asset_search_fts) AS score FROM asset_search_fts
+            WHERE source_id = ? AND asset_search_fts MATCH ?
+          ) hit
+          CROSS JOIN assets a ON a.source_id = ? AND a.id = hit.asset_id
+          WHERE ${where}
+          ORDER BY hit.score, a.title COLLATE NOCASE, a.id LIMIT ? OFFSET ?
+        `).all(source.id, fts, source.id, ...params, limit, offset)
+      : db.prepare(`SELECT a.* FROM assets a WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset);
     const assets = attachPackMemberships(db, rows.map((row) => rowToAsset(row, root, source.path)), source.id, options.pack || "");
     const facets = canUsePrecomputedFacets({ ...options, query, offset })
       ? readPrecomputedFacets(db, source.id)
@@ -285,7 +304,7 @@ export async function queryIndexedAssets(root, source, options = {}) {
         `).all(source.id, key, ...params).map((row) => ({ value: row.value, count: row.count }));
       }
     }
-    return { sourceId: source.id, pack: options.pack || "", offset, limit, total, facets, assets };
+    return { sourceId: source.id, pack: options.pack || "", offset, limit, total, match, facets, assets };
   } finally {
     db.close();
   }
