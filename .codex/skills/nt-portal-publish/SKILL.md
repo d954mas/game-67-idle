@@ -1,6 +1,6 @@
 ---
 name: nt-portal-publish
-description: "Prepare portal builds, SDK evidence, store assets, uploads, and moderation fixes for Yandex Games, Poki, Playgama, CrazyGames, or itch."
+description: "Prepare portal builds, SDK evidence, store assets, uploads, and moderation fixes for Yandex Games, Poki, Playgama, CrazyGames, GamePush, Pikabu, Wavedash, or itch."
 ---
 
 # NT Portal Publish
@@ -57,12 +57,28 @@ from `ai_studio/runtime_automation/` when the layout or target changes.
   Icons/covers use game art through the asset pipeline, not screenshots.
 - Produce required shapes and language variants. Switch language as a player
   does and verify it in the running game before assigning a capture to a slot.
-- Upload or edit drafts only within explicit authorization. Before an upload,
-  read [console-upload.md](references/console-upload.md) for applicable transport
-  limits and console pitfalls. Read back saved fields and automatic verdicts;
+- When a build or store set is ready, ask the lead whether to upload it, naming the
+  portal, the game and the version. Upload or edit the draft after a yes; a request
+  to upload is already a yes. Then read back saved fields and automatic verdicts;
   retry only after identifying and correcting the cause.
 - Leave submission, age ratings, categories, platform flags, and video slots to
   the lead. Prepare the files and identify their destinations.
+
+## Upload
+
+Poki and itch have command-line tools that are already signed in:
+
+```powershell
+poki versions upload --game <poki-game-id> --build-dir <unpacked-build> --dry-run
+poki versions upload --game <poki-game-id> --build-dir <unpacked-build> --wait
+butler push <itch.zip> <user>/<page>:<channel> --userversion <version>-<commit>
+```
+
+The Poki command creates a version without activating it. The first butler push to a
+new page resets its embed options on itch: set them again.
+
+Other portals go through their console in the lead's Chrome: read
+[console-upload.md](references/console-upload.md) first.
 
 ## Playgama Preferences
 

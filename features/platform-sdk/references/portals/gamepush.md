@@ -234,6 +234,24 @@ adapter or the game:
 - The sticky banner is requested at game start; the panel turns it off per
   platform where it covers the interface.
 
+### Passing the panel sandbox
+
+Learned while taking one game through several moderation rounds in October 2026;
+observed behavior, not GamePush documentation.
+
+- Run the checklist in the panel's Sandbox with full testing enabled, in one load:
+  any reload, a language switch included, clears it with the manual ticks.
+- The sandbox runs the game on another host, so it has its own guest player. The debug
+  gear, "Открыть профиль игрока", shows which player is playing; edit that one.
+- Moderation expects saves to load from the player: a field edited in the panel must
+  show in the game after a reload.
+- A `max` on a schema field once made a hand-edited save be refused whole. Clamp such
+  values instead (`features/game-state/README.md`).
+- Losing focus pauses and mutes the game, and a hidden tab stops frames, so an upload
+  waiting for its interval never leaves. Send the save when the page hides.
+- GamePush mutes everything when music and effects are both off, and `unmute()` brings
+  back every channel: restore the player's own settings after it.
+
 ## 9. What the platform requires of the build
 
 From S12, the requirements that reach the artifact:
