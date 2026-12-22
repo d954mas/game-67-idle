@@ -25,16 +25,14 @@ and engine integration distinct. Choose the work needed for the requested target
 
 ## Conditional References
 
-- 3D reuse, conversion and engine loading: `references/3d-models.md`.
+- Models and textures: reuse, paid generation, conversion, seam checks, engine
+  loading: `references/3d-models.md`.
 - Character clips and retargeting: `references/animation.md`.
-- Textures, materials and seam checks: `references/textures-and-materials.md`.
-- Paid, account-gated or unknown licenses: `references/restricted-assets.md`
-  before moving binaries.
-- Generated art, alpha, source sheets, slice9 and crops:
-  `references/generated-assets-and-cutouts.md`.
-- Search, license gates, pull/promote commands:
+- License decisions, credit, paid or account-gated files:
+  `references/restricted-assets.md` before moving binaries.
+- Search, intake, pull and promote commands:
   `references/source-library-and-license.md`.
-- Raster creation after source search, or when explicitly requested:
+- Raster creation, cutouts, sheets and slice9:
   `nt-asset-image-generation`; return here for preparation and acceptance.
 
 ## Asset Contract

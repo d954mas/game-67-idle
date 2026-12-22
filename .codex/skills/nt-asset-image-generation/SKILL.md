@@ -40,10 +40,17 @@ detail, no key colour) are in `ai_studio/assets/tools/image/route/README.md`.
 `ai_studio/assets/tools/image/README.md` lists the rest: region detection and
 slicing for sheets, quantize, denoise and the quality gate.
 
+Keep the raw image apart from prepared outputs, and record crop rectangles,
+pivots, trim and slice9 margins in a manifest so the outputs can be rebuilt by
+command. Tight gutters, key colour baked into the art or a shadow cut by the
+edge are faults of the source: regenerate it instead of repairing each slice.
+
 ## Game-use rules
 
 - Generate the empty frame of a bar and draw the fill in the engine. Keep text
   and changing content out of slots, panels and buttons.
+- A slice9 image needs a content safe area and a minimum size; check it in the
+  smallest supported layout.
 - Code-drawn SVG or shapes never replace a raster-art request.
 - Open the result on a dark and a light background, then in the assembled game
   screen, before calling it ready.
