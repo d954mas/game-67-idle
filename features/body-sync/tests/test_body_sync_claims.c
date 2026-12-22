@@ -803,32 +803,30 @@ static void carried_rock_follows_its_carrier(int mode) {
 }
 static void test_a_carried_rock_follows_its_carrier_host(void) { carried_rock_follows_its_carrier(MODE_HOST); }
 
+/* 0: thrown from rest; 1: after a walk. */
+static int s_sweep_walk;
 /* Honest throws under loss and jitter: of each walk's throws over `seeds` seeds at least
    `sent_min` report a contact, and at most 1/`miss_den` of those reports miss (0: none). */
 static void loss_sweep(const char *net, int seeds, uint32_t sent_min, uint32_t miss_den) {
-    for (int mode = MODE_HOST; mode <= MODE_HOST; mode++) {
-        for (int walk = 0; walk < 2; walk++) {
-            uint32_t claims = 0, effects = 0;
-            for (int seed = 1; seed <= seeds; seed++) {
-                char text[512];
-                snprintf(text, sizeof(text),
-                         "scenario sweep\nscene breakables\nseed %d\nguests 1\nsettle 10s\nnet g1 %s\n"
-                         "p1 grab rock as lift\np1 wait 400ms\n%sp1 throw glass speed 7 as throw\nexpect result lift granted\n",
-                         seed, net, walk ? "p1 walk 2.3 0\n" : "");
-                body_sync_stand_t *stand = make(text, mode);
-                const body_sync_report_t *report = body_sync_stand_run(stand);
-                buckets_add_up(report);
-                claims += report->guests[0].claims;
-                effects += report->guests[0].claim_effects;
-                body_sync_stand_destroy(stand);
-            }
-            char why[128];
-            snprintf(why, sizeof(why), "%s %s walk %d: %u of %u claims applied", net, "host", walk, effects, claims);
-            printf("%s\n", why);
-            uint32_t missed = claims - effects;
-            TEST_ASSERT_TRUE_MESSAGE(claims >= sent_min && effects <= claims && (miss_den == 0 ? missed == 0 : missed * miss_den <= claims), why);
-        }
+    uint32_t claims = 0, effects = 0;
+    for (int seed = 1; seed <= seeds; seed++) {
+        char text[512];
+        snprintf(text, sizeof(text),
+                 "scenario sweep\nscene breakables\nseed %d\nguests 1\nsettle 10s\nnet g1 %s\n"
+                 "p1 grab rock as lift\np1 wait 400ms\n%sp1 throw glass speed 7 as throw\nexpect result lift granted\n",
+                 seed, net, s_sweep_walk ? "p1 walk 2.3 0\n" : "");
+        body_sync_stand_t *stand = make(text, MODE_HOST);
+        const body_sync_report_t *report = body_sync_stand_run(stand);
+        buckets_add_up(report);
+        claims += report->guests[0].claims;
+        effects += report->guests[0].claim_effects;
+        body_sync_stand_destroy(stand);
     }
+    char why[128];
+    snprintf(why, sizeof(why), "%s %s walk %d: %u of %u claims applied", net, "host", s_sweep_walk, effects, claims);
+    printf("%s\n", why);
+    uint32_t missed = claims - effects;
+    TEST_ASSERT_TRUE_MESSAGE(claims >= sent_min && effects <= claims && (miss_den == 0 ? missed == 0 : missed * miss_den <= claims), why);
 }
 /* The gate judges the epoch alone and its grace outlasts two resends of a report, so every honest
    report applies at 2 % and 10 % loss. At 25 % a report lost three times or more (1.6 %) can land
@@ -868,15 +866,15 @@ static void test_resent_claim_applies_once(void) {
 }
 
 int main(int argc, char **argv) {
-    bool sweep = false;
-    for (int i = 1; i < argc; i++) {
-        sweep = sweep || strcmp(argv[i], "--sweep") == 0;
-    }
     UNITY_BEGIN();
-    if (sweep) {
-        RUN_TEST(test_loss_sweep_100ms);
-        RUN_TEST(test_loss_sweep_150ms);
-        RUN_TEST(test_loss_sweep_200ms);
+    if (argc == 4 && strcmp(argv[1], "--sweep") == 0) {
+        s_sweep_walk = atoi(argv[3]);
+        switch (atoi(argv[2])) {
+        case 100: RUN_TEST(test_loss_sweep_100ms); break;
+        case 150: RUN_TEST(test_loss_sweep_150ms); break;
+        case 200: RUN_TEST(test_loss_sweep_200ms); break;
+        default: return 2;
+        }
         return UNITY_END();
     }
     RUN_TEST(test_guest_throw_breaks_glass_host);

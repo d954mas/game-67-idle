@@ -304,7 +304,8 @@ node ai_studio/studio.mjs verify --domain assets
 node ai_studio/architecture_map/validate_map.mjs --strict
 ```
 
-`verify --domain assets` runs every `test_*.py` here and in `lib/`. A single file:
+`verify --domain assets` runs every `test_*.py` here and in `lib/` while files in this
+folder are uncommitted, and always with `--release`. A single file:
 `node ai_studio/dev_environment/python_run.mjs -m unittest ai_studio.assets.tools.blender.test_glb_check`.
 The library, check and card tests need no Blender. `test_bpy_tools.py` and the bake
 tests start Blender and skip when none is found.

@@ -286,7 +286,33 @@ test("an owner domain batches its Node tests into one process", async () => {
   }
 });
 
-test("asset Python unittests share one interpreter while dot-named files stay explicit", async () => {
+test("a run without --release keeps to the core tier and to the Blender tools that changed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "studio-release-tier-"));
+  const blender = "ai_studio/assets/tools/blender/test_example.py";
+  try {
+    mkdirSync(dirname(join(root, blender)), { recursive: true });
+    writeFileSync(join(root, blender), "");
+    const run = async (check, options = {}) => {
+      const calls = [];
+      await runOwnedDomain({ id: "tier", checks: [check] }, {
+        root, ...options,
+        runCommand: async (command, args) => { calls.push([command, ...args].join(" ")); return { status: 0, tail: "" }; },
+      });
+      return calls;
+    };
+    const suite = (calls) => calls.find((call) => /^ctest .*feature-verify /.test(call));
+    assert.match(suite(await run("features.native")), / -L \^core\$$/);
+    assert.doesNotMatch(suite(await run("features.native", { includeRelease: true })), / -L |@core-tier/);
+    assert.deepEqual(await run("studio.assets.python"), []);
+    assert.deepEqual(await run("studio.assets.blender", { changedPaths: ["ai_studio/assets/catalog/query.mjs"] }), []);
+    assert.equal((await run("studio.assets.blender", { changedPaths: ["ai_studio/assets/tools/blender/review.py"] })).length, 1);
+    assert.equal((await run("studio.assets.blender", { includeRelease: true })).length, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("asset Python unittests run in a process per file while dot-named files stay explicit", async () => {
   const root = mkdtempSync(join(tmpdir(), "studio-python-batching-"));
   const files = [
     "ai_studio/assets/tools/alpha_test.py",
@@ -308,8 +334,9 @@ test("asset Python unittests share one interpreter while dot-named files stay ex
     });
     assert.equal(result.status, 0);
     assert.deepEqual(calls, [
-      ["node", "ai_studio/dev_environment/python_run.mjs", "-m", "unittest", files[0], files[1]],
+      ["node", "ai_studio/dev_environment/python_run.mjs", "-m", "unittest", files[0]],
       ["node", "ai_studio/dev_environment/python_run.mjs", files[2]],
+      ["node", "ai_studio/dev_environment/python_run.mjs", "-m", "unittest", files[1]],
       ["node", "ai_studio/dev_environment/python_run.mjs", files[3]],
     ]);
   } finally {
@@ -623,7 +650,7 @@ test("CLI contract returns stable JSON usage and setup envelopes", async () => {
     assert.deepEqual(JSON.parse(lines.at(-1)), {
       schema: "ai_studio.studio.error.v1",
       ok: false,
-      error: { code: "usage", message: "usage: node ai_studio/studio.mjs describe [--json] | verify (--changed|--domain <id[,id...]>|--full) [--no-wait] [--json]" },
+      error: { code: "usage", message: "usage: node ai_studio/studio.mjs describe [--json] | verify (--changed|--domain <id[,id...]>|--full) [--release] [--no-wait] [--json]" },
       exitCode: 2,
     });
     lines.length = 0;

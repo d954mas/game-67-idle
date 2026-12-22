@@ -655,7 +655,7 @@ host parses lands in one of `claims_overflow`, `claims_repeat`,
 `claim_effects`, which add up to `claims`; `claims_format` counts what the
 parser refused, and `claims_ended` the reports the gate passed after the
 agent's ownership had ended (`throw_glass_door`, `recall_flight`). The sweep
-(`test_body_sync_claims --sweep`) throws at the glass from rest and after a
+(`test_body_sync_claims --sweep <rtt> <walk>`) throws at the glass from rest and after a
 walk at 100 ms with 2 % loss, 150 ms with 10 % and 200 ms with 25 %.
 
 ## Cues
@@ -1307,7 +1307,7 @@ grace.
 `test_body_sync_policy` (core) runs the policy's flight end and a claim with an
 unknown hold as FORMAT. `test_body_sync_claims` (core) floods the host's queue
 to a guest with cues and hit claims, and runs a guest's catch of another
-guest's throw, forged and honest; `test_body_sync_claims_loss_sweep` (slow)
+guest's throw, forged and honest; `test_body_sync_claims_loss_sweep_*` (slow)
 repeats the catch over loss.
 
 `test_body_sync_codec` (core) round-trips every record kind and rare mask,

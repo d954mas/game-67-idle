@@ -46,8 +46,14 @@ body_sync_test(test_body_sync_stand LIBS body_sync_stand body_sync)
 body_sync_test(test_body_sync_free_step LIBS body_sync_stand body_sync)
 body_sync_test(test_body_sync_claims LIBS body_sync_stand body_sync)
 box3d_enable(test_body_sync_claims)
-# Honest throws under loss and jitter, over seeds: expensive, so its own slow case.
-add_test(NAME test_body_sync_claims_loss_sweep COMMAND test_body_sync_claims --sweep WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+# Honest throws under loss and jitter, over seeds: expensive, so its own slow cases, one per round trip and walk.
+set(loss_sweeps)
+foreach(rtt 100 150 200)
+    foreach(walk 0 1)
+        add_test(NAME test_body_sync_claims_loss_sweep_${rtt}_${walk} COMMAND test_body_sync_claims --sweep ${rtt} ${walk} WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
+        list(APPEND loss_sweeps test_body_sync_claims_loss_sweep_${rtt}_${walk})
+    endforeach()
+endforeach()
 box3d_enable(test_body_sync_stand)
 box3d_enable(test_body_sync_free_step)
 # Every shipped scenario is a named case of the command line, on two network columns: as the
@@ -72,7 +78,7 @@ set(core_tests test_body_sync_logic test_body_sync_table test_body_sync_wire_for
     test_body_sync_config_key test_body_sync_coop
     test_body_sync_seam test_body_sync_codec test_body_sync_sender test_body_sync_authority test_body_sync_real test_body_sync_stand
     test_body_sync_claims)
-set(slow_tests test_body_sync_free_step test_body_sync_claims_loss_sweep)
+set(slow_tests test_body_sync_free_step ${loss_sweeps})
 foreach(scn IN LISTS BODY_SYNC_CORE_SCENARIOS BODY_SYNC_SLOW_SCENARIOS)
     add_test(NAME test_body_sync_scn_${scn}
         COMMAND body_sync_stand_cli "${BODY_SYNC_SCENARIOS}/${scn}.scn" --out "${CMAKE_CURRENT_BINARY_DIR}/${scn}.json" --quiet)

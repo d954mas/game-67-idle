@@ -52,7 +52,7 @@ test("a bare consumer builds the transport and passes roundtrip, idle-ping and r
   ].join("\n"));
   const compiler = process.env.CC || (process.platform === "win32" ? "C:/Program Files/LLVM/bin/clang.exe" : "cc");
   run("cmake", ["-S", dir, "-B", join(dir, "build"), "-G", "Ninja", `-DCMAKE_C_COMPILER=${compiler}`, "-DCMAKE_BUILD_TYPE=Debug"], dir);
-  run("cmake", ["--build", join(dir, "build"), "--parallel", "2"], dir);
+  run("cmake", ["--build", join(dir, "build"), "--parallel"], dir);
   run("ctest", ["--test-dir", join(dir, "build"), "--output-on-failure"], dir);
 });
 

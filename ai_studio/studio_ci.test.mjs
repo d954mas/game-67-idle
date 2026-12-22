@@ -83,7 +83,7 @@ test("Studio CI is a Windows Ubuntu matrix with pinned current setup contracts",
 });
 
 test("blocking verification runs every domain exactly once without advisory timing", () => {
-  assert.match(workflow, /name: Blocking Studio verification[\s\S]*node ai_studio\/studio\.mjs verify --domain "\$\{\{ matrix\.group\.domains \}\}"/);
+  assert.match(workflow, /name: Blocking Studio verification[\s\S]*node ai_studio\/studio\.mjs verify --release --domain "\$\{\{ matrix\.group\.domains \}\}"/);
   const scheduled = [...workflow.matchAll(/^\s+- \{ name: [a-z-]+, domains: "([a-z,-]+)" \}\s*$/gm)]
     .flatMap((match) => match[1].split(","));
   assert.deepEqual([...scheduled].sort(), describeStudio().verification.domains.map((domain) => domain.id).sort());

@@ -14,9 +14,13 @@ node ai_studio/studio.mjs verify --full
 owner domains. Unknown shared paths fail ownership instead of silently running
 everything. It never discovers or executes `games/<id>`; the root
 `games/new_game.mjs` workflow is the exact exception. `verify --domain <id>`
-runs one owner explicitly. `verify --full` runs up to three owner domains in
-parallel; each domain batches Node tests with concurrency four and includes its
-native, web/package, and platform release proof. Checks inside one domain remain
+runs one owner explicitly. Both keep to the everyday checks: the `core` tier of
+the native tests, and the Blender tool tests only while files under
+`ai_studio/assets/tools/blender/` are uncommitted. `--release` adds the rest: the
+`slow` native tier, the network integration build, and the web, package and
+platform proof. CI always passes it; pass it yourself after changing
+`features/network-core`, `online-room` or `body-sync`. `verify --full` runs up to
+three owner domains in parallel with `--release` on. Checks inside one domain remain
 ordered. Blocked/setup exits `2`, executed failures exit `1`, and passes exit
 `0`.
 

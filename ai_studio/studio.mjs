@@ -10,21 +10,18 @@ import { spawn, spawnSync } from "node:child_process";
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const slash = (value) => String(value || "").replaceAll("\\", "/");
 const NODE_TEST_CONCURRENCY = 4;
-const PYTHON_TEST_CONCURRENCY = 4;
-const CTEST_CONCURRENCY = String(Math.min(4, Math.max(1, availableParallelism())));
+const PYTHON_TEST_CONCURRENCY = Math.min(8, availableParallelism());
+const CTEST_CONCURRENCY = String(Math.min(8, availableParallelism()));
+// Stands for the ctest filter that a run without --release adds: only the core tier.
+const CORE_TIER = "@core-tier";
 const DOMAIN_CONCURRENCY = 3;
 const NETWORK_INTEGRATION_TEST = "features/network-core/tests/integration.test.mjs";
 const NETPROXY_TEST = "features/online-room/tools/netproxy/netproxy.test.mjs";
+const BLENDER_TOOLS = "ai_studio/assets/tools/blender";
 const PYTHON_RUN = ["node", "ai_studio/dev_environment/python_run.mjs"];
-const pythonCommands = (files, options = {}) => {
-  if (!options.batchUnittest) return files.map((file) => [...PYTHON_RUN, file]);
-  const direct = files.filter((file) => file.endsWith(".test.py"));
-  const batch = files.filter((file) => !file.endsWith(".test.py"));
-  return [
-    ...(batch.length ? [[...PYTHON_RUN, "-m", "unittest", ...batch]] : []),
-    ...direct.map((file) => [...PYTHON_RUN, file]),
-  ];
-};
+const pythonCommands = (files, { unittest = false } = {}) => files.map((file) => (
+  unittest && !file.endsWith(".test.py") ? [...PYTHON_RUN, "-m", "unittest", file] : [...PYTHON_RUN, file]
+));
 
 const RUNTIME_LINUX_ITERATE = [
   "xvfb-run", "-a", "node", "ai_studio/dev_environment/python_run.mjs",
@@ -75,7 +72,7 @@ const NATIVE_COMMANDS = [
 const FEATURE_NATIVE_COMMANDS = [
   nativeConfigureCommand(process.platform, "ai_studio/feature_testing/consumer", "feature-verify"),
   ["cmake", "--build", "ai_studio/feature_testing/consumer/build/feature-verify"],
-  ["ctest", "--test-dir", "ai_studio/feature_testing/consumer/build/feature-verify", "--output-on-failure", "--parallel", CTEST_CONCURRENCY],
+  ["ctest", "--test-dir", "ai_studio/feature_testing/consumer/build/feature-verify", "--output-on-failure", "--parallel", CTEST_CONCURRENCY, CORE_TIER],
   // The DevAPI scene tests need the engine's DevAPI layer, which the plain build leaves out.
   [...nativeConfigureCommand(process.platform, "ai_studio/feature_testing/consumer", "feature-verify-devapi"), "-DGAME_DEVAPI_ENABLED=ON"],
   ["cmake", "--build", "ai_studio/feature_testing/consumer/build/feature-verify-devapi", "--target", "test_scenes_core_devapi"],
@@ -123,7 +120,9 @@ const CHECKS = Object.freeze([
     ],
     commands: [["node", "ai_studio/assets/licenses/restricted_assets_guard.mjs"]],
   },
-  { id: "studio.assets.python", pythonRoots: ["ai_studio/assets/tools"], batchPythonUnittest: true },
+  { id: "studio.assets.python", pythonRoots: ["ai_studio/assets/tools"], except: [BLENDER_TOOLS], pythonUnittest: true },
+  // Each test starts Blender; CI has none, so they run where these tools change.
+  { id: "studio.assets.blender", pythonRoots: [BLENDER_TOOLS], pythonUnittest: true, whenChanged: BLENDER_TOOLS },
   {
     id: "studio.core-harness",
     testRoots: ["ai_studio/core_harness"],
@@ -213,7 +212,7 @@ const DOMAINS = Object.freeze([
   { id: "workspace", checks: ["studio.workspace", "workspace.game-create"] },
   { id: "architecture", checks: ["studio.architecture-map"] },
   { id: "shell", checks: ["studio.shell"] },
-  { id: "assets", checks: ["studio.assets", "studio.assets.python"] },
+  { id: "assets", checks: ["studio.assets", "studio.assets.python", "studio.assets.blender"] },
   { id: "work-management", checks: ["studio.taskboard"] },
   { id: "design", checks: [] },
   { id: "runtime", checks: ["studio.runtime-automation", "studio.runtime-automation.live"] },
@@ -339,7 +338,7 @@ function nodeTestsForCheck(root, check) {
 function pythonTestsForCheck(root, check) {
   return (check.pythonRoots || []).flatMap((path) => walkMatchingFiles(root, path, (name) => (
     /(?:^test_.+|.+_test|.+\.test)\.py$/.test(name)
-  )));
+  ))).filter((path) => !(check.except || []).some((skip) => path.startsWith(`${skip}/`)));
 }
 
 export function isDeterministicTestPath(path) {
@@ -452,7 +451,9 @@ export async function runOwnedDomain(domain, options = {}) {
   for (const id of domain.checks) {
     const check = CHECKS.find((entry) => entry.id === id);
     if (!check) return { status: 2, setupError: true, stderr: `unknown check ${id} in ${domain.id}` };
-    if (!check.releaseOnly || includeRelease) checks.push(check);
+    if (check.releaseOnly && !includeRelease) continue;
+    if (check.whenChanged && !includeRelease && !(options.changedPaths || []).some((path) => path.startsWith(`${check.whenChanged}/`) && !path.endsWith(".md"))) continue;
+    checks.push(check);
   }
   const selectedChecks = checks.filter((check) => !(check.changedOnly && verificationMode === "full"));
 
@@ -477,11 +478,13 @@ export async function runOwnedDomain(domain, options = {}) {
   if (timed.length) commandSteps.push({ owner: domain.id, command: process.execPath, args: ["--test", "--test-concurrency=1", ...timed] });
   for (const check of selectedChecks) {
     const pythonTests = pythonTestsForCheck(root, check);
-    for (const [command, ...args] of pythonCommands(pythonTests, { batchUnittest: check.batchPythonUnittest })) {
+    for (const [command, ...args] of pythonCommands(pythonTests, { unittest: check.pythonUnittest })) {
       pythonSteps.push({ owner: check.id, command, args });
     }
     for (const [command, ...args] of check.commandsByPlatform?.[platform] || check.commands || []) {
-      commandSteps.push({ owner: check.id, command, args });
+      commandSteps.push({ owner: check.id, command, args: args.flatMap((arg) => (
+        arg !== CORE_TIER ? [arg] : includeRelease ? [] : ["-L", "^core$"]
+      )) });
     }
   }
 
@@ -547,9 +550,12 @@ export async function verifyStudio(options = {}, dependencies = {}) {
   if (unknown.length > 0) throw new Error(`unknown verification domain: ${unknown.map((id) => id || "<missing>").join(", ")}`);
   const results = new Array(ids.length);
   let cursor = 0;
+  const release = mode === "full" || options.release === true;
+  const touched = dependencies.runDomain || release ? [] : options.paths || readChangedPaths(root);
   const run = dependencies.runDomain || ((entry) => runOwnedDomain(entry, {
     root,
-    includeRelease: mode !== "changed",
+    includeRelease: release,
+    changedPaths: touched,
     verificationMode: mode,
   }));
   const runNext = async () => {
@@ -592,11 +598,12 @@ function parseCli(argv) {
   const [command, ...rest] = argv;
   const json = rest.includes("--json");
   const noWait = command === "verify" && rest.includes("--no-wait");
-  const args = rest.filter((arg) => arg !== "--json" && !(noWait && arg === "--no-wait"));
+  const release = command === "verify" && rest.includes("--release");
+  const args = rest.filter((arg) => arg !== "--json" && !(noWait && arg === "--no-wait") && !(release && arg === "--release"));
   if (command === "describe" && args.length === 0) return { command, json };
-  if (command === "verify" && args.length === 1 && ["--changed", "--full"].includes(args[0])) return { command, json, noWait, mode: args[0].slice(2) };
-  if (command === "verify" && args.length === 2 && args[0] === "--domain") return { command, json, noWait, mode: "domain", domain: args[1] };
-  throw new Error("usage: node ai_studio/studio.mjs describe [--json] | verify (--changed|--domain <id[,id...]>|--full) [--no-wait] [--json]");
+  if (command === "verify" && args.length === 1 && ["--changed", "--full"].includes(args[0])) return { command, json, noWait, release, mode: args[0].slice(2) };
+  if (command === "verify" && args.length === 2 && args[0] === "--domain") return { command, json, noWait, release, mode: "domain", domain: args[1] };
+  throw new Error("usage: node ai_studio/studio.mjs describe [--json] | verify (--changed|--domain <id[,id...]>|--full) [--release] [--no-wait] [--json]");
 }
 
 function printText(result) {
@@ -617,11 +624,11 @@ function errorEnvelope(error) {
   return { schema: "ai_studio.studio.error.v1", ok: false, error: { code, message }, exitCode: 2 };
 }
 
-async function verifyQueued({ mode, domain, noWait }, dependencies) {
+async function verifyQueued({ mode, domain, noWait, release }, dependencies) {
   const label = `verify ${domain || mode} (pid ${process.pid}, ${ROOT})`;
   const leave = noWait || !dependencies.enterQueue ? async () => {} : await dependencies.enterQueue({ label });
   try {
-    return await verifyStudio({ mode, domain }, dependencies);
+    return await verifyStudio({ mode, domain, release }, dependencies);
   } finally {
     await leave();
   }
