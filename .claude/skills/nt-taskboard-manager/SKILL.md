@@ -6,47 +6,23 @@ description: "Inspect, plan, update, or close Studio Taskboard work. Create item
 <!-- skill folder: .codex/skills/nt-taskboard-manager/ -- resolve plain references/, scripts/ and agents/ paths below against it -->
 # NT Taskboard Manager
 
-Inspect or update the requested work using the Taskboard's owning contract.
+Each game has its own board: pass `--game <game-id>`. Drop it only for work on the
+Studio itself. Private game work never goes to the Studio board.
 
-## Sources
+```powershell
+node ai_studio/taskboard/cli.mjs context --game <game-id> --json
+node ai_studio/taskboard/cli.mjs list --game <game-id> --json
+node ai_studio/taskboard/cli.mjs show T#### --game <game-id> --json
+node ai_studio/taskboard/cli.mjs set T#### --game <game-id> --status <status> --log "..." --json
+node ai_studio/taskboard/cli.mjs validate --game <game-id> --json
+```
 
-- Product/API entry: `ai_studio/taskboard/README.md`.
-- Detailed task-store contract: `ai_studio/taskboard/task-store-reference.md`.
-- Current-game routing: `games/<game-id>/`.
+- Only the lead creates items: on their request, or inside `/to-spec` and
+  `/to-tickets`. Otherwise propose the work in the reply and wait.
+- `idea` becomes `backlog` once its scope and done criteria can be checked.
+- Mark `done` only when the acceptance criteria are checked and the evidence is
+  logged; the command refuses otherwise. Then validate the board.
+- An update the lead already asked for needs no extra confirmation.
 
-## Commands
-
-- Context: `node ai_studio/taskboard/cli.mjs context --json`.
-- List rows: `node ai_studio/taskboard/cli.mjs list --json`.
-- Read one current item: `node ai_studio/taskboard/cli.mjs show <P###|E###|T####> --json`.
-- Read one historical task only when explicitly needed:
-  `node ai_studio/taskboard/cli.mjs show T#### --archive --json`.
-- For requested archive maintenance, seal pending closed history:
-  `node ai_studio/taskboard/cli.mjs archive seal --name <immutable-batch-name> --json`.
-- Help: `node ai_studio/taskboard/cli.mjs help`.
-- Update item: `node ai_studio/taskboard/cli.mjs set <id> --status <status> --log "..." --json`.
-- Validate the affected store after updates: `node ai_studio/taskboard/cli.mjs validate --json`.
-- For board UI work: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ai_studio/studio_shell/start_site_windows.ps1 -Open`, then open `/taskboard/`.
-  Use the Windows host with its required permissions, never WSL.
-
-## Workflow
-
-Read a named item directly; use `context` or `list` when routing is needed.
-Load `task-store-reference.md` for unfamiliar fields, lifecycle transitions, or
-Markdown changes. Use `--game <game-id>` for private stores; keep their work off
-the shared board. Read sealed history only when the task needs it.
-
-Create items only at the human lead's request or through the designated creation
-workflow. Otherwise propose new work in the reply. For authorized creation,
-use `help` for commands, preserve project/epic ownership, and use `idea` until
-scope and checkable done criteria justify `backlog`.
-
-Mark `done` only after satisfying the contract's closure and applicable quality
-requirements. Record evidence, validate the affected store, and report the changed item
-and remaining blockers. Do not add confirmation steps for already authorized
-updates.
-
-## Boundary
-
-Keep this skill as a router. Taskboard code, schemas, markdown templates,
-browser UI, API payloads, and validation belong in `ai_studio/taskboard/`.
+Fields, statuses and closing options: `ai_studio/taskboard/task-store-reference.md`.
+Archive, the board page and the API: `ai_studio/taskboard/README.md`.
