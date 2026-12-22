@@ -6,51 +6,56 @@ description: "Collect game runtime proof through DevAPI discovery, input, frame 
 <!-- skill folder: .codex/skills/nt-runtime-automation/ -- resolve plain references/, scripts/ and agents/ paths below against it -->
 # NT Runtime Automation
 
-Collect runtime evidence or maintain helpers in `ai_studio/runtime_automation/`.
+Drive a running game and collect evidence with the helpers in
+`ai_studio/runtime_automation/`; its `README.md` lists them all.
 
-## Load Only What Applies
+## Launch
 
-- `references/runtime-workflow-rules.md`: launch/reuse rhythm, evidence paths,
-  native-first proof, and boundaries for game-specific smoke scripts.
-- `references/devapi-pattern.md`: DevAPI discovery, command metadata, UI/input,
-  frame sync, and capture flow.
-- `references/visual-qa-checklist.md`: only when the task asks for visible
-  runtime evidence; quality acceptance rules live in `ai_studio/quality/`.
-- [GPU measurements](../../../.codex/skills/nt-runtime-automation/references/gpu-measurements.md): read before measuring or
-  reporting GPU pass times, GL call counts, upload sizes or bandwidth.
-- [Game video capture](../../../.codex/skills/nt-runtime-automation/references/game-video-capture.md): native audiovisual
-  recording, decoded-media checks, and draft/master acceptance.
+Launch or reuse the game's native DevAPI build as its `README.md` says; use a web
+build only when the question is about the web. The default port is `17890`, and the
+game may override it. Send launch output to an ignored path such as `build/logs/`.
 
-## Collect Evidence
+```powershell
+node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/devapi_cli.py 17890 endpoints
+node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/iterate.py 17890 --reuse
+```
 
-Use the game's `README.md` for launch/reuse and the DevAPI port. Discover
-`endpoints` and describe unfamiliar commands; live registration is the contract.
-Choose shared helpers from `ai_studio/runtime_automation/README.md` as needed.
+`endpoints` and `command.describe` on the live game are the contract; do not keep a
+separate list of commands. For scripts use `devapi_client.py`.
 
-Use observe -> act -> `frame.wait` -> observe. Wrap interactive injection
-(`ui.click`, `input.*`) in `DevApiClient.player_gated()` so a live mouse does not
-put synthetic input in a non-primary slot. Capture after the state is stable.
-Inspect screenshots and relevant runtime state before claiming the behavior.
-Report evidence paths, failures, and coverage gaps.
+## Drive
+
+Observe, act, `frame.wait`, observe.
+
+- Send `frame.wait` as its own step, never batched with immediate commands.
+- Select controls by their stable id from `ui.tree`; label text is a fallback, and a
+  tree array index is never stable.
+- Wrap `ui.click` and `input.*` in `DevApiClient.player_gated()`, so a live mouse does
+  not push the synthetic input into another pointer slot.
+
+## Capture
+
+Take `capture.frame` or `capture.region` once the state is stable, then open the image.
+`capture_window.py` is only for evidence about the operating-system window.
+
+```powershell
+node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/pixel_health.py tmp/captures/screenshot.png
+node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/ui_readability.py tmp/captures/screenshot.png
+```
+
+The first finds blank or flat frames, the second unreadable text. Many states at once:
+`state_capture.py`. What is enough for acceptance: `ai_studio/quality/README.md`.
+
+Read before the work it covers:
+
+- [GPU measurements](../../../.codex/skills/nt-runtime-automation/references/gpu-measurements.md): GPU pass times, GL call counts,
+  upload sizes or bandwidth.
+- [Game video capture](../../../.codex/skills/nt-runtime-automation/references/game-video-capture.md): recording with the game's
+  own sound.
 
 ## Boundaries
 
-- Runtime Automation owns local proof helpers, not engine DevAPI internals.
-- Games own semantic commands and game-specific smoke scenarios.
-- `ai_studio/quality/` owns acceptance rules such as player clarity or technical
-  behavior evidence.
-- `ai_studio/taskboard/` owns durable task state.
-- Keep release builds automation-free unless the project explicitly changes that
-  policy.
-
-## Helper Maintenance
-
-When changing shared helpers, follow their module contract and run targeted
-tests while editing. At handoff, run the runtime owner check below; run the
-architecture-map check when module ownership or registered paths change.
-Collecting evidence with unchanged helpers does not require these owner checks.
-
-```powershell
-node ai_studio/studio.mjs verify --domain runtime
-node ai_studio/architecture_map/validate_map.mjs
-```
+- Shared helpers stay low level: device, input, frame, capture, state. A game owns its
+  semantic commands and scenario scripts.
+- Release builds expose no DevAPI commands unless the project changes that policy.
+- After changing a shared helper run `node ai_studio/studio.mjs verify --domain runtime`.
