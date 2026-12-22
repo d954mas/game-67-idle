@@ -65,6 +65,18 @@ export async function rebuildAssetIndex(root, source, options = {}) {
   }
 }
 
+function hasReadableIndex(root, source) {
+  if (!existsSync(assetIndexPath(root, source))) return false;
+  const db = openIndex(root, source);
+  try {
+    return readMetaValue(db, "schema") === String(schemaVersion) && readIndexCounts(db, source).assetCount > 0;
+  } catch {
+    return false;
+  } finally {
+    db.close();
+  }
+}
+
 async function buildIndex(root, source, options) {
   const profile = process.env.AI_STUDIO_ASSET_INDEX_PROFILE === "1";
   const timings = [];
@@ -75,7 +87,10 @@ async function buildIndex(root, source, options) {
     timings.push({ label, ms: now - lastTiming });
     lastTiming = now;
   };
-  const removedIndexFiles = resetIndexFiles(root, source);
+  // Other sessions keep reading the old index until the transaction below commits; deleting it would make each of
+  // them rebuild its own.
+  const keepsReaders = hasReadableIndex(root, source);
+  const removedIndexFiles = !keepsReaders && resetIndexFiles(root, source);
   const db = openIndex(root, source);
   initSchema(db, { indexes: false });
   const now = new Date().toISOString();

@@ -60,7 +60,8 @@ template/game asset folder for raw folder-backed sources.
 - `rebuildAssetIndex(root, source)`: full source rebuild.
 - `queryIndexedAssets(root, source, query)`: paged assets, facets, totals. When no
   asset has every query word it returns partial matches and `match: "any"`.
-  `sort: "relevance"` (the `search.mjs` default) puts the best match first.
+  `sort: "relevance"` (the `search.mjs` default) puts whole words before word
+  beginnings and the best match first.
 - `listIndexedPacks(root, source)`: pack-first summaries for the viewer.
 - `resolveIndexedModel(root, source, assetId)`: model path lookup.
 
@@ -92,9 +93,9 @@ Preview folders are intentionally not part of the normal asset refresh
 signature. Use `Refresh previews` when preview files were added, regenerated, or
 became stale.
 
-Rebuild tries to replace the generated SQLite file for speed. On Windows, if the
-site or another tool has the DB open, deletion may be denied; rebuild then falls
-back to clearing and rewriting the existing database.
+Rebuild rewrites a usable index in one transaction, so searches and the site keep
+answering from the old one until it commits. Only a missing or outdated database
+is replaced as a file.
 
 For rebuild profiling:
 

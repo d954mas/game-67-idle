@@ -5,7 +5,7 @@ import { facetKeys, list, parseJsonList, relPosix, uniqueList } from "./shared.m
 
 function ftsTerms(value) {
   const terms = String(value || "").toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
-  return [...new Set(terms)].map((term) => `"${term}"*`);
+  return [...new Set(terms)].map((term) => `"${term}"`);
 }
 
 function filterParams(filters = {}) {
@@ -256,7 +256,8 @@ export async function queryIndexedAssets(root, source, options = {}) {
   const limit = Math.min(500, Math.max(1, Number.parseInt(String(options.limit || 240), 10) || 240));
   const query = options.query ?? options.q ?? "";
   const terms = ftsTerms(query);
-  let fts = terms.join(" AND ");
+  const prefixed = terms.map((term) => `${term}*`);
+  let fts = prefixed.join(" AND ");
   let { where, params } = buildWhere({ ...options, sourceId: source.id, fts });
   const order = options.sort === "origin"
     ? "a.origin COLLATE NOCASE, a.title COLLATE NOCASE, a.id"
@@ -268,7 +269,7 @@ export async function queryIndexedAssets(root, source, options = {}) {
     let total = count();
     let match = "all";
     if (!total && terms.length > 1) {
-      fts = terms.join(" OR ");
+      fts = prefixed.join(" OR ");
       ({ where, params } = buildWhere({ ...options, sourceId: source.id, fts }));
       total = count();
       match = "any";
@@ -281,8 +282,10 @@ export async function queryIndexedAssets(root, source, options = {}) {
           ) hit
           CROSS JOIN assets a ON a.source_id = ? AND a.id = hit.asset_id
           WHERE ${where}
-          ORDER BY hit.score, a.title COLLATE NOCASE, a.id LIMIT ? OFFSET ?
-        `).all(source.id, fts, source.id, ...params, limit, offset)
+          ORDER BY hit.asset_id NOT IN (
+            SELECT asset_id FROM asset_search_fts WHERE source_id = ? AND asset_search_fts MATCH ?
+          ), hit.score, a.title COLLATE NOCASE, a.id LIMIT ? OFFSET ?
+        `).all(source.id, fts, source.id, ...params, source.id, terms.join(match === "all" ? " AND " : " OR "), limit, offset)
       : db.prepare(`SELECT a.* FROM assets a WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, limit, offset);
     const assets = attachPackMemberships(db, rows.map((row) => rowToAsset(row, root, source.path)), source.id, options.pack || "");
     const facets = canUsePrecomputedFacets({ ...options, query, offset })

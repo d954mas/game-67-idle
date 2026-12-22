@@ -53,15 +53,19 @@ export function repoFixture() {
   return root;
 }
 
+// The Git installation may seed every clone with LFS hooks.
+process.env.GIT_TEMPLATE_DIR = "";
+
 const pairs = new Map();
 process.on("exit", () => {
   for (const pair of pairs.values()) rmSync(pair.fixtureRoot, { recursive: true, force: true });
 });
 
 // Git builds the repositories once per process; every test works in its own copy.
-export function pairFixture({ withPython = false } = {}) {
-  if (!pairs.has(withPython)) pairs.set(withPython, buildPair({ withPython }));
-  const source = pairs.get(withPython);
+export function pairFixture({ withPython = false, withLfs = false } = {}) {
+  const key = `${withPython} ${withLfs}`;
+  if (!pairs.has(key)) pairs.set(key, buildPair({ withPython, withLfs }));
+  const source = pairs.get(key);
   const fixtureRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "feature-workspace-create-")));
   cpSync(source.fixtureRoot, fixtureRoot, { recursive: true, preserveTimestamps: true });
   const moved = (path) => join(fixtureRoot, relative(source.fixtureRoot, path));
@@ -73,7 +77,7 @@ export function pairFixture({ withPython = false } = {}) {
   };
 }
 
-function buildPair({ withPython }) {
+function buildPair({ withPython, withLfs }) {
   const fixtureRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "feature-workspace-create-")));
   const engineRoot = join(fixtureRoot, "engine-source");
   mkdirSync(engineRoot);
@@ -83,8 +87,11 @@ function buildPair({ withPython }) {
   // A copy keeps size and mtime only; compared in full, its files look changed and Git runs the LFS filter on them.
   git(engineRoot, "config", "core.checkStat", "minimal");
   write(engineRoot, "engine.txt", "engine\n");
-  write(engineRoot, ".gitattributes", "missing.bin filter=lfs diff=lfs merge=lfs -text\n");
-  write(engineRoot, "missing.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:0000000000000000000000000000000000000000000000000000000000000000\nsize 1\n");
+  // Git starts git-lfs for every checkout of such a file, which triples the time of a test.
+  if (withLfs) {
+    write(engineRoot, ".gitattributes", "missing.bin filter=lfs diff=lfs merge=lfs -text\n");
+    write(engineRoot, "missing.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:0000000000000000000000000000000000000000000000000000000000000000\nsize 1\n");
+  }
   git(engineRoot, "add", ".");
   git(engineRoot, "commit", "-m", "engine base");
   write(engineRoot, "engine-next.txt", "engine gitlink\n");

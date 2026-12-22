@@ -4,6 +4,7 @@ import { basename, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { listGameMounts } from "../../workspace/games.mjs";
 import { ensureAssetIndex, refreshAssetIndex } from "./index.mjs";
+import { canonicalKind } from "./kinds.mjs";
 import { queryIndexedAssets } from "./query.mjs";
 import { defaultLibrarySourceRoot } from "../sources/ops.mjs";
 
@@ -52,7 +53,7 @@ function parseArgs(argv) {
     else if (arg === "--mode") args.type = next === "library" ? "library" : "local";
     else if (arg === "--game") args.game = next;
     else if (arg === "--query" || arg === "--q") args.query = next;
-    else if (arg === "--kind") args.filters.kind = parseCsv(next);
+    else if (arg === "--kind") args.filters.kind = [...new Set(parseCsv(next).map(canonicalKind))];
     else if (arg === "--tags") args.filters.tags = parseCsv(next);
     else if (arg === "--origin") args.filters.origin = parseCsv(next);
     else if (arg === "--license") args.filters.license = parseCsv(next);

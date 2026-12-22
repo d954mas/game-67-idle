@@ -176,7 +176,7 @@ test("source game must be on an attached integration branch", (t) => {
 });
 
 test("creation makes detached Studio and branched game worktrees at committed heads", async (t) => {
-  const fixture = pairFixture();
+  const fixture = pairFixture({ withLfs: true });
   t.after(() => rmSync(fixture.fixtureRoot, { recursive: true, force: true }));
   const studioCommit = git(fixture.studioRoot, "rev-parse", "HEAD");
   const gameCommit = git(fixture.gameRoot, "rev-parse", "HEAD");

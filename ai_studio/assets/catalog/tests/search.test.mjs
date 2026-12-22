@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { canonicalKind } from "../kinds.mjs";
 import { searchAssets } from "../ops.mjs";
 
 function writeJson(path, value) {
@@ -18,6 +19,11 @@ function writeGameCatalog(root, id, local = false) {
     schema: "ai_studio.game.dependencies.v3", engine: { source: "engine", version: "0.1.0", revision: "0000000000000000000000000000000000000000", compatibility: "test" }, features: [], compatibility: "test",
   });
 }
+
+test("a kind goes by its everyday name and an unknown one is refused", () => {
+  assert.deepEqual(["model", "icon", "image"].map(canonicalKind), ["model", "ui", "texture"]);
+  assert.throws(() => canonicalKind("shader"), /unknown asset kind "shader"; known: model, texture/);
+});
 
 test("searchAssets queries generated index for a pack manifest source", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "asset-search-"));

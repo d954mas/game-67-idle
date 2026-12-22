@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
   assetIndexPath,
@@ -93,6 +94,23 @@ test("cold viewer queries share the database created by the initial scan", async
   assert.equal(initial.rebuiltAt, viewer.rebuiltAt);
   assert.equal(packs.length, 1);
   assert.equal(packs[0].count, initial.assetCount);
+});
+
+test("a rebuild keeps the old index readable until the new one is complete", async (t) => {
+  const { root, library } = tempLibrary();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const src = source(library);
+  await rebuildAssetIndex(root, src);
+  // Another process: it knows nothing of the rebuild running here.
+  const reader = new DatabaseSync(assetIndexPath(root, src), { readOnly: true });
+  const names = () => reader.prepare("SELECT title FROM assets ORDER BY title").all().map((row) => row.title);
+  const seen = [];
+  const timer = setInterval(() => seen.push(names().length), 1);
+  await rebuildAssetIndex(root, src);
+  clearInterval(timer);
+  assert.deepEqual(names(), ["Blue Chair", "Red Sofa"]);
+  reader.close();
+  assert.ok(seen.every((count) => count === 2), String(seen));
 });
 
 test("a queued read rechecks the source behind a reused library ID", async (t) => {
