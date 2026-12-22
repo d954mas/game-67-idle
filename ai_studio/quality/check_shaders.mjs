@@ -4,7 +4,7 @@ import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const VERTEX = new Set([".vert", ".vs", ".vsh"]);
-const SKIP = new Set([".git", "node_modules", "build", "release", "tmp"]);
+const SKIP = new Set([".git", ".ai_studio", "node_modules", "build", "release", "tmp"]);
 const RULE = "QTECH_002";
 
 function tokens(source) {

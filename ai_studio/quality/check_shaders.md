@@ -29,7 +29,7 @@ preprocessor branches are checked; macros/includes are not expanded. The
 checker does not require an output assignment or validate GLSL completeness.
 Extract embedded C/JS shader strings before checking.
 
-Directory scans skip `.git`, `node_modules`, `build`, `release`, `tmp` and
+Directory scans skip `.git`, `.ai_studio`, `node_modules`, `build`, `release`, `tmp` and
 symlinks. To check generated output, name its real file explicitly.
 
 Full Studio CI and harness-domain verification check `templates`, `features`
