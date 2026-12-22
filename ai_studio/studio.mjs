@@ -284,7 +284,7 @@ function domainForPath(path) {
   if (
     path === ".github/workflows/studio-verify.yml"
     || path.startsWith(".vscode/")
-    || /^ai_studio\/studio(?:_ci|\.test)?\.mjs$/.test(path)
+    || /^ai_studio\/studio(?:_ci)?(?:\.test)?\.mjs$/.test(path)
     || /^ai_studio\/config(?:\.test)?\.mjs$/.test(path)
     || /^ai_studio\/studio\.config(?:\.local)?\.json$/.test(path)
     || path.startsWith("ai_studio/core_harness/")

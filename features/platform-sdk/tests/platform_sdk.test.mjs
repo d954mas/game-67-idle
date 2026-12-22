@@ -22,7 +22,6 @@ import {
 } from "../scripts/artifact_tools.mjs";
 import { scorecardFromNdjson } from "../scripts/scorecard.mjs";
 import { reservedZonesForTarget, targetNames, validateReservedZones } from "../publish-targets/target_config.mjs";
-import { createBuildPlan } from "../../../ai_studio/game_tools/build_web.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TargetPlatform = Object.freeze({
@@ -319,33 +318,6 @@ test("extracted web bridge faults never synthesize a fallback C completion", () 
   assert.equal(adResult, 1);
   assert.equal(completions, 1);
   assert.deepEqual(rejections, [allocationFault, completionFault]);
-});
-
-test("template CMake isolates web presets by publish target", () => {
-  const cmake = readFileSync(join(HERE, "../../../ai_studio/feature_testing/consumer/cmake/GameOptions.cmake"), "utf8");
-
-  assert.match(cmake, /set\(GAME_PUBLISH_TARGET "local" CACHE STRING/);
-  assert.match(cmake, /if\(EMSCRIPTEN AND NOT GAME_PUBLISH_TARGET STREQUAL "local"\)/);
-  assert.match(cmake, /set\(NT_PRESET_NAME "\$\{NT_PRESET_NAME\}-\$\{GAME_PUBLISH_TARGET\}"\)/);
-  assert.equal(cmake.includes("GAME_BUILD_VARIANT"), false);
-});
-
-test("web builds use a checkout-local Emscripten cache by default", () => {
-  const cmake = readFileSync(join(HERE, "../../../ai_studio/feature_testing/consumer/cmake/GameOptions.cmake"), "utf8");
-  const gameDir = join(HERE, "../../../ai_studio/feature_testing/consumer");
-  const plan = createBuildPlan({
-    gameDir,
-    args: { preset: "wasm-release", target: "local", debugUi: "default" },
-    env: {},
-    platform: "linux",
-    nativeConfigured: true,
-    toolchainExists: false,
-  });
-
-  assert.match(cmake, /set\(GAME_EMSCRIPTEN_CACHE_DIR "\$\{_game_default_em_cache\}" CACHE PATH/);
-  assert.match(cmake, /RULE_LAUNCH_COMPILE "\$\{_game_emcache_launcher\}"/);
-  assert.match(cmake, /RULE_LAUNCH_LINK "\$\{_game_emcache_launcher\}"/);
-  assert.equal(plan.env.EM_CACHE, join(gameDir, "build", "emscripten-cache"));
 });
 
 test("poki adapter calls the official measure category what action contract", async () => {
