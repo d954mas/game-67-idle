@@ -19,8 +19,8 @@ const ROUTER = [
 ].join("\n\n");
 const SKILL_ROUTERS = {
   ".codex/skills/nt-game-feature/SKILL.md": ["features/README.md", "ai_studio/feature_testing/consumer/src/features/README.md", "README.md", "INSTALL.md", "feature.json"],
-  ".codex/skills/nt-game-state-management/SKILL.md": ["features/game-state/README.md", "features/game-state/INSTALL.md", "features/game-state/feature.json"],
-  ".codex/skills/nt-game-items/SKILL.md": ["features/items-core/README.md", "features/items-core/INSTALL.md", "features/items-core/feature.json"],
+  ".codex/skills/nt-game-state-management/SKILL.md": ["features/game-state/README.md", "features/game-state/INSTALL.md", "features/game-state/feature.json",
+    "features/items-core/README.md", "features/items-core/INSTALL.md", "features/items-core/feature.json"],
 };
 
 function write(root, rel, value) {
@@ -251,6 +251,6 @@ test("template seed names no engine version: the gitlink pins the engine", (t) =
 
 test("matching skills must route to every owning feature contract", (t) => {
   const root = fixture(t);
-  write(root, ".codex/skills/nt-game-items/SKILL.md", "# Items router\n\nfeatures/items-core/README.md\n");
-  assert.throws(() => validateFeatureContracts(root), /nt-game-items.*INSTALL\.md/i);
+  write(root, ".codex/skills/nt-game-state-management/SKILL.md", "# State router\n\nfeatures/game-state/README.md\n");
+  assert.throws(() => validateFeatureContracts(root), /nt-game-state-management.*INSTALL\.md/i);
 });
