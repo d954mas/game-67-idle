@@ -19,6 +19,8 @@ and engine integration distinct. Choose the work needed for the requested target
   local copies, never runtime dependencies on global library paths.
 - Verify the changed claim: license/provenance for intake, prepared output for
   conversion, viewer preview for discovery, and runtime evidence for game use.
+- After conversion, check that textures, UVs and material assignments survived:
+  `ai_studio/quality/rules/assets/checks/QASSET_002_material_readiness.md`.
 
 ## Conditional References
 

@@ -54,7 +54,14 @@ report note, PR/review comment, or another durable artifact.
 
 When a task exists, record applied rules in structured Taskboard `quality`
 state through `cli.mjs set --quality ... --quality-evidence ...`. Supply durable
-evidence for each check. The CLI appends a stable history line to `## Log`:
+evidence for each check, and only `pass` checks permit closure:
+
+```powershell
+node ai_studio/taskboard/cli.mjs set <id> --quality "QCLR_001=pass" --quality-evidence "QCLR_001=<durable proof>" --json
+```
+
+Without a task, report outcomes in the response. The CLI appends a stable
+history line to `## Log`:
 
 ```text
 - YYYY-MM-DD: Quality: QCLR_001=pass; QART_001=block; evidence: <short proof or artifact>.

@@ -59,4 +59,4 @@ Run the owner's relevant checks and report integration evidence and gaps.
 - Items catalog/runtime workflow: `nt-game-items`.
 - State schemas, generation, saves, and migrations: `nt-game-state-management`.
 - Live runtime proof: `nt-runtime-automation`.
-- Acceptance evidence: `nt-quality-checks`.
+- Acceptance evidence: `ai_studio/quality/README.md`.

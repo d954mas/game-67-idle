@@ -16,6 +16,9 @@ node ai_studio/quality/check_shaders.mjs [--json] <file-or-directory> [...]
   An empty input tree fails.
 - Include every directory supplying shared shader sources.
 
+`node tools/game.mjs test` runs it over the game and prints the count as a
+warning; findings do not fail the tests.
+
 ## Scope
 
 The current check permits only one whole-vector `gl_Position` assignment at

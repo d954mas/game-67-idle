@@ -14,6 +14,7 @@ import {
 } from "./package_web.mjs";
 import { smokePackagedWebArtifact } from "./package_web_smoke.mjs";
 import { memorySummary, readMemoryBudget } from "./web_memory_budget.mjs";
+import { checkShaderPaths } from "../quality/check_shaders.mjs";
 import { assertReleaseBuild, assertReleaseSources } from "./release_opt_flags.mjs";
 import { createRuntimeBuildRecord } from "./lib/runtime_build.mjs";
 import { findStudioRoot } from "./lib/studio_root.mjs";
@@ -278,6 +279,14 @@ export async function runTestSuites(gameDir, { nodeTest, nativeTest, selection, 
   const { nodePassed, nativePassed } = summarizeTestCapture(capture);
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   return `node ${nodePassed} passed, native ${nativePassed} passed in ${seconds}s; log: ${log}`;
+}
+
+// Advisory: known shader driver hazards are reported beside the test result and never fail it.
+export function shaderWarnings(gameDir, check = checkShaderPaths) {
+  let found;
+  try { found = check([gameDir]).diagnostics; } catch { return ""; }  // a game without shaders
+  if (!found.length) return "";
+  return `\nwarning: ${found.length} shader finding(s), QTECH_002; list: node ai_studio/quality/check_shaders.mjs ${gameDir}`;
 }
 
 const isDirectory = (path) => statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
@@ -675,7 +684,8 @@ export async function executeGameCommand(args, dependencies = {}, gates = {}) {
       nodeTest, nativeTest, selection, updateGoldens: args.updateGoldens, includeNode, verbose: args.verbose,
     });
     const verdict = args.updateGoldens ? "goldens recorded" : "game tests passed";
-    return { message: summary ? `${verdict}: ${summary}` : verdict };
+    const shaders = includeNode ? shaderWarnings(gameDir) : "";
+    return { message: `${summary ? `${verdict}: ${summary}` : verdict}${shaders}` };
   }
   if (args.command === "playable") {
     prepare(false);

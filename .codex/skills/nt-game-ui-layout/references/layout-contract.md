@@ -18,7 +18,7 @@ overflow, or responsive proof.
   `ui_readability.py`, `ui_monkey.py`, `responsive_viewports.py`
   (QCLR_002 matrix, `--portal` reserved zones).
 - Also load `nt-runtime-automation` for DevAPI/screenshots/`ui.tree`, and
-  `nt-quality-checks` when selecting quality gates.
+  `ai_studio/quality/README.md` when choosing acceptance rules.
 
 ## Capability Inventory
 

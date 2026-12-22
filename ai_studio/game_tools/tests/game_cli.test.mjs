@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { buildRemoteEndpoints, cleanBuild, ctestCatalogue, ctestParallelism, doctorGame, executeGameCommand, goldenEnvironment, nativeTestPlan, parseGameArgs, portalCheckPlan, runNativeTests, runTestSuites, selectTests, summarizeTestCapture } from "../game_cli.mjs";
+import { buildRemoteEndpoints, cleanBuild, ctestCatalogue, ctestParallelism, doctorGame, executeGameCommand, goldenEnvironment, nativeTestPlan, parseGameArgs, portalCheckPlan, runNativeTests, runTestSuites, selectTests, shaderWarnings, summarizeTestCapture } from "../game_cli.mjs";
 import { findStudioRoot } from "../lib/studio_root.mjs";
 import { createRuntimeBuildRecord, runtimeBuildWitness } from "../lib/runtime_build.mjs";
 import { retainWasmSymbols } from "../lib/wasm_symbol_artifact.mjs";
@@ -408,8 +408,9 @@ function copyGameToolsCore(root) {
     recursive: true, filter: (source) => !/[\\/]tests([\\/]|$)/.test(source.slice(studioRoot.length)),
   });
   cpSync(join(studioRoot, "ai_studio", "core_harness", "tool_lib"), join(root, "ai_studio", "core_harness", "tool_lib"), { recursive: true });
-  const chromeProfile = join(root, "ai_studio", "runtime_automation", "chrome_profile.mjs");
-  write(chromeProfile, readFileSync(join(studioRoot, "ai_studio", "runtime_automation", "chrome_profile.mjs")));
+  for (const file of [["runtime_automation", "chrome_profile.mjs"], ["quality", "check_shaders.mjs"]]) {
+    write(join(root, "ai_studio", ...file), readFileSync(join(studioRoot, "ai_studio", ...file)));
+  }
 }
 
 test("copied game CLI executes doctor and final package from a real games/private/<id> dependency layout", (t) => {
@@ -561,6 +562,12 @@ test("a green test run prints one summary line and keeps the output in a log", a
   assert.match(summary, /^node 6 passed, native 125 passed in [\d.]+s; log: /);
   assert.match(readFileSync(join(gameDir, "build", "logs", "game-test.log"), "utf8"), /\$ ctest\nnoise/);
   assert.equal(await runTestSuites(gameDir, { nodeTest: () => {}, nativeTest: () => {}, selection: {}, verbose: true }), "");
+});
+
+test("shader findings are reported beside the tests and never fail them", () => {
+  assert.equal(shaderWarnings("game", () => ({ diagnostics: [] })), "");
+  assert.equal(shaderWarnings("game", () => { throw new Error("No vertex shaders"); }), "");
+  assert.match(shaderWarnings("game", () => ({ diagnostics: [{}, {}] })), /warning: 2 shader finding.*check_shaders\.mjs game/);
 });
 
 test("a red test run shows the failing step's tail and where the full log is", async (t) => {

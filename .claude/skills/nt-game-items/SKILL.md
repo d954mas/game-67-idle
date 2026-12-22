@@ -55,4 +55,4 @@ history write path; run it only after the matching migration and checks pass.
   for changed ownership or persistence behavior. Core changes need module checks.
 
 Report the changed contracts, checks, and gaps. Use `nt-runtime-automation` for
-live proof and `nt-quality-checks` for acceptance evidence when applicable.
+live proof and `ai_studio/quality/README.md` for acceptance rules.

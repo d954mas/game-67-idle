@@ -41,4 +41,4 @@ Report changed contracts, checks, and any unverified migration/runtime behavior.
 - Schema workflow and migrations: `features/game-state/references/workflow.md`.
 - Review checklist: `features/game-state/references/review.md`.
 - Runtime proof: `nt-runtime-automation`.
-- Acceptance evidence: `nt-quality-checks`.
+- Acceptance evidence: `ai_studio/quality/README.md`.

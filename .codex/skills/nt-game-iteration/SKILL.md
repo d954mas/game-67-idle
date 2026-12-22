@@ -31,6 +31,8 @@ Run game commands from the game root; run Studio commands from the Studio root.
 | Routine logic, ready to hand over | `node tools/game.mjs test` (the `core` tier) |
 | Expensive fixtures, packaging | `node tools/game.mjs test --tier slow` |
 | Anything a player sees: UI, layout, art, feel | a run plus a screenshot (below); a unit test does not prove it |
+| Shaders | the `core` run lists shader findings; fix the ones you touched (`ai_studio/quality/check_shaders.md`) |
+| What a web game loads or keeps in memory | `node ai_studio/game_tools/web_memory_budget.mjs --site <dir>` against `content/web_budget.json` |
 | Browser-only behaviour | `node ai_studio/runtime_automation/preview_game.mjs --game <id> --preset wasm-devapi-debug` from the Studio root; preview output is never release evidence |
 
 Build through `tools/game.mjs`, never raw `cmake --build`. Read a failed check's
@@ -58,6 +60,8 @@ cited later as evidence goes to `design/knowledge/` or `.ai_studio/evidence/`.
 ## Finish
 
 - When committing, use the owning repository identified above.
+- For a visible or gameplay change, pick the matching rule in
+  `ai_studio/quality/README.md` and judge the result by it, not by green tests.
 - Report what was checked and how: the test selection, the screenshot path,
   and anything not verified.
 - A suspected engine defect follows the engine boundary in `AGENTS.md`: prove
