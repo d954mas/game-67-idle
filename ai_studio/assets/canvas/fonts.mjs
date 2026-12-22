@@ -9,7 +9,7 @@
 // manifest from disk and resolves each entry to an absolute .ttf path for
 // render_group.py; PIL loads that exact file. Parity = same manifest, same files.
 //
-// v1 text model (see T0222 design): AUTO-WIDTH ONLY (explicit \n newlines, no
+// Text model: AUTO-WIDTH ONLY (explicit \n newlines, no
 // auto-wrap), solid fill, OUTLINE + HARD offset shadow (blur stored but always 0),
 // align left/center/right, unitless lineHeight. Rich text / gradient / wrap / curve
 // are out of scope.
@@ -215,7 +215,7 @@ export function nominalTextBox(content, style) {
   return { w, h };
 }
 
-// ---- note cards (T0268) ------------------------------------------------------
+// ---- note cards --------------------------------------------------------------
 //
 // A NOTE element (`type:"note"`) is a Miro/FigJam sticky card: plain text on a colored
 // box. It reuses this shared font contract for its style (a SUBSET of the text style —
@@ -231,7 +231,7 @@ export function nominalTextBox(content, style) {
 export const NOTE_PADDING = 12;
 
 // A fresh note's default box (world px). The op passes this when no explicit w/h is
-// given; both are user-resizable afterward (fully fixed box, T0268 lead decision).
+// given; both are user-resizable afterward (fully fixed box).
 export const DEFAULT_NOTE_SIZE = Object.freeze({ w: 220, h: 180 });
 
 // The default note style: the font subset only (no stroke/shadow/autoResize — those are

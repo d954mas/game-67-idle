@@ -18,9 +18,8 @@ from ai_studio.assets.tools.lib.color import estimate_border_key, format_hex, ke
 
 RGB = tuple[int, int, int]
 
-# T0254: parse_color/format_color used to be a local copy of the hex parse/format
-# duplicated across bg_fix/regions/route etc; now shared (lib/color.parse_hex,
-# format_hex). Kept as local aliases so this module's public names don't churn.
+# Shared hex parse/format (lib/color.parse_hex, format_hex), aliased so this module's
+# public names stay as they are.
 parse_color = parse_hex
 format_color = format_hex
 
@@ -69,7 +68,7 @@ def border_connected_iterative(mask: np.ndarray) -> np.ndarray:
 
 
 def estimate_border_key_color(image: Image.Image, *, alpha_threshold: int) -> RGB:
-    # T0254 (F4): this IS the shared mode-of-opaque-border convention -- other
+    # This IS the shared mode-of-opaque-border convention -- other
     # border-key call sites (route_cutout, etc) converge on lib/color's copy.
     return estimate_border_key(image, alpha_threshold=alpha_threshold)
 

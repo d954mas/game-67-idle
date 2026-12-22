@@ -4,14 +4,14 @@
 // persisted change goes through the shared actions/API; this module only renders
 // and turns input into those calls.
 //
-// Pointer model (increment 6):
+// Pointer model:
 //   * Panning is EXCLUSIVELY Hand tool / Space-hold / middle-mouse.
 //   * Select tool, empty canvas drag -> marquee element select (Shift adds).
 //   * A single selected element shows its regions as bright numbered overlays;
 //     clicking a region selects it, dragging moves it, corner/edge handles resize,
 //     and (while a region is selected) dragging the element's empty area rubber-
 //     bands a NEW region. Every region gesture commits ONCE via setRegions.
-//   * A canvas drag NEVER changes group membership (lead 2026-07-02): positions persist
+//   * A canvas drag NEVER changes group membership: positions persist
 //     ONCE on mouseup as one batched op (no mid-drag journal spam); joining/leaving a
 //     group is explicit only (layers drag, Ctrl+G, Ungroup, CLI group-assign).
 import {
@@ -40,12 +40,9 @@ import {
 } from "../app.js";
 import { addNoteAt, addTextAt, moveNodesTo, patchElementBox, patchNoteContent, patchTextElement, renameProject, setRegionsFor, undo, redo } from "../actions.js";
 import { canvasFontString, NOTE_PADDING } from "../../fonts.mjs";
-// T0233: the same pure 9-slice math ops.mjs/render_group.py use (see slice9.mjs) —
+// The same pure 9-slice math ops.mjs/render_group.py use (see slice9.mjs) —
 // served over /ai_studio/ so the page normalizes a slice9 element identically.
 import { slice9Patches } from "../../slice9.mjs";
-// T0260 increment 2: the SAME pure sampler ops.mjs/the PIL bake use (see animation.mjs) —
-// the on-canvas preview samples it every rAF so a channel animates identically here and in
-// the bake. View-state only; nothing here writes the store.
 import { areFontsReady, measureTextBox, measureTextLines, wrapNoteLines } from "../fonts.js";
 import { inlineEdit } from "../inline.js";
 import { openContextMenu } from "../context_menu.js";
@@ -79,10 +76,13 @@ import {
   zoomViewportAt,
 } from "../viewport.mjs";
 import { ancestorsOf, childrenOf, descendantsOf, isNodeHidden, isNodeTransformed, nodeScope, orderedChildren, rotatedCorners, scaleGroupMoves, unionBBox } from "../../tree.mjs";
-// T0244 smart guides: pure snap math, no DOM (see snap.mjs's own header). Imported here only
+// Smart guides: pure snap math, no DOM (see snap.mjs's own header). Imported here only
 // -- the drag-lifetime precompute + mousemove application + guide overlay all live in this
-// file; ops.mjs/api.mjs/cli.mjs are untouched (snapping commits through the EXISTING ops).
+// file; snapping commits through the ordinary ops.
 import { SNAP_SCREEN_PX, collectSnapCandidates, snapDelta } from "../snap.mjs";
+// The on-canvas preview samples animation.mjs's shared pure sampler every rAF; any
+// baked-frame render must use the same math so a channel animates identically in both.
+// View-state only; nothing here writes the store.
 import { createAnimationPreviewController } from "./animation_preview.js";
 import { createCleanupPreviewController } from "./cleanup_preview.js";
 import { cssFilterFor, tintedOffscreenFor } from "./image_filters.js";
@@ -140,7 +140,7 @@ export function requestRender() {
   });
 }
 
-// ---- viewport culling (T0255) ------------------------------------------------
+// ---- viewport culling --------------------------------------------------------
 //
 // The paint loop skips any element or group whose CONSERVATIVE screen-space AABB lies fully
 // outside the canvas rect grown by CULL_MARGIN. Everything here works in the SAME CSS-px space
@@ -199,7 +199,7 @@ export function render() {
   const editEl = regionEditElement(); // mode B element, or null (mode A)
   // Pass 1 — artwork: recurse the scene tree from root in computed z-order, so a
   // group's members paint as one contiguous band and a group's background fills
-  // behind its children. No clip yet (that is increment 4) — recursion order + fill.
+  // behind its children. No clipping in this pass — recursion order + fill.
   paintScope(null, vp, editEl);
 
   // Pass 2 — chrome overlay: group frame borders + labels (+ selection) drawn on top
@@ -207,7 +207,7 @@ export function render() {
   groupLabelRects = [];
   for (const group of groups()) {
     if (isNodeHidden(state.project, group)) continue;
-    // T0255: skip a group whose entire pass-2 chrome (frame + name pill + card chip/preview)
+    // Skip a group whose entire pass-2 chrome (frame + name pill + card chip/preview)
     // lies off the viewport. A culled frame pushes no groupLabelRects entry — correct, since an
     // offscreen label is never under the cursor, so it was never label-hit-testable anyway.
     const chrome = groupChromeScreenAABB(group, vp);
@@ -219,7 +219,7 @@ export function render() {
   drawClipGhosts(vp);
   drawGestureOverlay();
   drawSnapGuides(vp);
-  // T0232 increment 2: 8 resize handles on the current selection's AABB -- topmost chrome,
+  // 8 resize handles on the current selection's AABB -- topmost chrome,
   // drawn last so a handle is never occluded by a frame/guide.
   drawSelectionHandles(vp);
   // Live polygon draft on the isolated element (page-only state, never journaled).
@@ -271,7 +271,7 @@ function paintScope(scopeId, vp, editEl) {
     if (child.kind === "group") {
       const group = child.ref;
       const clip = group.clip === true;
-      // T0255: the clip rect, the background fill, and the frame all share the group's box.
+      // The clip rect, the background fill, and the frame all share the group's box.
       const box = groupBoxScreenAABB(group, vp);
       const boxOffscreen = screenAABBOffscreen(box.x0, box.y0, box.x1, box.y1);
       // A clip=true group crops EVERY descendant to its box; when that box is fully offscreen
@@ -298,7 +298,7 @@ function paintScope(scopeId, vp, editEl) {
   }
 }
 
-// ---- cleanup preview (T0207) --------------------------------------------------
+// ---- cleanup preview ----------------------------------------------------------
 // View-only state is isolated; painting still consumes the same bitmap contract here.
 const cleanupPreviewController = createCleanupPreviewController(() => render());
 const getCleanupPreviewCompare = cleanupPreviewController.isComparing;
@@ -310,9 +310,9 @@ export const clearCleanupPreview = cleanupPreviewController.clearPreview;
 export const setCleanupPreviewCompare = cleanupPreviewController.setComparing;
 export const loadCleanupBitmap = cleanupPreviewController.loadBitmap;
 
-// ---- image filters (T0273 — non-destructive brightness/saturation/contrast/tint) ----
+// ---- image filters (non-destructive brightness/saturation/contrast/tint) ----
 // CSS filter math and the bounded content-addressed tint cache live in image_filters.js.
-// ---- animation preview (T0260 increment 2) ------------------------------------
+// ---- animation preview ----------------------------------------------------------
 // Clock, preview membership, frame sampling and rAF lifecycle live in animation_preview.js.
 const animationPreviewController = createAnimationPreviewController({
   getElements: elements,
@@ -363,23 +363,23 @@ function paintElement(element, vp, editEl) {
   const cleanupPreview = getCleanupPreview();
   const cleanupPreviewCompare = getCleanupPreviewCompare();
   const isEdit = editEl && element.id === editEl.id;
-  // T0260 increment 2: the live animation-preview sample for THIS element this frame (null
+  // The live animation-preview sample for THIS element this frame (null
   // unless it is previewing with a real animation). Its opacity multiplies into globalAlpha
   // below; its offset/rot/scale wrap the image draw (drawWithAnimation) further down.
   const animSample = previewSampleFor(element);
-  // Mode B dims every other element to focus the isolated one. T0260: element.opacity
+  // Mode B dims every other element to focus the isolated one. element.opacity
   // (static, [0,1], absent = 1) multiplies into that dim, set BEFORE the rotate/flip/
   // slice9 drawBody so the whole element draw is alpha-scaled — parity with
-  // render_group.py's paint_element alpha multiply. The sampled opacity channel (increment 2)
+  // render_group.py's paint_element alpha multiply. The sampled animation opacity
   // multiplies in on top, clamped [0,1] by the sampler. Reset to 1 below.
   const opacity = element.opacity === undefined || element.opacity === null ? 1 : Number(element.opacity);
   ctx.globalAlpha = (editEl && !isEdit ? 0.3 : 1) * opacity * (animSample ? animSample.opacity : 1);
-  // T0207: a live Quantize/Denoise preview for THIS element, while "Hold to compare"
+  // A live Quantize/Denoise preview for THIS element, while "Hold to compare"
   // isn't pressed, paints in place of the source — pure view-state substitution, nothing
   // about `element` or the store changes.
   const previewBitmap =
     cleanupPreview && cleanupPreview.elementId === element.id && !cleanupPreviewCompare ? cleanupPreview.bitmap : null;
-  // T0265: a PLAYING flipbook swaps in the current kept frame's <img> (design §3). Resting
+  // A PLAYING flipbook swaps in the current kept frame's <img>. Resting
   // or mid-decode falls back to imageFor(element) = element.src = frame 0, so the static
   // render is byte-identical to a plain image. A live cleanup preview always wins.
   const flipbookImg = previewBitmap ? null : flipbookFrameFor(element);
@@ -391,26 +391,24 @@ function paintElement(element, vp, editEl) {
   const flipH = element.flipH === true;
   const flipV = element.flipV === true;
   if (img.complete && img.naturalWidth) {
-    // T0233: a slice9-configured element replaces the single "resize to box" draw
+    // A slice9-configured element replaces the single "resize to box" draw
     // with a loop of <=9 drawImage patches (dst in ELEMENT-LOCAL units, mapped to
-    // screen via origin + vp.scale below) — the drop-in replacement (design section
-    // 4.0) that lets slice9 compose with the T0232 rotate/flip wrapper for free: it
-    // sits INSIDE the same ctx transform the plain draw already relies on.
+    // screen via origin + vp.scale below). Slice9 composes with the rotate/flip
+    // wrapper for free: it sits INSIDE the same ctx transform the plain draw relies on.
     const patches = element.slice9
       ? slice9Patches(element.slice9, img.naturalWidth, img.naturalHeight, element.w, element.h)
       : null;
-    // T0273: a tint (strength > 0) needs the pre-baked offscreen (source-atop scrim
+    // A tint (strength > 0) needs the pre-baked offscreen (source-atop scrim
     // constrained to the element's own pixels); brightness/saturation/contrast alone are a
-    // plain ctx.filter around the draw below. The cleanup-preview bitmap (T0207) has no
+    // plain ctx.filter around the draw below. The cleanup-preview bitmap has no
     // stable `element.src` identity to key the offscreen cache on, so a live preview skips
     // the tint bake (brightness/saturation/contrast still apply via ctx.filter) — a narrow,
     // deliberately-scoped gap: the tint reappears the instant the preview ends/commits.
     const filters = element.filters;
-    // T0265 F3: the tinted bake is CONTENT-ADDRESSED by the paint source image's own URL (see
-    // tintedOffscreenFor), so a PLAYING flipbook frame tints correctly too — the earlier
-    // `!flipbookImg` carve-out (tint vanished during playback, preview lied to the lead) is
-    // gone. Only the cleanup preview still skips it: its data-URL bitmap has no stable file
-    // identity to key on, and a live preview is transient (tint returns the instant it commits).
+    // The tinted bake is CONTENT-ADDRESSED by the paint source image's own URL (see
+    // tintedOffscreenFor), so a PLAYING flipbook frame tints correctly too. Only the
+    // cleanup preview skips it: its data-URL bitmap has no stable file identity to key
+    // on, and a live preview is transient (tint returns the instant it commits).
     const useTintOffscreen = !previewBitmap && !!(filters && filters.tint && filters.tint.strength > 0);
     const paintSource = useTintOffscreen ? tintedOffscreenFor(img, filters) : img;
     const cssFilter = useTintOffscreen ? "" : cssFilterFor(filters);
@@ -429,12 +427,12 @@ function paintElement(element, vp, editEl) {
       }
       if (cssFilter) ctx.filter = "none";
     };
-    // T0260 increment 2: the animation preview composes as an OUTER transform around this
-    // (untouched) rotation/flip block — see drawWithAnimation. Not previewing / at rest = a
-    // plain passthrough, byte-identical to before this increment.
+    // The animation preview composes as an OUTER transform around this
+    // rotation/flip block — see drawWithAnimation. Not previewing / at rest = a
+    // plain passthrough.
     drawWithAnimation(animSample, element, vp, () => {
       if (rotation || flipH || flipV) {
-        // T0232 increment 3a — rotation/flip parity contract (must agree byte-for-byte with
+        // Rotation/flip parity contract (must agree byte-for-byte with
         // render_group.py's paint_element, see README "Rotation & flip"): rotate(+theta) is
         // CW on this Y-down canvas, about the element's box CENTER; flip mirrors in the same
         // rotated local frame (composition order resize -> flip -> rotate, flip innermost).
@@ -460,7 +458,7 @@ function paintElement(element, vp, editEl) {
     ctx.strokeRect(origin.x, origin.y, w, h);
   }
   ctx.globalAlpha = 1;
-  // T0207 UX (lead live-verify 2026-07-04): while a cleanup preview paints in place of the
+  // While a cleanup preview paints in place of the
   // source, the canvas itself must SAY so — an amber chip above the element's top-left,
   // flipping to "original" while Hold-to-see-original is pressed. Pure view-state like the
   // preview substitution above; same unrotated-chrome shortcut as the ref chip below. Sits
@@ -502,7 +500,7 @@ function paintElement(element, vp, editEl) {
     }
     ctx.restore();
   }
-  // Ref marking (T0239 increment 3, design R1): the style card's ONE ref image gets a blue
+  // Ref marking: the style card's ONE ref image gets a blue
   // outline + a small "ref" chip at its top-left, drawn regardless of selection — always
   // visible so it is clear at a glance which member actually travels with generation. Plain
   // unrotated box (matches the rest of this file's un-rotated chrome shortcuts).
@@ -526,15 +524,14 @@ function paintElement(element, vp, editEl) {
       ctx.restore();
     }
   }
-  // Flipbook chrome badge (T0265, lead feedback 2026-07-06: "на канвасе flipbook в покое
-  // выглядит ровно как обычная картинка — типы неразличимы"): a small dark PILL in the
-  // element's bottom-right corner reporting kept-frame count + fps, so a flipbook reads apart
-  // from a plain image at rest AND while playing — element.src (frame 0) paints through the
-  // UNCHANGED image path above regardless. Pure chrome: drawn after the ctx.globalAlpha reset,
+  // Flipbook chrome badge: a small dark PILL in the element's bottom-right corner
+  // reporting kept-frame count + fps, so a flipbook reads apart from a plain image at
+  // rest AND while playing — at rest it paints element.src (frame 0) through the same
+  // image path above. Pure chrome: drawn after the ctx.globalAlpha reset,
   // same fixed-CSS-px/unrotated-box shortcut as the ref/cleanup chips above (never scales into
   // an unreadable blob at high zoom), and never touches the pixel path above (renderGroup/
-  // export/the static image draw are untouched — this never runs for a plain image, since it
-  // gates on element.flipbook).
+  // export/the static image draw) — this never runs for a plain image, since it
+  // gates on element.flipbook.
   if (element.type === "image" && element.flipbook && Array.isArray(element.flipbook.frames)) {
     const fb = element.flipbook;
     const keptCount = fb.frames.filter((frame) => frame && frame.kept !== false).length;
@@ -559,13 +556,12 @@ function paintElement(element, vp, editEl) {
   if (isSelected(element)) {
     ctx.strokeStyle = isEdit ? "#3fc7ba" : "#77a7ff";
     ctx.lineWidth = 2;
-    // T0232 increment 3b: a rotated element's selection outline is its ROTATED quad (the
+    // A rotated element's selection outline is its ROTATED quad (the
     // true footprint), matching the rotation-aware hit-test/handles below -- an unrotated
-    // element keeps the plain rect (identical pixels to increment 3a).
+    // element keeps the plain rect.
     if (rotation) strokeRotatedQuad(element, vp);
     else ctx.strokeRect(origin.x, origin.y, w, h);
-    // T0233 (lead 2026-07-04: «слайс9 нужно показывать линиями как и где растягивается сами
-    // зоны»): a selected slice9 element shows its band seams — dashed green lines where the
+    // A selected slice9 element shows its band seams — dashed green lines where the
     // fixed corners end and the stretch zones begin ON THE CURRENT BOX. Derived from the SAME
     // slice9Patches call the draw itself uses (scale multiplier + proportional clamp
     // included), so the lines sit exactly on the real seams at any box size. Drawn inside the
@@ -647,9 +643,9 @@ function strokeRotatedQuad(node, vp) {
 // textarea overlay shows the live text).
 function paintTextElement(element, vp, editEl) {
   const isEdit = editEl && element.id === editEl.id;
-  // T0260 increment 2: text carries the same animation as an image element — the sampled
+  // Text carries the same animation as an image element — the sampled
   // opacity multiplies globalAlpha, the offset/rot/scale wrap the glyph draw (about the box
-  // center). Null when not previewing => byte-identical to before.
+  // center). Null when not previewing => no transform or opacity change.
   const animSample = previewSampleFor(element);
   ctx.globalAlpha = (editEl && !isEdit ? 0.3 : 1) * (animSample ? animSample.opacity : 1);
   const origin = imageToScreenPoint({ x: element.x, y: element.y }, vp);
@@ -661,7 +657,7 @@ function paintTextElement(element, vp, editEl) {
   if (isSelected(element)) {
     ctx.strokeStyle = "#77a7ff";
     ctx.lineWidth = 2;
-    // T0232 increment 3b: same rotated-quad treatment as an image element's outline above --
+    // Same rotated-quad treatment as an image element's outline above --
     // a text element's BOX can carry rotation even though its glyphs don't render rotated
     // yet (README "Rotation & flip"), so the outline still shows the box's true footprint.
     const rotation = Number(element.rotation) || 0;
@@ -717,7 +713,7 @@ function drawTextGlyphs(element, style, origin, vp) {
   ctx.restore();
 }
 
-// ---- note cards (T0268) ------------------------------------------------------
+// ---- note cards --------------------------------------------------------------
 //
 // A note is a Miro/FigJam sticky: a colored, FULLY-fixed box (user-set w AND h) with plain
 // text word-wrapped to the padded inner width and CLIPPED at the box, plus an overflow
@@ -863,7 +859,7 @@ function openTextEditor(element) {
   ta.className = isNote ? "text-edit-overlay note-edit-overlay" : "text-edit-overlay";
   ta.value = element.content || "";
   ta.spellcheck = false;
-  // A note wraps softly inside its FIXED box (T0268); a text element is auto-width (no wrap).
+  // A note wraps softly inside its FIXED box; a text element is auto-width (no wrap).
   ta.wrap = isNote ? "soft" : "off";
   ta.style.whiteSpace = isNote ? "pre-wrap" : "pre";
   el("stage").appendChild(ta);
@@ -1049,7 +1045,7 @@ function drawClipGhost(element, vp) {
 
 // Ghost every selected element and every image element inside a selected group that a
 // clipping ancestor crops. Deduped so an element selected directly and via its group ghosts
-// once. Hidden nodes are skipped (they never paint). HIDDEN by default (T0224 item 6): the
+// once. Hidden nodes are skipped (they never paint). HIDDEN by default: the
 // ghost only paints while Alt is held (state.clipGhostPeek) — a view-state peek, never
 // journaled/persisted — so a clipped sprite doesn't permanently show its cropped-away half.
 function drawClipGhosts(vp) {
@@ -1096,8 +1092,8 @@ function updateRegionTools(editEl) {
   }
 }
 
-// T0239 increment 2 (lead, live: "сейчас выглядит как группа" — a recipe card must read as
-// a distinct "special container" at a glance, not a plain group). #d7a14a mirrors canvas.css's
+// Recipe card chrome: a recipe card must read as a distinct "special container" at a
+// glance, not a plain group. #d7a14a mirrors canvas.css's
 // --amber custom property — workspace.js draws on a bare 2D context (no CSS var access), so
 // the hex is duplicated here; keep it in sync if canvas.css ever changes --amber. This is the
 // SAME hex the frame already uses for a plain group's "selected" stroke (line below), so a
@@ -1105,24 +1101,24 @@ function updateRegionTools(editEl) {
 // — selection still reads via the thicker line width, exactly like a plain group.
 const RECIPE_ACCENT = "#d7a14a";
 
-// T0239 increment 3 (design R1): style card chrome — the SAME "special container" contract
+// Style card chrome — the SAME "special container" contract
 // as the recipe card above, a distinct accent so the two card types read apart at a glance.
 // Hardcoded for the same bare-2D-context reason as RECIPE_ACCENT (no CSS var access here);
-// canvas.css also carries this as --style-accent for the DOM-side "ref" badge. Violet per
-// the 2026-07-04 review (item 4): the original cyan collided with the region-edit accent.
+// canvas.css also carries this as --style-accent for the DOM-side "ref" badge. Violet, not
+// cyan, which would collide with the region-edit accent.
 const STYLE_ACCENT = "#9d7fd8";
 
-// T0265 F7: animation-card accent — the third "special container" type after recipe (amber)
+// Animation-card accent — the third "special container" type after recipe (amber)
 // and style (violet). Green (canvas.css --green #65bd81, already in the palette), NOT the
 // region-edit cyan (which style deliberately avoided for the same collision reason) — reads
 // distinct from both other card accents at a glance. Same dashed-frame + chip contract.
 const ANIM_ACCENT = "#65bd81";
 
-// Recipe-card prompt preview (T0239 increment 2): mirrors layers_panel.js's textPreview
-// (T0231) — newlines collapsed to spaces, trimmed, truncated with an ellipsis. Empty/
+// Recipe-card prompt preview: mirrors layers_panel.js's textPreview
+// — newlines collapsed to spaces, trimmed, truncated with an ellipsis. Empty/
 // whitespace-only prompt yields "" so the caller skips drawing it (no bare quotes on a
-// still-blank card). Reused verbatim for the style card's prompt preview (T0239 increment
-// 3) — the flatten/truncate logic is not recipe-specific despite the name.
+// still-blank card). Reused verbatim for the style card's prompt preview — the
+// flatten/truncate logic is not recipe-specific despite the name.
 const RECIPE_PROMPT_PREVIEW_MAX = 40;
 function recipePromptPreview(prompt) {
   const flat = String(prompt || "").replace(/\s+/g, " ").trim();
@@ -1175,7 +1171,7 @@ function drawGroupFrame(group, vp) {
   ctx.fillText(label, rect.x + padX, rect.y + labelH / 2 + 0.5);
   groupLabelRects.push(rect);
 
-  // Recipe/Style/Anim-card chrome (T0239 increments 2/3; T0265 F7): a tag chip beside the
+  // Recipe/Style/Anim-card chrome: a tag chip beside the
   // title (same accent as the frame stroke) + a truncated prompt/motion preview inside the
   // frame. Both are pure chrome — never pushed to groupLabelRects, so neither is
   // click-selectable on its own (the existing name pill above stays the only interactive label
@@ -1239,7 +1235,7 @@ function drawGroupFrame(group, vp) {
 // derived from the world start point every frame (imageToScreenPoint), so the band stays
 // glued to the content point where the press began even if the user zooms mid-gesture; the
 // moving corner is the live pointer (lastScreen).
-// T0244 Figma-pink alignment guides for the ACTIVE drag only: reads drag.activeGuides, set
+// Pink (Figma-style) alignment guides for the ACTIVE drag only: reads drag.activeGuides, set
 // fresh every mousemove by the snap match (onMouseMove's three move cases) and cleared to []
 // on bypass/no-match/mouseup. Early return keeps idle frames (no drag, or a drag with nothing
 // in tolerance) free of any draw call -- this pays nothing outside an active, matched drag.
@@ -1251,15 +1247,15 @@ const gestureOverlay = createGestureOverlay({
 });
 const { drawGestureOverlay, drawSnapGuides } = gestureOverlay;
 
-// ---- scale + rotate gizmo (T0232 increment 2 skeleton -> increment 3b interactive rotation
-// -- see README "Rotation & flip"). Pure box math lives in viewport.mjs
+// ---- scale + rotate gizmo -- see README "Rotation & flip". Pure box math lives in
+// viewport.mjs
 // (resizeBox/mapItemBox/scaledFontSize/SCALE_HANDLES for the plain AABB case;
 // resizeRotatedBox/rotatedHandlePoints/rotationFromDrag/pointInRotatedBox for a SOLO rotated
-// element, added in 3b) so it is DOM-free and unit-testable; this section only wires
+// element) so it is DOM-free and unit-testable; this section only wires
 // screen-space drawing/hit-testing and the drag lifecycle, mirroring regions.js's
 // REGION_HANDLES/hitRegionHandle pattern one level up (the SELECTION's AABB, or -- for a
 // single rotated element -- its OWN rotated frame, instead of one region's box). A scale OR
-// rotate gesture is NOT a T0244 snap-eligible drag (site/snap.mjs) -- these drag objects
+// rotate gesture is NOT a snap-eligible drag (site/snap.mjs) -- these drag objects
 // never carry snapCandidates/snapBBox/activeGuides, so drawSnapGuides's early-return keeps
 // it silent for both.
 const SCALE_HANDLE_HALF = 5; // half a handle square, CSS px
@@ -1272,9 +1268,9 @@ const ROTATE_HANDLE_TOL = 8; // hit tolerance around the knob centre, CSS px (ma
 // The nodes a scale gesture directly targets: every selected element (image or text) plus
 // every selected group's OWN frame entry -- a group's descendants are NOT added here (they
 // never get their own handles/hit-test); instead, applyGroupScalePreview scales them
-// separately off the group's own item entry (T0271: subtree-scale is now the DEFAULT --
-// see beginScaleDrag/applyGroupScalePreview below; Ctrl+drag keeps the ORIGINAL T0232 Q2
-// frame-only behavior, children pinned). `box` is the node's CURRENT frame; called fresh
+// separately off the group's own item entry (subtree-scale is the DEFAULT --
+// see beginScaleDrag/applyGroupScalePreview below; Ctrl+drag is
+// frame-only, children pinned). `box` is the node's CURRENT frame; called fresh
 // each frame for drawing/hit-testing, and ONCE at grab time to seed a drag (drag.items then
 // holds that frozen snapshot for the rest of the gesture).
 function collectResizeItems() {
@@ -1305,7 +1301,7 @@ function collectResizeItems() {
 
 // The lone selected ELEMENT (image or text), or null when the selection is empty, a group,
 // or a multi-selection -- the rotate handle (and a scale drag's rotation-aware math) only
-// ever act on exactly one element (T0232 R4/R10: rotate-as-a-block is explicitly deferred;
+// ever act on exactly one element (rotate-as-a-block is not supported;
 // groups have no rotation field at all).
 function singleSelectedElement() {
   if (state.selectedIds.size !== 1 || state.selectedGroupIds.size !== 0) return null;
@@ -1318,10 +1314,10 @@ function scaleHandlePoints(box) {
 }
 
 // The current resize target(s)' WORLD-space handle points -- a SOLO rotated element draws
-// and hit-tests its 8 handles on ITS OWN rotated frame (rotatedHandlePoints, T0232 3b R4:
-// "8 scale handles at rotatedCorners/edge-mids"); every other case (multi-selection, a
-// group, or an unrotated element) keeps the plain AABB fan unchanged from increment 2 --
-// rotate-as-a-block stays deferred, and an unrotated element's handles are numerically
+// and hit-tests its 8 handles (rotated corners/edge-mids) on ITS OWN rotated frame
+// (rotatedHandlePoints); every other case (multi-selection, a group, or an unrotated
+// element) keeps the plain AABB fan -- there is no rotate-as-a-block, and an unrotated
+// element's handles are numerically
 // identical either way (rotatedHandlePoints' identity fast path). Shared by the draw pass
 // and the hit-test so both agree on the exact same points.
 function resizeHandleWorldPoints(items) {
@@ -1396,7 +1392,7 @@ function drawSelectionHandles(vp) {
     ctx.strokeRect(screenPt.x - SCALE_HANDLE_HALF, screenPt.y - SCALE_HANDLE_HALF, SCALE_HANDLE_HALF * 2, SCALE_HANDLE_HALF * 2);
   }
   ctx.restore();
-  // T0232 increment 3b: the rotate handle -- a knob on a short stem above a SOLO selected
+  // The rotate handle -- a knob on a short stem above a SOLO selected
   // element's (rotated) top-center -- draws in the same chrome pass, right after the scale
   // handles, for a single element/text selection only (singleSelectedElement's guard).
   drawRotateHandle(vp);
@@ -1428,7 +1424,7 @@ function drawRotateHandle(vp) {
 // the selection's original AABB (drag.origAABB) the live preview and commit both key off of.
 // `proportionalDefault` is true only when EVERY target is a plain image element (single or a
 // pure multi-image block) -- "sprites keep proportions by default, Shift = free distort"
-// (the design doc's default); a group or a text element in the mix defaults to free resize
+// (the default); a group or a text element in the mix defaults to free resize
 // (Shift then LOCKS it), since neither has an intrinsic "aspect" the way a bitmap does.
 // A frozen `{groups, elements}`-shaped snapshot of a group's OWN frame plus its FULL
 // descendant closure (`descendantsOf` -- nested subgroup frames AND every element in the
@@ -1440,7 +1436,7 @@ function drawRotateHandle(vp) {
 // `style.fontSize`, and cloning keeps this snapshot immune to this SAME drag's own later
 // preview writes onto the real live elements/groups. Frozen at grab, never re-read after --
 // every mousemove maps from this ORIGINAL, not from a previous frame's own preview, so
-// toggling Ctrl mid-drag always recomputes cleanly (T0271).
+// toggling Ctrl mid-drag always recomputes cleanly.
 function snapshotGroupSubtree(groupId) {
   const group = groupById(groupId);
   const { groups: descGroups, elements: descElements } = descendantsOf(state.project, groupId);
@@ -1455,36 +1451,35 @@ function beginScaleDrag(handle, screen, world) {
   if (!items.length) return;
   const origAABB = unionBBox(items.map((item) => item.box));
   // Only a pure block of IMAGE elements keeps proportions by default; text (font scale) and
-  // notes (free-resize fixed box, T0268) both default to free resize.
+  // notes (free-resize fixed box) both default to free resize.
   const proportionalDefault = items.every((item) => item.kind === "element" && !item.isText && !item.isNote);
-  // T0232 increment 3b: a SOLO rotated element scales in its OWN local (rotated) frame --
+  // A SOLO rotated element scales in its OWN local (rotated) frame --
   // see resizeRotatedBox's header in viewport.mjs -- so its rotated anchor corner/edge stays
   // put in WORLD space. Every other case (multi-selection, a group, or an unrotated element)
-  // keeps the plain AABB block-scale path unchanged (`rotation` 0 -> the mousemove "scale"
-  // case below takes the ORIGINAL branch verbatim).
+  // keeps the plain AABB block-scale path (`rotation` 0 -> the non-rotated branch of the
+  // mousemove "scale" case below).
   const rotation = items.length === 1 && items[0].kind === "element" ? Number(items[0].ref.rotation) || 0 : 0;
-  // T0271: snapshot every selected GROUP's subtree ONCE at grab -- see snapshotGroupSubtree.
+  // Snapshot every selected GROUP's subtree ONCE at grab -- see snapshotGroupSubtree.
   for (const item of items) {
     if (item.kind === "group") item.subtreeSnapshot = snapshotGroupSubtree(item.id);
   }
   drag = { mode: "scale", startX: screen.x, startY: screen.y, grabWorld: world, handle, items, origAABB, proportionalDefault, rotation };
 }
 
-// Live drag-preview for ONE selected GROUP item's scale (T0271 -- the lead's override of
-// T0232 Q2's shipped frame-only default). `mapped` is this item's own new frame (the SAME
-// per-item `mapItemBox` mapping every other selected item already goes through in the
+// Live drag-preview for ONE selected GROUP item's scale. `mapped` is this item's own new
+// frame (the SAME per-item `mapItemBox` mapping every other selected item goes through in the
 // mousemove "scale" case below); `frameOnly` is the live Ctrl/Cmd modifier read fresh every
 // event, exactly like Shift/Alt.
 //
-// `frameOnly` true (Ctrl/Cmd held) = the ORIGINAL T0232 behavior: only the group's own w/h
-// changes (x/y stay pinned at grab, the existing v1 skeleton limitation), and every
+// `frameOnly` true (Ctrl/Cmd held) = only the group's own w/h changes (x/y stay pinned at
+// grab, a limitation of the frame-only mode), and every
 // descendant is restored to its GRABBED original from the frozen snapshot -- unconditionally,
 // every frame, so a mode flip mid-drag (content-scale on a previous frame, then Ctrl pressed)
 // always lands on a clean "children exactly as grabbed" state rather than whatever the last
 // content-mode frame left behind.
 //
-// `frameOnly` false (the NEW default) = the group's own frame moves/resizes to `mapped` too
-// (no longer pinned), and its full descendant closure is remapped by feeding the FROZEN
+// `frameOnly` false (the default) = the group's own frame moves/resizes to `mapped` too
+// (not pinned), and its full descendant closure is remapped by feeding the FROZEN
 // grab-time snapshot through `tree.scaleGroupMoves` -- the exact same pure function
 // `scaleGroup` (ops.mjs) uses server-side, so the live preview and the eventual commit can
 // never numerically disagree. Recomputed from the snapshot fresh every call (never from the
@@ -1543,15 +1538,13 @@ function beginRotateDrag(element, screen, world) {
 // Commit a finished scale drag. Element geometry (images + text) always batches through ONE
 // elements-set call -- one journal entry / one undo, whether 1 or N elements resized (mirrors
 // commitElementDrag, which does the same for a move). A selected GROUP's frame has no
-// batched-resize op (T0232 §2b: patchGroup is per-group, frame-only, no `patchGroups`-style
-// batch reused here) -- a gesture that resizes 2+ groups, or a MIX of elements and groups,
+// batched-resize op (patchGroup is per-group, frame-only, no `patchGroups`-style
+// batch) -- a gesture that resizes 2+ groups, or a MIX of elements and groups,
 // therefore lands as more than one journal entry (one Ctrl+Z per group patch/scale); a pure
-// element-only block or a single solo group still commits as exactly one undo, matching the
-// doc's two documented cases. A future combined resize op (moveNodes's resize sibling) would
-// close that gap; out of scope here. T0271: each group item commits through ONE of two
-// routes depending on `finished.groupFrameOnly` (the last-known Ctrl/Cmd state stashed by
-// the mousemove "scale" case, since `onMouseUp` itself carries no modifier state) -- the
-// EXISTING frame-only `PATCH .../groups/<gid> {w,h}` when Ctrl was held, or the NEW
+// element-only block or a single solo group commits as exactly one undo. Each group item
+// commits through ONE of two routes depending on `finished.groupFrameOnly` (the last-known
+// Ctrl/Cmd state stashed by the mousemove "scale" case, since `onMouseUp` itself carries no
+// modifier state) -- the frame-only `PATCH .../groups/<gid> {w,h}` when Ctrl was held, or
 // `POST .../groups/<gid>/scale {x,y,w,h}` (the default): the server computes every
 // descendant patch from the final frame via `scaleGroup`/`tree.scaleGroupMoves`, so the page
 // never sends descendant patches itself (page and op can't disagree).
@@ -1623,7 +1616,7 @@ function commitScaleDrag(finished) {
 // inspector's Rotation input and the CLI's `element-set --rotation` use (README "Rotation &
 // flip": "whatever the page can set, the CLI/API can set identically"), so a rotate-handle
 // gesture is a single journal entry / one Ctrl+Z, exactly like a scale or move. Rounded to
-// the nearest whole degree at commit (T0236 fractional-during/round-at-commit law, same as
+// the nearest whole degree at commit (fractional during the drag, round at commit, same as
 // every other drag in this file); a no-op gesture (released back at the grabbed angle)
 // writes no entry.
 function commitRotateDrag(finished) {
@@ -1703,7 +1696,7 @@ function hasGroupFill(group) {
   return !!bg && bg.type === "color" && /^#[0-9a-fA-F]{6}$/.test(String(bg.color || ""));
 }
 
-// T0253 F4: onHover (idle mousemove) calls hitElement TWICE with the SAME (world,
+// onHover (idle mousemove) calls hitElement TWICE with the SAME (world,
 // project) point -- once for the hover-group affordance (updateHoverGroup), once for
 // the cursor (updateCursorAt) -- each paying a full front-to-back tree walk. This
 // single-slot memo turns the second call into an O(1) lookup. Keyed on project
@@ -1720,7 +1713,7 @@ let hitCacheResult = null;
 // Top-most VISIBLE hittable NODE under a world point, in COMPUTED paint order (front =
 // painted last = on top). Walks the scene tree front-to-back so z-order + nesting agree
 // with what is drawn. Returns an image/text element, OR a GROUP when the point lands on the
-// empty BODY of a group that carries a background fill (T0224 item 2): a Figma frame with a
+// empty BODY of a group that carries a background fill: a Figma frame with a
 // fill occludes what is behind it, so its fill sits at the group's own z-slot — checked
 // AFTER its children (which paint on top of the fill) and before the siblings behind it. An
 // UNFILLED frame stays passthrough (deliberate: a marquee still starts on empty frame
@@ -1730,9 +1723,9 @@ function hitElement(world) {
   if (hitCacheProject === state.project && hitCacheX === world.x && hitCacheY === world.y) {
     return hitCacheResult;
   }
-  // T0232 increment 3b: rotation-aware -- a rotated element/group hit-tests by its TRUE
-  // (rotated) footprint, not its stale unrotated box (pointInRotatedBox's identity fast
-  // path keeps every unrotated node's hit-test byte-identical to before this increment;
+  // Rotation-aware -- a rotated element/group hit-tests by its TRUE
+  // (rotated) footprint, not its unrotated box (pointInRotatedBox's identity fast
+  // path keeps an unrotated node's hit-test a plain box test;
   // groups never carry `rotation`, so they always take that fast path).
   const inBox = (e) => pointInRotatedBox(world, e);
   const walk = (scopeId) => {
@@ -1770,8 +1763,7 @@ function hitElement(world) {
 // TOP-MOST ancestor group that is a child of that scope. Returns { kind, id, scope } —
 // `scope` becomes the new enteredGroupId (clicking outside the entered group resolves at
 // root, i.e. steps out). `kind` is "group" when the resolved node is a group (a filled
-// group body hit, or an ancestor container), else "element" (T0224 item 2 generalized it
-// from element-only to any node).
+// group body hit, or an ancestor container), else "element".
 function resolveClickSelection(e, enteredGroupId) {
   const project = state.project;
   const isGroup = groupById(e.id) != null;
@@ -1812,7 +1804,7 @@ function beginSelectionDrag(screen, world) {
   const groupIds = [...state.selectedGroupIds];
   const elItems = selectedElements().map((element) => ({ element, origX: element.x, origY: element.y }));
 
-  // T0244 smart-guide precompute -- ONCE per drag (T0236 perf law: no per-frame candidate
+  // Smart-guide precompute -- ONCE per drag (perf rule: no per-frame candidate
   // collection, no getBoundingClientRect, no refresh() in the hot mousemove path). Candidates
   // and the selection's ORIGINAL union bbox never change during a pure translate, so onMouseMove
   // only ever re-runs the cheap snapDelta arithmetic against these precomputed arrays.
@@ -1845,8 +1837,8 @@ function hitGroupLabel(screen) {
   return null;
 }
 
-// (groupAtCenter removed 2026-07-02 with geometric drop-reparenting — group
-// membership changes are explicit only: layers drag, Ctrl+G, Ungroup, CLI.)
+// Group membership changes are explicit only (layers drag, Ctrl+G, Ungroup, CLI);
+// there is no geometric drop-reparenting.
 
 // ---- region gesture starts ---------------------------------------------------
 
@@ -1933,7 +1925,7 @@ function onMouseDown(event) {
     return;
   }
 
-  // N tool: drop a note card at the click point (T0268), then edit it inline.
+  // N tool: drop a note card at the click point, then edit it inline.
   if (state.tool === "note") {
     placeNoteAt(world);
     return;
@@ -1983,7 +1975,7 @@ function onMouseDown(event) {
     }
   }
 
-  // T0232 increment 3b: grab the rotate handle BEFORE the scale handles/element hit-test --
+  // Grab the rotate handle BEFORE the scale handles/element hit-test --
   // it floats OUTSIDE the box, so it is always the most specific target under the cursor
   // when hit (same precedence rule the scale-handle check right below already follows).
   const grabbedRotate = hitRotateHandle(screen);
@@ -1993,7 +1985,7 @@ function onMouseDown(event) {
     return;
   }
 
-  // T0232 increment 2: grab a resize handle on the current selection's AABB BEFORE falling
+  // Grab a resize handle on the current selection's AABB BEFORE falling
   // through to element hit-test/move or a group-label click -- same precedence
   // dragRegionResize takes over dragRegionMove (a handle is always the most specific target
   // under the cursor). No-op when nothing is selected (hitScaleHandle returns null).
@@ -2140,7 +2132,7 @@ function dragRegionMove(screen) {
   // World-anchored delta (see beginSelectionDrag): the source-pixel delta is the CURRENT
   // pointer's image-space offset from the grab anchor divided by the element's scale, so a
   // mid-drag zoom stays anchored. Regions are source-pixel rects, so the delta is snapped to
-  // whole source pixels (deliberate precision, not the screen-space stepping T0236 fixes).
+  // whole source pixels (deliberate precision, not screen-space stepping).
   const { dx: dxWorld, dy: dyWorld } = dragWorldDelta(drag.grabWorld, screen, state.viewport);
   const dxSrc = Math.round(dxWorld / drag.sx);
   const dySrc = Math.round(dyWorld / drag.sy);
@@ -2204,8 +2196,8 @@ function onMouseMove(event) {
       // Delta = current pointer image point - grabbed world anchor (zoom/pan stable). Kept
       // fractional for smooth sub-pixel motion; commitGroupDrag rounds ONCE on mouseup.
       const { dx, dy } = dragWorldDelta(drag.grabWorld, screen, vp);
-      // T0244 §6: Ctrl/Cmd held mid-drag bypasses snap (Figma's own modifier) -- not read
-      // anywhere else during a move (see design doc §2 modifier audit), so this is safe.
+      // Ctrl/Cmd held mid-drag bypasses snap (Figma's own modifier) -- not read
+      // anywhere else during a move, so this is safe.
       const bypass = event.ctrlKey || event.metaKey;
       let sdx = dx;
       let sdy = dy;
@@ -2235,7 +2227,7 @@ function onMouseMove(event) {
     }
     case "selection": {
       const { dx, dy } = dragWorldDelta(drag.grabWorld, screen, vp);
-      // T0244 §6: Ctrl/Cmd held mid-drag bypasses snap (Figma's own modifier).
+      // Ctrl/Cmd held mid-drag bypasses snap (Figma's own modifier).
       const bypass = event.ctrlKey || event.metaKey;
       let sdx = dx;
       let sdy = dy;
@@ -2270,7 +2262,7 @@ function onMouseMove(event) {
     }
     case "element": {
       const { dx, dy } = dragWorldDelta(drag.grabWorld, screen, vp);
-      // T0244 §6: Ctrl/Cmd held mid-drag bypasses snap (Figma's own modifier).
+      // Ctrl/Cmd held mid-drag bypasses snap (Figma's own modifier).
       const bypass = event.ctrlKey || event.metaKey;
       let sdx = dx;
       let sdy = dy;
@@ -2311,13 +2303,13 @@ function onMouseMove(event) {
       break;
     case "scale": {
       // World-anchored delta (see beginSelectionDrag) -- kept fractional for smooth live
-      // preview; commitScaleDrag rounds ONCE on mouseup (T0236 fractional-during/round-at-
-      // commit). NOT a T0244 snap-eligible drag -- no snapCandidates/activeGuides here.
+      // preview; commitScaleDrag rounds ONCE on mouseup (fractional during the drag, round at
+      // commit). NOT a snap-eligible drag -- no snapCandidates/activeGuides here.
       const { dx, dy } = dragWorldDelta(drag.grabWorld, screen, vp);
       const proportional = event.shiftKey ? !drag.proportionalDefault : drag.proportionalDefault;
       const fromCenter = event.altKey;
       if (drag.rotation) {
-        // T0232 increment 3b: a SOLO rotated element resizes in its own local (rotated)
+        // A SOLO rotated element resizes in its own local (rotated)
         // frame (resizeRotatedBox) -- rotation itself never changes during a scale gesture,
         // so drag.rotation stays fixed for the whole drag.
         const item = drag.items[0];
@@ -2339,9 +2331,8 @@ function onMouseMove(event) {
         break;
       }
       const newAABB = resizeBox(drag.origAABB, drag.handle, { dx, dy }, { proportional, fromCenter, minSize: SCALE_MIN_SIZE });
-      // T0271: Ctrl/Cmd held during a SCALE drag now means "frame-only" (the ORIGINAL
-      // T0232 Q2 default -- the group's own box resizes, children pinned exactly as
-      // grabbed), demoted to a modifier now that whole-subtree content-scale is the
+      // Ctrl/Cmd held during a SCALE drag means "frame-only" (the group's own box resizes,
+      // children pinned exactly as grabbed); whole-subtree content-scale is the
       // default. Read live per-event, exactly like Shift/Alt, so toggling mid-drag flips
       // modes on the very next frame (applyGroupScalePreview always recomputes from the
       // frozen grab-time snapshot, never from a previous frame's own preview). Stashed on
@@ -2370,11 +2361,11 @@ function onMouseMove(event) {
       break;
     }
     case "rotate": {
-      // T0232 increment 3b: recompute the ABSOLUTE angle fresh every frame from the FIXED
+      // Recompute the ABSOLUTE angle fresh every frame from the FIXED
       // grab point/pivot (rotationFromDrag) -- never an incremental accumulation, so the
       // result is exact regardless of frame count; a mid-drag zoom is naturally absorbed the
       // same way dragWorldDelta absorbs it elsewhere (screenToImagePoint through the LIVE
-      // viewport). Shift snaps to 15-degree steps (Figma); NEVER smart-guide snapped (T0244
+      // viewport). Shift snaps to 15-degree steps (Figma); NEVER smart-guide snapped (snapping
       // is translate-only -- this drag object carries no snapCandidates/activeGuides, so
       // drawSnapGuides's early-return keeps it silent here).
       const currentWorld = screenToImagePoint(screen, vp);
@@ -2394,10 +2385,10 @@ function commitElementDrag(finished) {
   const moved = finished.items.filter(
     (it) => Math.round(it.element.x) !== Math.round(it.origX) || Math.round(it.element.y) !== Math.round(it.origY),
   );
-  // NO geometric reparenting (lead 2026-07-02, live verify): a canvas drag NEVER
+  // NO geometric reparenting: a canvas drag NEVER
   // changes group membership — parked-off-frame elements stay members, and moving a
-  // button over another frame must not capture it ("я бы хотел выносить и добавлять в
-  // группу всегда явно"). Joining/leaving a group is explicit only: layers drag onto a
+  // button over another frame must not capture it. Adding to or removing from a group is
+  // always explicit: layers drag onto a
   // group header / to root, Ctrl+G, Ungroup, CLI group-assign.
   if (!moved.length) {
     refresh();
@@ -2464,7 +2455,7 @@ function commitRegionCreate(finished) {
   const element = finished.element;
   // Click-vs-drag is decided in SCREEN pixels: at low zoom a few screen pixels of
   // tap jitter map to tens of SOURCE pixels, so the source-space minimum below
-  // never caught an accidental tap (lead 2026-07-03).
+  // never catches an accidental tap.
   const dxScreen = Math.abs(finished.lastScreen.x - finished.startScreen.x);
   const dyScreen = Math.abs(finished.lastScreen.y - finished.startScreen.y);
   if (dxScreen < 4 && dyScreen < 4) {
@@ -2665,13 +2656,13 @@ function updateCursorAt(screen) {
     setCursor("default");
     return;
   }
-  // T0232 increment 3b: the rotate handle takes cursor precedence over the scale handles
+  // The rotate handle takes cursor precedence over the scale handles
   // (same order as the mousedown grab check above).
   if (hitRotateHandle(screen)) {
     setCursor("grab");
     return;
   }
-  // T0232 increment 2: a resize handle takes cursor precedence over move (same order as
+  // A resize handle takes cursor precedence over move (same order as
   // the mousedown grab check above).
   const handle = hitScaleHandle(screen);
   if (handle) {
@@ -2717,14 +2708,14 @@ function updateHoverGroup(screen, editEl) {
 }
 
 // Double-click an image WITH regions -> enter region-edit isolation (mode B).
-// An image with NO regions stays in object mode (lead 2026-07-03: dblclick kept
-// dropping him into region-edit where a stray tap created an accidental region);
+// An image with NO regions stays in object mode (a dblclick that entered region-edit
+// there would let a stray tap create an accidental region);
 // creating the FIRST region is explicit only — context menu "Edit regions" or
 // inspector "+ Add region". In polygon mode a double-click closes the draft
 // (handled in onMouseDown via event.detail), so it must not re-enter isolation here.
 function onDblClick(event) {
-  // T0232 increment 3b: double-click the rotate handle resets rotation to 0 in ONE commit
-  // (R4/R5 -- the same reset the inspector's "Reset rotation" button drives elsewhere).
+  // Double-click the rotate handle resets rotation to 0 in ONE commit
+  // (the same reset the inspector's "Reset rotation" button performs).
   const screen = pointer(event);
   const rotateHit = hitRotateHandle(screen);
   if (rotateHit) {
@@ -2746,8 +2737,8 @@ function onDblClick(event) {
     refresh();
     return;
   }
-  // A TEXT or NOTE leaf has no regions, so double-click = inline edit (T0219 text; T0268
-  // note — the same textarea overlay, wrap=soft on the note's fixed box). An image leaf
+  // A TEXT or NOTE leaf has no regions, so double-click = inline edit (for a
+  // note, the same textarea overlay with wrap=soft on its fixed box). An image leaf
   // enters region-edit instead.
   if (hit.type === "text" || hit.type === "note") {
     selectOnly(hit.id);
@@ -2757,7 +2748,7 @@ function onDblClick(event) {
   }
   // The click already resolves to the leaf element in the entered scope. Only an
   // image that already HAS regions drills into region-edit; otherwise just select.
-  // R7 (T0232 increment 3a): a rotated/flipped element's regions read UNtransformed
+  // A rotated/flipped element's regions read UNtransformed
   // source pixels, so region-edit refuses to open on one (mirrors the inspector's
   // grayed-out Detect/Slice/Alpha controls + the ops-layer refusal).
   if ((hit.regions || []).length) {
@@ -2784,11 +2775,11 @@ function onWheel(event) {
   // its offset is DERIVED from the grabbed world point, so rebase that anchor to the wheel's
   // pointer (post-zoom) to keep panning seamless instead of snapping on the next move.
   if (drag && drag.mode === "pan") drag.grabWorld = screenToImagePoint(screen, state.viewport);
-  // T0253 F2: the viewport math above stays synchronous (zoom anchor correctness — the
+  // The viewport math above stays synchronous (zoom anchor correctness — the
   // NEXT wheel/move event must see the updated state.viewport), but the repaint itself
   // routes through the same rAF coalescing every drag path uses. A high-res wheel/trackpad
   // emits 30-100 events/s; without this, each one was a full synchronous repaint (tree walk
-  // + every drawImage + resizeCanvas), the one hot path the drag-rAF pass had missed.
+  // + every drawImage + resizeCanvas).
   requestRender();
 }
 
@@ -2913,7 +2904,7 @@ async function placeTextAt(world) {
 }
 
 // N tool: place a fresh note card at the click point, switch back to Select, and open its
-// inline editor so the user types immediately (T0268 — mirrors placeTextAt). Exported so
+// inline editor so the user types immediately (mirrors placeTextAt). Exported so
 // the empty-canvas context menu's "New note" can create + edit in one gesture too.
 export async function placeNoteAt(world) {
   const element = await addNoteAt(world);

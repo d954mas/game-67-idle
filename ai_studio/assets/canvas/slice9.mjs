@@ -4,16 +4,14 @@
 // to the site over /ai_studio/, see site/workspace.js). The exact Python twin is
 // tools/slice9.py; mirror the clamp formula line-for-line — parity is the contract.
 //
-// v1 model (T0233 design; lead ask: «слайс9 картинкой, чтобы проверить а работает
-// ли слайс9» — corners stay fixed, edges stretch one axis, center stretches both,
-// when the element box is resized). `element.slice9 = {left, top, right, bottom,
+// v1 model: corners stay fixed, edges stretch one axis, center stretches both,
+// when the element box is resized. `element.slice9 = {left, top, right, bottom,
 // scale?}`:
 //   - left/top/right/bottom: insets in SOURCE PIXELS (integers >= 0). Absent field
 //     on the element = today's single-drawImage/resize behavior everywhere
 //     (additive, zero migration). Image elements only (enforced by the setSlice9
 //     op, which has element-type context this pure module does not).
-//   - scale (T0233 scope addition, lead: «важно чтобы я мог скейлить края, иногда
-//     мне нужно больше или меньше»): an optional multiplier > 0 (default 1, capped
+//   - scale: an optional multiplier > 0 (default 1, capped
 //     at MAX_SLICE9_SCALE) applied to the DESTINATION corner/edge band size only —
 //     it never touches the SOURCE crop (the pixels sampled from the image are
 //     always exactly `left`/`top`/`right`/`bottom` px). scale > 1 paints fatter

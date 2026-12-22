@@ -1,4 +1,4 @@
-// T0253 F3: tree.mjs memoizes its derived structure (groupMap / per-scope
+// tree.mjs memoizes its derived structure (groupMap / per-scope
 // childrenOf+orderedChildren / v1 element index / group adjacency) per PROJECT OBJECT
 // IDENTITY (WeakMap), so render()/hitElement()/layersSignature() stop re-deriving the
 // whole scene tree from scratch on every call. This file pins the memoization contract
@@ -153,11 +153,11 @@ test("wouldCycle / descendantsOf stay correct through the adjacency-indexed subt
   assert.deepEqual(descendants.elements.map((e) => e.id).sort(), ["a", "b"]);
 });
 
-// ---- superlinearity pin (T0253 F3: subtreeGroupIds O(G^2) + per-scope O(E) indexById) --
+// ---- superlinearity pin (subtreeGroupIds O(G^2) + per-scope O(E) indexById) --
 
 // 80 groups (1/3 top-level "screens", the rest nested one level under a screen) + 1000
 // v1-style elements (no `order` — every orderedChildren call takes the indexById
-// fallback branch, the worst case the review measured) spread across all groups + root.
+// fallback branch, the worst case) spread across all groups + root.
 function bigSyntheticProject(numElements, numGroups) {
   const groups = [];
   const screens = Math.max(1, Math.ceil(numGroups / 3));

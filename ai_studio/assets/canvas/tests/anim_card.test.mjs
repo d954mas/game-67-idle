@@ -1,8 +1,8 @@
-// Animation-card ops tests (T0265 increment 1, video route). The card object + `anim` blob +
+// Animation-card ops tests (video route). The card object + `anim` blob +
 // generateAnimFromCard end-to-end behind the tools/anim_generate.mjs seam. ComfyUI/CorridorKey
 // NEVER spawn in this suite: every generation test injects a fake `generators.run` that writes
-// N synthetic RGBA frames to a temp dir and returns their paths (the T0238 GPU-free contract,
-// carried to the video route). Metadata-only ops (no Python for validation/keyframe
+// N synthetic RGBA frames to a temp dir and returns their paths (GPU-free by contract).
+// Metadata-only ops (no Python for validation/keyframe
 // resolution), so the placeholder ROOT works for every direct-ops test; CLI/API parity tests
 // drive the real cli.mjs / api.mjs but stay VALIDATION-level for generate (a real generate call
 // through the CLI/API always spawns the DEFAULT, real generator, which this suite never
@@ -314,7 +314,7 @@ test("generateAnimFromCard: unknown group, non-anim group, empty motion, 0 keyfr
   patchAnim(ROOT, { projectId: project.id, groupId: card.id, patch: { motion: "bob" } });
   await assert.rejects(() => generateAnimFromCard(ROOT, { projectId: project.id, groupId: card.id, generators: gen }), /no keyframes/);
 
-  // >1 keyframes -> increment 3 refusal
+  // >1 keyframes -> refusal
   const k1 = addImage(ROOT, project.id, { name: "k1.png", bytes: solidPng(8, 8, [1, 2, 3]) }).element;
   const k2 = addImage(ROOT, project.id, { name: "k2.png", bytes: solidPng(8, 8, [4, 5, 6]) }).element;
   assignToGroup(ROOT, { projectId: project.id, elementIds: [k1.id, k2.id], groupId: card.id });
@@ -602,7 +602,7 @@ test("createAnimCard(memberId) refusals: not found, explicit geometry, not an im
 });
 
 // ================================================================================
-// F3: pixel ops refuse a flipbook element (increment 1 — no frame-level editing yet)
+// F3: pixel ops refuse a flipbook element (no frame-level editing)
 // ================================================================================
 
 async function makeFlipbook(t, projectId, opts) {

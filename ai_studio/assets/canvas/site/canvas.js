@@ -140,7 +140,7 @@ function onKeyDown(event) {
   if (!state.project) return;
 
   // Alt-hold peeks at the clip-ghost of a selected element's clipped-out portion — hidden
-  // by default (T0224 item 6). View-state only (never journaled/persisted); onKeyUp clears
+  // by default. View-state only (never journaled/persisted); onKeyUp clears
   // it. Repaint so the ghost appears immediately. Falls through (no preventDefault) so Alt
   // still composes with the z-order shortcuts (Ctrl+Alt+[ / ]).
   if (event.altKey && !state.clipGhostPeek) {
@@ -180,7 +180,7 @@ function onKeyDown(event) {
     createGroupFromSelection("New group");
     return;
   }
-  // Clipboard for canvas NODES (T0227). Ctrl+C snapshots the selection into the page copy
+  // Clipboard for canvas NODES. Ctrl+C snapshots the selection into the page copy
   // buffer; Ctrl+D duplicates it in place. Ctrl+V is deliberately NOT handled here — the
   // window "paste" event (dnd.js) is its single owner so the OS-image path and the node
   // buffer never double-paste. Not in region-edit (regions aren't nodes).
@@ -295,7 +295,7 @@ function onKeyDown(event) {
     }
     // Object mode: delete the selection for ANY shape in ONE journal entry. Elements-only
     // and a single group stay on their existing ops; a MIXED or MULTI-group selection goes
-    // through the batched deleteNodes op (T0227) so it is still one gesture / one undo.
+    // through the batched deleteNodes op so it is still one gesture / one undo.
     const elemCount = state.selectedIds.size;
     const groupCount = state.selectedGroupIds.size;
     if (!elemCount && !groupCount) return;

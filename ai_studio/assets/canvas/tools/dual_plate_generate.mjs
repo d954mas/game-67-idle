@@ -1,7 +1,7 @@
-// Dual-plate generation seam for ops.alphaDualPlateGenerate (T0238/T0248).
+// Dual-plate generation seam for ops.alphaDualPlateGenerate.
 //
 // ONE place for the codex edit-chain invocations the AUTOMATIC dual-plate flow needs. Both
-// the WHITE-plate prompt (T0248) and the BLACK-plate prompt (T0238) are copied verbatim
+// the WHITE-plate prompt and the BLACK-plate prompt are copied verbatim
 // from .codex/skills/nt-asset-image-generation/scripts/gen_dual_plate.sh's white-plate and
 // black-plate steps — the SAME chain the reference script runs: generate the white plate
 // from arbitrary source art FIRST, then generate the black plate as an EDIT OF THE WHITE
@@ -54,9 +54,9 @@ function flatBackgroundClause(colorLabel) {
 }
 
 // The WHITE-plate prompt gen_dual_plate.sh sends as an EDIT of the ARBITRARY source art —
-// verbatim text (T0248: the step T0238 wrongly collapsed — an existing element's own
-// pixels are NOT always a flat light background, so this generates one FIRST, exactly like
-// the script's white-plate step, before any dark-plate edit runs). `extra` (T0238's
+// verbatim text (an existing element's own pixels are NOT always a flat light background,
+// so this generates one FIRST, exactly like the script's white-plate step, before any
+// dark-plate edit runs). `extra` (the
 // optional `prompt?`) is appended the same way as the black prompt — additional subject
 // description, never reordering the lock/background clauses.
 export function buildWhitePlatePrompt(extra) {
@@ -70,7 +70,7 @@ export function buildWhitePlatePrompt(extra) {
 // The BLACK-plate prompt gen_dual_plate.sh sends as an EDIT of the white/light plate —
 // verbatim text, frames the edit as a pure background-color swap (not a redraw), which is
 // what keeps a glow/soft-alpha subject consistent enough to pass the pair gate. `extra`
-// (T0238's optional `prompt?`) is an additional subject description APPENDED after the
+// (the optional `prompt?`) is an additional subject description APPENDED after the
 // locked prompt — it never replaces or reorders the lock/background clauses.
 export function buildBlackPlatePrompt(extra) {
   const base =
@@ -100,8 +100,8 @@ export function buildGeneratePlateCommand({ inputPngPath, prompt, outPath, size 
 // The DEFAULT plate generator ops.alphaDualPlateGenerate falls back to when the caller does
 // not inject its own `generator` — the injectable seam contract is `generatePlate({
 // inputPngPath, prompt}) -> Buffer`. It is GENERIC: ops.mjs calls it once with the element's
-// own png + the white-plate prompt (T0248's new first step, non-flat sources only), then
-// again with the stored white plate + the black-plate prompt (T0238's original step) —
+// own png + the white-plate prompt (first step, non-flat sources only), then
+// again with the stored white plate + the black-plate prompt —
 // exactly the two edits gen_dual_plate.sh chains. Spawns generate_image.py into a fresh
 // throwaway temp path per call (never generate_image.py's own hash-skip cache — every
 // attempt, including a retry, must be a REAL new generation). Codex/network failures

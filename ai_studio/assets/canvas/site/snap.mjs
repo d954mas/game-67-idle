@@ -1,15 +1,15 @@
-// T0244 Figma-style smart guides + snap. Pure, dependency-free except tree.mjs (mirrors
+// Figma-style smart guides + snap. Pure, dependency-free except tree.mjs (mirrors
 // viewport.mjs). No DOM -- headless-testable with plain project objects, served statically
 // over /ai_studio/ like the other site .mjs modules.
 //
 // PARITY STANCE (read first -- nobody invent an op): snapping is a UI drag-GESTURE aid, not
 // an operation. The commit path is unchanged -- onMouseUp still rounds the final fractional
 // world positions once and calls the EXISTING ops (elements-set / moveNodes / patchGroup).
-// Ops receive FINAL POSITIONS ONLY and have no idea a snap happened. T0244 therefore adds NO
+// Ops receive FINAL POSITIONS ONLY and have no idea a snap happened. Snapping therefore adds NO
 // CLI verb, NO HTTP route, NO ops.mjs surface, NO journal change. An agent calling
 // moveNodes({moves:[{nodeId,x,y}]}) lands exactly where it asked; this module only helps a
 // HUMAN pick those x/y before they commit. The feature lives entirely in site/ (this module
-// plus the workspace.js drag wiring landing in increment 2).
+// plus the workspace runtime drag wiring).
 import { childrenOf, descendantsOf, isNodeHidden, nodeScope, unionBBox } from "../tree.mjs";
 
 // Figma-typical screen tolerance (5-8px). The caller divides this by viewport.scale to get

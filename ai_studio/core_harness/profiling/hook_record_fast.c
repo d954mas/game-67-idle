@@ -620,8 +620,8 @@ int main(int argc, char **argv) {
     int exit_code = json_int_value(payload, "exit_code", json_int_value(payload, "exitCode", 0));
     bool failed = exit_code != 0 || json_error_value(payload);
     /* A search tool returning exit 1 = "no match", a normal outcome -- counting
-     * it as a failure inflates the failure rate and hides real failures (retro
-     * 2026-06-17). exit 2 (a real search error) still counts as failed. */
+     * it as a failure inflates the failure rate and hides real failures.
+     * exit 2 (a real search error) still counts as failed. */
     if (failed && exit_code == 1 && !json_error_value(payload) && is_search_command(command)) {
         failed = false;
     }

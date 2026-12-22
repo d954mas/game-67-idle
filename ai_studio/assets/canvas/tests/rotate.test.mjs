@@ -1,5 +1,5 @@
-// T0232 increment 3b -- the interactive rotate handle + rotated hit-test/scale (deferred out
-// of increment 3a's data+render+parity packet; see README "Rotation & flip"). Pure math only
+// The interactive rotate handle + rotated hit-test/scale; see README
+// "Rotation & flip". Pure math only
 // (site/viewport.mjs's angleFromCenter/rotationUpVector/rotationFromDrag/pointInRotatedBox/
 // rotatedHandlePoints/resizeRotatedBox): the drag lifecycle (screen-space hit-test, live
 // in-memory mutation, one-commit patchElement) lives in site/workspace.js, which imports

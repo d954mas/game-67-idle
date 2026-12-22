@@ -62,7 +62,7 @@ class EstimateBorderKeyTest(unittest.TestCase):
         self.assertEqual(estimate_border_key(image), (255, 0, 255))
 
     def test_mode_wins_over_a_few_stray_border_pixels(self) -> None:
-        # Mode convention (T0254 F4): a border that's mostly flat key plus a
+        # Mode convention: a border that's mostly flat key plus a
         # handful of odd pixels must still resolve to the exact key color, not
         # get pulled toward the stray pixels the way a median could.
         image = Image.new("RGBA", (12, 10), (255, 0, 255, 255))

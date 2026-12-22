@@ -1,4 +1,4 @@
-// cleanupPreview/cleanupApply op + API/CLI parity tests (T0207). Run:
+// cleanupPreview/cleanupApply op + API/CLI parity tests. Run:
 //   node --test ai_studio/assets/canvas/tests/cleanup.test.mjs
 //
 // Cleanup is TWO separate interactive tools — Quantize (color-count + optional dither)
@@ -8,10 +8,9 @@
 // WITHOUT touching the store at all (no files/ write, no journal entry); Apply commits a
 // fresh deterministic run of the SAME tool+params as ONE journal entry (new
 // content-addressed file + element.src swap + element.meta.cleanup) — undo restores the
-// previous src byte-exact. (Cleanup keeps the in-place src-swap; alphaCutout since T0336
-// instead mints a NEW element beside the source.) The validation tests need no Python;
-// the pipeline tests run the real warm-worker path and require the studio venv
-// is missing.
+// previous src byte-exact. (Cleanup keeps the in-place src-swap; alphaCutout
+// mints a NEW element beside the source.) The validation tests need no Python;
+// the pipeline tests run the real warm-worker path and require the studio venv.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";

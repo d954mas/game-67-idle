@@ -127,7 +127,7 @@ function execSeconds(entry) {
 }
 
 // Find the fps-bearing node in a ComfyUI prompt graph and, when `fps` is given, set it there
-// (T0265 §1.1: gen_fps must steer GENERATION, not playback — the workflow otherwise bakes its
+// (gen_fps must steer GENERATION, not playback — the workflow otherwise bakes its
 // own fps and the animation plays back in slow-motion). PURE: the node is located by the
 // presence of an `inputs.fps` field, not by hardcoding a node id (the graph already hardcodes
 // "16" for the fps READ; this does not hardcode it any harder). Returns the EFFECTIVE fps — the

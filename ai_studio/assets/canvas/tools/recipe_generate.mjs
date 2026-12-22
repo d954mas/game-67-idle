@@ -1,4 +1,4 @@
-// Recipe-card generation seam for ops.generateFromRecipe (T0239 increment 2). Structural
+// Recipe-card generation seam for ops.generateFromRecipe. Structural
 // mirror of tools/dual_plate_generate.mjs: pure argv/instruction builders (tested directly,
 // no spawn) + the DEFAULT generators ops.mjs falls back to when the caller does not inject
 // its own `generators`. Unlike dual_plate_generate.mjs's single generic seam, a recipe card
@@ -10,14 +10,13 @@
 //
 // codex -> shells the SAME .codex/skills/nt-asset-image-generation/scripts/generate_image.py
 // dual_plate_generate.mjs uses, with --prompt/--out/--size/--quality/--model from
-// recipe.params and one --input-image per ref path (T0240 landed: generate_image.py now
+// recipe.params and one --input-image per ref path (generate_image.py
 // forwards --input-image on BOTH credential paths — gen_codex AND gen_rest).
 //
 // gemini -> shells the agy (Antigravity) CLI per the skill's Path B (references/
 // generation-paths.md): a headless, agentic image-gen call verified by OUTPUT FILE
 // EXISTENCE, never stdout (agy "can be quiet under non-TTY" per the skill notes; gen_both.sh
-// uses the same file-existence check). agy ref support is VERIFIED (T0251, 2026-07-03 — a live
-// agy run + an independent codex vision judge, recorded by T0251): agy
+// uses the same file-existence check). agy ref support is verified: agy
 // has no image-attach flag, but as a multimodal AGENT it can open/view a local ref file (given
 // `--add-dir` on its parent dir) via its own tools and condition generation on it. Because agy
 // is an agent, not an API, it can ALSO generate from the text prompt alone and exit 0 even when
@@ -25,11 +24,11 @@
 // ops.mjs's: `buildAgyInstruction` requires agy to FIRST open/view each ref and write one
 // sentence to `<outPath>.seen.txt` before generating, and `generateImageGemini` refuses loudly
 // (verifyAgyRefProof) whenever refPaths were supplied but that proof file is missing/empty.
-// ops.mjs no longer refuses or skips a gemini card with refs; it forwards refPaths through the
-// SAME `{prompt, refPaths, params}` seam the codex generator already uses.
+// ops.mjs forwards refPaths through the
+// SAME `{prompt, refPaths, params}` seam the codex generator uses.
 //
 // Tests inject fake generators for BOTH engines, so neither codex nor agy ever spawns in the
-// suite (the T0238 contract, extended to two engines).
+// suite.
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,13 +58,13 @@ const GENERATE_TIMEOUT_MS = 500_000;
 // (0-5), --size/--quality/--model from recipe.params, --out last. No --format (defaults to
 // png in generate_image.py, same as dual_plate_generate.mjs). No --background: bg_key is
 // advisory metadata for a LATER cutout step (alphaDualPlateGenerate), never fed to
-// generation itself in this increment.
+// generation itself.
 // What each engine ACTUALLY consumes from recipe.params — the single source of truth for
 // provenance snapshots (ops.mjs snapshotParamsForEngine): buildGenerateCommand below sends
 // size/quality/model to generate_image.py; buildAgyCommand sends ONLY size (agy runs its own
 // model and has no quality knob). A param not listed for the engine that ran must never
 // appear in that run's params_snapshot/tool_runs — a gemini-generated element claiming a
-// gpt-image model in its provenance is a lie (lead, 2026-07-07). Owned HERE, next to the two
+// gpt-image model in its provenance is a lie. Owned HERE, next to the two
 // command builders, so the list can't drift from what the builders actually send.
 export const ENGINE_PARAMS_USED = Object.freeze({
   codex: Object.freeze(["size", "quality", "model"]),
@@ -125,9 +124,8 @@ function aspectLabel(size) {
 
 // Pure instruction-text builder (no spawn). With NO refs this is the verbatim template from
 // gen_both.sh's agy call, generalized with the aspect label + an explicit outPath — kept
-// byte-identical to the pre-T0251 text so the no-refs path never perturbs a known-working
-// prompt. With refs present (the T0251-verified invocation shape),
-// "Exact working invocation shape"), a ref clause is PREPENDED that instructs agy to first
+// byte-stable so the no-refs path never perturbs a known-working
+// prompt. With refs present, a ref clause is PREPENDED that instructs agy to first
 // open/view each ref file with its own tools and write one sentence describing what it saw to
 // `<outPath>.seen.txt` — the proof `verifyAgyRefProof` checks after the run (silent-divergence
 // guard: agy can otherwise generate from the text prompt alone and exit 0 without ever having
@@ -155,7 +153,7 @@ export function buildAgyInstruction({ prompt, size, outPath, refPaths = [] } = {
 // `agy.exe --dangerously-skip-permissions -p "<instruction>"`, prefixed with one --add-dir per
 // distinct ref parent directory (deduped) when refs are present. Refs live OUTSIDE the repo
 // (canvas_projects/.../files/), so --add-dir is mandatory for agy to be allowed to read them
-// (T0251's verified invocation shape) — omitting it is the failure mode the .seen.txt guard
+// (a verified invocation shape) — omitting it is the failure mode the .seen.txt guard
 // below exists to catch.
 export function buildAgyCommand({ prompt, size, outPath, refPaths = [] } = {}) {
   const instruction = buildAgyInstruction({ prompt, size, outPath, refPaths });
@@ -171,7 +169,7 @@ export function buildAgyCommand({ prompt, size, outPath, refPaths = [] } = {}) {
   return { command: AGY_COMMAND, args };
 }
 
-// Silent-divergence guard (T0251): agy is an AGENT, not an image API — if a ref path is
+// Silent-divergence guard: agy is an AGENT, not an image API — if a ref path is
 // unreadable (outside every --add-dir, or permissions not skipped) it can still emit an image
 // from the text prompt alone and exit 0. File-existence alone would pass that case falsely, so
 // whenever refPaths were supplied this also requires the `<outPath>.seen.txt` sidecar
@@ -230,7 +228,7 @@ function runAgy(command, args, timeoutMs) {
 
 // The DEFAULT gemini generator ops.generateFromRecipe falls back to for engine="gemini" (and
 // the gemini half of engine="both"). Same {prompt, refPaths, params} seam shape as
-// generateImageCodex above (T0251: refs are plumbed through, mirroring the codex generator).
+// generateImageCodex above (refs are plumbed through, mirroring the codex generator).
 // Verifies by output FILE EXISTENCE first (never stdout — a missing file after the run is the
 // loud-error signal, naming the reference doc for a human to diagnose further), THEN, when
 // refPaths were supplied, the .seen.txt silent-divergence guard (verifyAgyRefProof) — file

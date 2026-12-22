@@ -1,12 +1,12 @@
-// T0232 increment 3a — rotation + flip: data model (patchElement/patchElements
-// whitelist + validation/normalization), the R7 region-op refusals, and the
+// Rotation + flip: data model (patchElement/patchElements
+// whitelist + validation/normalization), the region-op refusals, and the
 // canvas<->PIL render/export parity contract (README "Rotation & flip"). Run:
 //   node --test ai_studio/assets/canvas/tests/transform.test.mjs
 //
 // The render-parity test drives the REAL render_group.py through the warm worker
 // (renderGroup) and requires the studio venv / Pillow (mirrors the other render smoke tests).
 // Every other test here is pure/store-level and never
-// touches Python: the R7 guards all fire BEFORE any disk read/spawn (fail-fast), so the
+// touches Python: the region-op guards all fire BEFORE any disk read/spawn (fail-fast), so the
 // refusal tests are deterministic and always run.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -267,9 +267,9 @@ test("cli element-set --rotation/--flip-h/--flip-v parity", (t) => {
   assert.throws(() => run("element-set", projectId, "--element", elementId, "--rotation", "abc"));
 });
 
-// ---- render/export parity: canvas <-> PIL (the one genuine hazard, T0232 R2) ----------
+// ---- render/export parity: canvas <-> PIL (the one genuine hazard) ----------
 //
-// A rigorously-derived (not hand-waved) expectation: the R2 contract is "world offset
+// A rigorously-derived (not hand-waved) expectation: the contract is "world offset
 // from the box center after flip (innermost) then a CW rotation by `rotation` degrees",
 // applied identically by both renderers. This helper recomputes that SAME transform
 // independently of ops.mjs/tree.mjs/render_group.py (it would be a circular, load-bearing-

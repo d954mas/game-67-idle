@@ -1,4 +1,4 @@
-// Warm Python worker manager tests (T0202). Exercises the REAL worker (no mocks) with
+// Warm Python worker manager tests. Exercises the REAL worker (no mocks) with
 // tiny temp Python fixtures, so it needs the studio venv; it skips cleanly only when the
 // interpreter itself is missing. Covers: the warm second call skipping the import floor,
 // a failing script surfacing LOUDLY (and NOT killing the worker), a crash mid-request

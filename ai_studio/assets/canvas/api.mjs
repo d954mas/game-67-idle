@@ -2,7 +2,7 @@
 //
 // Studio Shell mounts this handler on the /api/canvas/ prefix. It only marshals
 // HTTP <-> the shared ops layer (ops.mjs); it holds no canvas logic. Method verbs
-// follow one rule (T0254 Tier 1 #2, previously true but unwritten): PUT replaces a
+// follow one rule: PUT replaces a
 // sub-document wholesale (regions/slice9/export rows), PATCH partial-updates a blob
 // (project/group/recipe-card/style-card/element), POST is an action/mint/tool-run
 // (cleanup, generate, slice, alpha, nodes-*, …). Routes:
@@ -15,7 +15,7 @@
 //   POST   /api/canvas/projects/<id>/images-batch  {images:[{name, bytes_base64, x?, y?}]} (one entry)
 //   POST   /api/canvas/projects/<id>/images-from-file {src, name?, x?, y?}   (mint an element from an EXISTING project file; no re-upload)
 //   POST   /api/canvas/projects/<id>/text          {x?, y?, content?, style?, groupId?}
-//   POST   /api/canvas/projects/<id>/note          {x?, y?, w?, h?, content?, style?, background?, groupId?}  (T0268: a sticky-note annotation; fixed clipped box + wrap; excluded from renderGroup/exportProject)
+//   POST   /api/canvas/projects/<id>/note          {x?, y?, w?, h?, content?, style?, background?, groupId?}  (a sticky-note annotation; fixed clipped box + wrap; excluded from renderGroup/exportProject)
 //   POST   /api/canvas/projects/<id>/detect-regions {elementId, params?}
 //   POST   /api/canvas/projects/<id>/slice          {elementId, regionIds?}
 //   POST   /api/canvas/projects/<id>/alpha          {elementId, method?, regions?} | {elementIds, method?} (batch) -> NEW element(s) beside the source(s); original(s) untouched; one entry
@@ -24,38 +24,38 @@
 //   POST   /api/canvas/projects/<id>/export         {elementIds, rows?} | {project:true}
 //   PUT    /api/canvas/projects/<id>/elements/<eid>/export {rows}  (export settings)
 //   POST   /api/canvas/projects/<id>/groups         {name, x?,y?,w?,h?, fromElements?, parentId?}
-//   PATCH  /api/canvas/projects/<id>/groups/<gid>   {name?,x?,y?,w?,h?,visible?,background?,clip?,screen?}   (T0332 B1: screen is the export opt-in flag — see exportProject/group-set --screen)
+//   PATCH  /api/canvas/projects/<id>/groups/<gid>   {name?,x?,y?,w?,h?,visible?,background?,clip?,screen?}   (screen is the export opt-in flag — see exportProject/group-set --screen)
 //   POST   /api/canvas/projects/<id>/groups-set     {groupIds, visible?, clip?} (batched shared toggles)
 //   DELETE /api/canvas/projects/<id>/groups/<gid>
 //   POST   /api/canvas/projects/<id>/groups/<gid>/render {scale?, background?}
 //   POST   /api/canvas/projects/<id>/groups/<gid>/fit {padding?}   (resize frame to content)
-//   POST   /api/canvas/projects/<id>/groups/<gid>/scale {x,y,w,h}   (T0271: scale the group's full subtree -- frame + descendants + text fontSize -- to a new frame; one entry)
+//   POST   /api/canvas/projects/<id>/groups/<gid>/scale {x,y,w,h}   (scale the group's full subtree -- frame + descendants + text fontSize -- to a new frame; one entry)
 //   POST   /api/canvas/projects/<id>/groups/<gid>/reparent {parentId|null, index?}
 //   POST   /api/canvas/projects/<id>/groups/<gid>/ungroup  (dissolve one level, keep children)
-//   POST   /api/canvas/projects/<id>/recipe-cards          {name?, x?,y?,w?,h?, parentId?}   (T0239 increment 1: mint a recipe card — a group with an additive `recipe` blob)
+//   POST   /api/canvas/projects/<id>/recipe-cards          {name?, x?,y?,w?,h?, parentId?}   (mint a recipe card — a group with an additive `recipe` blob)
 //   PATCH  /api/canvas/projects/<id>/recipe-cards/<gid>    {prompt?, expanded?, use_expanded?, engine?, style_ref?}     (partial recipe blob update; 400 on a group with no `recipe`; style_ref must be null or an existing style-card group id)
-//   POST   /api/canvas/projects/<id>/recipe-cards/<gid>/generate  {runGroupId?, sheetSlug?}   (T0239 increment 2/3: generate — mints 1 (codex/gemini) or 2 (both, compare mode) new RAW elements beside the card, in its PARENT scope; one entry; partial success allowed on engine=both; recipe.style_ref, when set, mixes the style card's prompt + ref image in. T0332 v2: recipe.pack set -> the SAME op branches into a per-sheet pack run instead; runGroupId resumes an existing run, sheetSlug force-regenerates exactly one sheet — both ignored by the single-image branch)
-//   POST   /api/canvas/projects/<id>/recipe-cards/<gid>/pack-preview  {}   (T0332 v2 phase C: EPHEMERAL — sheet count + per-sheet {name,prompt,cells} from the real expand_jobs.py expander + a style_ref_image info flag; never journals/mutates recipe.pack)
-//   POST   /api/canvas/projects/<id>/recipe-cards/<gid>/pack-slice  {runGroupId?}   (T0332 B3/phase C: slice every sheet of a pack run — detect + hard region-count gate + slice, per-sheet {sheet_element_id,verdict,region_count,cells_len,cut_ids} contract; omitted runGroupId resolves recipe.last_run.run_group_id)
-//   POST   /api/canvas/projects/<id>/recipe-cards/<gid>/expand    {}   (T0239 increment 4: Expand-prompt — ONE codex TEXT call; writes recipe.expanded only, no card minted; Generate sends it when use_expanded is true, else the short prompt)
-//   POST   /api/canvas/projects/<id>/anim-cards            {name?, x?,y?,w?,h?, parentId?, memberId?}   (T0265 increment 1: mint an animation card — a group with an additive `anim` blob; keyframes are its member images. memberId = "Animate this image" promotion: fit around that image + move it in as the first keyframe, ONE entry; not combinable with x/y/w/h)
+//   POST   /api/canvas/projects/<id>/recipe-cards/<gid>/generate  {runGroupId?, sheetSlug?}   (generate — mints 1 (codex/gemini) or 2 (both, compare mode) new RAW elements beside the card, in its PARENT scope; one entry; partial success allowed on engine=both; recipe.style_ref, when set, mixes the style card's prompt + ref image in. recipe.pack set -> the SAME op branches into a per-sheet pack run instead; runGroupId resumes an existing run, sheetSlug force-regenerates exactly one sheet — both ignored by the single-image branch)
+//   POST   /api/canvas/projects/<id>/recipe-cards/<gid>/pack-preview  {}   (EPHEMERAL — sheet count + per-sheet {name,prompt,cells} from the real expand_jobs.py expander + a style_ref_image info flag; never journals/mutates recipe.pack)
+//   POST   /api/canvas/projects/<id>/recipe-cards/<gid>/pack-slice  {runGroupId?}   (slice every sheet of a pack run — detect + hard region-count gate + slice, per-sheet {sheet_element_id,verdict,region_count,cells_len,cut_ids} contract; omitted runGroupId resolves recipe.last_run.run_group_id)
+//   POST   /api/canvas/projects/<id>/recipe-cards/<gid>/expand    {}   (Expand-prompt — ONE codex TEXT call; writes recipe.expanded only, no card minted; Generate sends it when use_expanded is true, else the short prompt)
+//   POST   /api/canvas/projects/<id>/anim-cards            {name?, x?,y?,w?,h?, parentId?, memberId?}   (mint an animation card — a group with an additive `anim` blob; keyframes are its member images. memberId = "Animate this image" promotion: fit around that image + move it in as the first keyframe, ONE entry; not combinable with x/y/w/h)
 //   PATCH  /api/canvas/projects/<id>/anim-cards/<gid>      {motion?, profile?, seed?, matte?, gen_fps?, loop?, columns?, trim?, style_ref?, accepted_ref?}   (partial anim blob update; 400 on a group with no `anim`)
-//   POST   /api/canvas/projects/<id>/anim-cards/<gid>/generate  {noLock?}   (T0265 increment 1: generate via the Track B video route — mints ONE flipbook element beside the card in its PARENT scope; one entry; 1 keyframe = plain I2V)
-//   POST   /api/canvas/projects/<id>/style-cards           {name?, x?,y?,w?,h?, parentId?}   (T0239 increment 3: mint a style card — a group with an additive `style` blob: prompt + ONE ref image; no generate route, style cards never generate)
+//   POST   /api/canvas/projects/<id>/anim-cards/<gid>/generate  {noLock?}   (generate via the video route — mints ONE flipbook element beside the card in its PARENT scope; one entry; 1 keyframe = plain I2V)
+//   POST   /api/canvas/projects/<id>/style-cards           {name?, x?,y?,w?,h?, parentId?}   (mint a style card — a group with an additive `style` blob: prompt + ONE ref image; no generate route, style cards never generate)
 //   PATCH  /api/canvas/projects/<id>/style-cards/<gid>     {prompt?, ref?}                    (partial style blob update; ref must be null or a member IMAGE element id — the "Make ref" gesture; 400 on a group with no `style`)
-//   POST   /api/canvas/projects/<id>/elements/<eid>/cleanup-preview {tool, params}  (T0207: quantize|denoise LIVE preview against CURRENT pixels; writes NOTHING to the store)
-//   POST   /api/canvas/projects/<id>/elements/<eid>/cleanup        {tool, params}  (T0207: apply — new file + element.src swap; one journal entry)
-//   POST   /api/canvas/projects/<id>/elements/<eid>/filters-bake  {}   (T0274 "Apply": rasterize the element's CURRENT filters+opacity into a new source file, then clear both; one journal entry)
+//   POST   /api/canvas/projects/<id>/elements/<eid>/cleanup-preview {tool, params}  (quantize|denoise LIVE preview against CURRENT pixels; writes NOTHING to the store)
+//   POST   /api/canvas/projects/<id>/elements/<eid>/cleanup        {tool, params}  (apply — new file + element.src swap; one journal entry)
+//   POST   /api/canvas/projects/<id>/elements/<eid>/filters-bake  {}   ("Apply": rasterize the element's CURRENT filters+opacity into a new source file, then clear both; one journal entry)
 //   POST   /api/canvas/projects/<id>/filters-bake  {elementIds}   (batch: 2+ images baked into ONE journal entry/undo, atomic)
-//   POST   /api/canvas/projects/<id>/elements/<eid>/extract        {}   (T0239 increment 4: ONE codex VISION call -> element.meta.extracted {prompt_full, prompt_subject, style, description}; no card minted here — re-running overwrites)
-//   POST   /api/canvas/projects/<id>/elements/<eid>/animate        {text}   (T0264: ONE codex TEXT/VISION call -> element.animation (the ai_studio.canvas.animation.v1 spec); authors fresh or minimally patches an existing spec; image + text; loud on a non-JSON reply / invalid spec)
+//   POST   /api/canvas/projects/<id>/elements/<eid>/extract        {}   (ONE codex VISION call -> element.meta.extracted {prompt_full, prompt_subject, style, description}; no card minted here — re-running overwrites)
+//   POST   /api/canvas/projects/<id>/elements/<eid>/animate        {text}   (ONE codex TEXT/VISION call -> element.animation (the ai_studio.canvas.animation.v1 spec); authors fresh or minimally patches an existing spec; image + text; loud on a non-JSON reply / invalid spec)
 //   POST   /api/canvas/projects/<id>/elements/<eid>/promote-recipe {}   (mint a RECIPE card BELOW the element from its ALREADY-STORED meta.extracted; NO codex call; loud without meta.extracted first)
 //   POST   /api/canvas/projects/<id>/elements/<eid>/promote-style  {}   (mint a STYLE card RIGHT of the element from its ALREADY-STORED meta.extracted; NO codex call; loud without meta.extracted first)
 //   GET    /api/canvas/projects/<id>/elements/<eid>/asset-status
 //   PUT    /api/canvas/projects/<id>/elements/<eid>/asset-status {status} (image-only; initialize quarantine or downgrade; upward transitions require gate evidence; one entry)
 //   POST   /api/canvas/projects/<id>/elements/<eid>/asset-status-check {} (runs the trusted technical gate; PASS -> checked, FAIL -> quarantine; one entry)
 //   POST   /api/canvas/projects/<id>/elements/<eid>/asset-style-check {} (runs trusted advisory vision compare; stores evidence without accepting)
-//   POST   /api/canvas/projects/<id>/elements/<eid>/asset-style-decision {decision,reason} (explicit lead backstop; accept -> accepted, revise/reject -> quarantine)
+//   POST   /api/canvas/projects/<id>/elements/<eid>/asset-style-decision {decision,reason} (explicit human override; accept -> accepted, revise/reject -> quarantine)
 //   POST   /api/canvas/projects/<id>/elements/<eid>/asset-promote {metadata} (accepted-only game-local Pack Manifest promotion)
 //   POST   /api/canvas/projects/<id>/nodes-move    {moves:[{nodeId,x,y}...]} (mixed element+group move)
 //   POST   /api/canvas/projects/<id>/nodes-reorder {nodeIds, direction|index} (multi-node z-order)
@@ -65,15 +65,15 @@
 //   POST   /api/canvas/projects/<id>/nodes-duplicate {nodeIds, dx?, dy?, scopeId?} (duplicate live nodes; one entry)
 //   POST   /api/canvas/projects/<id>/nodes-delete    {nodeIds}                     (mixed element+group subtree delete)
 //   POST   /api/canvas/projects/<id>/assign-group   {elementIds, groupId|null}
-//   POST   /api/canvas/projects/<id>/undo           {expectHead?}   (T0234 guard; page omits it)
+//   POST   /api/canvas/projects/<id>/undo           {expectHead?}   (optional concurrency guard; page omits it)
 //   POST   /api/canvas/projects/<id>/redo           {expectHead?}
 //   GET    /api/canvas/projects/<id>/history
 //   GET    /api/canvas/projects/<id>/history-list
 //   POST   /api/canvas/projects/<id>/history-jump   {seq, expectHead?}
-//   PATCH  /api/canvas/projects/<id>/elements/<eid> {x,y,w,h,name,visible,rotation?,flipH?,flipV?,opacity?,filters?,content?,style?,background?} (T0232 3a: rotation = degrees CW about the box center; flip is image-only. T0260: opacity in [0,1], stored only when != 1. T0273: filters = {brightness?,saturation?,contrast?,tint?} non-destructive image color adjustments, image-only, whole-object replace, null/{} clears — see README "Image filters". T0222/T0268: content/style patch a text OR note; background patches a note only — all loud on the wrong type)
+//   PATCH  /api/canvas/projects/<id>/elements/<eid> {x,y,w,h,name,visible,rotation?,flipH?,flipV?,opacity?,filters?,content?,style?,background?} (rotation = degrees CW about the box center; flip is image-only. opacity in [0,1], stored only when != 1. filters = {brightness?,saturation?,contrast?,tint?} non-destructive image color adjustments, image-only, whole-object replace, null/{} clears — see README "Image filters". content/style patch a text OR note; background patches a note only — all loud on the wrong type)
 //   PUT    /api/canvas/projects/<id>/elements/<eid>/regions {regions}   (replace)
-//   PUT    /api/canvas/projects/<id>/elements/<eid>/slice9  {insets}    (T0233: set 9-slice insets {left,top,right,bottom,scale?}; {insets:null} clears; image-only)
-//   PUT    /api/canvas/projects/<id>/elements/<eid>/animation {animation} (T0260: set the ai_studio.canvas.animation.v1 spec; {animation:null} clears; image + text)
+//   PUT    /api/canvas/projects/<id>/elements/<eid>/slice9  {insets}    (set 9-slice insets {left,top,right,bottom,scale?}; {insets:null} clears; image-only)
+//   PUT    /api/canvas/projects/<id>/elements/<eid>/animation {animation} (set the ai_studio.canvas.animation.v1 spec; {animation:null} clears; image + text)
 //   POST   /api/canvas/projects/<id>/elements/<eid>/reorder {index}     (z-order)
 //   POST   /api/canvas/projects/<id>/nodes/<nodeId>/reorder {index}     (z-order: element or group)
 //   DELETE /api/canvas/projects/<id>/elements/<eid>
@@ -212,9 +212,8 @@ function canvasStoreRequestArgs(req, url) {
   };
 }
 
-// Map a thrown op error to an HTTP status (T0254 Tier 1 #2 — previously everything
-// fell through to a catch-all 400, so the page couldn't tell "reload, the project
-// moved" from "bad input"). Ops throw deliberate `new Error(...)` calls (the "loud
+// Map a thrown op error to an HTTP status, so the page can tell "reload, the project
+// moved" from "bad input". Ops throw deliberate `new Error(...)` calls (the "loud
 // errors" law), so matching their message shape is the tested contract, not
 // incidental prose — EXCEPT the head/seq conflict family, which gets a stable
 // `error.code = "HEAD_CONFLICT"` marker at its two throw sites (ops.mjs:
@@ -308,7 +307,7 @@ export function createCanvasApi(root) {
       }
       sendJson(res, status, payload);
     };
-    // T0254 Tier 1 #1: serialize every mutating call for one project. Page + chat
+    // Serialize every mutating call for one project. Page + chat
     // share this one server process, and the CLI is a separate process — withProjectLock
     // covers both (in-process queue + cross-process lockfile), so two concurrent
     // mutations on the SAME project queue instead of racing. The five slow codex/agy
@@ -405,7 +404,7 @@ export function createCanvasApi(root) {
 
       // /api/canvas/projects/<id>/images-from-file  (mint an element from an EXISTING
       // project file src — no re-upload, no duplicate bytes; backs the inspector's
-      // per-plate "Add to canvas" button, T0238)
+      // per-plate "Add to canvas" button)
       if (parts.length === 5 && sub === "images-from-file" && req.method === "POST") {
         const body = await readJsonBody(req);
         sendMutation(201, await locked(id, () => addImageFromFile(root, id, { src: body.src, name: body.name, x: body.x, y: body.y })));
@@ -427,7 +426,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/note  (add a note element — T0268)
+      // /api/canvas/projects/<id>/note  (add a note element)
       // x/y place it at a world point; content/style/background/w/h/groupId are optional
       // (style + background are validated by the op — a loud 400 on bad input). A note is a
       // canvas annotation and is excluded from renderGroup/exportProject.
@@ -471,13 +470,13 @@ export function createCanvasApi(root) {
       // /api/canvas/projects/<id>/alpha
       // Alpha-cutout the element's current pixels (whole element, or only the given stored
       // region ids) via the image-tools matte pipeline; mints the cutout as a NEW element
-      // beside the source (original untouched, for side-by-side A/B — T0336), one journal
+      // beside the source (original untouched, for side-by-side A/B), one journal
       // entry. method "auto" (route), "matte" (force key_matte), "corridorkey"
-      // (T0261/T0262 — neural GREEN-screen matte for soft glow art; green native, magenta via a
+      // (neural GREEN-screen matte for soft glow art; green native, magenta via a
       // hue180 shim, ~15s GPU; a key that is neither is a loud refusal; regions composite the
-      // whole-frame CK result into the requested regions), "vitmatte" (T0335 — neural thin-detail /
+      // whole-frame CK result into the requested regions), "vitmatte" (neural thin-detail /
       // 2nd-choice-glow matte on a green/magenta key, own GPU venv, ~1-3s, whole-element only), or
-      // "birefnet" (T0335 — SOD cutout for an arbitrary/unknown background with no key, shared repo
+      // "birefnet" (SOD cutout for an arbitrary/unknown background with no key, shared repo
       // venv CPU ~10-30s, whole-element only). elementIds (2+ images) batches a multi-selection into
       // ONE journal entry/undo (regions are not allowed with a batch). Body is a passthrough — the op
       // validates the method + surfaces every refusal.
@@ -494,7 +493,7 @@ export function createCanvasApi(root) {
       }
 
       // /api/canvas/projects/<id>/alpha-dual
-      // Dual-plate alpha cutout (T0237): exactly 2 image elements (the SAME art on a
+      // Dual-plate alpha cutout: exactly 2 image elements (the SAME art on a
       // white plate and a black plate, either order) -> ONE new cut element via the
       // image-tools dual_plate_alpha + pair-gate modules. Both plates stay untouched
       // (non-destructive); one journal entry, one undo removes the new element.
@@ -508,7 +507,7 @@ export function createCanvasApi(root) {
       }
 
       // /api/canvas/projects/<id>/alpha-dual-generate
-      // AUTOMATIC dual-plate alpha (T0238/T0248): works from ANY art — a flat-light
+      // AUTOMATIC dual-plate alpha: works from ANY art — a flat-light
       // element's own pixels are the LIGHT plate; any other background generates the
       // WHITE plate first (codex edit of the element), then the DARK plate as a codex
       // edit of the light plate, gates the pair through the SAME alphaDualPlate tool
@@ -739,7 +738,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/groups/<gid>/scale  (T0271: scale the group's FULL
+      // /api/canvas/projects/<id>/groups/<gid>/scale  (scale the group's FULL
       // subtree -- the group's own frame AND every descendant element/nested-group box,
       // proportionally, text fontSize scaled too -- to the given {x,y,w,h} in ONE entry.
       // Children are computed SERVER-SIDE by scaleGroup/tree.scaleGroupMoves, so the page
@@ -783,7 +782,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/recipe-cards  (create — T0239 increment 1)
+      // /api/canvas/projects/<id>/recipe-cards  (create)
       // A recipe card is a group carrying an additive `recipe` blob; no generation yet.
       if (parts.length === 5 && sub === "recipe-cards" && req.method === "POST") {
         const body = await readJsonBody(req);
@@ -809,13 +808,12 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/recipe-cards/<gid>/generate  (T0239 increment 2; T0332 v2
-      // pack branch)
+      // /api/canvas/projects/<id>/recipe-cards/<gid>/generate  (single-image or pack branch)
       // Generation runs OUTSIDE the journal (a codex/agy spawn, minutes); only the final
       // mint commits. Mints 1 element (engine codex/gemini) or 2 (engine both, R3 compare
       // mode) beside the card frame, in its PARENT scope — one journal entry either way.
       // Partial success on engine=both surfaces as 200 with a `failed` array, never a 4xx.
-      // T0332 v2: `recipe.pack` set -> the SAME op branches into a per-sheet pack run instead
+      // `recipe.pack` set -> the SAME op branches into a per-sheet pack run instead
       // (ops.generatePackSheets, one short commit PER SHEET); `runGroupId`/`sheetSlug` (both
       // optional, pack-only — the single-image branch above ignores them, see
       // generateFromRecipe's own doc) resume an existing run / force-regenerate exactly one
@@ -834,7 +832,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/recipe-cards/<gid>/pack-preview  (T0332 v2 phase C)
+      // /api/canvas/projects/<id>/recipe-cards/<gid>/pack-preview
       // EPHEMERAL preview of the pack's expanded sheets (packPreview: sheet count + per-sheet
       // {name,prompt,cells}, a style_ref_image info flag) — runs the real expand_jobs.py
       // expander but NEVER journals/mutates the blob (mirrors the elements/<eid>/cleanup-
@@ -848,7 +846,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/recipe-cards/<gid>/pack-slice  (T0332 B3/phase C)
+      // /api/canvas/projects/<id>/recipe-cards/<gid>/pack-slice
       // Slice every sheet of a pack run (detect -> hard region-count gate -> slice, per-sheet
       // contract) — real region-detector/crop_regions.py spawns, no fake seam (same law as the
       // plain detect-regions/slice routes above). Optional body.runGroupId selects an explicit
@@ -864,7 +862,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/recipe-cards/<gid>/expand  (T0239 increment 4)
+      // /api/canvas/projects/<id>/recipe-cards/<gid>/expand
       // Expand-prompt runs OUTSIDE the journal (a codex TEXT spawn); only the final write
       // commits. Writes recipe.expanded only — no card is minted by this route.
       if (parts.length === 7 && sub === "recipe-cards" && parts[6] === "expand" && req.method === "POST") {
@@ -874,9 +872,9 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/anim-cards  (create — T0265 increment 1, video route)
+      // /api/canvas/projects/<id>/anim-cards  (create, video route)
       // An animation card is a group carrying an additive `anim` blob; keyframes are its
-      // member images. With `memberId` (F4) this is the "Animate this image" promotion: the card
+      // member images. With `memberId` this is the "Animate this image" promotion: the card
       // fits around that image and the image moves in as the first keyframe in ONE journal entry
       // (createAnimCard refuses memberId combined with explicit x/y/w/h — fit owns the box).
       if (parts.length === 5 && sub === "anim-cards" && req.method === "POST") {
@@ -905,8 +903,8 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/anim-cards/<gid>/generate  (T0265 increment 1)
-      // Generation runs OUTSIDE the journal (the Track B video pipeline, minutes); only the
+      // /api/canvas/projects/<id>/anim-cards/<gid>/generate
+      // Generation runs OUTSIDE the journal (the video pipeline, minutes); only the
       // final import+mint commits. Mints ONE flipbook element beside the card frame, in its
       // PARENT scope — one journal entry. Not wrapped in `locked` (self-locks its own final
       // commit internally, like recipe generate), so a multi-minute run never blocks the project.
@@ -921,7 +919,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/style-cards  (create — T0239 increment 3)
+      // /api/canvas/projects/<id>/style-cards  (create)
       // A style card is a group carrying an additive `style` blob (prompt + ONE ref image);
       // it never generates on its own — no generate route here.
       if (parts.length === 5 && sub === "style-cards" && req.method === "POST") {
@@ -949,7 +947,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/elements/<eid>/cleanup-preview  (T0207)
+      // /api/canvas/projects/<id>/elements/<eid>/cleanup-preview
       // Quantize/Denoise LIVE preview: runs the tool against the element's CURRENT pixels
       // and hands back the resulting PNG as base64 + the before/after report. Writes
       // NOTHING to the store (no files/ entry, no journal line) — Cancel is free, nothing
@@ -967,12 +965,12 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/elements/<eid>/cleanup  (T0207)
+      // /api/canvas/projects/<id>/elements/<eid>/cleanup
       // Apply: commits a FRESH deterministic run of the SAME tool+params (quantize/denoise
       // carry no randomness, so this reproduces the exact bytes the last preview showed) as
       // ONE journal entry — new content-addressed file + element.src swap + additive
       // element.meta.cleanup; undo restores the previous src byte-exact. (Cleanup keeps the
-      // in-place src-swap; alphaCutout since T0336 mints a NEW element beside the source.)
+      // in-place src-swap; alphaCutout mints a NEW element beside the source.)
       if (parts.length === 7 && sub === "elements" && parts[6] === "cleanup" && req.method === "POST") {
         const elementId = decodeURIComponent(parts[5]);
         const body = await readJsonBody(req);
@@ -980,8 +978,8 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/elements/<eid>/filters-bake  (T0274 "Apply")
-      // Rasterize the element's CURRENT non-destructive filters+opacity (T0273/T0260) into a
+      // /api/canvas/projects/<id>/elements/<eid>/filters-bake  ("Apply")
+      // Rasterize the element's CURRENT non-destructive filters+opacity into a
       // NEW content-addressed source file, then clear both (the sliders reset) — ONE journal
       // entry; undo restores the previous src + filters + opacity byte-exact, like cleanupApply.
       // Loud (400) when the element has nothing to bake (filters/opacity already at defaults).
@@ -992,7 +990,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/filters-bake  (T0274 "Apply", batch)
+      // /api/canvas/projects/<id>/filters-bake  ("Apply", batch)
       // The multi-selection "Apply filters on N images" gesture: elementIds (2+ images) baked
       // into ONE journal entry/undo, atomic (any refusal — non-image, nothing to bake — rejects
       // the whole batch, nothing mutated). Mirrors /alpha's project-level batch shape.
@@ -1005,7 +1003,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/elements/<eid>/extract  (T0239 increment 4)
+      // /api/canvas/projects/<id>/elements/<eid>/extract
       // ONE codex VISION call -> element.meta.extracted; runs OUTSIDE the journal, only the
       // final meta write commits. No card is minted by this route — see promote-recipe/
       // promote-style below.
@@ -1016,7 +1014,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/elements/<eid>/animate  {text}  (T0264: the text->animation
+      // /api/canvas/projects/<id>/elements/<eid>/animate  {text}  (the text->animation
       // bridge) — ONE codex TEXT/VISION call authors/minimally-patches element.animation; runs
       // OUTSIDE the journal, only the final spec write commits. Action verb -> POST. EXCLUDED
       // from `locked` like the other slow codex routes above (the op self-locks its own commit).
@@ -1027,7 +1025,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/elements/<eid>/promote-recipe  (T0239 increment 4)
+      // /api/canvas/projects/<id>/elements/<eid>/promote-recipe
       // Mint a RECIPE card BELOW the element from its ALREADY-STORED meta.extracted; NO
       // codex call (fast, metadata-only — 400s loudly when meta.extracted is absent).
       if (parts.length === 7 && sub === "elements" && parts[6] === "promote-recipe" && req.method === "POST") {
@@ -1037,7 +1035,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/elements/<eid>/promote-style  (T0239 increment 4)
+      // /api/canvas/projects/<id>/elements/<eid>/promote-style
       // Mint a STYLE card RIGHT of the element from its ALREADY-STORED meta.extracted; NO
       // codex call (fast, metadata-only — 400s loudly when meta.extracted is absent).
       if (parts.length === 7 && sub === "elements" && parts[6] === "promote-style" && req.method === "POST") {
@@ -1077,7 +1075,7 @@ export function createCanvasApi(root) {
 
       // /api/canvas/projects/<id>/elements/<eid>/asset-style-check
       // Request-body verdicts are ignored. The trusted vision judge produces advisory
-      // evidence, while a later explicit lead decision owns the accepted transition.
+      // evidence, while a later explicit human decision owns the accepted transition.
       if (parts.length === 7 && sub === "elements" && parts[6] === "asset-style-check" && req.method === "POST") {
         const elementId = decodeURIComponent(parts[5]);
         await readJsonBody(req);
@@ -1114,8 +1112,8 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/undo | /redo   {expectHead?}  (T0234: optional
-      // concurrency guard; the page does not send it today — undefined, so behavior
+      // /api/canvas/projects/<id>/undo | /redo   {expectHead?}  (optional
+      // concurrency guard; the page does not send it — undefined, so behavior
       // is unchanged there. An agent driving the API directly can pass it like the CLI.)
       if (parts.length === 5 && sub === "undo" && req.method === "POST") {
         const body = await readJsonBody(req);
@@ -1142,7 +1140,7 @@ export function createCanvasApi(root) {
 
       // /api/canvas/projects/<id>/history-jump  {seq, expectHead?}  (jump the applied
       // head to a spine seq; one journaled nav marker, folds history flags like undo/
-      // redo. expectHead is T0234's optional concurrency guard — see undo/redo above.)
+      // redo. expectHead is the optional concurrency guard — see undo/redo above.)
       if (parts.length === 5 && sub === "history-jump" && req.method === "POST") {
         const body = await readJsonBody(req);
         sendMutation(200, await locked(id, () => jumpHistory(root, { projectId: id, seq: body.seq, expectHead: body.expectHead })));
@@ -1197,7 +1195,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/elements/<eid>/slice9  (T0233: set/clear 9-slice
+      // /api/canvas/projects/<id>/elements/<eid>/slice9  (set/clear 9-slice
       // insets; isolated self-contained block — see setSlice9 in ops.mjs)
       if (parts.length === 7 && sub === "elements" && parts[6] === "slice9" && req.method === "PUT") {
         const elementId = decodeURIComponent(parts[5]);
@@ -1206,7 +1204,7 @@ export function createCanvasApi(root) {
         return true;
       }
 
-      // /api/canvas/projects/<id>/elements/<eid>/animation  (T0260: PUT replaces the
+      // /api/canvas/projects/<id>/elements/<eid>/animation  (PUT replaces the
       // animation sub-document — the ai_studio.canvas.animation.v1 spec; {animation:null}
       // clears it. setElementAnimation validates loudly and journals one entry.)
       if (parts.length === 7 && sub === "elements" && parts[6] === "animation" && req.method === "PUT") {

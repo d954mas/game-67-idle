@@ -23,7 +23,7 @@ import { screenToImagePoint } from "./viewport.mjs";
 import { canvasApiUrl, canvasStoreHeaders, isStudioStore } from "./store_scope.js";
 import { saveBlobToFile } from "./export_dest.mjs";
 import { runLongOp } from "./toasts.js";
-// T0264: auto-play the preview the moment a text->animation spec lands (the lead's demo
+// Auto-play the preview the moment a text->animation spec lands (the demo
 // moment). workspace.js already imports from this module; both directions only use hoisted
 // function exports at call time, so the cycle resolves cleanly.
 import { startAnimationPreview } from "./workspace.js";
@@ -61,7 +61,7 @@ function fileToBase64(file) {
 // are placed there, each offset by +20px so multiples don't stack exactly. A single
 // file goes through addImage (POST /images); MULTIPLE files go through the batched
 // addImages op (POST /images-batch) so one drop/paste gesture = ONE journal entry / one
-// undo (T0224 item 7 — the last gesture-audit fix from T0223's one-entry law).
+// undo.
 export async function addImageFiles(files, worldPoint) {
   const list = [...files].filter((file) => file && file.type && file.type.startsWith("image/"));
   if (!list.length || !state.project) return;
@@ -140,7 +140,7 @@ export async function patchTextElement(id, { content, style } = {}, message) {
   }
 }
 
-// ---- notes (T0268) -----------------------------------------------------------
+// ---- notes -------------------------------------------------------------------
 
 // Add a note card at a world point (the N tool click / context-menu "New note"). Returns
 // the created element so the caller can immediately open its inline editor. One journaled
@@ -219,7 +219,7 @@ export async function renameElement(id, name) {
 }
 
 // Patch SEVERAL elements with the SAME patch, in ONE journaled gesture (elements-set) —
-// e.g. the multi-image "Приглушить N images" dim preset (T0273). Same per-field rules as
+// e.g. the multi-image "Приглушить N images" dim preset. Same per-field rules as
 // patchElementBox, applied identically to every id; one undo restores every element.
 export async function patchElementsBatch(ids, patch, message) {
   if (!ids || !ids.length) return;
@@ -231,7 +231,7 @@ export async function patchElementsBatch(ids, patch, message) {
   }
 }
 
-// Toggle one flip axis on an IMAGE element (T0232 increment 3a) — an additive boolean
+// Toggle one flip axis on an IMAGE element — an additive boolean
 // flag (image-only; validated at the op layer). Both the inspector's Flip H/Flip V
 // buttons and the element context menu's "Flip horizontal"/"Flip vertical" drive this
 // one path, so they never drift out of sync with each other or with the CLI/agent
@@ -280,7 +280,7 @@ export async function deleteNodes(ids) {
   }
 }
 
-// ---- clipboard: copy / paste / duplicate of nodes (T0227) --------------------
+// ---- clipboard: copy / paste / duplicate of nodes ----------------------------
 //
 // Figma-like copy/paste/duplicate for canvas objects. The COPY BUFFER (state.clipboard) is
 // PAGE VIEW-STATE (never journaled): Ctrl+C serializes the current selection's deep subtree
@@ -454,7 +454,7 @@ export async function moveNodesTo(moves) {
   }
 }
 
-// ---- align / distribute (T0232 increment 1) ----------------------------------
+// ---- align / distribute -------------------------------------------------------
 //
 // Align 2+ nodes (elements AND/OR groups, mixed OK) — or exactly 1 node that lives inside
 // a parent group — to a shared reference frame in ONE journaled alignNodes op (one undo
@@ -520,14 +520,14 @@ export async function sliceRegionsFor(id, regionIds, control) {
 }
 
 // Alpha-cutout the selected image element via the image-tools matte pipeline: mints the
-// cutout as a NEW element beside the source in ONE journaled op (T0336 — the original element
-// and its pixels are never touched, so the lead can compare keyers side by side; undo removes
+// cutout as a NEW element beside the source in ONE journaled op (the original element
+// and its pixels are never touched, so keyers can be compared side by side; undo removes
 // the copy). The new element is selected on success (mirrors alphaDualPlateGenerateFor).
 // `method` is "auto" (route; refuses a dual-plate soft zone loudly),
-// "matte" (force key_matte), "corridorkey" (T0261 — the neural green-screen matte for soft
-// glow art; green-only + whole-element, ~15s GPU), "vitmatte" (T0335 — neural thin-detail /
+// "matte" (force key_matte), "corridorkey" (the neural green-screen matte for soft
+// glow art; green-only + whole-element, ~15s GPU), "vitmatte" (neural thin-detail /
 // 2nd-choice-glow matte on a green/magenta key, own GPU venv, ~1-3s, whole-element only), or
-// "birefnet" (T0335 — SOD cutout for an arbitrary/unknown background with no key, CPU ~25s,
+// "birefnet" (SOD cutout for an arbitrary/unknown background with no key, CPU ~25s,
 // whole-element only). `regionIds`, when given, keys ONLY inside those stored regions (rest
 // untouched; never passed for corridorkey/vitmatte/birefnet — all whole-element only). Long
 // (python-backed) op — same limiter/spinner/disable treatment as slice + the busy toast covers
@@ -539,8 +539,8 @@ export async function alphaCutoutFor(id, method, regionIds, control) {
       const body = { elementId: id, method };
       if (Array.isArray(regionIds) && regionIds.length) body.regions = regionIds;
       const result = await api("POST", `/projects/${pid()}/alpha`, body);
-      // The cutout is a NEW element beside the source — select it so the lead sees the
-      // result immediately (mirrors alphaDualPlateGenerateFor); the source stays untouched.
+      // The cutout is a NEW element beside the source — select it so the
+      // result is visible immediately (mirrors alphaDualPlateGenerateFor); the source stays untouched.
       selectOnly(result.element.id);
       applyMutation(result);
       const scope = Array.isArray(regionIds) && regionIds.length ? `${regionIds.length} region(s)` : "element";
@@ -550,10 +550,10 @@ export async function alphaCutoutFor(id, method, regionIds, control) {
   );
 }
 
-// Alpha-cutout a MULTI-selection of image elements as ONE operation (T0230 — "Apply to N
+// Alpha-cutout a MULTI-selection of image elements as ONE operation ("Apply to N
 // images"): every element keys its own CURRENT pixels through the same pipeline as the
 // single-element Alpha row, but the whole batch mints N NEW copies beside their sources in
-// ONE journaled op (T0336 — sources untouched; one Ctrl+Z removes every copy). No region
+// ONE journaled op (sources untouched; one Ctrl+Z removes every copy). No region
 // scoping here — regions stay single-element (select one image and use its own Regions
 // section). Atomic: if any element refuses (dual-plate guard, etc.) the whole batch is
 // rejected and NOTHING changes. The first minted copy is selected on success (mirrors the
@@ -573,12 +573,12 @@ export async function alphaCutoutBatchFor(ids, method, control) {
   );
 }
 
-// Dual-plate alpha cutout (T0237): TWO selected image elements — the SAME art rendered on
+// Dual-plate alpha cutout: TWO selected image elements — the SAME art rendered on
 // a white plate and a black plate, either order (the tool auto-detects roles by overall
 // brightness) — key into ONE NEW cut element via ops.alphaDualPlate. Non-destructive: both
-// plate elements stay on the canvas untouched (the lead deletes them himself once happy
+// plate elements stay on the canvas untouched (the user deletes them once happy
 // with the result); one Ctrl+Z removes the new element. The new element is selected so the
-// lead sees the result immediately (mirrors addImageFiles' single-add selectOnly). Long
+// result is visible immediately (mirrors addImageFiles' single-add selectOnly). Long
 // (python-backed) op — same runLongOp limiter/spinner/disable treatment as the other alpha rows.
 export async function alphaDualPlateFor(ids, control) {
   await runLongOp(
@@ -593,7 +593,7 @@ export async function alphaDualPlateFor(ids, control) {
   );
 }
 
-// AUTOMATIC dual-plate alpha from ONE element (T0238/T0247 — the inspector Alpha section's
+// AUTOMATIC dual-plate alpha from ONE element (the inspector Alpha section's
 // explicit "Dual-plate (generate)" method): the element's own pixels are the light plate
 // (the op refuses loudly on a non-flat/non-light background BEFORE any codex spend), the
 // dark plate is generated as a subject-locked codex edit, and the gated/aligned cut lands
@@ -614,7 +614,7 @@ export async function alphaDualPlateGenerateFor(id, control) {
   );
 }
 
-// Mint a normal element from a dual-plate-generate plate's STORED file (T0238) — the
+// Mint a normal element from a dual-plate-generate plate's STORED file — the
 // inspector's per-plate "Add to canvas" button. No re-upload/no re-fetch: the server reads
 // the existing content-addressed file directly (POST /images-from-file). Fast metadata op
 // (no python), so plain try/catch + applyMutation like patchElementBox, not runLongOp.
@@ -631,7 +631,7 @@ export async function addPlateFromFile(src, name, placement, control) {
   }
 }
 
-// ---- cleanup: Quantize + Denoise (T0207) --------------------------------------
+// ---- cleanup: Quantize + Denoise ----------------------------------------------
 //
 // Preview is a READ-ONLY probe against the element's CURRENT pixels — the server
 // (ops.cleanupPreview) writes nothing (no files/ entry, no journal line), so this is
@@ -660,10 +660,10 @@ export async function cleanupApplyAction(elementId, tool, params, control) {
   );
 }
 
-// ---- filters bake (T0274 "Apply": rasterize filters+opacity into pixels) -----
+// ---- filters bake ("Apply": rasterize filters+opacity into pixels) -----------
 //
-// Photoshop-rasterize semantics ("принял -> получил новый арт -> ползунки снова в 0"):
-// burns the element's CURRENT non-destructive filters+opacity (T0273/T0260) into a NEW
+// Photoshop-rasterize semantics (accept the look, get new art, sliders back to 0):
+// burns the element's CURRENT non-destructive filters+opacity into a NEW
 // content-addressed source file as ONE journaled mutation, then clears both fields — the
 // inspector's Filters section re-renders with every slider back at its default. Same
 // runLongOp limiter/spinner/disable treatment as Alpha cutout/Cleanup (python-backed).
@@ -679,7 +679,7 @@ export async function bakeFiltersFor(elementId, control) {
   );
 }
 
-// Batch "Apply filters on N images" (T0274): every selected image bakes its own CURRENT
+// Batch "Apply filters on N images": every selected image bakes its own CURRENT
 // filters+opacity in ONE journaled op (one Ctrl+Z restores every element). Atomic — mirrors
 // alphaCutoutBatchFor.
 export async function bakeFiltersBatchFor(ids, control) {
@@ -752,7 +752,7 @@ export async function deleteRegion(elementId, regionId) {
   }
 }
 
-// ---- slice-9 (T0233 Packet 2) --------------------------------------------------
+// ---- slice-9 -------------------------------------------------------------------
 
 // Set or clear an image element's 9-slice insets in ONE journaled setSlice9 op — the
 // inspector Slice-9 section's Enable/Clear buttons and its per-field live edits all
@@ -769,7 +769,7 @@ export async function setSlice9Action(elementId, insets) {
   }
 }
 
-// ---- animation (T0260) ---------------------------------------------------------
+// ---- animation -----------------------------------------------------------------
 
 // Set or clear an element's procedural animation in ONE journaled setElementAnimation op —
 // the inspector Animation section's "Add sample", Edit-JSON Save, and Clear all commit through
@@ -785,12 +785,12 @@ export async function setElementAnimationAction(elementId, animationOrNull) {
   }
 }
 
-// T0264: the text->animation bridge. The Animation section's [Animate] input describes the
-// motion ("крылья медленно машут"); ONE codex TEXT/VISION call authors a fresh spec or
+// The text->animation bridge. The Animation section's [Animate] input describes the
+// motion ("wings flap slowly"); ONE codex TEXT/VISION call authors a fresh spec or
 // minimally patches the existing one. Same runLongOp treatment as extractElementAction (codex
 // = real seconds/minutes; a failure surfaces as an error toast and the typed text survives
 // because no applyMutation re-renders the input). ON SUCCESS: applyMutation, then AUTO-PLAY the
-// preview so the result is immediately visible on the canvas — the lead's demo moment.
+// preview so the result is immediately visible on the canvas.
 export async function animateElementFromTextAction(elementId, text, control) {
   await runLongOp(
     "Animating… (codex)",
@@ -819,7 +819,7 @@ export async function setExportRows(elementId, rows) {
   }
 }
 
-// A filesystem-friendly base for the save dialog's suggested name (the lead can still
+// A filesystem-friendly base for the save dialog's suggested name (the user can still
 // rename in the dialog). Drops a trailing image extension (an element named "sheet.png"
 // should suggest "sheet.zip", not "sheet.png.zip") and strips characters Windows/macOS
 // reject in a file name.
@@ -834,7 +834,7 @@ function suggestedBase(name) {
 }
 
 // Deliver a finished export to disk and return the RESULT TOAST spec (the caller's
-// runLongOp resolves the progress toast into it). Figma-style destination (T0229):
+// runLongOp resolves the progress toast into it). Figma-style destination:
 //   - ONE output  -> a save-FILE dialog seeded with the file's own name (editable);
 //   - 2+ outputs  -> ONE STORE-mode .zip (built server-side over the export-zip route),
 //     saved via the same dialog, suggested "<zipBaseName>.zip".
@@ -1038,7 +1038,7 @@ export async function setGroupClip(groupId, clip) {
   await patchGroupBox(groupId, { clip });
 }
 
-// Toggle a group's `screen` (export opt-in) flag (T0332 B1 — export flipped to opt-in:
+// Toggle a group's `screen` (export opt-in) flag (export is opt-in:
 // group.screen === true is the ONLY thing that makes a top-level visible group count as an
 // exportable screen; exportProject/visibleScreenCount both gate on it). Mirrors setGroupClip
 // exactly — one journaled patchGroup, false clears to an absent field.
@@ -1046,7 +1046,7 @@ export async function setGroupScreen(groupId, screen) {
   await patchGroupBox(groupId, { screen });
 }
 
-// ---- recipe cards (T0239 increment 1) -----------------------------------------
+// ---- recipe cards --------------------------------------------------------------
 
 // Create a new recipe card: a group carrying an additive `recipe` blob (prompt/engine/
 // params/style_ref — see ops.createRecipeCard). `worldPoint`, when given (the canvas
@@ -1078,21 +1078,21 @@ export async function patchRecipeAction(groupId, patch) {
     applyMutation(await api("PATCH", `/projects/${pid()}/recipe-cards/${groupId}`, patch));
     // A pack preview is a pure derivative of the recipe blob — after ANY successful edit of
     // THIS card the stashed spoilers are stale (pre-edit prompts) and must not keep rendering
-    // as if they previewed the card's current state (review finding 2026-07-07). Dropping the
+    // as if they previewed the card's current state. Dropping the
     // stash also drops the `pp:` inspectorSig token, so the panel rebuilds without them; the
-    // lead re-clicks Preview (free) when he wants fresh prompts.
+    // user re-clicks Preview (free) for fresh prompts.
     if (state.packPreview && state.packPreview.cardId === groupId) state.packPreview = null;
   } catch (error) {
     setStatus(error.message, true);
   }
 }
 
-// ---- Expand-prompt (T0239 increment 4) -----------------------------------------
+// ---- Expand-prompt -------------------------------------------------------------
 
 // Expand a recipe card's short prompt into a labeled generation-prompt template via the
 // ONE codex TEXT seam (tools/prompt_assist.mjs). Same runLongOp treatment as
 // generateFromRecipeAction (codex = real seconds/minutes); writes recipe.expanded, one
-// journal entry. The lead edits/discards the result himself afterward (the Expanded
+// journal entry. The user edits/discards the result afterward (the Expanded
 // textarea/Edit modal/Discard button) — this action only produces the first draft.
 export async function expandRecipePromptAction(groupId, control) {
   await runLongOp(
@@ -1106,7 +1106,7 @@ export async function expandRecipePromptAction(groupId, control) {
   );
 }
 
-// ---- recipe generation (T0239 increment 2) -------------------------------------
+// ---- recipe generation ---------------------------------------------------------
 
 // Generate from a recipe card (the Recipe inspector's Generate button): mints 1 new RAW
 // image element for engine codex/gemini, or 2 side-by-side for engine "both" (R3 compare
@@ -1120,8 +1120,8 @@ export async function expandRecipePromptAction(groupId, control) {
 // toast instead of the plain success toast so it does not auto-dismiss unnoticed. Only
 // EVERY engine failing throws, which runLongOp already renders as its own error toast.
 //
-// T0332 v2 (contracts/recipe-pack.md): the SAME button/action also drives
-// the PACK branch now — ops.generateFromRecipe branches on recipe.pack itself, so this action
+// The SAME button/action (contracts/recipe-pack.md) also drives
+// the PACK branch — ops.generateFromRecipe branches on recipe.pack itself, so this action
 // only forwards the two pack-only resume/force-regen options (`opts.runGroupId`/
 // `opts.sheetSlug` — both undefined for a plain single-image call OR a fresh pack run; the
 // inspector's Pack "Generate" button omits them, its per-sheet "Regenerate" button sets
@@ -1136,7 +1136,7 @@ export async function expandRecipePromptAction(groupId, control) {
 // GET /projects/<id>, but there is no polling precedent anywhere in this file/toasts.js
 // (runLongOp resolves once, from one await) and a correct poller would have to special-case
 // resume/skip/forced-regen dedup just to count "done so far" — real new engineering, not a
-// mechanical wire-up, so this stays the build-spec's own explicitly-endorsed fallback: a
+// mechanical wire-up, so this stays a
 // static busy state + a full result refresh once the whole run settles.
 export async function generateFromRecipeAction(groupId, control, opts = {}) {
   await runLongOp(
@@ -1180,13 +1180,13 @@ export async function generateFromRecipeAction(groupId, control, opts = {}) {
   );
 }
 
-// ---- pack mode (T0332 v2 phase C) ----------------------------------------------
+// ---- pack mode -----------------------------------------------------------------
 
-// Preview pack (build-spec §2/Phase C): an EPHEMERAL, non-journaled call — packPreview never
+// Preview pack: an EPHEMERAL, non-journaled call — packPreview never
 // mutates recipe.pack, so there is nothing for applyMutation to fold in. The result (sheet
 // count, style_ref_image flag, per-sheet {name,prompt,cells}) is stashed on `state.packPreview`
-// (page-only view state, never persisted/journaled — mirrors the build-spec's own non-goal
-// "Персист превью развёртки" — no freshness tracking needed either) so renderRecipe can show
+// (page-only view state, never persisted/journaled, so
+// no freshness tracking is needed) so renderRecipe can show
 // it inline; `refresh()` re-renders the inspector to pick it up.
 export async function packPreviewAction(groupId, control) {
   await runLongOp(
@@ -1195,7 +1195,7 @@ export async function packPreviewAction(groupId, control) {
       const result = await api("POST", `/projects/${pid()}/recipe-cards/${groupId}/pack-preview`, {});
       // `at` is the inspector-sig token: the preview is ephemeral (no project change), so
       // without a changing marker in inspectorSig the panel never rebuilds and the result
-      // stays invisible (lead hit exactly this, 2026-07-07).
+      // stays invisible.
       state.packPreview = { cardId: groupId, at: Date.now(), ...result };
       refresh();
       const refNote = result.style_ref_image ? " (style ref image included)" : "";
@@ -1205,7 +1205,7 @@ export async function packPreviewAction(groupId, control) {
   );
 }
 
-// Slice pack (build-spec §4): detect + hard-gate + slice every sheet of the card's last pack
+// Slice pack: detect + hard-gate + slice every sheet of the card's last pack
 // run, reparenting cuts into the run group. packSlice's own return has no `.project` —
 // applyMutation's existing "no project -> reloadProject" fallback (app.js) resyncs the page,
 // same as any other op that doesn't carry one.
@@ -1230,7 +1230,7 @@ export async function packSliceAction(groupId, control) {
   );
 }
 
-// ---- style cards (T0239 increment 3) -------------------------------------------
+// ---- style cards ---------------------------------------------------------------
 
 // Create a new style card: a group carrying an additive `style` blob (prompt/ref — see
 // ops.createStyleCard). Mirrors createRecipeCardAction exactly, one route segment over:
@@ -1264,23 +1264,22 @@ export async function patchStyleAction(groupId, patch) {
   }
 }
 
-// ---- animation cards (T0265 increment 1, video route) --------------------------
+// ---- animation cards (video route) ---------------------------------------------
 //
-// An animation card is a GROUP carrying an additive `anim` blob (design §1.1 —
-// ai_studio.canvas.anim_card.v1), the SAME "group + additive blob" shape as a recipe/style
+// An animation card is a GROUP carrying an additive `anim` blob
+// (ai_studio.canvas.anim_card.v1), the SAME "group + additive blob" shape as a recipe/style
 // card. These three actions mirror createRecipeCardAction / patchRecipeAction /
-// generateFromRecipeAction one route segment over (design §2). The op layer + routes are
-// built by the parallel server packet; the client is written to the design contract.
+// generateFromRecipeAction one route segment over.
 
 // Mint a new animation card. Two modes:
 //   * from-scratch (empty-canvas context menu): `worldPoint` places the card there, else
 //     the op's own (0,0) default — mirrors createRecipeCardAction exactly.
-//   * PROMOTION ("Animate this image" on an image element): ONE POST with `memberId` (T0265
-//     F6). The server's createAnimCard fits the box around the image (24px padding), moves it
+//   * PROMOTION ("Animate this image" on an image element): ONE POST with `memberId`.
+//     The server's createAnimCard fits the box around the image (24px padding), moves it
 //     in as the FIRST keyframe, and records the whole promotion as a SINGLE journal entry (one
 //     Ctrl+Z undoes it). It refuses LOUDLY if the image is already a member of a
 //     recipe/style/anim card or a claimed style-card ref — that refusal surfaces as-is via the
-//     catch's toast. The new card is selected so the lead types motion + Generate.
+//     catch's toast. The new card is selected for typing the motion + Generate.
 export async function createAnimCardAction(worldPoint, image) {
   if (!state.project) return;
   try {
@@ -1333,11 +1332,11 @@ export async function generateAnimFromCardAction(groupId, control) {
   );
 }
 
-// ---- Extract / promote (T0239 increment 4, final shape) ------------------------
+// ---- Extract / promote ---------------------------------------------------------
 //
 // Extraction is ONE codex vision call that writes element.meta.extracted (no card minted
 // here); minting a card from that ALREADY-STORED data is a SEPARATE, cheap, non-codex
-// "promotion" gesture — so the lead can extract once and mint as many cards as he likes at
+// "promotion" gesture — one extraction can mint any number of cards at
 // zero extra codex cost. The two promotion actions are plain try/catch (fast, metadata-only
 // mutations), not runLongOp — only extractElementAction spends real codex time.
 
@@ -1359,7 +1358,7 @@ export async function extractElementAction(elementId, control) {
 
 // Mint a RECIPE card from an element's ALREADY-STORED meta.extracted — a plain, FAST
 // mutation (no codex call; the op 400s naming "run Extract first" when meta.extracted is
-// absent). Selects the new card so the lead sees it land immediately.
+// absent). Selects the new card so it is visible as soon as it lands.
 export async function promoteRecipeAction(elementId) {
   if (!state.project) return;
   try {
@@ -1466,7 +1465,7 @@ export async function deleteGroupAction(groupId) {
 export async function undo() {
   if (!state.project || !state.history.canUndo) return;
   // In region-edit isolation undo is clamped to the mode's own edits: never past
-  // the journal seq captured at entry (lead's rule — Esc first for older ops).
+  // the journal seq captured at entry (Esc first for older ops).
   if (
     state.regionEditId &&
     state.regionEditBaseSeq != null &&

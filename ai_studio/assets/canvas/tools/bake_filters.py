@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bake a canvas element's CURRENT non-destructive filters + opacity into a NEW source
-PNG (T0274 "Apply" — Photoshop-rasterize semantics: "принял -> получил новый арт ->
-ползунки снова в 0"). This is the canvas module's OWN Python entry (not a raster2d
+PNG ("Apply" — Photoshop-rasterize semantics: accept the look, get new art, sliders
+back to 0). This is the canvas module's OWN Python entry (not a raster2d
 step), mirroring alpha_cutout.py's shape: ops.bakeFilters writes a spec JSON (absolute
 source path + the element's current filters/opacity) and spawns this script once
 through the shared warm worker.
@@ -52,7 +52,7 @@ def run(spec: dict[str, Any]) -> dict[str, Any]:
     filters = spec.get("filters")
     image = apply_filters(image, filters)
 
-    # Opacity -> alpha (T0274; opacity-to-alpha lives ONLY here — render_group.py applies
+    # Opacity -> alpha (opacity-to-alpha lives ONLY here — render_group.py applies
     # it at composite time for every other, non-baked element). Absent/1 is a no-op, same
     # "absent means the default" convention `element.opacity` already uses.
     opacity_value = spec.get("opacity")

@@ -1,6 +1,6 @@
-// T0332 v2 phase C -- pure pack-mode UI helpers (axes JSON smart-quote normalization +
+// Pure pack-mode UI helpers (axes JSON smart-quote normalization +
 // line/column parse errors, a sheet-count estimate) live inside site/inspector.js alongside
-// T0272's own aspect-ratio-lock math (see aspect_lock.test.mjs's own precedent: inspector.js
+// the aspect-ratio-lock math (see aspect_lock.test.mjs's own precedent: inspector.js
 // is DOM page code but has no top-level document/window access, only inside function bodies,
 // so importing it in plain Node to reach these pure exports is safe). Run:
 //   node --test ai_studio/assets/canvas/tests/pack_ui.test.mjs

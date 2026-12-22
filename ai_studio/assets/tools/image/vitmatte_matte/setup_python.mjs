@@ -7,7 +7,7 @@
 // must never enter the shared venv every other image tool uses -- that is the
 // entire reason this tool gets its own environment.
 //
-// LAW (lead, 2026-07-02): missing venv/dep => loud error naming the fix. This
+// A missing venv/dep must be a loud error naming the fix. This
 // is that fix. Run it from the repository root (or anywhere; paths are
 // resolved relative to this script, not cwd):
 //   node ai_studio/assets/tools/image/vitmatte_matte/setup_python.mjs

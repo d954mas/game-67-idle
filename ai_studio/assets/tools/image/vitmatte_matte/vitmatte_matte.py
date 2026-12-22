@@ -3,9 +3,7 @@
 (spider-web, mesh, fur, hair strands) where key_matte's bounded alpha band and
 corridorkey's screen-unmix both under-resolve the strand-level structure; also
 the SECOND-priority engine for glow/soft-bloom on a flat key (CorridorKey is
-first there -- after despill it still leaves a slight background tint, the
-lead's own eye ruling on the glow-wings comparison, alpha-methods-portfolio
-bench 2026-07-07).
+first there -- after despill it still leaves a slight background tint).
 
 Runs ONLY in this tool's OWN venv (ai_studio/assets/tools/image/vitmatte_matte/
 .venv/), never the shared repo .venv -- GPU torch (cu128, ~2.7GB) must not enter
@@ -126,8 +124,8 @@ def predict_alpha_with_oom_fallback(processor, model, device: str, image_rgb: Im
     Deliberately does NOT move the model back to the GPU after a CPU fallback:
     this is a one-shot CLI (the process exits right after), and the move-back
     itself can raise a SECOND OutOfMemoryError on the still-pressured GPU —
-    which would discard the alpha that was just successfully computed on CPU
-    (review T0335 finding 6)."""
+    which would discard the alpha that was just successfully computed on CPU.
+    """
     try:
         return predict_alpha(processor, model, device, image_rgb, trimap_l), device
     except torch.cuda.OutOfMemoryError:  # noqa: E722 - narrow, matches bench precedent

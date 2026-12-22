@@ -9,19 +9,19 @@ import {
 import { estimatePackSheetCount, normalizeSmartQuotes, PACK_AXES_SKELETON, parseAxesJson } from "./contracts.js";
 import { field, numberInput, selectInput, textareaInput } from "./controls.js";
 import { collapsible, openPromptModal, readOnly, smallBtn } from "./primitives.js";
-// ---- pack mode (T0332 v2: contracts/recipe-pack.md) --------------------------------------
+// ---- pack mode (contracts/recipe-pack.md) ------------------------------------------------
 //
 // Smart quotes (typed by a phone keyboard / autocorrect / pasted from a doc) are the single
 // most common way a hand-typed axes JSON silently fails to parse — JSON.parse has no notion
-// of «»/""/'' curly quotes. Straightened to ASCII BEFORE parsing (build-spec: "нормализация
-// «умных кавычек» перед parse"). Pure/testable in isolation from the DOM textarea that calls
+// of «»/""/'' curly quotes. Straightened to ASCII BEFORE parsing.
+// Pure/testable in isolation from the DOM textarea that calls
 // it (tests/pack_ui.test.mjs).
-// A skeleton EXAMPLE prefilled into an empty axes textarea (build-spec: "префилл валидным
-// скелетом-примером") — a starting point to edit, never auto-committed on its own; the lead's
-// own blur still has to accept (or edit) it before patchRecipeAction ever sends anything.
-// JSON.parse with a LINE/COLUMN pointer on failure (build-spec: "ошибка парсера с ПОЗИЦИЕЙ
-// (строка/столбец)"). Modern V8 often ALREADY names a "(line X column Y)" pair right in the
-// SyntaxError message — reused verbatim when present (most accurate); when it names only a
+// A skeleton EXAMPLE prefilled into an empty axes textarea — a starting point to edit, never
+// auto-committed on its own; a blur still has to accept (or edit) it before
+// patchRecipeAction ever sends anything.
+// JSON.parse with a LINE/COLUMN pointer on failure. Modern V8 often ALREADY names a
+// "(line X column Y)" pair right in the SyntaxError message — reused
+// verbatim when present (most accurate); when it names only a
 // 0-based character offset ("at position N") instead, this walks the text once to translate
 // that into a line/column; some V8 error shapes (e.g. a trailing comma inside an array) give
 // neither, and the raw message is shown as-is rather than a fabricated position. Throws a
@@ -35,11 +35,11 @@ import { collapsible, openPromptModal, readOnly, smallBtn } from "./primitives.j
 // REAL count (and any axes/vary validation error) comes from Preview pack / Generate
 // themselves. `vary` not matching any axis key is not an error here (that is the expander's
 // own loud refusal at preview/generate time) — it just means no axis is excluded.
-// Fresh pack-mode default: a WORKING config, not an empty draft (lead walked a chain of
-// incomplete-config errors on 2026-07-07: empty vary -> pick vary -> other axis lacks a
+// Fresh pack-mode default: a WORKING config, not an empty draft (an empty one leads into a
+// chain of incomplete-config errors: empty vary -> pick vary -> other axis lacks a
 // {slot}). ONE axis with vary preselected has no big axes at all, so the prompt needs no
-// {slot} and Preview passes right after the toggle; errors only appear once the lead ADDS
-// axes — at which point the Vary hint below has already stated the slot rule.
+// {slot} and Preview passes right after the toggle; errors only appear once axes are
+// ADDED — at which point the Vary hint below has already stated the slot rule.
 const DEFAULT_PACK_TEMPLATE = () => ({
   axes: { grade: ["rusty", "plain", "gilded"] },
   vary: "grade",
@@ -56,9 +56,9 @@ function commitPackPatch(group, recipe, fieldPatch) {
 
 const PACK_BG_KEYS = new Set(["#ff00ff", "#00ff00"]); // mirrors ops.mjs's BG_KEY_BACKGROUND keys
 
-// Axes JSON textarea: blur-only validation (build-spec: "валидация на blur"), a skeleton
+// Axes JSON textarea: blur-only validation, a skeleton
 // prefill when axes is empty, smart-quote normalization, and a line/column-pointing error
-// shown INLINE (never just a toast) so the lead can see exactly where the JSON broke.
+// shown INLINE (never just a toast) so it is visible exactly where the JSON broke.
 function renderPackAxesField(group, recipe, body) {
   const textarea = document.createElement("textarea");
   textarea.className = "insp-input insp-pack-axes";
@@ -86,7 +86,7 @@ function renderPackAxesField(group, recipe, body) {
     errorEl.style.display = "none";
     errorEl.textContent = "";
     if (JSON.stringify(parsed) === JSON.stringify(recipe.pack.axes || {})) return; // unchanged: no commit
-    // Never leave vary dangling after an axes edit (lead's stumble 2026-07-07): if the
+    // Never leave vary dangling after an axes edit: if the
     // current vary is no longer a key of the new axes, re-point it at the first key in the
     // SAME commit — one journal entry, and Preview can't hit "vary '' is not a key".
     const patch = { axes: parsed };
@@ -96,7 +96,7 @@ function renderPackAxesField(group, recipe, body) {
   });
 }
 
-// Vary select: options come from the axes keys (build-spec: "vary select (from axes keys)")
+// Vary select: options come from the axes keys
 // — the CURRENT value is always included even if it is not (yet) an axes key, so the select
 // never silently jumps to a different displayed value out from under an in-progress edit.
 function renderPackVaryField(group, recipe, body) {
@@ -104,15 +104,15 @@ function renderPackVaryField(group, recipe, body) {
   if (recipe.pack.vary && !options.includes(recipe.pack.vary)) options.push(recipe.pack.vary);
   if (!options.length) options.push("");
   body.appendChild(field("Vary", selectInput(recipe.pack.vary || "", options, (next) => commitPackPatch(group, recipe, { vary: next }))));
-  // The one rule the error chain was teaching one bounce at a time (2026-07-07) — state it
-  // upfront instead: vary spreads across the sheet cells, every OTHER axis must be a prompt
+  // State the slot rule upfront instead of one error at a time: vary spreads across the
+  // sheet cells, every OTHER axis must be a prompt
   // slot (the expander refuses an axis that affects nothing).
   const varyHint = document.createElement("div");
   varyHint.className = "insp-region-hint";
   varyHint.textContent = "Cells vary by this axis. Every OTHER axis must appear in the prompt as {axis} — one sheet per combination.";
   body.appendChild(varyHint);
-  // Third bounce of the same stumble (lead hit the expander's missing-slot refusal from the
-  // Generate button itself, 2026-07-07): pre-check the slot rule CLIENT-side and warn before
+  // Pre-check the slot rule CLIENT-side (otherwise the expander's missing-slot refusal
+  // only shows up on Generate) and warn before
   // any button is pressed. Advisory only — the expander stays the real gate.
   const bigAxes = Object.keys(recipe.pack.axes || {}).filter((axis) => axis !== recipe.pack.vary);
   const missingSlots = bigAxes.filter((axis) => !(recipe.prompt || "").includes(`{${axis}}`));
@@ -124,7 +124,7 @@ function renderPackVaryField(group, recipe, body) {
   }
 }
 
-// Grid select: 2x2 / 3x3 (build-spec: "grid select (2x2|3x3)") — a stored grid outside that
+// Grid select: 2x2 / 3x3 — a stored grid outside that
 // pair (e.g. set via the CLI/an agent) is still shown, appended as its own option, same
 // never-silently-jump rule as Vary above.
 function renderPackGridField(group, recipe, body) {
@@ -148,12 +148,12 @@ function renderPackMaxJobsField(group, recipe, body) {
   );
 }
 
-// bg_key/n_candidates (T0332 v2: `params` unfrozen for exactly these two fields, plus
+// bg_key/n_candidates (`params` is editable for exactly these two fields, plus
 // size/quality — see ops.normalizeRecipePatch) live here, INSIDE the pack sub-block, since
-// this phase adds no other params UI. bg_key's mode-aware hint + pair-validation is
-// build-spec-mandated ("на blur, а не только на generate"): patch-time only checks generic
+// no other params UI exists. bg_key's mode-aware hint + pair-validation runs
+// on blur, not only on generate: patch-time only checks generic
 // hex format (any color is a legal single-image bg_key), so an off-pair value still commits
-// here — the warning is ADVISORY, refusal itself stays where the build-spec puts it
+// here — the warning is ADVISORY, refusal itself stays at generate time
 // (packPreview/generateFromRecipe's pack branch). A successful blur-commit re-renders the
 // whole inspector (applyMutation -> refresh), which recomputes this same warning from the
 // freshly-stored value — no separate on-blur DOM patch needed.
@@ -196,14 +196,14 @@ function renderPackParamsFields(group, recipe, body) {
   );
 }
 
-// Recipe card surface (T0239 increment 1): additive, shown only when the selected group
+// Recipe card surface: additive, shown only when the selected group
 // carries a `recipe` blob (same "presence of the additive field" pattern as
 // renderGroupBackground/renderAlphaPlates — a plain group renders no Recipe section at
 // all). Prompt + Engine are live-editable through patchRecipeAction (one journal entry
-// per commit, mirrors every other inspector field). Generate runs the T0239-2 flow via
+// per commit, mirrors every other inspector field). Generate runs
 // generateFromRecipeAction (long-op queue, codex/agy = minutes; disabled on an empty
 // prompt — the op would refuse loudly anyway, the disable just says WHY up front). The
-// Style dropdown (T0239 increment 3) lists every style-card group of THIS project by name;
+// Style dropdown lists every style-card group of THIS project by name;
 // picking one commits recipe.style_ref through the SAME patchRecipeAction the other fields
 // use — style cards mix their prompt + ref image into the next Generate (ops.mjs).
 export function renderRecipe(group, root) {
@@ -214,8 +214,8 @@ export function renderRecipe(group, root) {
   const promptField = field("Prompt", textareaInput(recipe.prompt, (next) => patchRecipeAction(group.id, { prompt: next })));
   body.appendChild(promptField);
 
-  // T0250 (lead: "промпт тяжело вот так читать" — the 3-row textarea reads a real prompt
-  // badly). Opens the SAME prompt in a large centered modal; Save commits through the
+  // The 3-row textarea reads a real prompt badly, so this opens the SAME prompt in a
+  // large centered modal; Save commits through the
   // identical patchRecipeAction the inline textarea uses (one journal entry either way).
   const editPromptBtn = smallBtn("Edit", () =>
     openPromptModal(group.name || "Prompt", recipe.prompt, (next) => patchRecipeAction(group.id, { prompt: next })),
@@ -229,8 +229,8 @@ export function renderRecipe(group, root) {
     selectInput(recipe.engine || "codex", ["codex", "gemini", "both"], (next) => patchRecipeAction(group.id, { engine: next })),
   );
   body.appendChild(engineField);
-  // Pack mode runs on any engine (agy grid adherence smoke-checked 2026-07-07; "both" allowed
-  // per lead decision 2026-07-07 — cost is the lead's call). The hint's one job is to make the
+  // Pack mode runs on any engine, "both" included (its cost is the user's call). The
+  // hint's one job is to make the
   // "both" price visible BEFORE the click: every sheet generates on both engines, 2x the calls.
   if (recipe.pack && (recipe.engine || "codex") === "both") {
     const engineHint = document.createElement("div");
@@ -258,9 +258,9 @@ export function renderRecipe(group, root) {
   styleSelect.addEventListener("change", () => patchRecipeAction(group.id, { style_ref: styleSelect.value || null }));
   body.appendChild(field("Style", styleSelect));
 
-  // ---- Pack mode (T0332 v2 phase C) -----------------------------------------------
+  // ---- Pack mode ------------------------------------------------------------------
   //
-  // "Слить": pack is a MODE of the recipe card, not a third card type — this toggle just
+  // Pack is a MODE of the recipe card, not a third card type — this toggle just
   // sets/clears `recipe.pack` (a full default template on / null off); every other pack
   // control below only renders once it is set. The Generate button further down is the SAME
   // button either way — it branches on recipe.pack server-side (ops.generateFromRecipe).
@@ -296,7 +296,7 @@ export function renderRecipe(group, root) {
     body.appendChild(banner);
   }
 
-  // "last pack: <ts>, N sheets, M failed" (build-spec UX finding) — only for a PACK-shaped
+  // "last pack: <ts>, N sheets, M failed" — only for a PACK-shaped
   // last_run ({at, verdict, run_group_id, failed}); the single-image branch's own last_run
   // shape ({at, result_element_id, verdict}) has no `failed` array, so this line never shows
   // for a plain single-image run. N sheets is derived from the run group's OWN sheet elements
@@ -323,8 +323,8 @@ export function renderRecipe(group, root) {
       summary.className = "insp-align-caption";
       summary.textContent = `Preview: ${preview.sheets} sheet(s)${preview.style_ref_image ? " · style ref image included" : ""}`;
       body.appendChild(summary);
-      // Per-sheet prompts as inline SPOILERS, not View-buttons + modal (lead's ask,
-      // 2026-07-07): native <details> — expands in place, no collapsed-state bookkeeping.
+      // Per-sheet prompts as inline SPOILERS, not View-buttons + modal: native
+      // <details> — expands in place, no collapsed-state bookkeeping.
       for (const job of preview.jobs || []) {
         const spoiler = document.createElement("details");
         spoiler.className = "insp-pack-preview-sheet";
@@ -370,8 +370,8 @@ export function renderRecipe(group, root) {
     body.appendChild(sliceBtn);
   }
 
-  // ---- Expand-prompt (T0239 increment 4) ------------------------------------------
-  // Hidden in pack mode (UX finding): pack always sends recipe.prompt verbatim, so Expand
+  // ---- Expand-prompt ---------------------------------------------------------------
+  // Hidden in pack mode: pack always sends recipe.prompt verbatim, so Expand
   // has nothing to feed — showing it would invite generating a text nothing ever reads.
   if (!recipe.pack) {
     const expandBtn = document.createElement("button");
@@ -391,7 +391,7 @@ export function renderRecipe(group, root) {
   // stale expansion", one journal entry). The muted hint states which text Generate will
   // ACTUALLY send right now, mirroring resolveRecipePromptText's own rule exactly
   // (`use_expanded && expanded ? expanded : prompt`) — EXCEPT in pack mode, where it never
-  // reads expanded/use_expanded at all (T0332 v2), so the hint says that instead.
+  // reads expanded/use_expanded at all, so the hint says that instead.
   if (recipe.expanded != null) {
     const expandedField = field(
       "Expanded",

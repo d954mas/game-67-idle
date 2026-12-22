@@ -11,7 +11,7 @@ import { URL, fileURLToPath } from "node:url";
 import { createCanvasApi, statusForError } from "../api.mjs";
 import { orderedChildren } from "../tree.mjs";
 import { magentaSheetPng, solidPng } from "./png_fixture.mjs";
-// T0332 v2 phase C: the new pack routes' tests build their fixtures directly through ops.mjs
+// The pack routes' tests build their fixtures directly through ops.mjs
 // (a hand-built recipe card / pack run group) rather than through the HTTP layer itself, the
 // same "setup via the lower-level API, exercise the route under test" split pack.test.mjs's
 // own packSlice fixtures use (seedPackRun) — there is no PATCH route for element.meta, so a
@@ -318,7 +318,7 @@ test("canvas API renames a project (PATCH) and trashes it (DELETE)", async (t) =
   assert.ok(deleted.json().trashed.includes(".trash"), "response reports the trash location");
 
   // The project is gone from the list (only the untouched one remains) and 404s on GET
-  // (T0254 Tier 1 #2: statusForError maps "not found" to 404, not the old catch-all 400).
+  // (statusForError maps "not found" to 404).
   assert.deepEqual((await invokeApi(handler, "GET", "/api/canvas/projects")).json().projects.map((p) => p.id), [keep]);
   assert.equal((await invokeApi(handler, "GET", `/api/canvas/projects/${projectId}`)).status, 404);
 });
@@ -460,8 +460,8 @@ test("canvas API undo/redo/history-jump pass expectHead through (T0234 concurren
   const elementId = uploaded.json().element.id;
   await invokeApi(handler, "PATCH", `/api/canvas/projects/${projectId}/elements/${elementId}`, { x: 40 }); // seq2, head2
 
-  // A stale expectHead is a loud 409 BEFORE any write (T0254 Tier 1 #2: HEAD_CONFLICT
-  // maps to 409, not the old catch-all 400 — the page can tell "reload" from "bad
+  // A stale expectHead is a loud 409 BEFORE any write (HEAD_CONFLICT
+  // maps to 409, not 400 — the page can tell "reload" from "bad
   // input"); the head is unchanged after.
   const stale = await invokeApi(handler, "POST", `/api/canvas/projects/${projectId}/undo`, { expectHead: 1 });
   assert.equal(stale.status, 409);
@@ -488,8 +488,8 @@ test("canvas API undo/redo/history-jump pass expectHead through (T0234 concurren
   assert.equal(jumped.status, 200);
   assert.equal(jumped.json().project.history_seq, 1);
 
-  // The page path (no expectHead at all) is untouched — undo/redo/jump without the
-  // field behave exactly as before T0234.
+  // The page path (no expectHead at all) — undo/redo/jump without the
+  // field — is not guarded.
   const pageUndo = await invokeApi(handler, "POST", `/api/canvas/projects/${projectId}/undo`);
   assert.equal(pageUndo.status, 200);
 });
@@ -783,12 +783,12 @@ test("canvas API returns an error for a missing project", async (t) => {
   tempProjects(t);
   const handler = createCanvasApi(ROOT);
   const missing = await invokeApi(handler, "GET", "/api/canvas/projects/does-not-exist");
-  // T0254 Tier 1 #2: statusForError maps "not found" errors to 404.
+  // statusForError maps "not found" errors to 404.
   assert.equal(missing.status, 404);
   assert.match(missing.json().error, /not found/);
 });
 
-// T0254 Tier 1 #2: statusForError's four classes, tested directly (not just indirectly
+// statusForError's four classes, tested directly (not just indirectly
 // through whichever routes happen to throw each shape) — a 500 in particular is hard
 // to provoke honestly through the public HTTP surface (every op deliberately throws a
 // plain Error, per the "loud errors" law), so this is the reliable place to pin it.
@@ -824,7 +824,7 @@ test("canvas API rejects a path-traversal file request", async (t) => {
   assert.match(bad.json().error, /unsafe file name|escapes/);
 });
 
-// ---- T0200: op responses drive the page (no reload double-GET) ----------------
+// ---- op responses drive the page (no reload double-GET) ----------------------
 
 test("canvas API folds history flags into every mutating response (no separate /history GET)", async (t) => {
   tempProjects(t);
@@ -1064,16 +1064,15 @@ test("canvas API nodes-duplicate / nodes-paste / nodes-delete parity (one entry 
   assert.equal(project.elements.length, 3, "one undo restores the batched delete");
 });
 
-// ---- pack routes (T0332 v2: contracts/recipe-pack.md) --------------------------------------
+// ---- pack routes (contracts/recipe-pack.md) ------------------------------------------------
 //
 // packPreview/packSlice are NOT codex/agy seams (the real expand_jobs.py expander is offline/
 // deterministic/stdlib; region detection/crop_regions.py are the SAME pipeline plain detect-
 // regions/slice already exercise above) so these run through the real studio environment. The
 // plain generate route, by contrast, has NO existing HTTP-level test anywhere in this file (no
 // createCanvasApi seam exists to inject a fake generator over HTTP — only the ops-layer tests
-// in recipe.test.mjs/pack.test.mjs do that, by importing generateFromRecipe directly) — the
-// build-spec packet asking to "mirror the existing recipe-generate route test" did not find
-// one; there is none to mirror. The test below instead proves the route reads/forwards
+// in recipe.test.mjs/pack.test.mjs do that, by importing generateFromRecipe directly). The test
+// below instead proves the route reads/forwards
 // body.sheetSlug WITHOUT ever reaching a real codex call, by tripping generatePackSheets' own
 // loud "--sheet does not match any expanded job" refusal (which fires strictly AFTER the real,
 // offline expander runs but BEFORE any codex spawn).
@@ -1172,7 +1171,7 @@ test("canvas API POST recipe-cards/<gid>/generate forwards body.sheetSlug into t
     },
   });
 
-  // FIX 2 (deep-review поправка): body.sheetSlug with no explicit body.runGroupId resolves
+  // body.sheetSlug with no explicit body.runGroupId resolves
   // recipe.last_run.run_group_id, loud if there is none ("no silent new-group fork"). Seed a
   // resolvable prior run directly through ops.mjs (mirrors the pack-slice API test's own
   // hand-built run group above) so this test still proves what it always proved -- the route

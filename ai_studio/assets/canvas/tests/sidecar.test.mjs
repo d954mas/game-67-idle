@@ -24,7 +24,7 @@ import {
   redoOp,
   undoOp,
 } from "../ops.mjs";
-import { projectCachePaths } from "../store.mjs"; // T0259: journal + snapshots now live in the local cache
+import { projectCachePaths } from "../store.mjs"; // journal + snapshots live in the local cache
 import { solidPng } from "./png_fixture.mjs";
 
 const ROOT = "C:/unused-repo-root";
@@ -136,7 +136,7 @@ test("history depth cap compacts past the horizon and undo stops cleanly there",
   const { element } = addImage(ROOT, project.id, { name: "a.png", bytes: solidPng() }); // seq1 (x:0)
   for (let x = 1; x <= 6; x += 1) patchElement(ROOT, project.id, element.id, { x }); // seq2..7 (x:1..6)
 
-  const cache = projectCachePaths(ROOT, project.id); // journal subsystem lives in the cache (T0259)
+  const cache = projectCachePaths(ROOT, project.id); // journal subsystem lives in the cache
   const kept = readdirSync(cache.snapshots).map((n) => Number(n.replace(".json", ""))).sort((a, b) => a - b);
   assert.deepEqual(kept, [5, 6, 7], "only the newest cap (3) snapshots survive");
   assert.equal(existsSync(cache.archive), true, "dropped lines archived");

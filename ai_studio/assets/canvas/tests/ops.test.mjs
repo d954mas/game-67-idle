@@ -261,7 +261,7 @@ test("sliceRegions errors clearly when the element has no regions", (t) => {
   );
 });
 
-// ---- sliceRegions opts: perRegionMeta + targetParentId (T0332 B3, packSlice) --------
+// ---- sliceRegions opts: perRegionMeta + targetParentId (packSlice) --------------
 
 test("sliceRegions: perRegionMeta merges onto each crop's meta (index-aligned with detected regions), targetParentId nests the slices-group; BOTH opts absent is byte-identical to today's behavior", async (t) => {
   tempProjects(t);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Expand a declarative pack config into a gen_batch jobs.json (T0330).
+"""Expand a declarative pack config into a gen_batch jobs.json.
 
 gen_batch.py can run a jobs.json, but nothing generated one from a flat
 declarative config: style + subject template + wildcard axes (material,

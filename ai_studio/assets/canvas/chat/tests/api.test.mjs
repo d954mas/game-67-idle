@@ -1,4 +1,4 @@
-// Chat HTTP/SSE API tests (T0242 increment 3), an in-process invoke harness (no port
+// Chat HTTP/SSE API tests, an in-process invoke harness (no port
 // binding) mirroring assets/canvas/tests/api.test.mjs's own approach. EVERY test injects a
 // fake transport via createChatApi(root, {transport}) — codex NEVER spawns in this suite.
 // Run: node --test ai_studio/assets/canvas/chat/tests/api.test.mjs

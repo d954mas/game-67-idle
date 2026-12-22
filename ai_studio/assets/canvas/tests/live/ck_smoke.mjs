@@ -1,4 +1,4 @@
-// LIVE GPU smoke for the canvas "corridorkey" alpha method (T0261 native green; T0262 magenta
+// LIVE GPU smoke for the canvas "corridorkey" alpha method (native green + magenta
 // hue180 shim). This is NOT part of the test suite: it has no `.test.mjs` suffix (so
 // `node --test tests/*.test.mjs` never picks it up), it needs the CorridorKey venv + a CUDA GPU
 // under corridorKeyRoot, and it spends the real ~13-16s cold model load PER scenario. It drives the
@@ -38,8 +38,8 @@ function glowPng(bg) {
 }
 
 // One scenario end-to-end: mint a project, run the REAL op (no injected seam), assert the
-// contract, print the numbers the lead asked for, and assert the fractional-alpha soft glow
-// AND (T0262) that the reconstructed FG is NOT hue-shifted (a known subject pixel — the opaque
+// contract, print the numbers, and assert the fractional-alpha soft glow
+// AND that the reconstructed FG is NOT hue-shifted (a known subject pixel — the opaque
 // gold core — must read back close to gold, never its hue+180 complement).
 async function runScenario({ name, bg, expectShim }) {
   const dir = mkdtempSync(join(tmpdir(), `ck-smoke-${name}-`));

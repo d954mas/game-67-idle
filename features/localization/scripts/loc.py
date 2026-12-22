@@ -32,7 +32,7 @@ LANG_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 PLURAL_CATS = ("zero", "one", "two", "few", "many", "other")
 
 # ---------------------------------------------------------------------------
-# Plural rules, ported verbatim from the lead's Defold project
+# Plural rules, ported verbatim from a Defold project
 # (C:/projects/defold-localization/localization/i18n/plural.lua) -- the
 # reference implementation this studio already ships in a released game. Its
 # 24 partitions and its locale lists are carried over unchanged, including
@@ -320,7 +320,7 @@ ALLOWED_CONTROL = frozenset({"\n", "\t"})
 # plain one and the hole cannot happen. Belarusian is deliberately NOT here:
 # there the letter is mandatory and the plain one is a spelling error.
 YO_BANNED_LANGS = frozenset({"ru"})
-# ...but the GLYPH still has to be packed. Russian copy no longer carries it,
+# ...but the GLYPH still has to be packed. Russian copy does not carry it,
 # so nothing would pull it into the charset, and the first ё the game did not
 # write -- a portal player name, a Belarusian line -- would draw as a box.
 # These languages therefore declare it in their alphabet, which is the one
@@ -1326,9 +1326,9 @@ def render_charset_header(table: Table) -> str:
 
 
 # A short slice is NOT zero. `data[off:off + 2]` past the end returns b"" and
-# `int.from_bytes(b"")` is 0, so a truncated font used to read as a font full of
+# `int.from_bytes(b"")` is 0, so a truncated font would read as a font full of
 # zeroes -- offsets of 0, counts of 0, an empty charset, green. Reading off the
-# end is the bug; raising is the whole point (review 2026-08-05).
+# end is the bug; raising is the whole point.
 def _read(data: bytes, off: int, size: int) -> int:
     if off < 0 or off + size > len(data):
         # ValueError, not LocError: the readers know the offset, not the file.
@@ -1353,9 +1353,7 @@ def _cmap_format4(data: bytes, base: int) -> set[int]:
     starts = ends + seg_count * 2 + 2  # +2 skips reservedPad
     deltas = starts + seg_count * 2
     range_offsets = deltas + seg_count * 2
-    # Bounded like format 12, and for the same reason -- which the 2026-08-05
-    # commit claimed to have done for "every field" when it had only done it
-    # for format 12 (review 2026-08-06). The values here are uint16, so no
+    # Bounded like format 12, and for the same reason. The values here are uint16, so no
     # single range can explode; the COUNT can. `_u16` raises on a short read,
     # but the `range_offset == 0` branch below reads nothing, so a segment
     # table that runs past the file iterates in silence: 32767 segments of
@@ -1391,7 +1389,7 @@ def _cmap_format12(data: bytes, base: int) -> set[int]:
     group_count = _u32(data, base + 12)
     # `range(start, end + 1)` on unvalidated uint32s materialises up to four
     # billion ints, so a corrupt font killed the BUILD on memory instead of
-    # failing legibly (review 2026-08-05). Every field is bounded first.
+    # failing legibly. Every field is bounded first.
     if base + 16 + group_count * 12 > len(data):
         raise ValueError(
             f"cmap format 12: {group_count} groups run past the end of the file")
@@ -1446,9 +1444,9 @@ def _font_codepoints(path: Path) -> set[int]:
     #   - no early exit, so the LAST accepted record wins;
     #   - no preference for full-Unicode over BMP -- purely positional.
     #
-    # Until review 2026-08-05 this ranked the candidates and took the FIRST of
-    # the best rank. Inert on the four fonts in the pack (their subtables agree),
-    # which is exactly why it had to be fixed before a fifth font arrives.
+    # Ranking the candidates and taking the FIRST of the best rank would diverge
+    # from stb on a font whose subtables disagree, and a pack whose fonts all
+    # have agreeing subtables would not reveal it.
     sub: int | None = None
     for i in range(_u16(data, cmap_off + 2)):
         rec = cmap_off + 4 + i * 8
@@ -1561,7 +1559,7 @@ def cmd_fonts(args: argparse.Namespace) -> int:
     # the other half of what is actually packed unchecked -- a font missing a
     # printable ASCII glyph passed here and then died in the builder under the
     # anonymous "codepoint not in font" assert, which is the illegible failure
-    # this command exists to replace (review 2026-08-06). U+20..U+7E is what
+    # this command exists to replace. U+20..U+7E is what
     # NT_CHARSET_ASCII covers.
     ascii_wanted = list(range(0x20, 0x7F))
     non_ascii_wanted = corpus_codepoints(table)

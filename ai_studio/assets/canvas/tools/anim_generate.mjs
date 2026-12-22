@@ -1,10 +1,10 @@
-// Anim-card generation seam for ops.generateAnimFromCard (T0265 increment 1). Structural
+// Anim-card generation seam for ops.generateAnimFromCard. Structural
 // mirror of tools/recipe_generate.mjs: the DEFAULT generator ops.mjs falls back to when the
 // caller does not inject its own `generators`. Where recipe_generate.mjs shells the image
 // generators, this module is the ONE place the canvas reaches into the Track B video pipeline
 // (ai_studio/assets/tools/video): it orchestrates the generate -> frames -> matte STAGES on a
-// single run folder and STOPS at matte (the sprite SHEET is NOT packed here — that is a
-// derived export, exportFlipbookSheet in increment 2, built from the EDITED frame sequence).
+// single run folder and STOPS at matte (the sprite SHEET is NOT packed here — a sheet would
+// be a derived export of the EDITED frame sequence, which the canvas does not implement).
 //
 // Seam shape (the ONE contract ops.mjs and the tests both hold):
 //   run({ keyframePaths, motion, profile, seed, matte, gen_fps })
@@ -20,12 +20,12 @@
 //
 // v1 does NOT autostart ComfyUI: the generate stage checks 127.0.0.1:8188 and throws a LOUD
 // error printing the exact start command when it is down (see video/generate/generate.mjs).
-// Increment 1 is PLAIN I2V — exactly ONE keyframe; >1 keyframe (FLF / piecewise) is
-// increment 3 and is refused loudly here too, mirroring the op's own guard.
+// This is PLAIN I2V — exactly ONE keyframe; >1 keyframe (FLF / piecewise) is
+// not supported and is refused loudly here too, mirroring the op's own guard.
 //
 // The generator is INJECTABLE: ops.generateAnimFromCard takes an optional `generators`
 // object and uses `generators.run` when present, so the test suite passes a fake that returns
-// N synthetic RGBA frames and NEVER spawns ComfyUI / CorridorKey (the T0238 GPU-free contract,
+// N synthetic RGBA frames and NEVER spawns ComfyUI / CorridorKey (the GPU-free test contract,
 // carried to the video route).
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";

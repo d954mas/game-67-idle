@@ -22,7 +22,7 @@ const state = {
   editMessage: "",
   editError: false,
   undoStack: [],
-  // T0316: the bounded view.icons.page_url, decoded ONCE per loadCatalog (before
+  // The bounded view.icons.page_url, decoded ONCE per loadCatalog (before
   // render()) so every row's canvas crop reads from the same already-decoded
   // <img> instead of each row re-decoding the same base64 PNG.
   iconsImage: null,

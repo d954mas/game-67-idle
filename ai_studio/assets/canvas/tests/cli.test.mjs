@@ -76,7 +76,7 @@ test("canvas accepts a game id paired with its derived namespace store id", (t) 
 });
 
 // Spawn the CLI expecting a non-zero exit (fail()'s contract: "error: <message>" to
-// stderr, exit 1) — used to assert the T0234 --expect-head guard's loud-failure path.
+// stderr, exit 1) — used to assert the --expect-head guard's loud-failure path.
 function runFail(env, ...args) {
   try {
     execFileSync(process.execPath, [CLI, ...args], { env: { ...process.env, ...env }, encoding: "utf8" });
@@ -300,12 +300,12 @@ test("cli history-list + history-jump parity (Base spine + jump reaches panel st
   const list = await runInProcess(env, "history-list", projectId);
   assert.deepEqual(list.entries.map((e) => e.label), ["Base", "Add image", "Move"]);
   assert.equal(list.entries.at(-1).current, true);
-  // T0234: head is prominent in the JSON too (additive; history_seq is unchanged).
+  // head is prominent in the JSON too (additive; history_seq is unchanged).
   assert.equal(list.head, 2);
   assert.equal(list.history_seq, 2);
 
   // history-jump back to seq1 (== undo): the CLI reaches the same state as the panel.
-  // --expect-head proves the caller read the CURRENT head (T0234).
+  // --expect-head proves the caller read the CURRENT head.
   const back = await runInProcess(env, "history-jump", projectId, "--seq", "1", "--expect-head", String(list.head));
   assert.equal(back.project.elements[0].x, 0);
   assert.equal(back.jumped_to, 1);
@@ -359,7 +359,7 @@ test("cli undo/redo/history-jump REQUIRE --expect-head (T0234); missing flag fai
   const projectId = (await runInProcess(env, "create", "--title", "CLI Expect Head")).project.id;
   await runInProcess(env, "add-image", projectId, "--file", pngPath); // seq1, head1
 
-  // T0259: the journal now lives in the local cache (a path the subprocess resolves from its
+  // The journal lives in the local cache (a path the subprocess resolves from its
   // own env), so assert "wrote nothing" via the CLI's own history view rather than a hardcoded
   // <project>/journal.jsonl path.
   const historyBefore = await runInProcess(env, "history", projectId);
@@ -655,7 +655,7 @@ test("cli group-create/move/set/assign/delete smoke (no python)", async (t) => {
   assert.equal(shown.elements[0].id, elB);
 });
 
-// ---- T0254 Tier 1 #3: `list` summary by default, `--full` restores the full dump --
+// ---- `list` summary by default, `--full` restores the full dump --------------
 
 test("cli list: summary by default (id/title/created/updated/counts/head); --full restores the full project dump", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "canvas-cli-list-"));
@@ -691,7 +691,7 @@ test("cli list: summary by default (id/title/created/updated/counts/head); --ful
   assert.equal(full[0].groups.length, 1);
 });
 
-// ---- T0254 Tier 1 #4: strict boolean parser on every boolean flag site ------------
+// ---- strict boolean parser on every boolean flag site -------------------------
 
 test("cli parseBool: junk boolean values are a loud, flag-naming error on every boolean flag site (no silent coercion either direction)", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "canvas-cli-bool-"));
@@ -735,7 +735,7 @@ test("cli parseBool: junk boolean values are a loud, flag-naming error on every 
   assert.equal((await runInProcess(env, "show", projectId)).project.groups[0].visible, false, "0 behaves like false");
 });
 
-// ---- T0254 Tier 1 #5: element-set --w/--h (+ --x/--y) single-element resize -------
+// ---- element-set --w/--h (+ --x/--y) single-element resize --------------------
 
 test("cli element-set --w/--h/--x/--y: single-element resize/reposition lands and journals (parity with the API PATCH route)", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "canvas-cli-resize-"));

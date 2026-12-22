@@ -1,4 +1,4 @@
-// Region workbench geometry (increment 6). Pure, DOM-free helpers shared by the
+// Region workbench geometry. Pure, DOM-free helpers shared by the
 // workspace: convert an element's source-pixel region rects to world/screen boxes,
 // hit-test region bodies and resize handles, and draw the bright numbered overlays.
 // The pointer state machine lives in workspace.js; every persisted change still

@@ -1,4 +1,4 @@
-// T0259 — the per-gesture history subsystem (journal.jsonl, sidecar snapshots/, the
+// The per-gesture history subsystem (journal.jsonl, sidecar snapshots/, the
 // compaction archive and the cross-process .lock) lives in a LOCAL,
 // per-machine cache OFF the cloud-synced projects folder. project.json + files/ STAY synced
 // (current state + assets travel); undo history deliberately does not. These tests set BOTH

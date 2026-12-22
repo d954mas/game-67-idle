@@ -253,7 +253,7 @@ function parseEditFailure(stdout, stderr) {
   return { ok: false, error: { code: "edit.failed", message: (stderr || stdout).trim().slice(0, 2000) } };
 }
 
-// UI preview/apply/undo all invoke the same T0366 semantic operation. Preview
+// UI preview/apply/undo all invoke the same semantic operation. Preview
 // omits --apply and therefore evaluates only an allowlisted temporary copy;
 // undo passes the returned inverse patch back through this exact function.
 export async function runItemEdit(root, projectRoot, edit, { apply = false, env } = {}) {

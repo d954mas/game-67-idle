@@ -31,10 +31,10 @@ export function refuseIfTransformed(element, elementId) {
   );
 }
 
-// T0265 increment 1: a flipbook element's `element.src` is a plain COPY of `frames[0].src`
+// A flipbook element's `element.src` is a plain COPY of `frames[0].src`
 // with no back-link. Any pixel op that SWAPS element.src (cleanup, alpha cutout, bake filters)
 // would leave frame 0 pointing at the OLD bytes forever — the static render and the first
-// animation frame would silently diverge. Per-frame editing arrives in increment 2; until then
+// animation frame would silently diverge. Per-frame editing is not supported, so
 // these ops refuse a flipbook element loudly rather than corrupt it.
 export function refuseIfFlipbook(element, elementId) {
   if (element && element.flipbook && typeof element.flipbook === "object") {
@@ -135,13 +135,13 @@ export async function detectRegions(root, { projectId, elementId, params = {} } 
 // polygonal region, its vertex ring (the crop tool then alpha-masks outside it);
 // mixed rect + polygon sets stay one spawn.
 //
-// Two optional opts (T0332 B3, packSlice — build-spec §4), both additive/backward-
-// compatible (absent -> today's exact behavior): `perRegionMeta` is an array of plain
+// Two optional opts used by packSlice, both additive (absent -> no effect):
+// `perRegionMeta` is an array of plain
 // objects, ONE per SELECTED region (same order — see below), shallow-merged onto each
 // crop's stored `meta` ALONGSIDE the existing `parent` provenance (never replacing it —
 // packSlice's own minimal `{pack: {...}}` entries ride here); `targetParentId` is an
 // existing group id that becomes the minted slices-group's parent (packSlice: the pack
-// run group), or — when the slice is a SINGLE crop with no wrapper group (T0246) — the
+// run group), or — when the slice is a SINGLE crop with no wrapper group — the
 // lone crop's own groupId directly, so a 1-cell pack sheet still lands inside the run
 // group. Order stability: crop_regions.py's own report preserves `spec.regions` order
 // (its `enumerate` never reorders), and `spec.regions` is built from `selected` in order,
@@ -248,9 +248,8 @@ export async function sliceRegions(root, { projectId, elementId, regionIds, perR
   }
 
   // Wrap the crops in a fresh "<sheet name> slices" group so a big slice never dumps N
-  // loose elements onto the scene (lead 2026-07-02) — but a SINGLE crop skips the wrapper
-  // entirely (T0246, lead 2026-07-03: "если я делаю один вырез региона из картинки, то
-  // группа не нужна" — a one-element group is noise) and stays a loose element at its
+  // loose elements onto the scene — but a SINGLE crop skips the wrapper
+  // entirely (a one-element group is noise) and stays a loose element at its
   // grid spot. Same journal entry either way: one undo removes the group (when present)
   // AND every crop together.
   let group = null;
@@ -267,7 +266,7 @@ export async function sliceRegions(root, { projectId, elementId, regionIds, perR
       h: maxY - minY + pad * 2,
       visible: true,
     };
-    // targetParentId (T0332 B3): nest the fresh slices-group under the caller's group
+    // targetParentId: nest the fresh slices-group under the caller's group
     // (packSlice: the pack run group) instead of leaving it top-level.
     if (targetParentScope != null) group.parentId = targetParentScope;
     // Front order keeps an explicitly-ordered destination scope explicit (no-op on a
@@ -298,9 +297,9 @@ export async function sliceRegions(root, { projectId, elementId, regionIds, perR
       if (!createdIds.has(element.id)) return element;
       let next = element;
       if (group) next = { ...next, groupId: group.id };
-      // No wrapper group (single crop, T0246) but a targetParentId was given: land the
+      // No wrapper group (single crop) but a targetParentId was given: land the
       // lone crop directly in that group (packSlice's 1-cell-sheet edge case) instead of
-      // leaving it loose — absent targetParentId, this is a no-op (today's behavior).
+      // leaving it loose — absent targetParentId, this is a no-op.
       else if (targetParentScope != null) next = { ...next, groupId: targetParentScope };
       if (metaByCreatedId.has(element.id)) next = { ...next, meta: { ...(next.meta || {}), ...metaByCreatedId.get(element.id) } };
       return next;
@@ -331,25 +330,23 @@ export async function sliceRegions(root, { projectId, elementId, regionIds, perR
   };
 }
 
-// ---- packSlice (T0332 B3: slice every sheet of a pack run) --------------------------
+// ---- packSlice (slice every sheet of a pack run) --------------------------
 
 // The pack-mode counterpart to a manual detect+slice: for EVERY sheet element of a pack
-// run (build-spec §4), detect its regions, gate the count against the sheet's own
+// run, detect its regions, gate the count against the sheet's own
 // manifest (`meta.pack.cells`), and — only on a match — slice it, reparenting the fresh
 // cuts into the run group with a MINIMAL per-cut meta (`meta.pack = {cardId,
 // sheet_element_id, cell, axes}` — the full manifest/prompt stay on the sheet, the
 // provenance anchor; duplicating them onto every cut would balloon a 21-cut pack to
 // 100+KB of repeated JSON). Never throws mid-loop: every sheet lands in the returned
 // per-sheet contract with its own verdict, so a rejected/errored sheet never blocks its
-// siblings (build-spec: "остальные режутся"/"never throws mid-loop").
+// siblings.
 //
-// Verdict meanings (the build-spec's prose only names the count gate explicitly as
-// REJECT; MISSING is this implementation's own, clearly-scoped reading, called out here
-// since the spec text does not fully enumerate it):
+// Verdict meanings:
 //   - "OK": detection ran AND region_count === cells_len -> sliced; cut_ids populated.
-//   - "REJECT": detection ran but region_count !== cells_len (the build-spec's hard
+//   - "REJECT": detection ran but region_count !== cells_len (the hard
 //     count gate) — including zero regions detected. `region_count`/`cells_len` ARE the
-//     got/expected pair the build-spec requires ("REJECT обязан называть got/expected").
+//     got/expected pair a REJECT must name.
 //   - "MISSING": the sheet's own data could not even be turned into a verdict — detection
 //     itself threw (unreadable/corrupt image, a rotated/transformed sheet, element
 //     deleted mid-run, an image-tools pipeline error) or a post-gate slice unexpectedly
@@ -357,7 +354,7 @@ export async function sliceRegions(root, { projectId, elementId, regionIds, perR
 // A sheet element is identified by carrying `meta.pack.cells` (an ARRAY — the full
 // manifest) as opposed to a CUT's own `meta.pack.cell` (singular) after a prior
 // packSlice run — this positively distinguishes "a sheet still to slice" from "a cut
-// already sliced" even in the single-cut-no-wrapper edge case (T0246), where a cut can
+// already sliced" even in the single-cut-no-wrapper edge case, where a cut can
 // land directly in the run group next to sheets.
 export async function packSlice(root, { projectId, groupId, runGroupId } = {}) {
   if (!projectId) throw new Error("packSlice requires projectId");
@@ -414,16 +411,16 @@ export async function packSlice(root, { projectId, groupId, runGroupId } = {}) {
     }
     const regionCount = (detected.regions || []).length;
     if (regionCount !== cells.length) {
-      // The build-spec's hard count gate, named REJECT regardless of WHY the counts
+      // The hard count gate, named REJECT regardless of WHY the counts
       // differ (0 detected is as much a mismatch as too many/too few).
       contract.push({ sheet_element_id: sheet.id, verdict: "REJECT", region_count: regionCount, cells_len: cells.length, cut_ids: [] });
       continue;
     }
     try {
-      // cells[i] <-> the i-th detected region, ROW-MAJOR (build-spec: expand_jobs.py
-      // already emits `cells` in row-major cell order; the region detector's own
-      // left-to-right/top-to-bottom scan order is assumed to line up — an accepted v1
-      // approximation, not re-litigated here).
+      // cells[i] <-> the i-th detected region, ROW-MAJOR (expand_jobs.py
+      // emits `cells` in row-major cell order; the region detector's own
+      // left-to-right/top-to-bottom scan order is assumed to line up — an accepted
+      // approximation).
       const perRegionMeta = cells.map((cell) => ({
         pack: { cardId: groupId, sheet_element_id: sheet.id, cell: cell.cell, axes: cell.axes },
       }));
@@ -455,23 +452,22 @@ export async function packSlice(root, { projectId, groupId, runGroupId } = {}) {
 // Accepted alpha methods on the canvas: the auto route (soft_score router picks key_matte, and
 // refuses a wide soft zone that would need a dual-plate pair), an explicit key_matte force, and
 // three EXPLICIT-ONLY neural methods — "corridorkey", "vitmatte", "birefnet" — the auto router
-// NEVER yields any of them (it routes only key_matte|dual_plate). Their niches (lead-ratified,
-// alpha-methods-portfolio bench 2026-07-07):
+// NEVER yields any of them (it routes only key_matte|dual_plate). Their niches:
 //   - "corridorkey" — neural CorridorKey green-screen matte for soft glow / translucent / soft-edge
-//     art (T0261, magenta shim + regions T0262). GREEN native + MAGENTA via a hue+180 shim; any
+//     art (with a magenta shim and region compositing). GREEN native + MAGENTA via a hue+180 shim; any
 //     OTHER key is a LOUD refusal; ~13-16s cold GPU load; region scoping composites the whole-frame
 //     CK result into the requested regions (CK itself has no per-region pass). FIRST choice for glow.
 //   - "vitmatte" — ViTMatte alpha matting for THIN detail (spider-web / mesh / fur / hair) on a flat
 //     GREEN/MAGENTA key, and the SECOND-priority glow keyer after corridorkey. Its OWN GPU-torch
 //     venv (never the shared repo venv); a key that is neither green nor magenta is a LOUD refusal
 //     pointing at matte/alphaDualPlate; ~1-3s GPU; WHOLE-ELEMENT only in v1 (region-scoped is a loud
-//     refusal). Weights carry an Adobe-DIM noncommercial caveat (local-only, T0335 gate).
+//     refusal). Weights carry an Adobe-DIM noncommercial caveat (local-only).
 //   - "birefnet" — BiRefNet-general SOD cutout for an ARBITRARY/unknown background with NO chroma
 //     key at all (its niche is exactly where route_cutout finds no flat key, so it has NO key gate);
 //     shared repo venv (CPU onnxruntime, ~10-30s); MIT; weak on flat line-art; WHOLE-ELEMENT only in
 //     v1 (region-scoped is a loud refusal).
 // alpha_dualplate needs a white+black plate PAIR — a single elementId call can't provide one, so
-// asking for it here is a loud error that points at the separate alphaDualPlate op (T0237), which
+// asking for it here is a loud error that points at the separate alphaDualPlate op, which
 // takes 2 elementIds instead; a translucent uniform interior (ghost/glass) is dual-plate ONLY.
 export const ALPHA_METHODS = new Set(["auto", "matte", "corridorkey", "vitmatte", "birefnet"]);
 
@@ -530,7 +526,7 @@ export async function runAlphaCutoutTool(root, projectId, element, chosen, specR
   }
 }
 
-// ---- corridorkey (neural green-screen matte; T0261, magenta shim + regions T0262) --------------
+// ---- corridorkey (neural green-screen matte, magenta shim + regions) ----------------------------
 //
 // CorridorKey is a THIRD, EXPLICIT alpha method scoped to GREEN/MAGENTA-key soft/glow/translucent
 // art (the same niche it fills in the video Track-B pipeline). It is architecturally green/blue only
@@ -542,21 +538,20 @@ export async function runAlphaCutoutTool(root, projectId, element, chosen, specR
 // NO silent fallback to key_matte: a key that is neither green nor magenta, or a missing CK venv, is
 // a LOUD refusal.
 //
-// Magenta via hue180 shim (T0262, research_corridorkey_magenta_2026-07-05.md): rotate the input's
+// Magenta via hue180 shim: rotate the input's
 // hue +180 (magenta 300deg -> green 120deg, value-preserving HSV rotation — S/V untouched, so dark
 // subjects survive), stage THAT as the frame, run CorridorKey's shipped GREEN checkpoint exactly as
 // the native green path does, then rotate the reconstructed FG's RGB back -180 (its own inverse mod
 // 360); the alpha channel is copied through byte-exact, never touched by the color shim. Measured a
-// STRICT upgrade over the blue-on-magenta path on the research's hard-edge fixtures (subject dE76
-// 2.7 -> 2.0, rim contamination -> 0%) — runner precedent
-// C:\projects\video_gen_experiment\static_eval\trick_run.py, ported into
+// STRICT upgrade over the blue-on-magenta path on hard-edge fixtures (subject dE76
+// 2.7 -> 2.0, rim contamination -> 0%). The hue rotation lives in
 // tools/ck_pixel_ops.py (hue_shift_image) since this repo's venv has no cv2. UNTESTED on soft/glow
-// magenta so far (only hard-edge fixtures were measured) — key_matte remains the recommended
+// magenta (only hard-edge fixtures were measured) — key_matte remains the recommended
 // DEFAULT for FLAT magenta art (it beats CK there outright, exact color, ~200ms); the shim only
 // matters for an explicit CK choice on magenta glow/soft art. Provenance records
 // meta.alpha.shim = "hue180" when the shim ran.
 //
-// Regions (T0262): CorridorKey itself is always whole-frame (no per-region neural pass); a
+// Regions: CorridorKey itself is always whole-frame (no per-region neural pass); a
 // region-scoped request runs CK ONCE on the whole element (with the shim first, if magenta) and
 // then composites the result into the requested regions via tools/ck_pixel_ops.py's
 // compose_regions — reusing alpha_cutout.py's region_mask/clamp_rect verbatim (imported, not
@@ -716,7 +711,7 @@ export async function defaultCorridorKeyInvoke(root, { sourceAbs, outAbs }) {
 // content-addressed src + the canvas alpha report — the corridorkey sibling of runAlphaCutoutTool,
 // so the single AND batch paths swap src / record provenance / undo BYTE-IDENTICALLY to key_matte.
 // `invoke` is the injectable CK seam (default defaultCorridorKeyInvoke; tests fake it) and ALWAYS
-// runs whole-frame (CorridorKey has no per-region neural pass). `specRegions`, when given (T0262),
+// runs whole-frame (CorridorKey has no per-region neural pass). `specRegions`, when given,
 // composites the whole-frame CK result into just those regions via ck_pixel_ops.py's
 // compose_regions (reusing alpha_cutout.py's region_mask/clamp_rect verbatim) — everywhere outside
 // the requested regions keeps the ORIGINAL source pixels, exactly like key_matte's region path.
@@ -758,7 +753,7 @@ export async function runCorridorKeyCutoutTool(root, projectId, element, invoke,
   }
 }
 
-// ---- vitmatte (neural ViTMatte alpha matting; T0335, alpha-methods-portfolio bench 2026-07-07) ---
+// ---- vitmatte (neural ViTMatte alpha matting) ----------------------------------------------------
 //
 // ViTMatte is an EXPLICIT alpha method scoped to THIN detail (spider-web / mesh / fur / hair) on a
 // flat GREEN/MAGENTA key, and the SECOND-priority glow keyer after corridorkey. Two hard rules from
@@ -873,7 +868,7 @@ export async function runVitmatteCutoutTool(root, projectId, element, invoke, sp
   }
 }
 
-// ---- birefnet (BiRefNet-general SOD cutout; T0335, alpha-methods-portfolio bench 2026-07-07) -----
+// ---- birefnet (BiRefNet-general SOD cutout) ------------------------------------------------------
 //
 // BiRefNet is the EXPLICIT alpha method for an ARBITRARY/unknown background with NO chroma key at
 // all — its niche is exactly where route_cutout finds no flat key, so it has NO key gate (calling
@@ -881,7 +876,7 @@ export async function runVitmatteCutoutTool(root, projectId, element, invoke, sp
 // as a DIRECT spawn, NOT through the serialized warm worker: its ~10-30s CPU inference (plus a
 // first-run ~930MB checkpoint download) would hold every other queued canvas python op (slice,
 // export, quantize, key_matte) hostage behind one keying — the warm-worker path is for sub-second
-// tools only (review T0335 finding 2). MIT; weak on flat line-art (a documented routing nuance,
+// tools only. MIT; weak on flat line-art (a documented routing nuance,
 // not a bug). No auto-router entry.
 
 // The DEFAULT BiRefNet invocation. Injectable via the op's `birefnet` option so tests fake the
@@ -965,7 +960,7 @@ export async function runOneAlphaKeyer(root, projectId, element, chosen, specReg
 }
 
 // Build the tool_runs row + element.meta.alpha provenance for one keyed element (shared by
-// the single and batch paths, so the recorded shape never drifts between them). T0336: the
+// the single and batch paths, so the recorded shape never drifts between them). The
 // provenance now lives on the NEW copy element, so it records BOTH the parent's `src`
 // (parentSrc — the exact pixels that were keyed) and the parent's element id
 // (parentElementId — so a side-by-side A/B copy links back to the art it came from). The
@@ -994,14 +989,14 @@ export function buildAlphaProvenance(elementId, chosen, specRegions, report, par
     regions: run.params.regions,
     routing: (report && report.regions) || [],
   };
-  // corridorkey provenance (T0261): record the neural tool + its commit/licence/timings so the
+  // corridorkey provenance: record the neural tool + its commit/licence/timings so the
   // ~15s GPU run is auditable, mirroring how the video matte report carries them.
   if (report && report.tool === "corridorkey") {
     alphaMeta.tool = "corridorkey";
     alphaMeta.commit = report.commit;
     alphaMeta.license = report.license;
     alphaMeta.screen_color = report.screen_color;
-    // T0262: the hue180 magenta shim ran — recorded so the toast/history can tell a native-green
+    // The hue180 magenta shim ran — recorded so the toast/history can tell a native-green
     // CK run apart from a shimmed-magenta one.
     if (report.shim) alphaMeta.shim = report.shim;
     alphaMeta.timings = {
@@ -1009,7 +1004,7 @@ export function buildAlphaProvenance(elementId, chosen, specRegions, report, par
       per_frame_seconds: report.per_frame_seconds ?? null,
     };
   }
-  // vitmatte provenance (T0335): the neural thin-detail / second-priority-glow keyer, its own GPU
+  // vitmatte provenance: the neural thin-detail / second-priority-glow keyer, its own GPU
   // venv. Record the model + license + despill flag + DEVICE + seconds so the run is auditable,
   // mirroring the CK block above. `device` matters: the tool's one sanctioned fallback is
   // CUDA-OOM -> CPU ("cpu (cuda OOM)", 10-30x slower) and the tool's own report JSON is deleted
@@ -1023,7 +1018,7 @@ export function buildAlphaProvenance(elementId, chosen, specRegions, report, par
     alphaMeta.device = report.device ?? null;
     alphaMeta.timings = { seconds: report.seconds ?? null };
   }
-  // birefnet provenance (T0335): the arbitrary-background (no-key) SOD cutout, shared repo venv (CPU
+  // birefnet provenance: the arbitrary-background (no-key) SOD cutout, shared repo venv (CPU
   // onnxruntime). No key_color (there is no key). Record model + license + device + seconds.
   if (report && report.tool === "birefnet") {
     alphaMeta.tool = "birefnet";
@@ -1035,9 +1030,9 @@ export function buildAlphaProvenance(elementId, chosen, specRegions, report, par
   return { run, alphaMeta };
 }
 
-// Mint the alpha cutout as a NEW element beside the source (T0336 — "не ломать арт + легко
-// сравнивать разные методы бок о бок": the lead A/Bs key_matte vs corridorkey vs vitmatte vs
-// birefnet on the SAME art, so the cutout must never modify the original's pixels). The copy
+// Mint the alpha cutout as a NEW element beside the source, so different methods can be
+// compared side by side on the SAME art: the cutout must never modify the original's
+// pixels. The copy
 // is placed to the RIGHT of the source (16px gap, mirroring alphaDualPlate/alphaDualPlateGenerate's
 // own placement), named "<source> · <method>" so a stacked A/B reads at a glance, and carries
 // element.meta.alpha provenance (incl. parentElementId). storeAddImage mints it the SAME way every
@@ -1061,7 +1056,7 @@ export function mintAlphaCopy(root, projectId, source, newSrc, chosen, alphaMeta
   });
 }
 
-// Single-element path. T0336: the cutout is minted as a NEW element beside the source (see
+// Single-element path. The cutout is minted as a NEW element beside the source (see
 // mintAlphaCopy); the source element and its pixels are NEVER touched — undo removes the copy and
 // leaves the original byte-identical, because it was never written.
 async function alphaCutoutSingle(root, projectId, before, elementId, chosen, regions, startedAt, corridorKey, vitmatte, birefnet, dependencies = {}) {
@@ -1070,9 +1065,9 @@ async function alphaCutoutSingle(root, projectId, before, elementId, chosen, reg
   if (element.type !== "image" || !element.src) throw new Error(`element ${elementId} is not an image`);
   refuseIfTransformed(element, elementId);
   refuseIfFlipbook(element, elementId);
-  // corridorkey regions (T0262): CorridorKey itself is always whole-frame — a region-scoped
+  // corridorkey regions: CorridorKey itself is always whole-frame — a region-scoped
   // request runs it once on the whole element and composites the result into the requested
-  // regions (runCorridorKeyCutoutTool); no early refusal here anymore.
+  // regions (runCorridorKeyCutoutTool).
   const specRegions = resolveAlphaRegions(element, regions);
 
   const runKeyer = dependencies.runKeyer || runOneAlphaKeyer;
@@ -1120,7 +1115,7 @@ async function alphaCutoutSingle(root, projectId, before, elementId, chosen, reg
 // journal entry (any files/ bytes already written for earlier-succeeding elements are
 // inert content-addressed data, never referenced by any element, so nothing is
 // "mutated"). Only once EVERY element has keyed successfully does this commit ONE journal
-// entry that MINTS N new copy elements beside their sources (T0336 — the sources are
+// entry that MINTS N new copy elements beside their sources (the sources are
 // never touched); one undo removes ALL the copies and leaves every original byte-exact.
 async function alphaCutoutBatch(root, projectId, before, elementIds, chosen, startedAt, corridorKey, vitmatte, birefnet, dependencies = {}) {
   const ids = elementIds.map((value) => String(value));
@@ -1203,20 +1198,18 @@ async function alphaCutoutBatch(root, projectId, before, elementIds, chosen, sta
 }
 
 // Run the element's CURRENT pixels through the image-tools alpha pipeline and mint the cutout
-// as a NEW element beside the source in ONE journaled entry (T0336 — the original element and
-// its pixels are NEVER touched: "не ломать арт + легко сравнивать разные методы бок о бок", so
-// the lead can A/B key_matte vs corridorkey vs vitmatte vs birefnet on the same art side by
-// side). The missing bridge that puts the matte pipeline on the canvas ("готовый арт сразу в
-// альфу"). Cutting is done
+// as a NEW element beside the source in ONE journaled entry (the original element and
+// its pixels are NEVER touched, so key_matte, corridorkey, vitmatte and birefnet can be
+// compared side by side on the same art). Cutting is done
 // by our OWN Python tool (tools/alpha_cutout.py) which REUSES the image-tools route +
 // key_matte modules unmodified (no matte logic duplicated in node or a second python impl);
 // ops writes an alpha spec (absolute source path + method + the element's selected regions
 // with their exact rects) and spawns it once through the shared warm worker. `method` is
-// "auto" (route), "matte" (force key_matte), "corridorkey" (T0261/T0262 — the explicit neural
+// "auto" (route), "matte" (force key_matte), "corridorkey" (the explicit neural
 // green-screen matte for soft glow/translucent art; green native, magenta via a hue180 shim, ~15s
-// GPU cold, via runCorridorKeyCutoutTool, NOT the warm worker), "vitmatte" (T0335 — explicit neural
+// GPU cold, via runCorridorKeyCutoutTool, NOT the warm worker), "vitmatte" (explicit neural
 // thin-detail / second-priority-glow matte on a green/magenta key, its OWN GPU-torch venv, ~1-3s,
-// whole-element only), or "birefnet" (T0335 — explicit SOD cutout for an arbitrary/unknown
+// whole-element only), or "birefnet" (explicit SOD cutout for an arbitrary/unknown
 // background with no key at all, shared repo venv CPU ~10-30s, whole-element only). vitmatte/birefnet
 // are EXPLICIT-ONLY like corridorkey (the auto router never yields them); a wide soft zone under
 // "auto" is a loud error (dual-plate pair needed — no silent single-plate fallback), as is a
@@ -1230,7 +1223,7 @@ async function alphaCutoutBatch(root, projectId, before, elementIds, chosen, sta
 // "<source> · <method>", and carries element.meta.alpha (method, params, parentSrc,
 // parentElementId, routing metrics) like slice provenance, plus a tool_runs row. The source is
 // byte-identical before and after; undo removes ONLY the copy. `elementIds` (2+ images), given
-// INSTEAD of `elementId`, batches a multi-selection into ONE journal entry (T0230) that mints N
+// INSTEAD of `elementId`, batches a multi-selection into ONE journal entry that mints N
 // copies — see alphaCutoutBatch; `regions` is not accepted with a batch. Return: `result.element`
 // (single) / `result.elements` (batch) are the NEW copy element(s).
 async function alphaCutoutImpl(root, { projectId, elementId, elementIds, method, regions, corridorKey, vitmatte, birefnet } = {}, dependencies = {}) {
@@ -1286,9 +1279,9 @@ export function __alphaCutoutForTest(root, args = {}, dependencies = {}) {
 
 // ---- cleanup: Quantize + Denoise (own Python tools, src-swap) ----------------
 //
-// T0207 (lead-settled 2026-07-02/03): the Cleanup section is TWO separate interactive
+// The Cleanup section is TWO separate interactive
 // tools — Quantize (color-count + optional dither) and Denoise (strength) — never one
-// monolithic "Clean up" (bg-solidify was CUT as a standalone tool; it stays an internal
+// monolithic "Clean up" (bg-solidify is not a standalone tool; it stays an internal
 // pre-pass of the alpha keyer only — no op, no button, no CLI here). Both follow the
 // exact alphaCutout non-destructive shape: Preview computes the result WITHOUT touching
 // the store at all (no files/ write, no journal entry, no tool_runs row) so the
@@ -1465,16 +1458,15 @@ export async function cleanupApply(root, { projectId, elementId, tool, params } 
 
 // ---- bakeFilters ("Apply" — rasterize filters + opacity into pixels) ---------
 //
-// T0274 (lead-approved, Photoshop-rasterize semantics): "принял -> получил новый арт ->
-// ползунки снова в 0". element.filters/element.opacity (T0273/T0260) are non-destructive
-// so the lead can iterate, but he also wants to COMMIT a look: burn the CURRENT filters +
-// opacity into a NEW content-addressed source file and reset the sliders — Photoshop's
+// element.filters/element.opacity are non-destructive for iteration; bake COMMITS a look:
+// it burns the CURRENT filters +
+// opacity into a NEW content-addressed source file and resets the sliders — Photoshop's
 // "Flatten"/rasterize on an adjustment layer. Mirrors alphaCutout/cleanupApply's
 // non-destructive src-swap shape verbatim (own Python tool, own temp dir, one
 // commitMutation, previous file kept in files/ so undo restores byte-exact).
 //
 // Math: tools/bake_filters.py imports the SAME apply_filters() render_group.py's paint
-// path uses (extracted to tools/filters_math.py, T0274 — one implementation of the
+// path uses (tools/filters_math.py — one implementation of the
 // canonical brightness/saturate/contrast/tint chain, see README "Image filters"), then
 // multiplies the alpha channel by opacity with the IDENTICAL formula paint_element uses
 // (`round(a * factor)` via PIL's own `.point()`) — so the baked asset's pixels match the
@@ -1672,8 +1664,7 @@ export async function bakeFilters(root, { projectId, elementId, elementIds } = {
 
 // ---- alphaDualPlate (white+black plate pair -> one new cut element) ----------
 //
-// T0237 (lead, 2026-07-03): "до сих пор нет дуал пути для альфы?" — closes the loop the
-// alphaCutout doc points at ("a pair source could come from later"). Runs the canvas's
+// Runs the canvas's
 // own tools/alpha_dualplate.py through the shared warm worker, which REUSES the
 // image-tools dual_plate_alpha + dual_plate_pair_gate modules unmodified (no matte logic
 // duplicated in node or a second python impl).
@@ -1783,7 +1774,7 @@ async function alphaDualPlateImpl(root, { projectId, elementIds } = {}, dependen
 
     const { run, alphaMeta } = buildDualPlateProvenance(idA, idB, report, plateA.src, plateB.src);
   // Placement: to the RIGHT of BOTH plates' union bbox (gap in canvas px, mirrors slice) —
-  // never on top of a plate, so the result is immediately visible (lead complaint T0237).
+  // never on top of a plate, so the result is immediately visible.
     const gap = 16;
     const pairRight = Math.max(plateA.x + plateA.w, plateB.x + plateB.w);
     const pairTop = Math.min(plateA.y, plateB.y);
@@ -1836,25 +1827,20 @@ export function __alphaDualPlateForTest(root, args = {}, dependencies = {}) {
 
 // ---- alphaDualPlateGenerate (AUTOMATIC: one element -> generated plate(s) -> cut) --------
 //
-// T0238 (lead, 2026-07-03): "Генерировать пару, проверять, и делать" — closes the manual
-// gap alphaDualPlate (T0237) still has: the lead had to run gen_dual_plate.sh himself and
-// drop both plates onto the canvas before running alpha-dual. This is an ACTION ON ONE
-// EXISTING image element ("сделай дуал-плейт альфу этому арту"), reused REGARDLESS of how
-// that art got there — generated placeholders included, per the T0239 reframe: "generation
-// placeholders produce RAW art with NO alpha".
+// The automatic counterpart of alphaDualPlate (which needs both plates already on the
+// canvas). This is an ACTION ON ONE
+// EXISTING image element, reused REGARDLESS of how
+// that art got there, generated placeholders included (they are raw art with no alpha).
 //
-// T0248 (lead, same day): T0238 wrongly collapsed the reference script's white-plate step —
-// it treated the element's CURRENT pixels as the light plate outright and loudly REFUSED
-// any art that wasn't already flat-light. gen_dual_plate.sh never assumes that: it
-// GENERATES the white plate from arbitrary source art FIRST, then generates the black plate
-// as an edit of THAT white plate. This op now does the same: check_flat_background.py is
-// REPORT-only (no refusal); a flat-light element skips straight to the original one-call
+// Like gen_dual_plate.sh, it never assumes the element's pixels are already a light plate:
+// check_flat_background.py is
+// REPORT-only (no refusal); a flat-light element skips straight to the one-call
 // path (its own pixels ARE the light plate), while any other art generates the white plate
 // first (one codex call, no retry) and uses THAT as the light plate for the rest of the
 // flow. Either way, the DARK plate is generated as a codex EDIT of the light plate (the
 // exact subject-lock chain gen_dual_plate.sh's black-plate step uses, see
 // tools/dual_plate_generate.mjs), the pair then runs through the SAME alphaDualPlate tool
-// (T0237/T0243 — role detection, translation-align, the pair gate, extraction —
+// (role detection, translation-align, the pair gate, extraction —
 // unmodified, ONE engine for both the manual and automatic paths), with ONE automatic
 // retry on a gate refusal (the white plate itself is generated exactly once). The whole
 // gesture (generation + gating + retry) is OUTSIDE the journal; only the final mint
@@ -1866,11 +1852,11 @@ export const DUAL_PLATE_GENERATE_MAX_ATTEMPTS = 2; // 1 initial try + 1 automati
 export const ENV_ERROR_RE = /venv|Pillow|interpreter|setup_python|No module|ModuleNotFound/i;
 
 // Border-ring flat-light-background REPORT (own Python tool, check_flat_background.py —
-// reuses the pair_align border-median idea), run BEFORE any codex spend. T0248:
+// reuses the pair_align border-median idea), run BEFORE any codex spend. It is
 // report-only — no refusal; returns {flat_light, median_luma, spread, ...} and the caller
 // (alphaDualPlateGenerate) ROUTES on `flat_light` instead of stopping the flow. Still
-// throws loudly on a genuine tool/environment failure (missing source, broken venv) — only
-// the flat/not-flat JUDGMENT stopped refusing.
+// throws loudly on a genuine tool/environment failure (missing source, broken venv); only
+// the flat/not-flat JUDGMENT never refuses.
 export async function checkFlatBackground(root, projectId, element) {
   const sourceAbs = resolveProjectFile(root, projectId, element.src);
   const workDir = mkdtempSync(join(tmpdir(), "canvas-dualgen-flatcheck-"));
@@ -1890,10 +1876,10 @@ export async function checkFlatBackground(root, projectId, element) {
 // flow. Additive to buildDualPlateProvenance's shape (method/tool/pair_gate/at stay the
 // same shape) plus the fields unique to generation: `plates` with FIXED roles (we already
 // KNOW which is which — the light plate is either the source element's own src (flat-light
-// path) or a freshly generated white plate (T0248, non-flat path), and the stored generated
+// path) or a freshly generated white plate (non-flat path), and the stored generated
 // file is always dark — unlike the manual pair op's unordered 2-element input), the
-// `prompt` sent to the dark-plate generator, and `align` (T0243's translation-align delta,
-// from the tool's own report). `lightGenerated` (T0248, additive) records whether the LIGHT
+// `prompt` sent to the dark-plate generator, and `align` (translation-align delta,
+// from the tool's own report). `lightGenerated` (additive) records whether the LIGHT
 // plate itself cost a codex call — the dark plate always does.
 export function buildDualPlateGenerateProvenance(elementId, lightSrc, darkSrc, prompt, report, lightGenerated) {
   const at = new Date().toISOString();
@@ -1929,11 +1915,11 @@ export function buildDualPlateGenerateProvenance(elementId, lightSrc, darkSrc, p
 
 // Generate + key a dark plate against `lightElement` — either the source element itself
 // (flat-light path, its own pixels already verified as the light plate) or a freshly
-// generated white plate (T0248, non-flat path: `lightElement` is a `{src, name}` stand-in
+// generated white plate (non-flat path: `lightElement` is a `{src, name}` stand-in
 // for the stored generated file, not a real canvas element) — with ONE automatic retry on a
 // gate/extraction refusal. `generate` is the injectable {inputPngPath, prompt} -> Buffer|
 // path seam (ops.alphaDualPlateGenerate's `generator` arg, or the default
-// tools/dual_plate_generate.mjs generator; T0248 reuses the SAME seam for the white-plate
+// tools/dual_plate_generate.mjs generator; the SAME seam serves the white-plate
 // step too). Every generated dark-plate attempt is stored content-addressed in files/
 // REGARDLESS of outcome (storeAddFile is non-destructive/harmless even on a later throw —
 // same law alphaCutoutBatch's atomic comment documents), so a final refusal can name every
@@ -1976,9 +1962,9 @@ export async function generateAndKeyDualPlate(root, projectId, lightElement, pro
 // generator, defaulting to tools/dual_plate_generate.mjs's codex-backed implementation —
 // tests inject a fake one so codex NEVER runs in the suite). Validates like
 // alphaCutout/alphaDualPlate (loud on a missing project/element id or a non-image element)
-// BEFORE any Python spawn, then gets a REPORT (not a refusal, T0248) on whether the
+// BEFORE any Python spawn, then gets a REPORT (not a refusal) on whether the
 // element's border is a flat light background (checkFlatBackground): flat -> the element's
-// own pixels ARE the light plate (today's one-codex-call path, unchanged); not flat -> the
+// own pixels ARE the light plate (the one-codex-call path); not flat -> the
 // white plate is generated FIRST from the element's own pixels (one codex call, no retry —
 // gen_dual_plate.sh's white-plate step) and stored content-addressed, becoming the light
 // plate for everything downstream. Either way the dark plate is generated + keyed with one
@@ -1986,7 +1972,7 @@ export async function generateAndKeyDualPlate(root, projectId, lightElement, pro
 // named "<source name> alpha" and placed to the RIGHT of the source element's bbox with a
 // 16px gap (mirrors alphaDualPlate's own plate-pair placement); its element.meta.alpha
 // carries method "dual_plate", both plates (fixed light/dark roles, each carrying an
-// additive `generated` flag — T0248), the prompt, the pair gate's verdict, and the T0243
+// additive `generated` flag), the prompt, the pair gate's verdict, and the
 // align delta. The source element is NEVER mutated — non-destructive, exactly like the
 // manual pair op.
 export async function alphaDualPlateGenerate(root, { projectId, elementId, prompt, generator, noLock = false } = {}) {
@@ -2030,7 +2016,7 @@ export async function alphaDualPlateGenerate(root, { projectId, elementId, promp
   const { bytes, report, darkSrc } = await generateAndKeyDualPlate(root, projectId, lightElement, blackPrompt, generate);
 
   // Re-read to avoid clobbering a concurrent edit (mirrors alphaDualPlate's re-read).
-  // Locked (T0254 Tier 1 #1) around just this final critical section — the slow codex
+  // Locked around just this final critical section — the slow codex
   // plate generation above already ran OUTSIDE the lock, so a multi-minute generate
   // never blocks other mutations on this project; see withProjectLock's doc in
   // store.mjs. refuseIfHeadMoved runs BEFORE the storeAddImage write below (not just
@@ -2092,9 +2078,8 @@ export function formatExt(format) {
   return format; // png -> png, jpg -> jpg, webp -> webp (already normalized)
 }
 
-// Figma-style scale marker for an export file name (T0229 replaces the manual suffix;
-// T0235 added the base tag; lead flipped the DEFAULT base to CANVAS same day — "я
-// поскейлил арт и хочу на выходе размер как на канвасе"). A 1x CANVAS-base multiplier
+// Figma-style scale marker for an export file name. The default base is CANVAS, so art
+// scaled on the canvas exports at its on-canvas size. A 1x CANVAS-base multiplier
 // is the baseline -> no marker (clean "name.png"); any other scale gets "@<token>"
 // (e.g. "@2x", "@0.5x", "@512w"). A SOURCE-base row always gets a marker, even at 1x
 // ("@1x-source"), because the canvas-base 1x row already claims the unmarked baseline
@@ -2119,7 +2104,7 @@ export function rowsForElement(element, overrideRows) {
 }
 
 // The element's on-canvas size (Math.round(w)/Math.round(h)) for a "canvas"-base export
-// row (T0235) — the CURRENT size on the canvas at export time, not frozen into the row's
+// row — the CURRENT size on the canvas at export time, not frozen into the row's
 // scale token, so a later resize is picked up automatically. Loud when either dimension
 // is missing or rounds to zero: a canvas-base row can't resolve without real geometry.
 export function canvasDimsFor(element) {
@@ -2142,8 +2127,8 @@ export function canvasDimsFor(element) {
 // NOT journaled/undoable; it only records a tool_runs entry. `rows`, when given,
 // overrides every element's settings for this one run (agent one-shots / the CLI's
 // inline --scale/--format flags); omit it to honor each element's persisted rows.
-// Each row's base (T0235, default "source") picks which dims its scale token resolves
-// against: "source" -> the element's original source_w/h (unchanged v1 behavior);
+// Each row's base (default "canvas") picks which dims its scale token resolves
+// against: "source" -> the element's original source_w/h;
 // "canvas" -> the element's CURRENT on-canvas w/h (canvasDimsFor).
 export async function exportElements(root, { projectId, elementIds, rows } = {}) {
   if (!projectId) throw new Error("exportElements requires projectId");
@@ -2157,7 +2142,7 @@ export async function exportElements(root, { projectId, elementIds, rows } = {})
     const element = (project.elements || []).find((item) => String(item.id) === id);
     if (!element) throw new Error(`element not found: ${id}`);
     if (element.type === "text") {
-      // Standalone per-element text-PNG export is a v1.1 feature (see T0222). Text bakes
+      // Standalone per-element text-PNG export is not supported. Text bakes
       // into a screen today: put it in a group and export the screen (renderGroup) or run
       // a project export, which composites text with PIL through render_group.py.
       throw new Error(
@@ -2165,7 +2150,7 @@ export async function exportElements(root, { projectId, elementIds, rows } = {})
       );
     }
     if (element.type === "note") {
-      // A note is a work annotation, NOT render content (T0268): it never reaches a PNG in
+      // A note is a work annotation, NOT render content: it never reaches a PNG in
       // ANY path — renderGroup/exportProject prune it and this standalone export refuses it
       // loudly, same spirit as the text refusal above.
       throw new Error(
@@ -2190,14 +2175,14 @@ export async function exportElements(root, { projectId, elementIds, rows } = {})
     const sourceW = Number(element.source_w) || Number(element.w) || 0;
     const sourceH = Number(element.source_h) || Number(element.h) || 0;
     const base = slug(element.name || element.id);
-    // Automatic naming (T0229): a single row is the clean base name; several rows get a
+    // Automatic naming: a single row is the clean base name; several rows get a
     // Figma scale marker ("name@2x.png") so they never overwrite each other. Any name
     // that still collides (same scale+format twice, or two elements sharing a name) is
     // disambiguated deterministically with a numeric "_NN" against the run-wide `used`.
     const multiRow = elementRows.length > 1;
 
     for (const row of elementRows) {
-      // Lead 2026-07-03: CANVAS is the default base — a scaled-on-canvas sprite exports
+      // CANVAS is the default base — a scaled-on-canvas sprite exports
       // "as seen" unless the row explicitly asks for the source pixels.
       const baseDims = row.base === "source" ? { w: sourceW, h: sourceH } : canvasDimsFor(element);
       const { width, height } = resolveExportScale(row.scale, baseDims.w, baseDims.h);
@@ -2377,7 +2362,7 @@ export function buildRenderNodes(root, projectId, project, scopeId, leaves, font
       });
     } else {
       const element = child.ref;
-      // T0268: a NOTE is a canvas-only work annotation — prune it from the render spec
+      // A NOTE is a canvas-only work annotation — prune it from the render spec
       // BEFORE it is written so render_group.py never sees it (renderGroup + exportProject,
       // which composites through here, both inherit the skip; no Python change needed). This
       // is the explicit belt to the natural fall-through's suspenders below.
@@ -2403,10 +2388,10 @@ export function buildRenderNodes(root, projectId, project, scopeId, leaves, font
           kind: "text",
           x: Number(element.x) || 0,
           y: Number(element.y) || 0,
-          // T0232 increment 3a: rotation is a valid field on a text element ("rotates the
+          // Rotation is a valid field on a text element ("rotates the
           // box") and is forwarded here for forward-compat, but render_group.py's
-          // paint_text does not yet rotate glyph pixels — that lands in a follow-up
-          // increment; only IMAGE elements get real pixel rotation/flip in 3a.
+          // paint_text does not rotate glyph pixels; only IMAGE elements get real
+          // pixel rotation/flip.
           rotation: Number(element.rotation) || 0,
           fontFile: resolveFontFileAbs(root, entry),
           fontSize: Number(style.fontSize) || 24,
@@ -2428,22 +2413,22 @@ export function buildRenderNodes(root, projectId, project, scopeId, leaves, font
         y: Number(element.y) || 0,
         w: Number(element.w) || 0,
         h: Number(element.h) || 0,
-        // T0232 increment 3a: rotation (degrees CW about the box center) + flip, forwarded
+        // Rotation (degrees CW about the box center) + flip, forwarded
         // verbatim for render_group.py's paint_element (R2 exact math) and the canvas's own
         // paintElement — see README "Rotation & flip" for the shared parity contract.
         rotation: Number(element.rotation) || 0,
         flipH: element.flipH === true,
         flipV: element.flipV === true,
-        // T0233: forwarded verbatim so render_group.py's paint_element can build the
-        // sliced box BEFORE its flip/rotate chain (design section 4.2). `undefined`
+        // Forwarded verbatim so render_group.py's paint_element can build the
+        // sliced box BEFORE its flip/rotate chain. `undefined`
         // when absent, so JSON.stringify drops the key entirely — zero shape change
         // for a non-slice9 element.
         slice9: element.slice9 || undefined,
-        // T0260: static element.opacity in [0,1] (absent = 1, JSON drops the key), so
+        // Static element.opacity in [0,1] (absent = 1, JSON drops the key), so
         // render_group.py's paint_element multiplies the element alpha by it before
         // compositing — parity with the canvas's ctx.globalAlpha. `element.opacity`
         // directly (NOT `|| undefined`) so a valid 0 is forwarded, not turned absent.
-        // Image-only render integration in increment 1: text nodes do not carry it (a
+        // Image-only render integration: text nodes do not carry it (a
         // translucent text element renders opaque in BOTH renderers today).
         opacity: element.opacity,
         // Image filters (brightness/saturation/contrast/tint): forwarded verbatim so
@@ -2559,15 +2544,13 @@ export async function renderGroup(root, { projectId, groupId, scale, background 
 // (`group.screen === true`) TOP-LEVEL group at its own default 1x png into ONE
 // <project>/export/<utc-stamp>/ folder plus a combined manifest. A nested group is a
 // component INSIDE its root screen (composited by compositeGroup's recursion), never a
-// separate screen, so only parentId-less groups are considered at all here. T0332 B1
-// (lead 2026-07-07, "ЭКСПОРТ — ИНВЕРСИЯ НА OPT-IN"): a group is a screen ONLY when the
-// lead explicitly ticks it — `screen` is absent by default (patchGroup/group-set), so a
-// freshly created top-level group does NOT export until flagged. This REPLACES the old
-// implicit rule ("every visible top-level group except a recipe/style card"); there is no
-// special-case skip for `group.recipe`/`group.style`/`group.pack_run` any more — they are
-// simply never auto-flagged (createRecipeCard/createStyleCard/the pack-run mint never set
-// `screen`), so they stay unflagged BY CONSTRUCTION, same as any other group the lead never
-// ticked. Like the other export ops it makes no project mutation, so it is NOT
+// separate screen, so only parentId-less groups are considered at all here. A group is
+// a screen ONLY when explicitly ticked — `screen` is absent by default
+// (patchGroup/group-set), so a freshly created top-level group does NOT export until
+// flagged. There is no special-case skip for `group.recipe`/`group.style`/
+// `group.pack_run`: createRecipeCard/createStyleCard/the pack-run mint never set
+// `screen`, so they stay unflagged BY CONSTRUCTION, same as any other unticked group.
+// Like the other export ops it makes no project mutation, so it is NOT
 // journaled; it records one export_project tool_runs entry.
 export async function exportProject(root, { projectId } = {}) {
   if (!projectId) throw new Error("exportProject requires projectId");

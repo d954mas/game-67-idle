@@ -100,7 +100,7 @@ let selectAnchorId = null;
 // anchor and the clicked row, in the panel's visual front-at-top order (collapsed
 // group members aren't rendered, so they never silently join a range). Without a
 // usable anchor it degrades to a plain click. The range MATH is the shared
-// rangeSelectIds helper (T0224 item 5 — one helper, also used by the inspector Regions).
+// rangeSelectIds helper (one helper, also used by the inspector Regions).
 function selectRange(targetId) {
   const rows = el("layers-list")?.querySelectorAll(".layer-row") || [];
   const order = [...rows].map((row) => row.dataset.elementId);
@@ -117,7 +117,7 @@ function selectRange(targetId) {
   state.selectedIds = new Set(ids);
 }
 
-// Layers-row content preview for a text element (T0231): newlines collapsed to spaces,
+// Layers-row content preview for a text element: newlines collapsed to spaces,
 // trimmed, truncated to ~24 chars with an ellipsis. Empty/whitespace-only content yields
 // "" so the caller skips the preview entirely (no bare quotes on a still-blank element).
 const TEXT_PREVIEW_MAX = 24;
@@ -135,8 +135,8 @@ function elementRow(element, depth) {
   row.dataset.elementId = element.id;
   row.dataset.groupId = element.groupId || "";
   if (depth > 0) row.classList.add("indented");
-  // --depth drives the CSS indent guides (thin vertical level lines, VS Code style —
-  // T0224 item 8b): one guide per ancestor level, aligned with the 8px/level step.
+  // --depth drives the CSS indent guides (thin vertical level lines, VS Code style):
+  // one guide per ancestor level, aligned with the 8px/level step.
   row.style.setProperty("--depth", String(depth));
   if (state.selectedIds.has(element.id)) row.classList.add("selected");
 
@@ -156,7 +156,7 @@ function elementRow(element, depth) {
     glyph.setAttribute("aria-hidden", "true");
     row.appendChild(glyph);
   } else if (element.type === "note") {
-    // A note has no image file either — a distinct "▤" glyph marks it as a note card (T0268).
+    // A note has no image file either — a distinct "▤" glyph marks it as a note card.
     const glyph = document.createElement("span");
     glyph.className = "thumb thumb-note";
     glyph.textContent = "▤";
@@ -170,10 +170,10 @@ function elementRow(element, depth) {
   name.className = "layer-name";
   name.textContent = element.name || element.id;
   name.title = element.name || element.id;
-  // Text rows (T0231): show the name PLUS a dimmed truncated content preview, visually
+  // Text rows: show the name PLUS a dimmed truncated content preview, visually
   // distinct so "Text" (the default name) doesn't read as the content. Both spans sit in
   // a shared flexible label so each ellipsizes on its own; a non-text or empty-content
-  // element keeps the plain unwrapped name (unchanged from before).
+  // element keeps the plain unwrapped name.
   const preview = element.type === "text" || element.type === "note" ? textPreview(element.content) : "";
   if (preview) {
     const label = document.createElement("span");
@@ -257,7 +257,7 @@ function elementRow(element, depth) {
 function groupSection(group, depth) {
   const wrap = document.createElement("div");
   wrap.className = "layer-group";
-  // Groups collapse by DEFAULT now (Figma reveal, T0224 item 8a): a group is expanded only
+  // Groups collapse by DEFAULT (Figma reveal): a group is expanded only
   // when its id is in state.expandedGroups (the selection's ancestor path is auto-added).
   const collapsed = !state.expandedGroups.has(group.id);
 
@@ -302,8 +302,8 @@ function groupSection(group, depth) {
     inlineEdit(name, group.name || "", (next) => renameGroup(group.id, next));
   });
 
-  // Card-type chip (T0239-3 follow-up, lead: a recipe/style card row was indistinguishable
-  // from a plain group in the tree). Same accents as the canvas chrome; the two blobs are
+  // Card-type chip, so a recipe/style card row is distinguishable
+  // from a plain group in the tree. Same accents as the canvas chrome; the two blobs are
   // mutually exclusive by construction, so a plain either/or never shows two chips.
   if (group.recipe || group.style) {
     const chip = document.createElement("span");
@@ -397,7 +397,7 @@ function layersSignature() {
         if (!collapsed) walk(g.id, depth + 1);
       } else {
         const e = child.ref;
-        // Text content rides in the signature too (T0231): the layers row shows a content
+        // Text content rides in the signature too: the layers row shows a content
         // preview for text elements, so an edit that only changes `content` (name/visible/
         // regions unchanged) must still trigger a rebuild.
         parts.push(
@@ -421,7 +421,7 @@ function applyLayersSelection() {
   }
 }
 
-// Figma reveal (T0224 item 8a): when the SELECTION changes, auto-expand the ancestor group
+// Figma reveal: when the SELECTION changes, auto-expand the ancestor group
 // path of every selected node so the selection is visible — without disturbing the user's
 // manual expand/collapse otherwise (we only add on a genuine selection change, tracked by
 // lastRevealKey, so re-collapsing a group with the selection unchanged sticks). A selected
@@ -468,7 +468,7 @@ export function renderLayers() {
     list.appendChild(empty);
     return;
   }
-  // Figma orientation (lead 2026-07-02): top row = front of the canvas (painted last).
+  // Figma orientation: top row = front of the canvas (painted last).
   // Render the whole scene tree from root, front-at-top, recursively (renderScope
   // reverses the back-to-front computed order at each scope).
   renderScope(null, list, 0);
@@ -736,7 +736,7 @@ function setLayersCollapsed(collapsed) {
   hooks.renderCanvas(); // the stage width changed — resize + repaint the canvas
 }
 
-// ---- draggable panel width (T0224 item 8c) -----------------------------------
+// ---- draggable panel width ----------------------------------------------------
 //
 // The layers panel width is a persisted VIEW pref (localStorage, like
 // canvas.layersCollapsed — the established view prefs here are GLOBAL, not per-project,

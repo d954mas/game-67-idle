@@ -1,4 +1,4 @@
-// T0244 increment 1 -- pure smart-guide/snap math (snap.mjs). No store / DOM -- hand-written
+// Pure smart-guide/snap math (snap.mjs). No store / DOM -- hand-written
 // plain project fixtures only, mirroring tree.test.mjs / viewport_drag.test.mjs. Run:
 //   node --test ai_studio/assets/canvas/tests/snap.test.mjs
 import { strict as assert } from "node:assert";

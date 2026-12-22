@@ -1,4 +1,4 @@
-// Canvas NOTE element tests (T0268). A note (`type:"note"`) is a Miro/FigJam sticky card:
+// Canvas NOTE element tests. A note (`type:"note"`) is a Miro/FigJam sticky card:
 // plain text on a colored, FULLY-fixed (w+h user-set), browser-wrapped + clipped box. Notes
 // are work annotations, NOT render content — renderGroup/exportProject skip them and
 // exportElements refuses them. These mirror text.test.mjs: the metadata ops (defaults +

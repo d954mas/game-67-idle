@@ -1,4 +1,4 @@
-// T0223 multi-gesture op integrity: moveNodes (batched mixed element+group move),
+// Multi-gesture op integrity: moveNodes (batched mixed element+group move),
 // reorderNodes (multi-node z-order block), ungroupGroup (one-entry ungroup at the former
 // z-slot). The law under test: every gesture = exactly ONE journal entry = one undo. Each
 // op is exercised directly, over the HTTP adapter, and over the CLI (tool parity). Run:

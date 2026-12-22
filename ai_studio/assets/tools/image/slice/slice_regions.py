@@ -210,7 +210,7 @@ def apply_alpha(crop: Image.Image, region: dict[str, Any], key_color: RGB) -> tu
             "status": "needs_generation",
             "reason": alpha.get("reason") or "selected for generated dual-plate alpha",
         }
-    # LAW (lead, 2026-07-02): no silent fallbacks. If the key-matte alpha tool is
+    # LAW: no silent fallbacks. If the key-matte alpha tool is
     # unavailable we raise loudly instead of degrading to a low-quality cutout.
     try:
         from ai_studio.assets.tools.image.alpha_matte.key_matte import key_matte_cutout

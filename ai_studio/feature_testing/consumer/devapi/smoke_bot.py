@@ -134,8 +134,8 @@ def validate_game_state(state: Any) -> dict[str, Any]:
     game = value.get("game")
     if not isinstance(game, dict):
         raise DevApiError("game.state.get missing value.game fragment")
-    for key in ("tutorial",):  # settings removed from the game set; T0327 hygiene
-        # gutted the dead prototype inventory.item_ids field (owned by items now)
+    for key in ("tutorial",):  # settings are not in the game set; inventory item ids
+        # are owned by items, not game state
         if not isinstance(game.get(key), dict):
             raise DevApiError(f"game.state.get missing value.game.{key} object")
     settings = value.get("settings")  # new fragment beside game

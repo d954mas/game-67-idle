@@ -1,4 +1,4 @@
-"""Unit tests for expand_jobs.py (T0330). Pure: zero API calls, zero subprocess.
+"""Unit tests for expand_jobs.py. Pure: zero API calls, zero subprocess.
 
 Run: python -m unittest test_expand_jobs   (from this scripts/ directory)
 """

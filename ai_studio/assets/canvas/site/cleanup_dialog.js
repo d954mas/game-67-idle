@@ -1,5 +1,4 @@
-// Cleanup tool dialog (T0207 UX redesign; lead pick 2026-07-04: «почему мы не делаем
-// модальным окном? … в таком формате ок»): the Photoshop filter-dialog pattern, adapted so
+// Cleanup tool dialog: the Photoshop filter-dialog pattern, adapted so
 // the live preview stays visible — a FLOATING, NON-modal palette over the stage with no
 // backdrop (a web-modal backdrop would cover the canvas, and the preview paints ON the
 // canvas at real zoom, which beats an in-dialog thumbnail for sprite work). ONE dialog at a
@@ -23,8 +22,8 @@ import {
 } from "./workspace.js";
 
 // ---- current-palette count (quantize) -------------------------------------------
-// The element's CURRENT unique-color count (lead: «я бы хотел видеть сколько сейчас
-// цветов»), computed client-side from the source bitmap with the SAME definition as
+// The element's CURRENT unique-color count (how many colors there
+// are now), computed client-side from the source bitmap with the SAME definition as
 // quantize.py's _count_unique_colors (unique RGB triples over ALL pixels, alpha ignored,
 // capped) so this number and the preview report's palette_size_before can never disagree.
 // Cached by content-addressed src — the src IS the pixels, so the cache cannot go stale.
@@ -88,8 +87,8 @@ export function syncCleanupDialog(ownerElementId) {
   if (active && active.elementId !== ownerElementId) closeCleanupDialog();
 }
 
-// Zero-change previews looked like "the tool does nothing" (lead: «квантизация как будто
-// ничего не меняет») — when nothing changed, SAY it and say why/what to try.
+// A zero-change preview looks like "the tool does nothing", so
+// when nothing changed, SAY it and say why/what to try.
 function reportLineText(tool, report) {
   if (!report) return "";
   const changed = Number(report.changed_pixel_pct) || 0;
@@ -139,7 +138,7 @@ export function openCleanupDialog(tool, element, { onClose } = {}) {
   const compareBtn = document.createElement("button");
   compareBtn.type = "button";
   compareBtn.className = "insp-btn-small hidden";
-  // Direction made explicit (lead read it backwards once): the canvas already shows the
+  // Direction made explicit (easy to read backwards): the canvas already shows the
   // NEW result; holding this shows the ORIGINAL underneath.
   compareBtn.textContent = "Hold to see original";
   const startCompare = (event) => {
@@ -224,8 +223,8 @@ export function openCleanupDialog(tool, element, { onClose } = {}) {
 
   // ---- tool controls ----------------------------------------------------------------
   if (tool === "quantize") {
-    // Current palette size + the slider SEEDED from it (lead: «ползунок от текущего
-    // значения») — dragging left = fewer colors. Seeding only happens while the control
+    // Current palette size + the slider SEEDED from it (the slider starts at the current
+    // value) — dragging left = fewer colors. Seeding only happens while the control
     // still shows the untouched default and nothing previews yet.
     const paletteLine = document.createElement("div");
     paletteLine.className = "insp-cleanup-report";
@@ -305,7 +304,7 @@ export function openCleanupDialog(tool, element, { onClose } = {}) {
     });
     ditherCheck.addEventListener("change", () => runPreview(params()));
   } else {
-    // Denoise. 0 = off (lead: «нужна какая-то 0 сила?») — a real OFF state, the default;
+    // Denoise. 0 = off — a real OFF state, the default;
     // clicking 0 drops the live preview. 1..3 preview (median filter: strength = how
     // aggressively isolated speckle pixels are absorbed; edges survive, unlike a blur).
     const row = document.createElement("div");

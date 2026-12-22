@@ -1,13 +1,10 @@
-// T0233 — 9-slice element support: shared math (slice9.mjs), the setSlice9 op, and
+// 9-slice element support: shared math (slice9.mjs), the setSlice9 op, and
 // render-pixel parity through the REAL render_group.py. Run:
 //   node --test ai_studio/assets/canvas/tests/slice9.test.mjs
 //
-// Lead ask (verbatim): «Сделать что-то слайс9 картинкой (чтобы проверить а
-// работает ли слайс9)» — corners stay a fixed size, edges stretch one axis, the
-// center stretches both, when the element box is resized. `scale` (T0233 scope
-// addition, lead: «важно чтобы я мог скейлить края, иногда мне нужно больше или
-// меньше») multiplies the DESTINATION corner/edge band only; the source crop never
-// moves.
+// Contract: corners stay a fixed size, edges stretch one axis, the center stretches both,
+// when the element box is resized. `scale` multiplies the DESTINATION corner/edge band only,
+// so borders can be made thicker or thinner; the source crop never moves.
 //
 // The two RENDER-PIXEL tests drive the real render_group.py through the warm
 // worker (renderGroup — same harness pattern as transform.test.mjs lines 6-39) and
@@ -252,14 +249,14 @@ test("setSlice9 requires projectId/elementId/insets (undefined insets is loud, n
 });
 
 // ---- render-pixel parity: the ASYMMETRIC 9-color fixture through the REAL -------
-// ---- render_group.py (the "does slice9 actually work" proof, T0233 section 5.3) --
+// ---- render_group.py (the "does slice9 actually work" proof) --------------------
 //
 // A 9-color source (distinct RGB per zone) with ASYMMETRIC insets (left != top !=
 // right != bottom) sliced into a non-square box. Expected destination band
 // boundaries are computed HERE, independently of slice9Patches/slice9_patches (the
 // same "don't test the code under test with itself" stance transform.test.mjs's
 // transformOffset helper takes) — this is what catches an L<->R / T<->B swap or a
-// corner/edge/center mixup that a JS==Python patch-equality golden (Packet 2) would
+// corner/edge/center mixup that a JS==Python patch-equality golden would
 // let straight through.
 
 const SRC_W = 40;
@@ -350,7 +347,7 @@ test("render-pixel parity: slice9.scale=2 fattens corners/edges — sample point
   const insets = { ...INSETS, scale: 2 };
   const { pid, groupId } = buildFixture(root, insets);
 
-  // Per the T0233 scope addition: the fatter/thinner band sizes come from the patch
+  // The fatter/thinner band sizes come from the patch
   // math itself (slice9Patches), not a hand re-derivation — this test's job is to
   // confirm render_group.py's OWN (independently-written) scale handling agrees
   // with where the shared JS math says each patch should land.
@@ -372,7 +369,7 @@ test("render-pixel parity: slice9.scale=2 fattens corners/edges — sample point
   }
 });
 
-// ---- transform composition: slice9 + rotation/flip (T0233 design section 4.0) --
+// ---- transform composition: slice9 + rotation/flip ----------------------------
 
 test("transform composition: a slice9 element with rotation=90 + flipH renders through render_group.py without error, and the box-center pixel (fixed by rotation about that same center) still shows the MM zone color", async (t) => {
   const root = tempProjects(t);
@@ -394,8 +391,8 @@ test("transform composition: a slice9 element with rotation=90 + flipH renders t
   );
 });
 
-// ---- parity golden: slice9.mjs's patches == tools/slice9.py's patches (T0233 -----
-// ---- Packet 2, §7) — pins the two hand-mirrored twins together directly, on top --
+// ---- parity golden: slice9.mjs's patches == tools/slice9.py's patches ----------
+// ---- pins the two hand-mirrored twins together directly, on top ----------------
 // ---- of the render-pixel proof above (which pins them only indirectly, through ---
 // ---- render_group.py's own separately-written call site). -----------------------
 //
@@ -407,9 +404,9 @@ test("transform composition: a slice9 element with rotation=90 + flipH renders t
 // spawn.
 
 // (insets, srcW, srcH, dstW, dstH) fixtures: symmetric, asymmetric, a dst-clamp
-// case, a zero-area-drop case, scale variants (default/2x/0.5x/large), and the
-// lead's own acceptance-script panel (templates/template/assets/ui/panel.png is
-// 100x100 with 24px insets — see the T0233 design's §5.3 acceptance script).
+// case, a zero-area-drop case, scale variants (default/2x/0.5x/large), and
+// a shipping panel (templates/template/assets/ui/panel.png is
+// 100x100 with 24px insets).
 const PARITY_GOLDEN_CASES = [
   { insets: { left: 4, top: 6, right: 10, bottom: 8 }, srcW: 40, srcH: 32, dstW: 100, dstH: 70 },
   { insets: { left: 0, top: 0, right: 0, bottom: 0 }, srcW: 50, srcH: 50, dstW: 200, dstH: 10 },

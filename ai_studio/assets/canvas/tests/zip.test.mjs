@@ -1,4 +1,4 @@
-// Canvas export zip tests (T0229): the minimal STORE-mode zip writer, the ops.zipExport
+// Canvas export zip tests: the minimal STORE-mode zip writer, the ops.zipExport
 // bundler over a finished export run, the HTTP export-zip route, and CLI --zip parity.
 // Run: node --test ai_studio/assets/canvas/tests/zip.test.mjs
 //
@@ -169,8 +169,8 @@ test("GET export-zip returns an application/zip bundle of the run's images", asy
   assert.equal(total, 2);
   assert.deepEqual(entries.map((e) => e.name).sort(), ["hero_png.png", "villain_png.png"]);
 
-  // A bad stamp is a loud 404 ("export run not found"), not an empty archive (T0254
-  // Tier 1 #2: statusForError maps "not found" to 404, not the old catch-all 400).
+  // A bad stamp is a loud 404 ("export run not found"), not an empty archive
+  // (statusForError maps "not found" to 404).
   const bad = await invokeApi(handler, "GET", `/api/canvas/projects/${projectId}/export-zip/nope`);
   assert.equal(bad.status, 404);
 });

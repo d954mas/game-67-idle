@@ -76,7 +76,7 @@ class Kit:
         self.slice9 = {key: tuple(int(v) for v in value) for key, value in art["slice9"].items()}
         self.draw_scale = self.supersample * self.export_scale
         # What still goes through an engine widget that bakes borders 1:1
-        # (neotolis-engine#349) has to stay at design size.
+        # has to stay at design size.
         self.bar_art = ("slider_thumb.png",)
         # A flat glyph never drawn larger than a badge does not need the full export.
         self.half_art = ("icon_play.png",)

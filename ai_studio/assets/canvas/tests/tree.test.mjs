@@ -197,7 +197,7 @@ test("a corrupt parent cycle does not hang isNodeHidden / orderedChildren / woul
   assert.equal(wouldCycle(project, "g1", "g2"), true, "g2 is in g1's (cyclic) subtree");
 });
 
-// ---- rotatedCorners / nodeAABB / isNodeTransformed (T0232 increment 3a) --------
+// ---- rotatedCorners / nodeAABB / isNodeTransformed -----------------------------
 
 test("rotatedCorners is the identity box when rotation is absent/0", () => {
   const node = { x: 10, y: 20, w: 30, h: 40 };
@@ -241,7 +241,7 @@ test("nodeAABB wraps a rotated element's footprint so createGroup/fitGroup paddi
   assert.deepEqual(nodeAABB({ x: 5, y: 5, w: 10, h: 6, flipH: true, flipV: true }), nodeAABB({ x: 5, y: 5, w: 10, h: 6 }));
 });
 
-// ---- buildNodesSpec / serializeNode (T0239-3 fix: ids are KEPT, not stripped) --------
+// ---- buildNodesSpec / serializeNode (ids are KEPT, not stripped) ----------------
 
 test("buildNodesSpec KEEPS element.id and group.id (T0239-3 fix — was stripped before); still strips groupId/parentId/order", () => {
   const project = {

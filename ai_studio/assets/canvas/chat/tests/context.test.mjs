@@ -1,4 +1,4 @@
-// Chat context digest + transcript/state store tests (T0242 increment 1). Pure/read-only
+// Chat context digest + transcript/state store tests. Pure/read-only
 // over ops.mjs (digest) + node:fs (chat/ store) — no codex, no spawn.
 // Run: node --test ai_studio/assets/canvas/chat/tests/context.test.mjs
 import test from "node:test";

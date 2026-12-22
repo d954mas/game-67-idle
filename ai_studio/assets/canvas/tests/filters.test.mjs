@@ -1,5 +1,5 @@
-// T0273 — non-destructive image filters (brightness/saturation/contrast/tint) + the
-// element.opacity whitelist gap on patchElements: data model (patchElement/patchElements
+// Non-destructive image filters (brightness/saturation/contrast/tint) + the
+// element.opacity whitelist on patchElements: data model (patchElement/patchElements
 // validation/normalization), buildRenderNodes forwarding, and the canvas<->PIL render
 // parity contract (README "Image filters"). Run:
 //   node --test ai_studio/assets/canvas/tests/filters.test.mjs

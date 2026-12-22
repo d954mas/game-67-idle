@@ -1,4 +1,4 @@
-// T0232 increment 1 — align / distribute. Pure target math (tree.alignMoves/
+// Align / distribute. Pure target math (tree.alignMoves/
 // distributeMoves) plus the journaled ops (alignNodes/distributeNodes), which reuse the
 // SAME overlap-safe cascade moveNodes uses (extracted as ops.applyNodeMoves) — a moved
 // group carries its whole subtree, and a node inside a moved group shifts once, with the

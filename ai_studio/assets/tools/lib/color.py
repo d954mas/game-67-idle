@@ -8,11 +8,9 @@ from PIL import Image
 
 RGB = tuple[int, int, int]
 
-# T0254 (python-tools review, F3): color-distance-to-key was reimplemented >=5x
-# with a metric SPLIT -- most call sites used Chebyshev (max |delta channel|)
-# but route_cutout used Euclidean. Chebyshev is the majority AND the keyer's
-# own metric (key_matte.py, chroma_key_alpha.py), so it is the one convention
-# every call site converges on here.
+# One color-distance-to-key metric for every call site: Chebyshev (max |delta
+# channel|), not Euclidean. Chebyshev is the keyer's own metric (key_matte.py,
+# chroma_key_alpha.py), so it is the convention every call site converges on here.
 
 
 def key_distance(pixels: Any, key: RGB | Any) -> Any:
@@ -54,8 +52,8 @@ def estimate_border_key(
 ) -> RGB:
     """Most-common (mode) opaque border color.
 
-    T0254 (F4): border-key estimation was duplicated 5x with DIVERGENT
-    semantics -- some call sites used mode, others median, so the same sheet
+    Border-key estimation must not be duplicated with DIVERGENT
+    semantics -- if some call sites used mode and others median, the same sheet
     could resolve to different keys depending on which copy ran. This is the
     one convention every in-scope call site converges on: the mode of the
     border ring's opaque pixels, matching ``normalize_background.py`` (the

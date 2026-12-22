@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Contract test for the bounded T0366 CLI benchmark."""
+"""Contract test for the bounded items CLI benchmark."""
 
 from __future__ import annotations
 

@@ -1,12 +1,12 @@
-// bakeFilters ("Apply" — T0274, Photoshop-rasterize semantics) op + API/CLI parity
+// bakeFilters ("Apply", Photoshop-rasterize semantics) op + API/CLI parity
 // tests. Run:
 //   node --test ai_studio/assets/canvas/tests/filters_bake.test.mjs
 //
-// bakeFilters burns an element's CURRENT non-destructive filters+opacity (T0273/T0260)
+// bakeFilters burns an element's CURRENT non-destructive filters+opacity
 // into a NEW content-addressed source file in ONE journaled entry, then clears both
-// fields ("принял -> получил новый арт -> ползунки снова в 0"); undo restores the
+// fields (the sliders return to 0); undo restores the
 // previous src + filters + opacity byte-exact, like cleanupApply (both keep the in-place
-// src-swap; alphaCutout since T0336 instead mints a NEW element beside the source). The
+// src-swap; alphaCutout instead mints a NEW element beside the source). The
 // validation tests (non-image, nothing-to-bake, bad elementId/elementIds shape) need no
 // Python; the pipeline tests run the real warm-worker path and require the studio venv.
 import test from "node:test";

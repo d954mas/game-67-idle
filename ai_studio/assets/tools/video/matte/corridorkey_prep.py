@@ -2,7 +2,7 @@
 """Build a CorridorKey shot: Input/ (raw frames) + AlphaHint/ (coarse chroma).
 
 Runs in the REPO .venv (numpy + PIL). Mirrors the exact rough-chroma-hint
-recipe verified in T0257 phase-3 R2 (setup_corridorkey_shot.py): green
+recipe (as in setup_corridorkey_shot.py): green
 dominance -> close -> light dilate -> feather, so the soft glow halo is
 INCLUDED as foreground and CorridorKey reconstructs the fine alpha. CorridorKey
 was trained on coarse, blurry, eroded masks; the hint does not need to be

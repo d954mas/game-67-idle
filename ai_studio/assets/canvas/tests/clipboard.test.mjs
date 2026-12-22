@@ -1,4 +1,4 @@
-// Canvas clipboard ops (T0227): pasteNodes / duplicateNodes / deleteNodes. Each is ONE
+// Canvas clipboard ops: pasteNodes / duplicateNodes / deleteNodes. Each is ONE
 // journal entry (one undo); paste re-mints every id, preserves nesting + relative z-order,
 // survives deletion of the source (immutable content-addressed files/), and validates the
 // spec loudly before any write. deleteNodes removes mixed element+group-subtree selections

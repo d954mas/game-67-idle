@@ -223,7 +223,7 @@ nt_set_warning_flags(${GAME_TARGET})
 # Match the sanitizer posture of the engine archives we link: the engine
 # instruments Debug modules (non-Windows/Clang targets, incl. wasm) and expects
 # the consumer executable to carry the same flags -- without this the Debug
-# wasm link dies on undefined __asan_*/__ubsan_* (lead decision 2026-07-07).
+# wasm link dies on undefined __asan_*/__ubsan_*.
 nt_set_sanitizer_flags(${GAME_TARGET})
 set_target_properties(${GAME_TARGET} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${GAME_OUTPUT_DIR}")
 

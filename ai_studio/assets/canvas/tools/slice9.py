@@ -1,11 +1,10 @@
 """Canvas 9-slice math: the exact Python twin of the sibling ``slice9.mjs`` — keep
 the clamp formula identical; parity is the contract. Imported by ``render_group.py``
-(its ``paint_element`` slice9 branch, T0233 design section 4.2). Pure, no I/O.
+(its ``paint_element`` slice9 branch). Pure, no I/O.
 
-v1 model (T0233; lead ask: «слайс9 картинкой, чтобы проверить а работает ли
-слайс9»): ``element.slice9 = {left, top, right, bottom, scale?}``, insets in SOURCE
-PIXELS (integers >= 0). ``scale`` (T0233 scope addition, lead: «важно чтобы я мог
-скейлить края, иногда мне нужно больше или меньше») is an optional multiplier > 0
+v1 model: corners stay fixed, edges stretch one axis, center stretches both.
+``element.slice9 = {left, top, right, bottom, scale?}``, insets in SOURCE
+PIXELS (integers >= 0). ``scale`` is an optional multiplier > 0
 (default 1) applied to the DESTINATION corner/edge band size only — the SOURCE crop
 never changes size. Absent slice9 on the element = today's plain resize everywhere
 (additive, zero migration); that branch lives in render_group.py, not here.

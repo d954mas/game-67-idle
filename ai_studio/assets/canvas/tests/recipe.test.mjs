@@ -1,14 +1,14 @@
-// Recipe card ops tests. Increment 1: the card object + `recipe` meta + inspector surface
-// (no generation). Increment 2 (T0239): generateFromRecipe end-to-end — codex/gemini/both
-// engines behind the tools/recipe_generate.mjs seam. Codex/agy NEVER spawn in this suite:
-// every generation test injects a fake `generators` map (the T0238 contract, extended to two
-// engines); only the pure argv/instruction builders exercise the DEFAULT generators' shape,
+// Recipe card ops tests: the card object + `recipe` meta + inspector surface, and
+// generateFromRecipe end-to-end — codex/gemini/both engines behind the
+// tools/recipe_generate.mjs seam. Codex/agy NEVER spawn in this suite:
+// every generation test injects a fake `generators` map (one entry per engine); only the
+// pure argv/instruction builders exercise the DEFAULT generators' shape,
 // never spawned. Metadata-only ops (no Python for validation/refs-resolution), so the
 // placeholder ROOT works for every direct-ops test, including ones that add real ref image
 // bytes (addImage's imageSize parsing is pure JS). CLI parity uses cli.mjs's production
 // dispatcher in-process for domain results, while local fail()/exit guards remain real child
-// processes; API parity uses api.mjs directly. All stay VALIDATION-level only (T0238's
-// dual_generate.test.mjs precedent) — a real generate call through the CLI/API always spawns
+// processes; API parity uses api.mjs directly. All stay VALIDATION-level only — a real
+// generate call through the CLI/API always spawns
 // the DEFAULT generators, which this suite never triggers.
 // Run: node --test ai_studio/assets/canvas/tests/recipe.test.mjs
 import test from "node:test";
@@ -131,7 +131,7 @@ const DEFAULT_RECIPE = {
     n_candidates: 1,
   },
   style_ref: null,
-  pack: null, // T0332 v2: pack mode is off by default — see pack.test.mjs
+  pack: null, // pack mode is off by default — see pack.test.mjs
   last_run: null,
 };
 
@@ -208,9 +208,8 @@ test("patchRecipe: prompt/engine/style_ref roundtrip; bad engine is loud; a plai
     /prompt must be a string/,
   );
 
-  // style_ref: null (default) -> an existing style-card group id -> back to null. (T0239
-  // increment 3 tightened this from a free-form pointer to a validated one; see
-  // style.test.mjs for the "must resolve to a style card" coverage.)
+  // style_ref: null (default) -> an existing style-card group id -> back to null. See
+  // style.test.mjs for the "must resolve to a style card" coverage.
   const styleCard = createStyleCard(ROOT, { projectId: project.id, name: "A style" }).group;
   const withStyle = patchRecipe(ROOT, { projectId: project.id, groupId: card.id, patch: { style_ref: styleCard.id } }).group;
   assert.equal(withStyle.recipe.style_ref, styleCard.id);
@@ -317,7 +316,7 @@ test("CLI recipe-create / recipe-set parity with the ops layer", async (t) => {
   assert.equal(patched.group.recipe.prompt, "a red fox");
   assert.equal(patched.group.recipe.engine, "both");
 
-  // T0239 increment 3: --style must now resolve to a REAL style-card group id (a style-create
+  // --style must resolve to a REAL style-card group id (a style-create
   // smoke here; dedicated style-create/style-set CLI parity lives in style.test.mjs).
   const styleCard = await runInProcess("style-create", projectId, "--name", "CLI style");
   assert.equal(styleCard.group.name, "CLI style");
@@ -380,7 +379,7 @@ test("API POST recipe-cards / PATCH recipe-cards/<gid> parity with the ops layer
 });
 
 // ================================================================================
-// T0239 increment 2: generateFromRecipe — end-to-end generation, engine seam, placement.
+// generateFromRecipe — end-to-end generation, engine seam, placement.
 // ================================================================================
 
 // A fake generator that returns fixed bytes (or throws, if given an Error), counting every
@@ -454,8 +453,8 @@ test("buildAgyInstruction requires prompt/outPath", () => {
   assert.throws(() => buildAgyInstruction({ prompt: "p" }), /requires outPath/);
 });
 
-// T0251: refs-empty stays BYTE-IDENTICAL to the pre-T0251 gen_both.sh-verbatim template — no
-// ref clause perturbs the no-refs path, whether refPaths is omitted or explicitly [].
+// refs-empty must stay BYTE-IDENTICAL to the gen_both.sh template — no ref clause
+// perturbs the no-refs path, whether refPaths is omitted or explicitly [].
 test("buildAgyInstruction: no refs (omitted or []) is byte-identical to the verbatim gen_both.sh template", () => {
   const omitted = buildAgyInstruction({ prompt: "a red fox", size: "1024x1024", outPath: "C:/tmp/a.png" });
   const explicitEmpty = buildAgyInstruction({ prompt: "a red fox", size: "1024x1024", outPath: "C:/tmp/a.png", refPaths: [] });
@@ -466,7 +465,7 @@ test("buildAgyInstruction: no refs (omitted or []) is byte-identical to the verb
   assert.equal(explicitEmpty, expected);
 });
 
-// T0251: refs present prepends the "open and
+// Refs present prepends the "open and
 // view + write one sentence to <outPath>.seen.txt" proof clause, names every ref path, and
 // still carries the generation clause (match subject/style/palette).
 test("buildAgyInstruction: refs present prepend the open-and-view + .seen.txt proof clause, list every ref path", () => {
@@ -493,7 +492,7 @@ test("buildAgyCommand: shells the agy binary with --dangerously-skip-permissions
   assert.match(args[2], /a red fox/);
 });
 
-// T0251: one --add-dir per DISTINCT ref parent dir, BEFORE --dangerously-skip-permissions;
+// One --add-dir per DISTINCT ref parent dir, BEFORE --dangerously-skip-permissions;
 // two refs sharing a dir collapse to one --add-dir (dedupe).
 test("buildAgyCommand: one --add-dir per unique ref dir, deduped, before --dangerously-skip-permissions", () => {
   const { args } = buildAgyCommand({
@@ -768,7 +767,7 @@ test("generateFromRecipe (engine=both, nested card): mints TWO elements in the P
   assert.equal(second.y, first.y + first.h + 16);
   assert.equal(first.meta.recipe.engine, "codex");
   assert.equal(second.meta.recipe.engine, "gemini");
-  // Per-ELEMENT engine-filtered snapshots even inside ONE both-run (review gap 2026-07-07):
+  // Per-ELEMENT engine-filtered snapshots even inside ONE both-run:
   // the codex element records what codex consumed; its agy sibling records only size+bg_key —
   // never the gpt-image model/quality it had no knob for.
   assert.deepEqual(first.meta.recipe.params_snapshot, {
@@ -818,8 +817,8 @@ test("legacy params.supersample (pre-2026-07-07 blob): survives an unrelated par
   const card = createRecipeCard(ROOT, { projectId: project.id, name: "Old card" }).group;
   patchRecipe(ROOT, { projectId: project.id, groupId: card.id, patch: { prompt: "an old thing" } });
 
-  // Seed the legacy state directly in the store — no op can produce it anymore (supersample
-  // left the defaults 2026-07-07; patching it is a loud unknown-key error, pinned elsewhere).
+  // Seed the legacy state directly in the store — no op can produce it (supersample is not
+  // in the defaults; patching it is a loud unknown-key error, pinned elsewhere).
   const storeFile = join(projectsDir, project.id, "project.json");
   const raw = JSON.parse(readFileSync(storeFile, "utf8"));
   raw.groups.find((g) => g.id === card.id).recipe.params.supersample = true;
@@ -836,8 +835,8 @@ test("legacy params.supersample (pre-2026-07-07 blob): survives an unrelated par
   assert.equal(result.elements[0].meta.recipe.params_snapshot.bg_key, "#00ff00");
 });
 
-// T0251: agy ref support is now VERIFIED — engine="both" with refs runs BOTH engines (no more
-// skip-gemini-when-refs), same partial-success semantics as any other both/two-engine run.
+// engine="both" with refs runs BOTH engines (agy supports refs, so gemini is not
+// skipped), same partial-success semantics as any other both/two-engine run.
 test("generateFromRecipe (engine=both, refs present): BOTH engines are called with the SAME refPaths; two elements land", async (t) => {
   tempProjects(t);
   const project = createProject(ROOT, { title: "Generate both refs" });
@@ -860,8 +859,8 @@ test("generateFromRecipe (engine=both, refs present): BOTH engines are called wi
   assert.equal(result.elements[1].name, "Griffin agy");
 });
 
-// T0251: engine="gemini" with refs now PROCEEDS (no loud refusal); the fake gemini generator
-// receives the resolved refPaths through the SAME seam shape codex has always used.
+// engine="gemini" with refs PROCEEDS (no loud refusal); the fake gemini generator
+// receives the resolved refPaths through the SAME seam shape codex uses.
 test("generateFromRecipe (engine=gemini, refs present): proceeds — the gemini generator RECEIVES refPaths, no refusal", async (t) => {
   tempProjects(t);
   const project = createProject(ROOT, { title: "Generate gemini refs" });
@@ -963,7 +962,7 @@ test("recipe-generate: CLI and API reject a non-card group the same way (validat
   assert.match(rejected.json().error, /not a recipe card/);
 
   // API: POST .../recipe-cards/<unknown group>/generate -> 404 "group not found"
-  // (T0254 Tier 1 #2: statusForError maps "not found" to 404, not the old catch-all 400).
+  // (statusForError maps "not found" to 404).
   const missing = await invokeApi(handler, "POST", `/api/canvas/projects/${projectId}/recipe-cards/grp_missing/generate`, {});
   assert.equal(missing.status, 404);
   assert.match(missing.json().error, /group not found/);
@@ -981,10 +980,10 @@ test("recipe-generate: CLI and API reject a non-card group the same way (validat
 });
 
 // ================================================================================
-// T0239 increment 4: expandRecipePrompt / extractFromElement / promoteExtracted* — the
+// expandRecipePrompt / extractFromElement / promoteExtracted* — the
 // codex TEXT/VISION seam (tools/prompt_assist.mjs). Codex NEVER spawns in this suite —
-// every direct-ops test injects a fake `assistant` (the T0238 contract, extended to
-// text/vision); CLI/API parity tests stay VALIDATION-only (recipe-generate's own
+// every direct-ops test injects a fake `assistant`;
+// CLI/API parity tests stay VALIDATION-only (recipe-generate's own
 // precedent above) since the CLI has no fake-assistant injection seam.
 // ================================================================================
 
@@ -1119,7 +1118,7 @@ test("expandRecipePrompt: a fake assistant returning an empty string is loud, no
   assert.equal(getProject(ROOT, project.id).history_seq, seqBefore);
 });
 
-// ---- patchRecipe: expanded/use_expanded (T0239 increment 4) --------------------
+// ---- patchRecipe: expanded/use_expanded ----------------------------------------
 
 test("patchRecipe: expanded/use_expanded accepted + validated; a fresh card defaults use_expanded true", (t) => {
   tempProjects(t);
@@ -1148,7 +1147,7 @@ test("patchRecipe: expanded/use_expanded accepted + validated; a fresh card defa
   );
 });
 
-// ---- generateFromRecipe honoring the use_expanded toggle (lead, 2026-07-03 final spec) --
+// ---- generateFromRecipe honoring the use_expanded toggle -------------------------
 
 test("generateFromRecipe: sends expanded/short prompt exactly per resolveRecipePromptText's rule (use_expanded && expanded ? expanded : prompt)", async (t) => {
   tempProjects(t);
@@ -1296,7 +1295,7 @@ test("promoteExtractedRecipe: mints a RECIPE card BELOW the element, frame FIT t
   assert.equal(result.card.name, "a red fox on a rock");
   assert.equal(result.card.x, seeded.x, "below the element: same x");
   assert.equal(result.card.y, seeded.y + seeded.h + 16, "below the element: y+h+16");
-  // Fit-to-content (lead 2026-07-03): frame = copy + 16px padding on every side, never the
+  // Fit-to-content: frame = copy + 16px padding on every side, never the
   // fixed default card size.
   assert.deepEqual({ w: result.card.w, h: result.card.h }, { w: seeded.w + 32, h: seeded.h + 32 });
 
@@ -1407,7 +1406,7 @@ test("recipe-expand: CLI and API reject a missing --group / non-card group / emp
   assert.equal(rejectedPlain.status, 400);
   assert.match(rejectedPlain.json().error, /not a recipe card/);
 
-  // T0254 Tier 1 #2: statusForError maps "not found" to 404, not the old catch-all 400.
+  // statusForError maps "not found" to 404.
   const rejectedMissing = await invokeApi(handler, "POST", `/api/canvas/projects/${projectId}/recipe-cards/grp_missing/expand`, {});
   assert.equal(rejectedMissing.status, 404);
   assert.match(rejectedMissing.json().error, /group not found/);
@@ -1426,7 +1425,7 @@ test("extract: CLI and API reject a missing --element / not-found element the sa
   // A GROUP id is never an element id -> the op's own "element not found".
   await assert.rejects(runInProcess("extract", projectId, "--element", plain.id), /element not found/);
 
-  // T0254 Tier 1 #2: statusForError maps "not found" to 404, not the old catch-all 400.
+  // statusForError maps "not found" to 404.
   const handler = createCanvasApi(ROOT);
   const rejected = await invokeApi(handler, "POST", `/api/canvas/projects/${projectId}/elements/${plain.id}/extract`, {});
   assert.equal(rejected.status, 404);

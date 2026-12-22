@@ -1,11 +1,11 @@
-// Text -> animation seam for ops.animateElementFromText (T0264: the text->animation bridge).
+// Text -> animation seam for ops.animateElementFromText.
 // The ONE place the codex TEXT/VISION spawn for authoring an `ai_studio.canvas.animation.v1`
 // spec lives — structural mirror of tools/prompt_assist.mjs: a pure instruction builder
 // (buildAnimateInstruction, tested directly, no spawn) + the DEFAULT runner runAnimateFromText
 // falls back to when the caller does not inject its own `runner`. Tests always inject a fake
-// runner, so codex NEVER spawns in the suite (the T0238 contract, extended to this op).
+// runner, so codex NEVER spawns in the suite (the same contract as dual_plate_generate.mjs).
 //
-// Shape: the lead selects art, types a description ("крылья медленно машут"), and gets a live
+// Shape: the user selects art, types a description ("крылья медленно машут"), and gets a live
 // preview playing. runAnimateFromText builds the labeled-sections instruction, spends ONE
 // codex call, and parses the reply STRICTLY into the animation object {v:1, channels:[...]}.
 // The op (ops.animateElementFromText) is the loud validateAnimation gate on the parsed object —

@@ -107,8 +107,8 @@ test("a project-resolvable API failure appends to errors.jsonl; project-not-foun
   const handler = createCanvasApi(ROOT);
   const projectId = (await invokeApi(handler, "POST", "/api/canvas/projects", { title: "Err" })).json().project.id;
 
-  // Induce an op failure on an existing project: patch a missing element. T0254 Tier 1
-  // #2: statusForError maps "not found" errors to 404, not the old catch-all 400.
+  // Induce an op failure on an existing project: patch a missing element.
+  // statusForError maps "not found" errors to 404.
   const failed = await invokeApi(handler, "PATCH", `/api/canvas/projects/${projectId}/elements/nope`, { x: 1 });
   assert.equal(failed.status, 404);
   assert.match(failed.json().error, /element not found/);

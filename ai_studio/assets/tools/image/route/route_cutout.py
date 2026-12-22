@@ -12,8 +12,8 @@ Two cutout paths, disjoint problems:
 Beyond these two, the canvas exposes EXPLICIT-only neural alpha methods this
 router never emits: corridorkey (glow on a green/magenta key, first choice),
 vitmatte (thin detail / fur / mesh on a key), and birefnet (arbitrary background,
-NO key). See README.md "Что и когда" for the full lead-ratified routing table.
-The key_matte-vs-dual_plate discriminator below is UNCHANGED by those.
+NO key). See README.md "Что и когда" for the full routing table. Those do not affect
+the key_matte-vs-dual_plate discriminator below.
 
 This module decides which, FROM THE SINGLE FLAT-KEY SOURCE, so the choice can be
 made before a generation is spent. Discriminator: the fraction of "partial"
@@ -21,27 +21,21 @@ keyness mass -- pixels that are a blend of key + foreground spread over a wide
 band -- plus how DEEP that transition runs. Opaque art has a bimodal keyness
 histogram (a tiny partial ring); soft art has a fat middle / deep gradient.
 
-Calibrated 2026-06-18 on representative source sheets (key from the crop plan):
+Calibrated on representative source sheets (key from the crop plan):
   hard/opaque icons/coins  soft_score <= 0.06,  depth90 <= 11px
   soft FX / glow / ring     soft_score >= 0.17,  ring depth90 = 22px
 => route to dual_plate when soft_score >= 0.11 OR depth90 >= 14px (the OR catches
 the thin-but-deep glow ring that has a modest area score but a long gradient).
 
-T0254 (python-tools review, F3) re-calibration 2026-07-04: the color-distance-
-to-key metric switched from Euclidean (this module's own prior copy) to
-Chebyshev (``lib/color.key_distance`` -- the majority metric, and the one
-key_matte/the actual keyer uses; the two disagreeing near the tolerance
-boundary was the bug). Chebyshev <= Euclidean always, so KEY_TOLERANCE (the
-color-distance scale that maps to alpha in [0,1]) is rescaled down to keep the
-SAME soft/hard separation: on this module's own soft-glow calibration fixture
-(key->glow delta (255,-105,0)) Euclidean/Chebyshev = 1.0815, so
-80.0 / 1.0815 = 74.0. Verified against route_cutout_test.py: soft_score goes
-0.3816->0.3759 and depth90 16.03->15.62 (Euclidean@80 -> Chebyshev@74),
-both still >> SCORE_THRESHOLD/DEPTH90_THRESHOLD with the same margin as before;
-the opaque fixture stays exactly 0.0/0px either way (it has zero soft band by
-construction). SCORE_THRESHOLD/DEPTH90_THRESHOLD themselves are unchanged --
-they compare the (now Chebyshev-based) score/depth90 outputs, not raw color
-distance, so they don't need adjusting once the distance scale is realigned.
+The color-distance-to-key metric is Chebyshev (``lib/color.key_distance`` -- the
+majority metric, and the one key_matte/the actual keyer uses; router and keyer must
+not disagree near the tolerance boundary). Chebyshev <= Euclidean always, so
+KEY_TOLERANCE (the color-distance scale that maps to alpha in [0,1]) is smaller than
+the equivalent Euclidean scale: 74 here matches Euclidean 80 on the soft-glow fixture
+(key->glow delta (255,-105,0), ratio 1.0815). SCORE_THRESHOLD/DEPTH90_THRESHOLD
+compare the resulting score/depth90 outputs, not raw color distance, so they do not
+change with the metric once that scale is aligned. route_cutout_test.py verifies the
+soft/hard separation.
 
 CPU + numpy only; no native code, no ML. The cutout is ~0.3% of one gpt-image-2
 generation, so this stays cheap by design.
@@ -66,7 +60,7 @@ if str(ROOT) not in sys.path:
 from ai_studio.assets.tools.lib.color import estimate_border_key, key_distance
 
 # --- routing constants (calibrated; see module docstring) -----------------
-KEY_TOLERANCE = 74.0  # color-distance scale that maps to alpha in [0,1] (Chebyshev; see re-calibration note above)
+KEY_TOLERANCE = 74.0  # color-distance scale that maps to alpha in [0,1] (Chebyshev; see the metric note in the module docstring)
 PARTIAL_LO = 0.15     # keyness band that counts as "soft/semi-transparent"
 PARTIAL_HI = 0.85
 SCORE_THRESHOLD = 0.11   # >= -> wide soft zone -> dual_plate
@@ -98,9 +92,8 @@ def soft_metrics(
 ) -> dict:
     """Per-source softness metrics used by the router (also handy standalone)."""
     if key is None:
-        # T0254 (F4): border-key auto-detect used to be a local median-of-border
-        # copy (`_key_from_border`); now shared with bg_fix's mode-of-opaque-
-        # border convention (lib/color.estimate_border_key) so the two modules
+        # Border-key auto-detect is shared with bg_fix's mode-of-opaque-border
+        # convention (lib/color.estimate_border_key) so the two modules
         # can't resolve different keys for the same sheet.
         key = estimate_border_key(image)
     rgb = np.asarray(image.convert("RGB"), dtype=np.float64)

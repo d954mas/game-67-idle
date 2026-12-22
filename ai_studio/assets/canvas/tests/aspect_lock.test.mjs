@@ -1,4 +1,4 @@
-// T0272 -- pure aspect-ratio-lock math lives inside site/inspector.js (boxGrid's W/H
+// Pure aspect-ratio-lock math lives inside site/inspector.js (boxGrid's W/H
 // "keep proportions" toggle). inspector.js is otherwise DOM page code with no test
 // harness, but it has no top-level document/window/localStorage access (only inside
 // function bodies), so importing it in plain Node to reach these two pure exports is

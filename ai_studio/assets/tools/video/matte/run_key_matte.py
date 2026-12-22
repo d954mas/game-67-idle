@@ -7,7 +7,7 @@ ai_studio.assets.tools.image.alpha_matte.key_matte tool (single source of the
 op) and applies it frame-by-frame against a flat key colour. This is the cheap,
 in-repo, no-licence path; glow/translucent assets should use CorridorKey
 instead (key_matte cannot recover soft fractional alpha from one background --
-its own docstring, and the T0257 R2 verdict).
+its own docstring).
 
 Usage (invoked by matte.mjs; needs PYTHONPATH=<repo root>):
   python run_key_matte.py --frames <dir> --out <dir> --key 0,255,0

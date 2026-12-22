@@ -3,7 +3,7 @@
 background, no chroma key and no trimap. Thin wrapper over rembg's ONNX
 runtime bridge to the BiRefNet-general checkpoint.
 
-Niche (bench 2026-07-07, tmp/alpha_bench/final/metrics_table.md): this is the
+Niche (see tmp/alpha_bench/final/metrics_table.md): this is the
 only path here that works from a single arbitrary-background photo with no
 key plate and no aligned pair. It LOSES to CorridorKey/ViTMatte on soft glow
 and thin/fur detail (see ``../route/`` and ``../alpha_dualplate/`` for those),
@@ -25,7 +25,7 @@ in this studio, so any other model id is refused loudly rather than silently
 accepted.
 
 CPU onnxruntime; no fallback for a missing rembg install -- that is a loud
-error naming the setup command (LAW, lead 2026-07-02).
+error naming the setup command.
 """
 from __future__ import annotations
 
@@ -68,13 +68,13 @@ def _check_model_allowed(model: str) -> None:
 
 def _require_rembg() -> Any:
     """Import rembg or fail loudly naming the setup command -- no silent
-    fallback to a different cutout method (LAW, lead 2026-07-02).
+    fallback to a different cutout method.
 
     Also injects ``truststore`` into SSL FIRST: rembg's first run downloads the
     ~930MB birefnet-general checkpoint over HTTPS, and this studio box sits
     behind an Avast TLS-MITM proxy that certifi does not trust -- without the
     OS trust store the first-run download dies with a raw certificate-verify
-    error (review T0335 finding 1; same pattern as vitmatte_matte.py). A warm
+    error (same pattern as vitmatte_matte.py). A warm
     ``~/.u2net`` cache masks this, which is exactly why it must not be relied
     on. truststore is a pinned hard dep -- missing means the venv is stale."""
     try:

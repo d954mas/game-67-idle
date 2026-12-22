@@ -53,11 +53,9 @@ export function normalizeGroupClip(clip) {
   return clip;
 }
 
-// Validate an optional group `screen` flag (additive field, T0332 build-spec "ЭКСПОРТ —
-// ИНВЕРСИЯ НА OPT-IN", lead 2026-07-07: "чтобы группа считалась экраном и экспортировалась,
-// я явно ставлю галочку"). This is now the ONLY thing that makes a top-level group an
-// exportable screen: exportProject/visibleScreenCount both filter on `screen === true` —
-// the old implicit "every top-level visible group except a recipe/style card" rule is gone
+// Validate an optional group `screen` flag (additive field, the export opt-in). This is
+// the ONLY thing that makes a top-level group an
+// exportable screen: exportProject/visibleScreenCount both filter on `screen === true`
 // (see exportProject's own doc). Same shape as clip: a real boolean only (no silent coercion
 // — the CLI's own parseBool converts its string flag first), and `false` is stored as an
 // ABSENT field (mirrors clip/background), so an untouched or opted-out group stays clean and
@@ -69,8 +67,8 @@ export function normalizeGroupScreen(screen) {
   return screen;
 }
 
-// Union bbox of a set of elements/groups, per-node via tree.nodeAABB (T0232 increment
-// 3a) so a ROTATED element's footprint — not its stored x/y/w/h — is what createGroup
+// Union bbox of a set of elements/groups, per-node via tree.nodeAABB
+// so a ROTATED element's footprint — not its stored x/y/w/h — is what createGroup
 // (fromElements) pads around and fitGroup fits to; unrotated nodes are unaffected
 // (nodeAABB is an identity pass-through when rotation is absent/0).
 export function elementsBBox(elements) {
@@ -171,8 +169,8 @@ export function createGroup(root, { projectId, name, x, y, w, h, fromElements, p
 // fallback). `clip` is the optional Figma-frame clip flag: `true` clips members to the
 // group bounds on canvas AND in the subgroup render; `false` (the default) clears it and
 // is stored as an ABSENT field, so an untouched group stays clean and clip:false on an
-// already-unclipped group makes no change (no journal entry). `screen` (T0332 B1) is the
-// export opt-in flag: `true` makes this top-level group an exportable screen
+// already-unclipped group makes no change (no journal entry). `screen` is the export opt-in
+// flag: `true` makes this top-level group an exportable screen
 // (exportProject/visibleScreenCount); `false` (the default) clears it to an ABSENT field,
 // same convention as clip. One journal entry restores everything on undo.
 export function patchGroup(root, { projectId, groupId, name, x, y, w, h, visible, background, clip, screen } = {}) {
@@ -337,9 +335,9 @@ export function fitGroup(root, { projectId, groupId, padding } = {}) {
   return { project, group: (project.groups || []).find((item) => item.id === groupId) };
 }
 
-// Scale a group's FULL subtree to a new frame in ONE journaled gesture (T0271: the lead's
-// override of T0232 Q2's shipped default — dragging a group's scale handles now scales its
-// CONTENT by default; a Ctrl-held drag keeps the old frame-only `patchGroup` path). Unlike
+// Scale a group's FULL subtree to a new frame in ONE journaled gesture (dragging a group's
+// scale handles scales its CONTENT by default; a Ctrl-held drag keeps the frame-only
+// `patchGroup` path). Unlike
 // `patchGroup` (which only ever moves/resizes the group's OWN frame, pinning members),
 // this computes the group's own frame AND every descendant element/nested-group's box from
 // the PURE mapping `tree.scaleGroupMoves` gives (the group's CURRENT frame -> the requested
@@ -420,7 +418,7 @@ export function assignToGroup(root, { projectId, elementIds, groupId } = {}) {
     else moved.order = fo++;
     return moved;
   });
-  // Auto-ref (R1 increment 3, applyStyleAutoRef — defined in the style-card section below;
+  // Auto-ref (applyStyleAutoRef — defined in the style-card section below;
   // hoisted): moving an IMAGE INTO a STYLE CARD whose ref is still null claims that ref, in
   // this SAME commit. A no-op when leaving a group (target null) — leaving never sets a ref.
   let nextGroups = groupsOf(before);
@@ -441,7 +439,7 @@ export function assignToGroup(root, { projectId, elementIds, groupId } = {}) {
   return { project, count: ids.length, groupId: target };
 }
 
-// Deleting a group deletes its ENTIRE SUBTREE with it (lead 2026-07-02: a group is a
+// Deleting a group deletes its ENTIRE SUBTREE with it (a group is a
 // container — dissolving one without deleting content is Ungroup). The full closure —
 // nested subgroups AND every element in the subtree — goes in ONE journal entry; undo
 // restores all of it. Member image files stay in files/ (non-destructive storage).

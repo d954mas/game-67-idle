@@ -6,15 +6,14 @@ module must stay importable by the SHARED repo ``.venv`` (which never gets the
 math without the tool's own GPU venv. Only ``vitmatte_matte.py`` (the model
 glue, run in the tool's OWN venv) touches torch/transformers.
 
-Trimap builders ported from the alpha-bench study (tmp/alpha_bench/final/
-vit_trimap.py, alpha-methods-portfolio bench 2026-07-07):
+Trimap builders, ported from the alpha-bench study's vit_trimap.py (not in this repo):
 
   auto-trimap (production path, flat-key plate): chroma distance to the KNOWN
   key colour. dist < T1 -> sure background (0); erode(dist > T2) -> sure
   foreground (255); everything else, dilated by DILATE_UNKNOWN -> unknown
   (128). T1/T2 were tuned ONCE on the opaque_hard_scavenger fixture (magenta
-  plate) and then frozen for every flat-key fixture in the bench -- do not
-  re-tune per image, that was the bench's own production-path assumption.
+  plate) and then frozen for every flat-key fixture -- do not
+  re-tune per image, the production path assumes fixed values.
 
   mask-seeded trimap (busy/no-flat-plate path): same erode/dilate recipe, but
   seeded from a coarse neural mask's alpha (e.g. an SOD/rembg pass) instead of
@@ -128,11 +127,8 @@ def despill(plate_rgb_u8: np.ndarray, alpha01: np.ndarray, key_rgb: RGB) -> np.n
     zero the alpha channel at the same clamp (this keeps despill a pure
     RGB-in/RGB-out transform with no alpha side effect of its own).
 
-    Recovered RGB leak 32.1 -> 0.5 (rgb_leak_mean_abs) on the web_synthetic
-    (spider-web) alpha-bench fixture when applied to raw vitmatte_auto output
-    (alpha-methods-portfolio bench 2026-07-07; tmp/alpha_bench/final/
-    metrics_final.json has the pre-despill ViTMatte leak numbers -- despill
-    validation itself was a follow-up, not yet re-baked into that json).
+    Recovered RGB leak 32.1 -> 0.5 (rgb_leak_mean_abs) on a web_synthetic
+    (spider-web) benchmark fixture when applied to raw vitmatte_auto output.
 
     Vectorized; no python loops. ``plate_rgb_u8`` HxWx3 uint8, ``alpha01`` HxW
     float in [0, 1], ``key_rgb`` an (r, g, b) tuple in the same 0-255 scale as

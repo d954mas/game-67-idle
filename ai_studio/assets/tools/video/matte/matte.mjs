@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-// Stage 3 of the Track B pipeline: RGB frames -> RGBA (alpha) frames.
+// Stage 3 of the video pipeline: RGB frames -> RGBA (alpha) frames.
 //
 // Two tools, chosen by the asset:
 //   --tool corridorkey  (DEFAULT) neural unmixer for glow/translucent/soft-edge
-//       identity-critical assets. Wraps the EXACT invocation verified in T0257
-//       phase-3 R2 (its venv under corridorKeyRoot — permanent home since
-//       T0335, split out of the deletable experiment): build a
+//       identity-critical assets. Wraps the verified CorridorKey invocation
+//       (its venv lives under corridorKeyRoot): build a
 //       coarse chroma AlphaHint, run corridorkey_cli run-inference, convert the
 //       FG+Matte EXR pair to straight RGBA. The ONLY tool that keeps the soft
 //       gold glow AND despills. CC-BY-NC-SA-4.0 (asset-processing carve-out;
@@ -22,11 +21,10 @@
 // Writes <runDir>/matte/frame_%03d.png (RGBA) + report.json (tool, settings,
 // per-frame + wall timing). LOUD if the chosen tool is not installed.
 //
-// Cross-module reuse (T0261): the canvas alpha op imports runCorridorKey() from here as the
+// Cross-module reuse: the canvas alpha op imports runCorridorKey() from here as the
 // ONE source of truth for the CorridorKey invocation (prep -> corridorkey_cli -> EXR->RGBA)
 // — the canvas "corridorkey" alpha method keys a single element by staging its pixels as a
-// 1-frame ClipsForInference shot. The video Track-B pipeline behavior is unchanged; only the
-// export visibility of runCorridorKey was widened. See ai_studio/assets/canvas/ops.mjs.
+// 1-frame ClipsForInference shot. See ai_studio/assets/canvas/ops.mjs.
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,7 +46,7 @@ const PREP_SCRIPT = fileURLToPath(new URL("./corridorkey_prep.py", import.meta.u
 const EXR_SCRIPT = fileURLToPath(new URL("./ck_exr_to_rgba.py", import.meta.url));
 const KEY_MATTE_SCRIPT = fileURLToPath(new URL("./run_key_matte.py", import.meta.url));
 
-// Commit pin + licence, echoed into every report for provenance (T0257 tools table).
+// Commit pin + licence, echoed into every report for provenance.
 const CORRIDORKEY_COMMIT = "97e55a453060745bead1befd293f6e523c4b845c";
 const CORRIDORKEY_LICENSE = "CC-BY-NC-SA-4.0 (asset-processing carve-out; no reselling / paid inference API)";
 
@@ -56,7 +54,7 @@ function countPngs(dir) {
   return existsSync(dir) ? readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".png")).length : 0;
 }
 
-// Exported (T0261) so the canvas alpha op can reuse the EXACT CorridorKey invocation for its
+// Exported so the canvas alpha op can reuse the EXACT CorridorKey invocation for its
 // single-element "corridorkey" method — one source of truth for prep -> inference -> EXR->RGBA.
 export async function runCorridorKey({ root, framesDir, outDir, runDir, screenColor }) {
   const ckDir = corridorKeyDir(root);

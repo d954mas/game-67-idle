@@ -1,14 +1,14 @@
-// alphaDualPlateGenerate (T0238: AUTOMATIC dual-plate alpha; T0248: works from ANY art)
+// alphaDualPlateGenerate (AUTOMATIC dual-plate alpha from ANY art)
 // + addImageFromFile tests. Run:
 //   node --test ai_studio/assets/canvas/tests/dual_generate.test.mjs
 //
 // alphaDualPlateGenerate is an action on ONE existing image element. check_flat_background.py
-// is REPORT-only (T0248 — no refusal): a flat-light element reuses its own pixels as the
-// dual-plate LIGHT plate (the original one-codex-call path); any other art generates the
+// is REPORT-only (no refusal): a flat-light element reuses its own pixels as the
+// dual-plate LIGHT plate (the one-codex-call path); any other art generates the
 // WHITE plate FIRST (an edit of the element's own pixels, gen_dual_plate.sh's white-plate
 // step) and uses THAT as the light plate. Either way the DARK plate is generated as a codex
 // edit of the light plate, and the pair runs through the SAME alphaDualPlate tool
-// (T0237/T0243, unmodified), with one automatic retry on a gate refusal (the white plate
+// (unmodified), with one automatic retry on a gate refusal (the white plate
 // itself is generated exactly once, never retried). Codex NEVER runs in this suite — every
 // pipeline test injects a fake `generator` (the {inputPngPath, prompt} -> Buffer|path GENERIC
 // seam, reused for both the white-plate and black-plate steps); only the pure prompt/command
@@ -77,7 +77,7 @@ function fakeRoutedGenerator({ white, black }) {
   return fn;
 }
 
-// Direct unit call into check_flat_background.py (report-only, T0248) — the SAME spec
+// Direct unit call into check_flat_background.py (report-only) — the SAME spec
 // shape ops.mjs's internal checkFlatBackground builds, reusing the SAME warm-worker bridge
 // (never a second python-invocation implementation in the test).
 async function checkFlatBackgroundReport(sourceAbs) {
@@ -94,7 +94,7 @@ async function checkFlatBackgroundReport(sourceAbs) {
   }
 }
 
-// ---- pure builders (no spawn — T0238 packet: "unit-test the command line it builds") ---
+// ---- pure builders (no spawn — unit-test the command line it builds) ---
 
 test("buildBlackPlatePrompt: subject-lock + background-swap clauses, extra text appended", () => {
   const base = buildBlackPlatePrompt();
@@ -145,7 +145,7 @@ test("buildGeneratePlateCommand requires inputPngPath/prompt/outPath", () => {
   assert.throws(() => buildGeneratePlateCommand({ inputPngPath: "l", prompt: "p" }), /requires outPath/);
 });
 
-// ---- check_flat_background.py report mode (T0248: report-only, never SystemExit) -----
+// ---- check_flat_background.py report mode (report-only, never SystemExit) -----
 
 test("check_flat_background.py report mode: flat fixture -> flat_light true, dark fixture -> false, no SystemExit either way", async (t) => {
   tempProjects(t);
@@ -294,8 +294,8 @@ test("alphaDualPlateGenerate (non-flat element, T0248): generates the WHITE plat
   tempProjects(t);
   const project = createProject(REPO_ROOT, { title: "Dual generate non-flat happy" });
   const { white, black } = dualPlatePairPng();
-  // The SOURCE element is a non-flat/dark background (would have been a loud refusal
-  // pre-T0248) — the fake generator routes by prompt text: the white-plate call returns a
+  // The SOURCE element is a non-flat/dark background — the fake generator routes by prompt
+  // text: the white-plate call returns a
   // clean flat-white plate, the black-plate call returns its matching dark plate.
   const { element: source } = addImage(REPO_ROOT, project.id, { name: "busy.png", bytes: darkBgPng() });
   const seqBefore = getProject(REPO_ROOT, project.id).history_seq;
@@ -377,7 +377,7 @@ test("alphaDualPlateGenerate (non-flat element, T0248): a gate refusal retries o
 test("alphaDualPlateGenerate: a gate refusal retries EXACTLY once, then a loud error names both preserved dark-plate attempts + the manual path", async (t) => {
   tempProjects(t);
   const project = createProject(REPO_ROOT, { title: "Dual generate gate-fail retry" });
-  const { white, black } = dualPlatePairPng({ offset: 10 }); // misaligned -> gate "regenerate" even after T0243 align
+  const { white, black } = dualPlatePairPng({ offset: 10 }); // misaligned -> gate "regenerate" even after translation-align
   const { element: source } = addImage(REPO_ROOT, project.id, { name: "wings.png", bytes: white });
   const seqBefore = getProject(REPO_ROOT, project.id).history_seq;
   const original = getProject(REPO_ROOT, project.id).elements.map((el) => ({ ...el }));
@@ -455,7 +455,7 @@ test("alpha-dual-generate: CLI and API reject a missing element the same way (va
   }), /--no-lock does not take a value/);
 });
 
-// ---- addImageFromFile ("Add to canvas" op, T0238) ------------------------------
+// ---- addImageFromFile ("Add to canvas" op) -------------------------------------
 
 test("addImageFromFile mints a normal journaled element from an EXISTING file src (no re-upload); undo removes it", async (t) => {
   tempProjects(t);

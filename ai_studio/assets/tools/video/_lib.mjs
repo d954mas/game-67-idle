@@ -5,7 +5,7 @@
 // the isolated experiment's interpreters for ComfyUI/CorridorKey), a tiny argv
 // parser, run-folder naming, JSON provenance writers, and a spawn wrapper.
 //
-// LAWS carried from the image tools (lead, 2026-07-02): NO silent fallbacks. An
+// LAWS carried from the image tools: NO silent fallbacks. An
 // interpreter or a tool that is missing is a LOUD error naming the exact fix.
 // Every stage output carries provenance. This module never autostarts ComfyUI
 // and never installs anything — v1 is orchestration only.
@@ -30,7 +30,7 @@ import { studioPythonPath } from "../../../dev_environment/python.mjs";
 const LIB_DIR = fileURLToPath(new URL(".", import.meta.url));
 export const REPO_ROOT = resolve(LIB_DIR, "..", "..", "..", "..");
 
-// The hardened prompt PREFIX proven in T0257 phase-3 R1 (+0.67-0.84 identity
+// The hardened prompt PREFIX (measured +0.67-0.84 identity
 // score, no photoreal collapse). Track B ALWAYS prepends it to the motion text;
 // it is baked into the committed workflow node 8 too, but the generate stage
 // rebuilds node 8 from prefix + motion so a caller's motion text can never drop
@@ -89,8 +89,8 @@ export function embeddedPython(root = REPO_ROOT) {
   return abs;
 }
 
-// CorridorKey moved OUT of the deletable experiment to its permanent home
-// (T0335): studio config `corridorKeyRoot` / env CORRIDOR_KEY_ROOT — it is the
+// CorridorKey lives outside the deletable experiment folder: studio config
+// `corridorKeyRoot` / env CORRIDOR_KEY_ROOT — it is the
 // canvas's first-priority glow/translucency alpha method and outlives the
 // video-gen experiment folder.
 export function corridorKeyDir(root = REPO_ROOT) {
@@ -103,8 +103,8 @@ export function corridorKeyDir(root = REPO_ROOT) {
   return looksAbsolute(raw) ? resolve(raw) : resolve(root, raw);
 }
 // CorridorKey's uv-managed venv interpreter. Invoked DIRECTLY (not via `uv run`)
-// on purpose: `uv run` re-syncs the pyproject and can strip the cuda extra (the
-// T0261 lesson). A missing venv is a LOUD error pointing at the install script.
+// on purpose: `uv run` re-syncs the pyproject and can strip the cuda extra.
+// A missing venv is a LOUD error pointing at the install script.
 export function corridorKeyPython(root = REPO_ROOT) {
   const abs = resolve(corridorKeyDir(root), ".venv", "Scripts", "python.exe");
   if (!existsSync(abs)) {

@@ -3,7 +3,7 @@
 // Studio Shell mounts this on /api/items-viewer/. It only marshals HTTP <-> ops.mjs; no
 // items logic lives here (mirrors assets/canvas/api.mjs:239's shape — an async
 // (req,res,url) => bool handler that never rejects). It owns no Items writer:
-// POST preview/apply delegates directly to the shared T0366 semantic CLI.
+// POST preview/apply delegates directly to the shared semantic items CLI.
 //   GET /api/items-viewer/catalogs         -- the dropdown list
 //   GET /api/items-viewer/catalog?id=<id>  -- the whole view for one catalog
 //   GET /api/items-viewer/icon-page        -- bounded built atlas PNG

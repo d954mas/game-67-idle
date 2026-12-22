@@ -98,8 +98,7 @@ import { renderAnim, renderStyle } from "./generation_cards.js";
 // event (also on blur), so a click-away still commits.
 //
 // An empty value never commits — the RENAME guard every text field here relies on
-// (element/group/text-name/scale never get clobbered by a blank). (The Export row suffix
-// was the one field that opted out of this via allowEmpty; it is gone in T0229.)
+// (element/group/text-name/scale never get clobbered by a blank).
 /* textInput moved to controls.js. */
 
 // Multi-line variant of textInput for the Recipe card's Prompt field. Commits on change
@@ -109,17 +108,17 @@ import { renderAnim, renderStyle } from "./generation_cards.js";
 // (ops.patchRecipe's prompt validation only rejects a non-string, not an empty one).
 /* textareaInput moved to controls.js. */
 
-// `step` (optional, T0233) sets the input's step attribute (e.g. 0.1 for the
+// `step` (optional) sets the input's step attribute (e.g. 0.1 for the
 // Slice-9 Scale field) — every other caller keeps the browser default (1).
 /* numberInput moved to controls.js. */
 
-// ---- aspect-ratio lock (T0272 — lead: W/H edits ignore the image's proportions) -----
+// ---- aspect-ratio lock ---------------------------------------------------------------
 //
 // A "keep proportions" toggle sits between the W/H fields in boxGrid below, so every
 // panel that reuses boxGrid (element, group, note) gets it for free. Locked: editing W
 // or H recomputes the OTHER field from the box's CURRENT ratio at edit time and commits
 // both in the SAME onPatch call the field already made (one undo, per the module's
-// one-gesture-one-entry law). Unlocked: exactly the pre-T0272 free-edit behavior. The
+// one-gesture-one-entry law). Unlocked: W and H edit independently. The
 // lock is page-only view state (never journaled), keyed by node id so a manual toggle
 // survives re-renders of the SAME selection but resets to the computed default the
 // moment the selection moves to a different node (including back to a node seen before —
@@ -209,8 +208,8 @@ function boxGrid(box, onPatch) {
 let regionAnchorId = null;
 
 // Click-select a region row with Figma modifiers: Shift = the contiguous run from the last
-// plain-clicked row (shared rangeSelectIds helper — same math as the layers panel, T0224
-// item 5), Ctrl/Cmd = toggle one, plain = select only + set the anchor. Regions are always
+// plain-clicked row (shared rangeSelectIds helper — same math as the layers panel),
+// Ctrl/Cmd = toggle one, plain = select only + set the anchor. Regions are always
 // rendered, so the element.regions array order IS the visual (row) order.
 function selectRegionRow(element, regionId, event) {
   if (event.shiftKey) {
@@ -292,7 +291,7 @@ function selectedRegionIdsFor(element) {
   );
 }
 
-// R7 (T0232 increment 3a, lead-approved refusal): the ONE reason shown wherever a
+// R7: the ONE reason shown wherever a
 // region-edit control is grayed out on a rotated/flipped element — mirrors the ops-layer
 // refusal message (ops.mjs refuseIfTransformed) and the page's region-edit-entry blocks
 // (workspace.js onDblClick, context_menu.js "Edit regions") so every surface explains the
@@ -363,19 +362,20 @@ function renderRegions(element, root) {
   }
 }
 
-// Alpha section (T0241 — lead: alpha is not a Regions concern, it gets its own section).
-// T0247 (lead): the method choice is EXPLICIT — no "Auto" router in the UI ("я хочу явно
-// выбирать"; ops/CLI keep accepting auto additively for the agent). "Key matte" keys the
-// element's OWN pixels in place, region-aware (scoped to the selected regions when any
-// are selected in region-edit mode, else the whole element). "CorridorKey (green glow)"
-// (T0261) is the neural green-screen matte for soft glow/translucent art — GREEN keys only
-// (a non-green key is a loud refusal pointing at Key matte), whole-element (no region scope),
-// and a ~15s GPU run behind the same long-op busy toast. "ViTMatte (thin detail)" (T0335) is
+// Alpha section (alpha is not a Regions concern, so it has its own section). The method
+// choice is EXPLICIT — no "Auto" router in the UI (ops/CLI still accept auto for the
+// agent). "Key matte" keys the
+// element's OWN pixels into a new element beside it, region-aware (scoped to the selected
+// regions when any are selected in region-edit mode, else the whole element). "CorridorKey
+// (green glow)" is the neural green-screen matte for soft glow/translucent art — green keys
+// natively, magenta via the op's hue shim (any other key is a loud refusal pointing at Key
+// matte), always run whole-element from this panel,
+// and a ~15s GPU run behind the same long-op busy toast. "ViTMatte (thin detail)" is
 // the neural thin-detail / 2nd-choice-glow matte on a green/magenta key (its own GPU venv, ~1-3s,
-// whole-element only); "BiRefNet (any bg)" (T0335) cuts a ready image on an arbitrary/unknown
+// whole-element only); "BiRefNet (any bg)" cuts a ready image on an arbitrary/unknown
 // background with NO key (CPU ~25s, whole-element only) — both explicit-only, both long-op.
 // "Dual-plate (generate)" runs
-// the automatic T0238 flow — flat-light-bg check -> generated dark plate (codex, minutes)
+// the automatic flow — flat-light-bg check -> generated dark plate (codex, minutes)
 // -> gate -> ONE NEW cut element beside the source; no region scoping (the pair tool cuts
 // the whole plate). Both long-op via the queue + progress toast (mirrors Slice).
 function renderAlpha(element, root) {
@@ -385,10 +385,10 @@ function renderAlpha(element, root) {
   alphaRow.className = "insp-alpha-row";
   const methodSel = document.createElement("select");
   methodSel.className = "insp-input";
-  // T0261: "CorridorKey (green glow)" is the explicit neural green-screen matte for soft
-  // glow/translucent art — green-only, whole-element, and a ~15s GPU run (its own busy toast).
-  // T0335: "ViTMatte (thin detail)" (green/magenta key, own GPU venv, ~1-3s) and "BiRefNet (any bg)"
-  // (no key, CPU ~25s) are the two new explicit neural methods — both WHOLE-ELEMENT only (never a
+  // "CorridorKey (green glow)" is the explicit neural green-screen matte for soft
+  // glow/translucent art — green/magenta key, whole-element, and a ~15s GPU run (its own busy toast).
+  // "ViTMatte (thin detail)" (green/magenta key, own GPU venv, ~1-3s) and "BiRefNet (any bg)"
+  // (no key, CPU ~25s) are explicit neural methods too — both WHOLE-ELEMENT only (never a
   // region scope), both behind the same long-op busy toast.
   for (const [value, label] of [["matte", "Key matte"], ["corridorkey", "CorridorKey (green glow)"], ["vitmatte", "ViTMatte (thin detail)"], ["birefnet", "BiRefNet (any bg)"], ["dual", "Dual-plate"]]) {
     const option = document.createElement("option");
@@ -400,8 +400,8 @@ function renderAlpha(element, root) {
   alphaBtn.type = "button";
   alphaBtn.className = "insp-btn insp-alpha-btn";
   alphaBtn.disabled = transformed;
-  // T0336: SHORT run-button labels ("Apply · ~15s") — the old method-specific labels
-  // ("Alpha cutout (neural ~25s)") overflowed the inspector row on the lead's laptop. The
+  // SHORT run-button labels ("Apply · ~15s") — method-specific labels
+  // ("Alpha cutout (neural ~25s)") overflow the inspector row on a laptop screen. The
   // matte label still carries the live region-scope count. The long niche / whole-element-only
   // explanation (and "result is a new element beside the source") moves into the button's
   // `title` tooltip so the row stays compact.
@@ -441,7 +441,7 @@ function renderAlpha(element, root) {
       return;
     }
     if (methodSel.value === "corridorkey") {
-      // Whole-element only — never pass region ids (the op refuses corridorkey+regions loudly).
+      // This panel runs corridorkey whole-element, so no region ids are passed (the op itself accepts them).
       alphaCutoutFor(element.id, "corridorkey", undefined, alphaBtn);
       return;
     }
@@ -461,7 +461,7 @@ function renderAlpha(element, root) {
   alphaRow.append(field("Method", methodSel), alphaBtn);
   body.appendChild(alphaRow);
 
-  // R7 (T0232 increment 3a): alphaCutout (single AND the "Dual-plate generate" flow) both
+  // R7: alphaCutout (single AND the "Dual-plate generate" flow) both
   // read the element's untransformed source pixels — same reason the Regions section grays
   // out Detect/Slice.
   if (transformed) {
@@ -474,7 +474,7 @@ function renderAlpha(element, root) {
   renderAlphaPlates(element, body);
 }
 
-// Plate thumbnails (T0238 — the AUTOMATIC dual-plate-generate flow's fixed light/dark
+// Plate thumbnails (the AUTOMATIC dual-plate-generate flow's fixed light/dark
 // roles; any future writer of the same additive `meta.alpha.plates` shape shows here too).
 // Compact: one row per plate — a small thumbnail (the file is served over the existing
 // project-files route, same as every other element image), its role label, and an
@@ -517,14 +517,13 @@ function renderAlphaPlates(element, root) {
   root.appendChild(wrap);
 }
 
-// Cleanup launchers (T0207; UX redesigned 2026-07-04 after the lead's live verify — «кажется
-// что это про одно и что это настройки», then his own pick: «почему мы не делаем модальным
-// окном?»): Quantize and Denoise are TWO INDEPENDENT destructive one-shot tools; each opens
+// Cleanup launchers: Quantize and Denoise are TWO INDEPENDENT destructive one-shot tools;
+// each opens
 // its own floating Photoshop-style dialog over the stage (cleanup_dialog.js) with the live
-// preview on the canvas itself. ONE dialog at a time (the "only one uncommitted preview"
-// rule from the competitor audit), so both launchers are disabled while one is open. The
+// preview on the canvas itself. ONE dialog at a time (only one uncommitted preview),
+// so both launchers are disabled while one is open. The
 // dialog owns all controls; this section is just the entry point + the applied-provenance
-// line («как откатить обратно») + the shared transform guard (R7: cleanup reads/writes
+// line (how to revert) + the shared transform guard (R7: cleanup reads/writes
 // source-space pixels, so a rotated/flipped element refuses).
 function renderCleanup(element, root) {
   const transformed = isNodeTransformed(element);
@@ -586,9 +585,9 @@ function renderCleanup(element, root) {
 // ---- export (Figma-style rows persisted on the element) ----------------------
 
 // Additive multiplier suggestions for the Size number input's datalist — typing is
-// always primary (T0235: two independent UX reviews rated the old preset-select +
-// "Custom…" morph bad); a datalist is a hint the input never depends on.
-// Per-mode value presets for the Size control's dropdown (lead spec 2026-07-03):
+// always primary (a preset-select that morphs into "Custom…" is poor UX); a datalist is
+// a hint the input never depends on.
+// Per-mode value presets for the Size control's dropdown:
 // scale multipliers, and power-of-two pixel sizes for the fixed W/H modes (the
 // element's own base dimension is prepended at runtime as the first suggestion).
 const SCALE_VALUE_PRESETS = [0.5, 1, 1.5, 2, 4];
@@ -641,9 +640,9 @@ function exportRowsOf(element) {
   return rows.length ? rows.map((row) => ({ ...row })) : [{ scale: "1x", format: "png", resample: "lanczos" }];
 }
 
-// A row's effective base ("source" is the default/absent value — mirrors ops.mjs).
+// A row's effective base (mirrors ops.mjs).
 function rowBase(row) {
-  // Canvas is the DEFAULT base (lead 2026-07-03): absent/anything-but-"source" = canvas.
+  // Canvas is the DEFAULT base: absent/anything-but-"source" = canvas.
   return row && row.base === "source" ? "source" : "canvas";
 }
 
@@ -658,7 +657,7 @@ function parseScaleToken(token) {
   return { kind: "mul", value: 1 }; // unparseable: display as 1x, ops will complain on commit
 }
 
-// Mirror of ops.mjs resolveExportScale. `sw`/`sh` are the row's BASE dims (T0235):
+// Mirror of ops.mjs resolveExportScale. `sw`/`sh` are the row's BASE dims:
 // the caller picks source_w/h or the live element w/h before calling this — the
 // function itself stays base-agnostic, just like the op.
 function resolveScaleToken(spec, sw, sh) {
@@ -668,8 +667,7 @@ function resolveScaleToken(spec, sw, sh) {
   return { w: Math.max(1, Math.round(sw * (spec.value / sh))), h: Math.max(1, Math.round(spec.value)) };
 }
 
-// Export Size control (T0235 redesign — synthesized from two independent UX reviews
-// that rated the old mode-select + preset-select + "Custom…" morph bad). ONE composite
+// Export Size control. ONE composite
 // line: [number][unit ×|W|H]. Typing is primary; the unit select is LOCAL UI-only state
 // that converts the DISPLAYED number to the output-equivalent when switched — it commits
 // nothing by itself ("unit browsing = zero journal entries"). A commit fires once a value
@@ -679,8 +677,8 @@ function resolveScaleToken(spec, sw, sh) {
 // Returns { control, out }: `control` is the composite line for the field() row; `out` is
 // the separate full-width result-readout line the caller mounts under it.
 function scaleInput(element, row, commit) {
-  // The row's BASE dims (T0235): "canvas" resolves against the element's CURRENT
-  // on-canvas size; "source" (default) against the original source pixels — same
+  // The row's BASE dims: "canvas" (default) resolves against the element's CURRENT
+  // on-canvas size; "source" against the original source pixels — same
   // dims ops.mjs's exportElements picks at export time.
   const sw = rowBase(row) === "canvas" ? Number(element.w) || 0 : Number(element.source_w) || Number(element.w) || 0;
   const sh = rowBase(row) === "canvas" ? Number(element.h) || 0 : Number(element.source_h) || Number(element.h) || 0;
@@ -816,7 +814,7 @@ function scaleInput(element, row, commit) {
   return { control, out };
 }
 
-// Export base — card-level segmented [Source | Canvas] (T0235; NOT per row). Reflects
+// Export base — card-level segmented [Source | Canvas] (NOT per row). Reflects
 // the rows' current base (mixed rows -> majority, ties -> the first row's value) and
 // writes the clicked value to EVERY row in ONE setExportRows call (one journal entry).
 // Dimmed (still visible/clickable) when no row is a multiplier (×) — a fixed W/H row's
@@ -850,7 +848,7 @@ function baseSegmented(element, rows) {
 }
 
 // One export-setting row: scale + format on the header line, a quality slider only for
-// the lossy formats, and a resample toggle. (T0229 removed the Suffix column — file
+// the lossy formats, and a resample toggle. (No Suffix column — file
 // names are automatic: element/screen name + a Figma scale marker only when several
 // rows collide.) Every committed edit rebuilds ALL rows and calls setExportRows once
 // (one journal entry per change).
@@ -912,7 +910,7 @@ function exportRowNode(element, rows, index) {
 // The Export section at the BOTTOM of the inspector: the card-level Base toggle, a list
 // of rows, "+ Add export setting", and an Export button labeled by the target. Edits
 // persist per element through setExportSettings (journaled/undoable). The destination is
-// chosen in the save-file dialog at export time (T0229), so there is no destination hint
+// chosen in the save-file dialog at export time, so there is no destination hint
 // line.
 function renderExport(element, root) {
   const rows = exportRowsOf(element);
@@ -939,7 +937,7 @@ function renderExport(element, root) {
   body.appendChild(button);
 }
 
-// ---- align / distribute (T0232 increment 1) -----------------------------------
+// ---- align / distribute -------------------------------------------------------
 //
 // One Align row (6 align keys + a Distribute row of 2 keys, Figma layout) shared by every
 // selection context that can drive it: a multi-selection (2+ nodes -> the selection's
@@ -949,8 +947,7 @@ function renderExport(element, root) {
 // `reference` is left to the op's "auto" default in every caller here — auto already
 // resolves both the 2+ union-bbox case and the 1-node-in-a-group parent-frame case, so
 // the page never has to pick a mode itself.
-// Pictographic SVG glyphs (T0245 — two-Opus review synthesis: letters/arrows read as
-// unreadable noise, "по иконкам и буквам вообще ничего не понятно"). Consensus grammar
+// Pictographic SVG glyphs (letters/arrows read as unreadable noise). The grammar
 // of Figma/Illustrator/Affinity/Sketch/PowerPoint/Penpot: align = thin anchor line at the
 // target edge/center + two rounded bars of unequal length flush to it; distribute = three
 // equal bars with equal gaps, no line. fill="currentColor" (theming-free), 16x16 viewBox.
@@ -1007,7 +1004,7 @@ const DISTRIBUTE_BUTTONS = [
 ];
 
 function renderAlignSection(nodeIds, root) {
-  // Mode badge (T0245 UX critique): surfaces the invisible reference switch — auto
+  // Mode badge: surfaces the invisible reference switch — auto
   // resolves to the selection's union bbox at 2+ nodes, else the single node's parent
   // frame. Muted like the Regions count badge's structure, not its cyan emphasis.
   const badge = document.createElement("span");
@@ -1067,7 +1064,7 @@ function renderAlignSection(nodeIds, root) {
 
 // ---- element / group / multi views -------------------------------------------
 
-// T0232 increment 2 (R5): a "Reset to source size" affordance for the scale gizmo's
+// R5: a "Reset to source size" affordance for the scale gizmo's
 // unavoidable companion — once a sprite has been dragged away from its native pixels,
 // there needs to be a one-click way back. Image-only (renderElement is never called for a
 // text element — renderTextElement owns that view); commits patchElement({w:source_w,
@@ -1085,9 +1082,7 @@ function renderResetToSourceButton(element) {
   return button;
 }
 
-// T0232 increment 3a / T0249 (lead: "не видно есть ли флип, угол не удобно задавать и
-// сбрасывать" — you can't SEE whether flip is on, and the angle is awkward to set and
-// reset). Rotation (finite degrees, CW about the box center) + flip (additive booleans,
+// Rotation (finite degrees, CW about the box center) + flip (additive booleans,
 // image-only) both commit through the SAME patchElement path the agent's element-set/
 // elements-set use (strict tool parity — the op layer validates and normalizes either
 // way). NO rotate handle here — the drag-to-rotate gizmo lives on the canvas; the
@@ -1164,8 +1159,8 @@ function renderTransformControls(element) {
 }
 
 // Position & Size header badge: surfaces rotation/flip state even while the section is
-// collapsed (T0249 — the lead's "не видно" complaint applied to the whole section, not
-// just the open controls). Rendered ONLY when there's something to show — no dead "0°"
+// collapsed, so flip/rotation state is always visible. Rendered ONLY when there's
+// something to show — no dead "0°"
 // badge. Text elements have no flip, so they fall through to a rotation-only badge (or
 // none) via the same helper.
 function transformBadge(element) {
@@ -1183,13 +1178,13 @@ function transformBadge(element) {
   return badge;
 }
 
-// ---- Image filters (T0273) ------------------------------------------------------
+// ---- Image filters --------------------------------------------------------------
 //
 // Non-destructive brightness/saturation/contrast/tint (element.filters) + the existing
 // element.opacity — image elements only (renderElement is only reached for a non-text
 // element). Every slider drags LIVE: the `input` event mutates the in-memory element
 // directly and repaints the canvas (hooks.renderCanvas(), the same view-state-only idiom
-// the T0207 cleanup preview uses) — nothing commits until release. `change` (fires once on
+// the cleanup preview uses) — nothing commits until release. `change` (fires once on
 // release for a range input) commits ONE patchElement; a release back at the value the
 // slider STARTED this gesture at is a deliberate no-op (no journal entry). Each row also
 // gets a small "×" reset (mirrors the Rotation row's "↺": always rendered, disabled at the
@@ -1198,7 +1193,7 @@ function transformBadge(element) {
 // filters is whole-object-replace (like `style`) — every commit resolves the FULL desired
 // object from the element's CURRENT effective values + the one field being changed, so
 // changing brightness never silently resets saturation/contrast/tint.
-// T0274 "Apply": true when the element carries a filters object (non-default — see
+// "Apply": true when the element carries a filters object (non-default — see
 // effectiveFilters below) OR a stored opacity != 1 — the "there is something to bake"
 // gate for the Apply button's enabled state. Mirrors ops.hasBakeableFilters (the server
 // re-validates regardless, so a stale read here is caught, never silently no-op'd).
@@ -1374,8 +1369,8 @@ function renderFilters(element, root) {
   presetRow.append(dimBtn, resetAllBtn);
   body.appendChild(presetRow);
 
-  // T0274 "Apply" (Photoshop-rasterize semantics, lead: "принял -> получил новый арт ->
-  // ползунки снова в 0"): burns the CURRENT filters+opacity into a NEW source file as ONE
+  // "Apply" (Photoshop-rasterize semantics): burns the CURRENT filters+opacity into a NEW
+  // source file as ONE
   // journaled op, then clears both — the section re-renders with every slider back at its
   // default (the op already cleared the fields; applyMutation's re-render just reflects
   // it). Disabled when there is nothing to bake (mirrors the Regions/Alpha section's
@@ -1393,7 +1388,7 @@ function renderFilters(element, root) {
   body.appendChild(applyRow);
 }
 
-// Multi-select (T0273): when EVERY selected element is an image, offer the SAME
+// Multi-select: when EVERY selected element is an image, offer the SAME
 // "Приглушить" dim preset batched into ONE elements-set call (one undo restores every
 // element) — mirrors renderMultiAlpha's "Apply to N images" shape just above it.
 function renderMultiFilters(selected, root) {
@@ -1412,7 +1407,7 @@ function renderMultiFilters(selected, root) {
   });
   body.appendChild(dimBtn);
 
-  // T0274 "Apply" batch: only enabled when EVERY selected image actually has something to
+  // "Apply" batch: only enabled when EVERY selected image actually has something to
   // bake (the batch op validates atomically — one element with nothing to bake would
   // refuse the WHOLE batch — so the button front-loads that same gate for a useful
   // disabled state instead of a click that always errors).
@@ -1428,7 +1423,7 @@ function renderMultiFilters(selected, root) {
   body.appendChild(applyBtn);
 }
 
-// ---- Slice-9 (T0233 Packet 2) --------------------------------------------------
+// ---- Slice-9 ------------------------------------------------------------------
 //
 // Image-only inspector section (renderElement is only reached for a non-text
 // element — text goes through renderTextElement instead — so there is no extra
@@ -1525,23 +1520,23 @@ function renderSlice9(element, root) {
   body.appendChild(hint);
 }
 
-// ---- Animation (T0260 increment 2) ---------------------------------------------
+// ---- Animation -----------------------------------------------------------------
 //
 // Procedural animation (element.animation — the ai_studio.canvas.animation.v1 spec) on an
 // IMAGE or TEXT element, with an on-canvas PREVIEW (workspace.js samples the SHARED
 // animation.mjs each rAF; pure view-state, never journaled). Chat/codex is the intended spec
 // editor ("wings slower" = one number patch); this section is the manual fallback — seed a
 // sample, Play/Stop the preview, hand-edit the JSON, or clear it. Play/Stop is per-element
-// VIEW-STATE: switching selection does NOT stop playback, so the lead can start several
-// elements and watch them together. Each of Add/Save/Clear = exactly ONE setElementAnimation op.
+// VIEW-STATE: switching selection does NOT stop playback, so several
+// elements can be started and watched together. Each of Add/Save/Clear = exactly ONE setElementAnimation op.
 
 // The starter "Add sample animation" writes: a ~8px vertical bob every 1.2s (one osc channel
 // on off_y) — instantly visible, and a valid spec the sampler/op both accept as-is.
 const ANIMATION_SAMPLE_SPEC = { v: 1, channels: [{ prop: "off_y", kind: "osc", amplitude: 8, period_ms: 1200 }] };
 
-// T0264: the text->animation bridge — a one-line description + [Animate] that runs the codex op
+// The text->animation bridge — a one-line description + [Animate] that runs the codex op
 // (animateElementFromTextAction). Shown ABOVE the sample/Play/Edit row and in BOTH states: with
-// no spec it authors one from scratch, with an existing spec it minimally patches it ("медленнее"
+// no spec it authors one from scratch, with an existing spec it minimally patches it ("slower"
 // = just the period). Enter submits too; the button disables while codex runs (~5-30s) via
 // runLongOp's `control`; a failure surfaces as an error toast and the typed text survives (no
 // applyMutation re-renders the input). On success the action auto-plays the preview.
@@ -1676,13 +1671,13 @@ function renderAnimation(element, root) {
   body.appendChild(clearBtn);
 }
 
-// Flipbook section (T0265 increment 1): additive, shown only when the element carries a
-// `flipbook` blob (design §1.2 — the per-frame video-anim result). Increment 1 is a
+// Flipbook section: additive, shown only when the element carries a
+// `flipbook` blob (the per-frame video-anim result). It is a
 // read-only VIEWER: a frame/fps/mode counter + Play/Stop. Play/Stop is pure page-only
 // preview (NOT journaled), reusing the SAME shared rAF as the procedural preview via
 // toggleAnimationPreview — so a toggle repaints the canvas but not this panel (re-label in
 // place, like renderAnimation's Play). Frame trim/delete, fps + play_mode editing, and sheet
-// export are increment 2 (the animation mode) — deliberately absent here.
+// export are deliberately absent here.
 function renderFlipbook(element, root) {
   const fb = element.flipbook;
   if (!fb || typeof fb !== "object") return;
@@ -1714,11 +1709,10 @@ function renderFlipbook(element, root) {
   body.appendChild(playBtn);
 }
 
-// Generation section (T0250): additive, shown only when the element carries a frozen
+// Generation section: additive, shown only when the element carries a frozen
 // meta.recipe run snapshot ({cardId, engine, at, prompt_snapshot, refs_snapshot,
 // params_snapshot} — minted by generateFromRecipeAction) — same "presence of the
-// additive field" pattern as Provenance/the raw Meta dump below. Lead: "в мете я вижу
-// названия и путь картинки хотелось бы и увидеть картинку визуально" — References gets
+// additive field" pattern as Provenance/the raw Meta dump below. References gets
 // an actual thumbnail per ref (reuses the plate-row/thumb/role classes from the Alpha
 // plates list), not just the raw src string the Meta section already shows.
 function renderGeneration(element, root) {
@@ -1746,7 +1740,7 @@ function renderGeneration(element, root) {
   promptRow.append(promptLabel, promptPreviewEl, viewBtn);
   body.appendChild(promptRow);
 
-  // Style row (T0239 increment 3): shown only when this run mixed in a style card
+  // Style row: shown only when this run mixed in a style card
   // (meta.recipe.style_snapshot — additive, absent on a plain/no-style run). Read-only,
   // same modal seam as the Prompt row above.
   if (recipe.style_snapshot) {
@@ -1801,7 +1795,7 @@ function renderGeneration(element, root) {
   }
 }
 
-// Pack meta (T0332 v2 phase C, build-spec §5): a SHEET element (meta.pack.cells is an
+// Pack meta: a SHEET element (meta.pack.cells is an
 // ARRAY — the full per-cell manifest, see generatePackSheets) gets its own axes/time/prompt-
 // modal (the SAME openPromptModal seam renderGeneration's Prompt row uses) plus a Regenerate
 // button that force-regens exactly this sheet (--sheet, by this element's OWN `.name` — that
@@ -1818,8 +1812,8 @@ function renderPackMeta(element, root) {
   if (Array.isArray(pack.cells)) {
     const body = collapsible(root, "pack-sheet", "Pack sheet");
     body.appendChild(readOnly("Axes", JSON.stringify(pack.sheet_axes || {})));
-    // Which engine generated THIS sheet (recorded per sheet since 2026-07-07 — packs run on
-    // codex or agy; sheets minted before that have no field, shown as "—", i.e. codex-era).
+    // Which engine generated THIS sheet (recorded per sheet — packs run on
+    // codex or agy; sheets without the field show "—" and were codex-generated).
     body.appendChild(readOnly("Engine", pack.engine || "—"));
     body.appendChild(readOnly("At", pack.at ? new Date(pack.at).toLocaleString() : "—"));
 
@@ -1887,12 +1881,12 @@ function renderPackMeta(element, root) {
   body.appendChild(linkBtn);
 }
 
-// "Extracted" section (T0239 increment 4, final shape): ONE codex vision call
+// "Extracted" section: ONE codex vision call
 // (extractElementAction) writes element.meta.extracted — a complete standalone prompt, a
 // subject-only prompt, and a style breakdown, plus a one-line description. No card is
 // minted by the vision call itself; minting a card is a SEPARATE, cheap, non-codex
 // "promotion" gesture (promoteRecipeAction / promoteStyleAction) that just re-slices the
-// ALREADY-STORED blob, so the lead can extract once and mint as many cards as he likes at
+// ALREADY-STORED blob, so one extraction can mint any number of cards at
 // zero extra codex cost. "Re-extract" re-runs the vision call and overwrites (the
 // regenerate ability). Absent meta.extracted, the section is just the "Extract" button.
 function renderExtracted(element, root) {
@@ -1973,7 +1967,7 @@ function renderElement(element, root) {
   layout.appendChild(renderTransformControls(element));
 
   // Single node inside a parent group (screen or widget): align-to-frame — the "center
-  // this widget inside the screen" case (Figma-auto reference, T0232 increment 1).
+  // this widget inside the screen" case (Figma-auto reference).
   if (element.groupId) renderAlignSection([element.id], root);
 
   renderRegions(element, root);
@@ -1982,7 +1976,7 @@ function renderElement(element, root) {
   renderFilters(element, root);
   renderSlice9(element, root);
   renderFlipbook(element, root);
-  // procedural track rejected 2026-07-05, code dormant (T0260/T0264); re-enable = restore this call
+  // procedural animation track is dormant; re-enable = restore this call
   // renderAnimation(element, root);
   renderExtracted(element, root);
   renderGeneration(element, root);
@@ -2102,11 +2096,11 @@ function renderTextElement(element, root) {
   root.appendChild(hint);
 
   renderTextStyle(element, style, root);
-  // procedural track rejected 2026-07-05, code dormant (T0260/T0264); re-enable = restore this call
+  // procedural animation track is dormant; re-enable = restore this call
   // renderAnimation(element, root);
 }
 
-// ---- note element (T0268) ----------------------------------------------------
+// ---- note element ------------------------------------------------------------
 
 // The NOTE inspector: name, an EDITABLE Position & Size (both w AND h — the box is fully
 // user-fixed, unlike text's read-only "(auto-width)"), a Background section (sticky presets
@@ -2312,7 +2306,7 @@ function renderGroupInspector(group, root) {
   clipRow.append(clipCheck, clipLabel);
   layout.appendChild(clipRow);
 
-  // Screen (T0332 B1 — export flipped to opt-in): group.screen === true is the ONLY thing
+  // Screen (export is opt-in): group.screen === true is the ONLY thing
   // that makes a top-level visible group count as an exportable "screen" (exportProject/
   // visibleScreenCount both gate on it — a recipe/style/anim/pack-run card simply never
   // carries it, no special-case skip needed anywhere).
@@ -2327,7 +2321,7 @@ function renderGroupInspector(group, root) {
   screenRow.append(screenCheck, screenLabel);
   layout.appendChild(screenRow);
 
-  // Nudge (build-spec UX finding): a top-level, VISIBLE, unflagged group otherwise sits
+  // Nudge: a top-level, VISIBLE, unflagged group otherwise sits
   // outside Export project with no clue why — this only fires for exactly that case (a
   // nested widget frame, or an already-hidden group, is not "missing" from the export).
   if (group.parentId == null && group.visible !== false && group.screen !== true) {
@@ -2346,7 +2340,7 @@ function renderGroupInspector(group, root) {
   renderGroupBackground(group, root);
   renderRecipe(group, root);
   renderStyle(group, root);
-  // Video-anim generation frozen 2026-07-06 (VIDEO_ANIM_FROZEN, app.js) — hide the anim-card
+  // Video-anim generation is frozen (VIDEO_ANIM_FROZEN, app.js) — hide the anim-card
   // Generate section; renderFlipbook playback above is unaffected.
   if (!VIDEO_ANIM_FROZEN) renderAnim(group, root);
 
@@ -2423,8 +2417,8 @@ function sharedToggle(label, values, onCommit) {
   return row;
 }
 
-// Multi-GROUP selection (2+ groups, no loose elements): an honest shared-toggle inspector
-// (T0224 item 1). Count header + shared Visible / Clip checkboxes editable when the groups
+// Multi-GROUP selection (2+ groups, no loose elements): an honest shared-toggle inspector.
+// Count header + shared Visible / Clip checkboxes editable when the groups
 // agree, indeterminate when they disagree; clicking sets that field on EVERY selected group
 // in ONE journaled patchGroups op (one undo). Per-group geometry stays out (it is not a
 // shared value).
@@ -2455,20 +2449,20 @@ function renderMultiGroup(groupIds, root) {
   root.appendChild(note);
 }
 
-// Batch ALPHA cutout (T0230): when EVERY selected element is an IMAGE, offer the same
+// Batch ALPHA cutout: when EVERY selected element is an IMAGE, offer the same
 // method dropdown as the single-element Alpha row plus one button that keys ALL of them
 // in ONE journaled op ("Apply to N images" — one Ctrl+Z restores every element). No
 // region scoping here — regions stay single-element (select one image and use its own
 // Regions section). Long-op via the queue + progress toast (mirrors the single-element
 // row and Slice); the canvas stays interactive while it runs.
 //
-// Dual-plate cutout (T0237): when the selection is EXACTLY 2 images, a second button
+// Dual-plate cutout: when the selection is EXACTLY 2 images, a second button
 // offers ops.alphaDualPlate — the SAME art on a white plate + a black plate (either
 // order) -> ONE NEW cut element (non-destructive; both plates stay on the canvas). Same
 // runLongOp treatment; disabled/spun independently from the batch-alpha button above it.
 function renderMultiAlpha(selected, root) {
   const body = collapsible(root, "multialpha", "Alpha");
-  // T0247: no "Auto" router in the UI — the batch is always an explicit Key matte (the
+  // No "Auto" router in the UI — the batch is always an explicit Key matte (the
   // only batchable method; dual-plate generation is a per-element action on the single-
   // element Alpha section). With one method there is nothing to select, so the row is
   // just the labeled run button.
@@ -2495,7 +2489,7 @@ function renderMultiAlpha(selected, root) {
 
 // Multi-select: keep it simple — each element exports with its OWN persisted rows
 // (no shared row editing). The section just states that and offers one Export. When
-// EVERY selected element is an image, an Alpha section (T0230) offers one batched
+// EVERY selected element is an image, an Alpha section offers one batched
 // alpha-cutout op ("Apply to N images") ahead of the export note.
 function renderMulti(selected, root) {
   const title = document.createElement("div");
@@ -2524,11 +2518,11 @@ function renderMulti(selected, root) {
 }
 
 // Top-level VISIBLE, SCREEN-FLAGGED groups — exactly what exportProject renders (every
-// parentId-less visible group with the explicit `screen === true` opt-in flag, T0332 B1:
-// "ЭКСПОРТ — ИНВЕРСИЯ НА OPT-IN"). Computed via the shared tree helper
+// parentId-less visible group with the explicit `screen === true` opt-in flag). Computed
+// via the shared tree helper
 // (childrenOf(root).groups), not a hand-rolled scan, so the button label never counts
-// nested component groups (T0224 item 9: "Export project (N screens)" must match
-// exportProject, which is top-level only) — and, since the flip, never counts an unflagged
+// nested component groups ("Export project (N screens)" must match
+// exportProject, which is top-level only) — and never counts an unflagged
 // group either, recipe/style/anim/pack_run cards included (they simply never carry `screen`).
 function visibleScreenCount() {
   if (!state.project) return 0;
@@ -2582,12 +2576,12 @@ function inspectorSig() {
     // A text element's structure is its content + style (family/size/align/stroke/
     // shadow) — any change must rebuild the Text section so the inputs reflect it.
     if (e.type === "text") {
-      // T0249: rotation is part of the structure too (the Position & Size header badge
+      // Rotation is part of the structure too (the Position & Size header badge
       // + the rotation row's Reset button both depend on it) — a rotation-only change
       // (e.g. the canvas rotate handle) must rebuild the section, not just skip.
       return `t:${e.id}|${e.name}|${e.x},${e.y},${e.w},${e.h}|${e.content}|${JSON.stringify(e.style || {})}|${e.groupId || ""}|${e.rotation || 0}|${JSON.stringify(e.animation || null)}`;
     }
-    // A note's structure is its box + content + style + background (T0268) — any change must
+    // A note's structure is its box + content + style + background — any change must
     // rebuild the Note sections so the inputs (size, Text, Background swatches) reflect it.
     if (e.type === "note") {
       return `n:${e.id}|${e.name}|${e.x},${e.y},${e.w},${e.h}|${e.content}|${JSON.stringify(e.style || {})}|${JSON.stringify(e.background || null)}|${e.groupId || ""}`;
@@ -2596,9 +2590,9 @@ function inspectorSig() {
       .map((r) => `${r.id}~${r.name || ""}~${(r.rect || r.content_bbox || []).join(",")}`)
       .join("|");
     // element.export is part of the structure: a row add/remove/edit must rebuild.
-    // rotation/flipH/flipV (T0249): the badge + Reset button + flip active-state all
-    // depend on these, so they must rebuild the section too. element.slice9 (T0233
-    // Packet 2): the Slice-9 section's Enable-vs-live-fields branch + every field's
+    // rotation/flipH/flipV: the badge + Reset button + flip active-state all
+    // depend on these, so they must rebuild the section too. element.slice9:
+    // the Slice-9 section's Enable-vs-live-fields branch + every field's
     // displayed value depend on it, so an Enable/Clear/field commit must rebuild too.
     return `e:${e.id}|${e.name}|${e.x},${e.y},${e.w},${e.h}|${e.source_w},${e.source_h}|${regions}|${JSON.stringify(e.export || [])}|${JSON.stringify(e.slice9 || null)}|${JSON.stringify(e.meta || {})}|${e.groupId || ""}|${e.rotation || 0},${e.flipH ? 1 : 0},${e.flipV ? 1 : 0}|${JSON.stringify(e.animation || null)}|${JSON.stringify(e.flipbook || null)}`;
   }
@@ -2657,17 +2651,16 @@ export function renderInspector() {
   const groupIds = [...state.selectedGroupIds];
   const multiGroup = selected.length === 0 && groupIds.length >= 2;
 
-  // Cleanup preview (T0207) is pure view-state scoped to exactly one selected IMAGE
+  // Cleanup preview is pure view-state scoped to exactly one selected IMAGE
   // element (workspace.js paints it instead of the source while active). We only get here
   // when the selection/element identity actually changed (the sig check above already
   // skipped a no-op rerender), so drop any preview that no longer belongs to what's about
   // to render — otherwise it would silently resurrect if the user navigates back to the
-  // same element later, which the spec explicitly rules out ("never leave a stale preview
-  // painted on the wrong element").
+  // same element later — never leave a stale preview painted on the wrong element.
   const cleanupOwnerId = selected.length === 1 && selected[0].type === "image" ? selected[0].id : null;
   const activeCleanupPreview = getCleanupPreview();
   if (activeCleanupPreview && activeCleanupPreview.elementId !== cleanupOwnerId) clearCleanupPreview();
-  // The floating cleanup dialog must never outlive its element either (T0207 redesign).
+  // The floating cleanup dialog must never outlive its element either.
   syncCleanupDialog(cleanupOwnerId);
 
   if (group) {

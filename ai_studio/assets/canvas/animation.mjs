@@ -1,12 +1,10 @@
 // Canvas procedural animation: the ONE shared, pure, dependency-free contract the
-// preview (increment 2, canvas rAF) and the bake (increment 3, frames via
-// tools/render_group.py) both sample, so a channel animates IDENTICALLY on the
-// browser page and in the PIL bake (the slice9.mjs/fonts.mjs/tree.mjs pattern —
-// imported by ops.mjs in node AND served to the site over /ai_studio/). The exact
-// Python twin is tools/animation.py; it arrives WITH the bake increment (increment 3)
-// and must mirror the sampler math line-for-line — parity is the contract.
+// preview (canvas rAF) and any baked-frame render must both sample, so a channel animates
+// IDENTICALLY on the browser page and in a PIL bake (the slice9.mjs/fonts.mjs/tree.mjs pattern —
+// imported by ops.mjs in node AND served to the site over /ai_studio/). A Python port of the
+// sampler must mirror the math line-for-line — parity is the contract.
 //
-// v1 model (schema `ai_studio.canvas.animation.v1`, T0260 Track A). An element carries
+// v1 model (schema `ai_studio.canvas.animation.v1`). An element carries
 // an optional `element.animation = { v:1, channels:[...] }`. Absent = a static element,
 // byte-identical to today's saves (additive, zero migration). Image AND text elements
 // both allow it — animation is a GEOMETRY/OPACITY-level transform (offset/rotation/
@@ -20,7 +18,7 @@
 //   - scale        : MULTIPLIER on the element display scale         (identity 1)
 //   - opacity      : MULTIPLIER on the element opacity, clamped [0,1] (identity 1)
 // The application of these composed values to an element (x+offX, rotation+rot,
-// scale*scale, opacity*opacity) lives in the preview/bake increments; this module only
+// scale*scale, opacity*opacity) belongs to the preview or bake; this module only
 // SAMPLES the animation to those composed values — it never reads or writes an element.
 //
 // Two channel kinds:

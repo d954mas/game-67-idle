@@ -1,4 +1,4 @@
-// Nested-group tests (increment 3): createGroup parentId + fromElements common-parent
+// Nested-group tests: createGroup parentId + fromElements common-parent
 // default, reparentGroup (order normalization + cycle guard + unknown parent),
 // patchGroup 2-level move cascade, deleteGroup 2-level subtree, the Ungroup one-level
 // dissolve composition, recursive render (nested background + mixed-sibling order), the
@@ -280,7 +280,7 @@ test("renderGroup prunes a hidden nested subtree", async (t) => {
 test("exportProject renders only top-level groups; a nested group is not a separate screen", async (t) => {
   tempProjects(t);
   const { projectId, outer } = seedNested(REPO_ROOT); // outer (top-level) + inner (nested)
-  // T0332 B1: the export opt-in flag — seedNested's plain groups carry no screen by
+  // The export opt-in flag — seedNested's plain groups carry no screen by
   // default, so the outer screen must be ticked explicitly for this export to find it.
   patchGroup(REPO_ROOT, { projectId, groupId: outer.id, screen: true });
   const result = await exportProject(REPO_ROOT, { projectId });
@@ -303,7 +303,7 @@ test("a v1-shaped project (no parentId) treats every group as a top-level screen
   assignToGroup(REPO_ROOT, { projectId, elementIds: [b.id], groupId: g2.id });
   assert.equal(g1.parentId, undefined);
   assert.equal(g2.parentId, undefined);
-  // T0332 B1: screen:true is orthogonal to top-level-ness — flag both so this test still
+  // screen:true is orthogonal to top-level-ness — flag both so this test still
   // exercises its own point (parentId-less v1 groups both count as top-level candidates).
   patchGroup(REPO_ROOT, { projectId, groupId: g1.id, screen: true });
   patchGroup(REPO_ROOT, { projectId, groupId: g2.id, screen: true });

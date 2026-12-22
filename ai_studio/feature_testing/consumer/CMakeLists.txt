@@ -27,12 +27,12 @@ if(NOT EMSCRIPTEN AND NOT TARGET nt_builder)
     endforeach()
 endif()
 
-# T0337: in-place modules (precedent features/game-state).
+# In-place modules (precedent features/game-state).
 set(ITEMS_CORE_DIR        "${GAME_REPO_ROOT}/features/items-core")
 set(ITEMS_CORE_INC        "${ITEMS_CORE_DIR}/include")
 set(ITEMS_CORE_SRC        "${ITEMS_CORE_DIR}/src")
 set(ITEMS_CORE_SCRIPTS    "${ITEMS_CORE_DIR}/scripts")
-# T0337 M2: progression-core (L2 -> items-core L1, §2.4). Same depth-2 invariant as above.
+# progression-core (L2 -> items-core L1, §2.4). Same depth-2 invariant as above.
 set(PROGRESSION_CORE_DIR     "${GAME_REPO_ROOT}/features/progression-core")
 set(PROGRESSION_CORE_INC     "${PROGRESSION_CORE_DIR}/include")
 set(PROGRESSION_CORE_SRC     "${PROGRESSION_CORE_DIR}/src")
@@ -137,7 +137,7 @@ add_executable(${GAME_TARGET} EXCLUDE_FROM_ALL
     src/features/settings/settings_screen.c
     "${GAME_SOURCE_GENERATED_DIR}/progression_tracks.gen.c" # И3a: const progression track/curve tables (content codegen)
     src/game_format.c                                # И3b: L0 int64-abbrev formatter
-    "${PLATFORM_SDK_SRC}/platform_sdk.c"             # T0339: target/sdk identity + policy capabilities
+    "${PLATFORM_SDK_SRC}/platform_sdk.c"             # target/sdk identity + policy capabilities
     "${PLATFORM_SDK_SRC}/platform_sdk_storage.c"
     "${PLATFORM_SDK_SRC}/platform_sdk_cloud.c"       # portal player storage: the account's copy of the save
     "${PLATFORM_SDK_SRC}/platform_lifecycle.c"
@@ -169,8 +169,8 @@ if(GAME_DEVAPI_ENABLED)
         "${SCENES_CORE_SRC}/scene_manager_devapi.c")
 endif()
 # scene-scaffold:debug-sources
-# Game-state provisioning is always on (lead decision 2026-07-07: "a game without
-# state is impossible"); the former on/off CMake axis is gone (И2-0).
+# Game-state provisioning is always on (a game without state is not supported);
+# there is no on/off CMake axis.
 
 include(cmake/GameCodegen.cmake)
 include("${GAME_REPO_ROOT}/features/game-recording/recording.cmake")

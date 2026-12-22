@@ -1,8 +1,8 @@
-// Text -> animation bridge tests (T0264). Two layers, mirroring tests/prompt_assist.test.mjs +
+// Text -> animation bridge tests. Two layers, mirroring tests/prompt_assist.test.mjs +
 // the codex-seam block of tests/recipe.test.mjs:
 //   1. The PURE instruction builder (buildAnimateInstruction) — no spawn.
 //   2. runAnimateFromText + ops.animateElementFromText with an INJECTED fake runner — codex
-//      NEVER spawns in this suite (the T0238 contract). The fake runner stands in for the codex
+//      NEVER spawns in this suite. The fake runner stands in for the codex
 //      call (the {instruction, imagePath} -> raw-reply seam), so the op exercises the REAL
 //      instruction-build + strict JSON parse + validateAnimation gate end to end.
 // CLI/API parity tests stay VALIDATION-level only (recipe-generate/extract precedent): the CLI/
@@ -154,7 +154,7 @@ test("buildAnimateInstruction: embeds the element name + w/h and demands PROPORT
   assert.match(instruction, /1254x800 world units/);
   assert.match(instruction, /PROPORTIONAL/);
   // The proportional guidance names a concrete ~5%-of-dimension magnitude for THIS element
-  // (a 4px bob on an 800px element is invisible — the lead's wing example).
+  // (a 4px bob on an 800px element is invisible — the wing example).
   assert.match(instruction, /a 4px bob on a 800px-tall element is invisible/);
   assert.ok(instruction.includes(`${Math.round(800 * 0.05)}px (off_y)`), "names ~5% of the height as the visible bob");
 });

@@ -168,7 +168,7 @@ test("patchGroup background=null on a plain group is a no-op (no journal entry)"
   assert.equal(Number(getProject(ROOT, projectId).history_seq), seqBefore, "None on already-none = no change");
 });
 
-// ---- patchGroup screen (T0332 B1: export opt-in flag) --------------------------
+// ---- patchGroup screen (export opt-in flag) -----------------------------------
 
 test("patchGroup screen: absent by default; true sets it, journals one entry, undo restores; false clears to an absent field (mirrors clip)", (t) => {
   tempProjects(t);

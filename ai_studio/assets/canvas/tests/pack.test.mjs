@@ -259,8 +259,8 @@ test("patchRecipe: params.model is immutable (loud even at its current value); u
   );
 
   // bg_key format is generic hex here (NOT restricted to magenta/green) — the pack-specific
-  // pairing is enforced later, at packPreview time, not at patch-time (build-spec: "иной hex —
-  // громкая ошибка в packPreview/pack-ветке generate, НЕ на patch-time").
+  // pairing is enforced later, at packPreview time, not at patch-time: another hex is a
+  // loud error in packPreview / the pack branch of generate.
   const afterOddHex = patchRecipe(ROOT, { projectId: project.id, groupId: card.id, patch: { params: { bg_key: "#123456" } } }).group;
   assert.equal(afterOddHex.recipe.params.bg_key, "#123456", "any hex is accepted at patch-time, even one pack mode would reject later");
 });
@@ -916,7 +916,7 @@ test("generateFromRecipe pack branch: --sheet REPLACES the old sheet (and its sl
   assert.equal(beforeForce.groups.find((g) => g.id === stoneSliceGroupId).parentId, runGroupId);
 
   // Promote a COPY of one stone cut OUTSIDE the run group (root scope) before forcing the
-  // regen — build-spec: a copy already promoted outside the run group is never touched.
+  // regen — a copy already promoted outside the run group is never touched.
   const promotedId = duplicateNodes(REPO_ROOT, { projectId: project.id, nodeIds: [stoneCutIds[0]], scopeId: null }).elementIds[0];
 
   // Force-regen the stone sheet — NO --run passed (FIX 2: resolves recipe.last_run.run_group_id).
@@ -1127,8 +1127,7 @@ test("packSlice OK path: region_count === cells.length -> sliced, minimal meta.p
   const sliceGroup = after.groups.find((g) => g.id === cuts[0].groupId);
   assert.equal(sliceGroup.parentId, runGroup.id);
 
-  // Journal: one detect + one slice landed for this sheet (build-spec: "один detect + один
-  // slice на лист").
+  // Journal: one detect + one slice landed for this sheet.
   const journalOps = readHistory(REPO_ROOT, { projectId: project.id }).entries.map((line) => line.op);
   assert.ok(journalOps.includes("detectRegions"));
   assert.ok(journalOps.includes("slice"));

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CorridorKey pixel helpers (T0262/T0263 follow-up): the ONE canvas-side Python pixel
+"""CorridorKey pixel helpers: the ONE canvas-side Python pixel
 tool the corridorkey alpha method's two v1 gaps were blocked on (ops.mjs comments,
 research_corridorkey_magenta_2026-07-05.md). Two independent operations, dispatched by
 `spec["op"]`, sharing this one file/one entry point rather than two:
@@ -55,7 +55,7 @@ if str(ROOT) not in sys.path:
 
 from ai_studio.assets.tools.lib.atomic_io import save_image_atomic, write_json_atomic
 
-# LAW (lead, 2026-07-02): no silent fallbacks. Region composition reuses alpha_cutout.py's
+# No silent fallbacks. Region composition reuses alpha_cutout.py's
 # own region-mask machinery (verbatim, via import) so there is no second mask/paste
 # implementation; if it cannot be imported we raise loudly instead of reimplementing it.
 try:

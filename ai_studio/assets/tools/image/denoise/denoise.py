@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Light median denoise: strength maps to a median-filter pass ladder on RGB only.
 
-T0207 (lead-settled 2026-07-02/03): Cleanup is TWO separate interactive tools —
+Cleanup is TWO separate interactive tools —
 Quantize (`../quantize/quantize.py`) and Denoise (this one). Kept deliberately
-simple and honest per the lead's spec rather than importing an ML restorer or
+simple and honest rather than importing an ML restorer or
 opencv/skimage (excluded by the Canvas alpha-and-cleanup contract):
 strength 1 = one 3px median pass, strength 2 = two 3px passes, strength 3 = one
 5px pass. The alpha channel is NEVER filtered (the halo law — a soft/keyed edge's

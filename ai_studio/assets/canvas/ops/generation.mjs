@@ -24,20 +24,15 @@ export const RECIPE_ENGINES = new Set(["codex", "gemini", "both"]); // R2/R3: en
 
 // Default recipe blob for a freshly-minted card (design doc §4.1). `engine` defaults to
 // "codex" (R2/R3 adds "gemini"/"both"); `style_ref` is a reserved nullable by-id pointer
-// (R1 — style cards land in increment 3); `expanded`/`use_expanded`/`last_run` stay inert
-// placeholders until increments 2-3 write/consume them. `params` was write-once-at-creation
-// too, until T0332 v2 unfroze four of its fields (bg_key/n_candidates/size/quality — see
-// normalizeRecipePatch's own `params` handling; `model` remains immutable). `supersample`
-// was REMOVED from the defaults 2026-07-07 (лид: "без техдолга") — nothing anywhere ever
-// consumed it (not generate_image.py, not either command builder, not the expander); cards
-// minted before then still carry `supersample: true` in their stored blob, which is harmless
-// legacy (snapshots are allow-listed via snapshotParamsForEngine, so it never leaks into
-// provenance, and patching it stays a loud unknown-key error below).
+// (R1); `expanded`/`use_expanded`/`last_run` start inert until Expand/Generate write them.
+// In `params`, bg_key/n_candidates/size/quality are patchable (see normalizeRecipePatch);
+// `model` is immutable. Older stored blobs may carry `supersample: true`: nothing consumes it,
+// snapshots are allow-listed via snapshotParamsForEngine so it never leaks into provenance,
+// and patching it is a loud unknown-key error.
 // `model`/`quality` are consumed by the CODEX generator only; gemini/agy consumes only
 // `size` (ENGINE_PARAMS_USED in tools/recipe_generate.mjs — the seam owns that list).
-// `pack` (T0332 v2; see contracts/recipe-pack.md — lead decision "Слить":
-// pack mode is NOT a third card type, it is an optional field on the recipe blob) defaults to
-// null — "no pack mode, a single Generate mints one image" (unchanged single-image behavior);
+// `pack` (see contracts/recipe-pack.md): pack mode is NOT a third card type, it is an optional
+// field on the recipe blob. It defaults to null (no pack mode: a Generate mints one image);
 // non-null turns Generate into a sheet-generation run instead (see
 // normalizeRecipePack/packPreview below).
 export function defaultRecipe() {
@@ -62,31 +57,29 @@ export function defaultRecipe() {
 
 // Validate + normalize a PARTIAL recipe patch (loud, no silent coercion — mirrors
 // normalizeGroupBackground/normalizeGroupClip). Editable fields: `prompt` (a string; empty
-// is fine — that is the "draft" state), `expanded` (T0239 increment 4: null, or a string —
-// the Expand-prompt result the lead edits by hand; null = no expansion / "discarded"),
+// is fine — that is the "draft" state), `expanded` (null, or a string — the Expand-prompt
+// result, editable by hand; null = no expansion / "discarded"),
 // `use_expanded` (a boolean — Generate sends `expanded` when this is true AND `expanded` is
-// set, else the short `prompt`; see resolveRecipePromptText, unchanged by increment 4),
+// set, else the short `prompt`; see resolveRecipePromptText),
 // `engine` (one of RECIPE_ENGINES), `style_ref` (null, or a non-empty string id — the
-// reserved R1 pointer; resolving/remapping it across canvases is increment 3, not this op),
-// `pack` (T0332 v2: null to turn pack mode off, or a FULL pack object — see
+// R1 pointer; resolving it against this canvas is patchRecipe's job, not this function's),
+// `pack` (null to turn pack mode off, or a FULL pack object — see
 // normalizeRecipePack below). Unlike every other field here, a given `pack` REPLACES the
 // stored `recipe.pack` WHOLESALE rather than merging: the map in patchRecipe below only
 // merges the recipe blob one level deep (`{...group.recipe, ...resolved}`), so
 // `resolved.pack`, when present, IS the entire next value, never a delta onto the old one —
 // documented here since it is the one exception to this function's "partial patch" framing
 // (the caller — cli.mjs's recipe-set, a future UI — is responsible for assembling the full
-// object when it only means to change one pack field). `params` (T0332 v2 — two lead
-// decisions on top of the build-spec's focus-review, 2026-07-07: pack mode does NOT duplicate
-// background/candidates inside its own blob; instead recipe.params, previously immutable via
-// this op, is UNFROZEN for exactly four fields: `bg_key` (a hex color string — validated
+// object when it only means to change one pack field). `params`: pack mode does NOT duplicate
+// background/candidates inside its own blob; recipe.params is patchable for exactly four
+// fields: `bg_key` (a hex color string — validated
 // generically via the shared `hexColor` helper, the SAME format check group backgrounds use;
 // the magenta/green PAIRING restriction pack mode actually needs is enforced later, in
 // packPreview/generateFromRecipe's pack branch, not here — bg_key remains free-form hex for
 // the single-image cutout path it already served), `n_candidates` (a positive integer),
-// `size`/`quality` (strings) — `model` is loud (immutable), same law patchPack applied to a
-// pack's own params in phase A. A `params` patch is PARTIAL and MERGES onto the stored
-// `recipe.params` one level deep (patchRecipe below, mirroring phase A's own
-// `pack.params` merge precedent) — unlike `pack`, which replaces wholesale; this file's one
+// `size`/`quality` (strings) — `model` is loud (immutable). A `params` patch is PARTIAL and
+// MERGES onto the stored `recipe.params` one level deep (patchRecipe below)
+// — unlike `pack`, which replaces wholesale; this file's one
 // precedent for "a patch that touches a nested object" is deep-merge, not replace, so params
 // follows it and pack (a deliberately different, all-or-nothing config surface) is the
 // documented exception, not params.
@@ -125,16 +118,14 @@ export function normalizeRecipePatch(patch) {
     }
     out.style_ref = patch.style_ref;
   }
-  // T0332 v2: pack is null (pack mode off) or a FULL pack object — see normalizeRecipePack's
+  // pack is null (pack mode off) or a FULL pack object — see normalizeRecipePack's
   // own doc comment for why this one field replaces wholesale instead of merging.
   if (patch.pack !== undefined) {
     out.pack = patch.pack === null ? null : normalizeRecipePack(patch.pack);
   }
-  // T0332 v2 (two lead decisions on top of the build-spec's focus-review): recipe.params is
-  // no longer fully immutable — bg_key/n_candidates/size/quality are patchable now (the root
-  // fix for pack mode needing an editable background/candidate-count, instead of duplicating
-  // them inside `pack`). `model` stays immutable (loud, even set to its current value) — the
-  // one field pack's own phase-A params-patch also refused. Returns only the given subset;
+  // recipe.params: bg_key/n_candidates/size/quality are patchable, so pack mode gets an editable
+  // background/candidate-count without duplicating them inside `pack`. `model` is immutable
+  // (loud, even when set to its current value). Returns only the given subset;
   // patchRecipe below merges it one level deep onto the stored recipe.params (a PARTIAL patch,
   // unlike `pack` above).
   if (patch.params !== undefined) {
@@ -144,8 +135,7 @@ export function normalizeRecipePatch(patch) {
     const params = {};
     if (patch.params.bg_key !== undefined) {
       // Generic hex validation only (any color) — the magenta/green PAIRING pack mode needs
-      // is checked later, in packPreview/generateFromRecipe's pack branch (build-spec: "иной
-      // hex — громкая ошибка в packPreview/pack-ветке generate, НЕ на patch-time").
+      // is checked in packPreview/generateFromRecipe's pack branch, not at patch time.
       const hex = hexColor(patch.params.bg_key);
       if (!hex) throw new Error(`recipe params.bg_key must be a 6-digit hex color (e.g. #ff00ff), got ${JSON.stringify(patch.params.bg_key)}`);
       params.bg_key = hex;
@@ -165,8 +155,8 @@ export function normalizeRecipePatch(patch) {
       if (typeof patch.params.quality !== "string") throw new Error(`recipe params.quality must be a string, got ${JSON.stringify(patch.params.quality)}`);
       params.quality = patch.params.quality;
     }
-    // model (and any typo, and legacy supersample) is immutable/unknown — a loud error, never
-    // a silent ignore (mirrors phase A's own pack.params rule verbatim).
+    // model, legacy supersample, or any typo is immutable/unknown — a loud error, never
+    // a silent ignore.
     const unknownParamKeys = Object.keys(patch.params).filter((key) => !["bg_key", "n_candidates", "size", "quality"].includes(key));
     if (unknownParamKeys.length) {
       throw new Error(`recipe params.${unknownParamKeys[0]} is immutable or unknown — only bg_key/n_candidates/size/quality are patchable (model is fixed)`);
@@ -187,8 +177,7 @@ export function normalizeRecipePatch(patch) {
 // 960x540). Purely cosmetic (decision 4: the frame never feeds generation).
 export const DEFAULT_RECIPE_CARD_SIZE = { w: 360, h: 280 };
 
-// Padding around the copied image when a PROMOTION mints a card fit to its content (lead
-// 2026-07-03: "карточкам при создании можно сразу сделать fit to content") — the empty
+// Padding around the copied image when a PROMOTION mints a card fit to its content; the empty
 // context-menu/CLI cards above keep the fixed default size, they have no content to fit.
 export const CARD_FIT_PADDING = 16;
 
@@ -197,8 +186,8 @@ export const CARD_FIT_PADDING = 16;
 // fall back to DEFAULT_RECIPE_CARD_SIZE so the context-menu/CLI entry point can mint one
 // with just a placement point. Optional `parentId` nests the card like any group (null/
 // absent = top level; validated). Renders as a plain group frame today — the canvas
-// badge + prompt-preview land in increment 2 alongside generation. A card is a workshop
-// object, not an exportable screen BY CONSTRUCTION (T0332 B1): `createRecipeCard` never
+// badge + prompt-preview are the page's job. A card is a workshop
+// object, not an exportable screen BY CONSTRUCTION: `createRecipeCard` never
 // sets `group.screen`, and only `group.screen === true` makes a top-level group an
 // exportable screen (see exportProject's own doc) — no special recipe/style skip needed.
 // One journal entry.
@@ -219,7 +208,7 @@ export function createRecipeCard(root, { projectId, name, x, y, w, h, parentId }
   const parentScope = parentId == null || parentId === "" ? null : String(parentId);
   if (parentScope != null) {
     const parent = findGroup(before, parentScope); // loud error on an unknown parent
-    // Cards do not nest inside cards (R1 increment 3's symmetric guard, mirrored on
+    // Cards do not nest inside cards (the symmetric guard is on
     // createStyleCard below): a recipe card inside a style card frame would blur the two
     // widget types, so it is refused loudly rather than silently allowed.
     if (parent.style) {
@@ -279,7 +268,7 @@ export function patchRecipe(root, { projectId, groupId, patch } = {}) {
     throw new Error(`group is not a recipe card (no recipe blob): ${groupId}`);
   }
   const resolved = normalizeRecipePatch(patch); // validates BEFORE any write (type-level)
-  // R1 increment 3: style_ref stopped being a free-form reserved pointer — a non-null value
+  // style_ref is not a free-form pointer — a non-null value
   // must now resolve to an actual STYLE CARD group in THIS project (loud otherwise). Project-
   // aware, so it lives here rather than in normalizeRecipePatch (which stays a pure type check).
   if (resolved.style_ref !== undefined && resolved.style_ref !== null) {
@@ -291,8 +280,8 @@ export function patchRecipe(root, { projectId, groupId, patch } = {}) {
 
   const nextGroups = groupsOf(before).map((group) => {
     if (group.id !== groupId) return group;
-    // `params` merges one level deeper than the rest of the blob (T0332 v2: bg_key/
-    // n_candidates/size/quality are individually patchable now — a PARTIAL params patch must
+    // `params` merges one level deeper than the rest of the blob (bg_key/
+    // n_candidates/size/quality are individually patchable — a PARTIAL params patch must
     // not silently wipe out the OTHER params fields it didn't mention); `pack` needs no such
     // special-casing — a plain spread already replaces it wholesale, which is the documented,
     // intentional behavior for that one field (see normalizeRecipePatch's doc comment).
@@ -312,10 +301,10 @@ export function patchRecipe(root, { projectId, groupId, patch } = {}) {
   return { project, group: (project.groups || []).find((item) => item.id === groupId) };
 }
 
-// ---- style card (T0239 increment 3) -------------------------------------------
+// ---- style card -----------------------------------------------------------------
 //
-// A style card is a GROUP carrying an additive `style` object (design R1, lead-accepted
-// verbatim) — the SAME "group + additive blob" shape as a recipe card, not a new element
+// A style card is a GROUP carrying an additive `style` object (design R1)
+// — the SAME "group + additive blob" shape as a recipe card, not a new element
 // type. Blob: name (= group name) + a STYLE PROMPT + exactly ONE ref image (the only member
 // image SENT to generation) + any number of example images (member images that are NOT the
 // ref — eyes-only, never sent; see generateFromRecipe's style-mixing section below). A group
@@ -471,7 +460,7 @@ export function patchStyle(root, { projectId, groupId, patch } = {}) {
 // decides "first" when several land at once. Never overwrites an existing (non-null) ref, and
 // a non-style group (or a style card whose ref is already set) passes through unchanged.
 // Called from the SAME commit as the membership change — never a second journal entry.
-// ---- generateFromRecipe (T0239 increment 2: generation end-to-end) -----------
+// ---- generateFromRecipe (generation end-to-end) ------------------------------
 //
 // The Recipe inspector's Generate button / `recipe-generate` CLI verb / POST .../generate
 // route. An action on a RECIPE CARD (`group.recipe`), not on an existing image element —
@@ -482,7 +471,7 @@ export function patchStyle(root, { projectId, groupId, patch } = {}) {
 // Refs (decision 3) = the card's member IMAGE elements (`groupId === cardId`, visible only),
 // resolved to abs paths at generate time — never the group's frame w/h (decision 4: never
 // read here). `recipe.style_ref`, when set, resolves to a STYLE CARD group in this project
-// (R1 increment 3): its prompt is APPENDED to the recipe prompt and its ref image (if any) is
+// (R1): its prompt is APPENDED to the recipe prompt and its ref image (if any) is
 // attached ALONGSIDE the recipe card's own member refs, last — see resolveStyleMix below.
 // Example images (the style card's non-ref members) never travel (design R1).
 //
@@ -492,7 +481,7 @@ export function patchStyle(root, { projectId, groupId, patch } = {}) {
 // gap); a second result (engine="both") stacks BELOW the first (16px gap).
 //
 // Engine (R2/R3): "codex" (default) -> one generation; "gemini" -> one, refs plumbed through
-// exactly like codex (agy ref support is VERIFIED — T0251, 2026-07-03; the .seen.txt
+// exactly like codex (agy ref support is verified; the .seen.txt
 // silent-divergence guard lives in tools/recipe_generate.mjs's generateImageGemini, not here);
 // "both" -> runs BOTH engines with the SAME refPaths, mints TWO elements ("<card> codex" /
 // "<card> agy"), one journal entry for the pair, and allows PARTIAL success (one engine
@@ -505,7 +494,7 @@ export const MAX_RECIPE_REFS = 5; // generate_image.py --input-image cap (resear
 // agy/Antigravity CLI is what actually runs behind the "gemini" engine choice, R2).
 export const RECIPE_ENGINE_SUFFIX = { codex: "codex", gemini: "agy" };
 
-// Provenance truth (lead, 2026-07-07, "без техдолга"): params_snapshot/tool_runs record ONLY
+// Provenance truth: params_snapshot/tool_runs record ONLY
 // the params the engine that ran actually consumed (ENGINE_PARAMS_USED — the generator seam's
 // own contract, owned next to the command builders in tools/recipe_generate.mjs) plus the
 // caller-named CANVAS-level params that genuinely shaped the run regardless of engine
@@ -523,7 +512,7 @@ export function snapshotParamsForEngine(engine, params, extraKeys = []) {
   return out;
 }
 
-// Resolve the text a generate call actually sends: `expanded` (increment 3's Expand-prompt
+// Resolve the text a generate call actually sends: `expanded` (the Expand-prompt
 // output) when present AND enabled, else the base `prompt` — trimmed either way. Returns ""
 // on an all-whitespace/missing value so the caller's emptiness check is a single truthiness
 // test.
@@ -551,12 +540,11 @@ export async function generateFromRecipe(root, { projectId, groupId, generators,
   const recipe = card.recipe;
   const cardLabel = card.name || groupId;
 
-  // T0332 v2 (contracts/recipe-pack.md): recipe.pack turns Generate into a
+  // recipe.pack (contracts/recipe-pack.md) turns Generate into a
   // SHEET-GENERATION run instead of a single mint — see generatePackSheets below (defined
   // alongside packPreview, which shares its config-assembly helper, buildPackConfig).
   // `runGroupId`/`sheetSlug` are pack-only options (resume / force-regen-one-sheet); the
-  // single-image branch below never reads them. Everything from here down this function is
-  // the ORIGINAL single-image branch, UNCHANGED by this increment.
+  // single-image branch below never reads them.
   if (recipe.pack) {
     return generatePackSheets(root, { projectId, groupId, generators, runGroupId, sheetSlug, before, card, recipe, cardLabel, startedAt, noLock });
   }
@@ -575,7 +563,7 @@ export async function generateFromRecipe(root, { projectId, groupId, generators,
   const refPaths = members.map((el) => resolveProjectFile(root, projectId, el.src));
   const refSrcs = members.map((el) => el.src);
 
-  // R1 increment 3: style mixing. `recipe.style_ref`, when set, MUST resolve to a style-card
+  // Style mixing (R1). `recipe.style_ref`, when set, MUST resolve to a style-card
   // group in THIS project (patchRecipe already enforces this on write, but a hand-edited
   // project.json is still possible — loud here too, defensively). A style card with a prompt
   // but ref===null is valid (prompt-only style: append text, attach no extra image). A SET
@@ -613,7 +601,7 @@ export async function generateFromRecipe(root, { projectId, groupId, generators,
     // is the only way to reach this. Loud, not a silent "codex" coercion.
     throw new Error(`recipe card "${cardLabel}" (${groupId}) has an invalid engine: ${JSON.stringify(requestedEngine)}`);
   }
-  // R2/R3 ref rule: agy ref support is VERIFIED (T0251, 2026-07-03) — engine="gemini" and
+  // R2/R3 ref rule: agy ref support is verified — engine="gemini" and
   // engine="both" both forward refPaths to the gemini generator exactly like codex always
   // has; the silent-divergence guard (agy can generate from text alone and exit 0 without
   // reading a ref) lives in tools/recipe_generate.mjs's generateImageGemini/verifyAgyRefProof,
@@ -647,8 +635,8 @@ export async function generateFromRecipe(root, { projectId, groupId, generators,
   }
 
   // Re-read to avoid clobbering a concurrent edit (mirrors alphaDualPlateGenerate's re-read
-  // before the final mint) — generation above may have taken minutes. Locked (T0254 Tier 1
-  // #1) around just this final critical section (re-read through commit): the slow codex/
+  // before the final mint) — generation above may have taken minutes. Locked
+  // around just this final critical section (re-read through commit): the slow codex/
   // agy calls already ran OUTSIDE it above, so a multi-minute generate never blocks other
   // mutations on this project — see withProjectLock's doc in store.mjs. refuseIfHeadMoved
   // runs BEFORE the storeAddImage loop below (not just at commitMutation time) — see
@@ -765,8 +753,8 @@ export async function generateFromRecipe(root, { projectId, groupId, generators,
   return { project, elements, group, failed, run };
 }
 
-// ---- expandRecipePrompt (T0239 increment 4: Expand-prompt, the codex TEXT half of the
-// prompt-assist seam) ------------------------------------------------------------------
+// ---- expandRecipePrompt (Expand-prompt, the codex TEXT half of the prompt-assist
+// seam) --------------------------------------------------------------------------------
 //
 // The Recipe inspector's "Expand prompt" button / `recipe-expand` CLI verb / POST
 // .../recipe-cards/<gid>/expand route. Reads the card's short `recipe.prompt`, resolves an
@@ -774,7 +762,7 @@ export async function generateFromRecipe(root, { projectId, groupId, generators,
 // generateFromRecipe's style-mixing section uses), calls the injectable
 // `assistant.expand` (default tools/prompt_assist.mjs's expandPrompt) BEFORE any write (the
 // slow codex call runs OUTSIDE the journal, mirrors alphaDualPlateGenerate's own shape),
-// then ONE commitMutation writes `recipe.expanded`. The lead edits the result himself in the
+// then ONE commitMutation writes `recipe.expanded`. The user edits the result in the
 // Expanded textarea/large-editor modal, or discards it back to null (patchRecipe); Generate
 // already resolves which text to send via resolveRecipePromptText (unchanged by this op —
 // `use_expanded && expanded ? expanded : prompt`). Loud on a non-card group, an empty
@@ -819,7 +807,7 @@ export async function expandRecipePrompt(root, { projectId, groupId, assistant }
 
   // Re-read to avoid clobbering a concurrent edit (mirrors generateFromRecipe/
   // alphaDualPlateGenerate — the codex call above may have taken real time). Locked
-  // (T0254 Tier 1 #1) around just this final critical section — the slow codex call
+  // around just this final critical section — the slow codex call
   // above already ran OUTSIDE the lock, so a multi-minute expand never blocks other
   // mutations on this project; see withProjectLock's doc in store.mjs. A concurrent
   // edit that landed during the codex call is caught HERE, loud (HEAD_CONFLICT), BEFORE
@@ -847,55 +835,41 @@ export async function expandRecipePrompt(root, { projectId, groupId, assistant }
   return { project, group, expanded };
 }
 
-// ---- pack mode (T0332 v2: contracts/recipe-pack.md — lead decision "Слить"/
-// "Merge") -------------------------------------------------------------------------------
+// ---- pack mode (contracts/recipe-pack.md) ----------------------------------------------------
 //
 // `recipe.pack`, when non-null, turns Generate into a SHEET GENERATION run instead of a
 // single mint: the SAME recipe.prompt (subject template) + wildcard axes + one "vary" axis
-// that fills a grid of cells per sheet (build-spec §Принцип). There is no third card type, no
+// that fills a grid of cells per sheet. There is no third card type, no
 // new element type, no new UI surface — every recipe widget (chrome/chip, layers panel,
 // inspectorSig, export-filter, paste-remap) already works for `group.recipe`; pack mode just
 // rides inside it. Prompt EXPANSION is not reimplemented here a second time:
-// `.codex/skills/nt-asset-image-generation/scripts/expand_jobs.py` is the ONE expander (T0330,
-// proven on the swords pilot) — this file only assembles its flat JSON config and calls it
+// `.codex/skills/nt-asset-image-generation/scripts/expand_jobs.py` is the ONE expander —
+// this file only assembles its flat JSON config and calls it
 // through the shared warm-worker bridge (runToolPython), the same seam every other canvas
 // Python tool in this file uses. "One system" invariant: style/refs go through the SAME
 // resolve the single-image branch uses (recipe.style_ref's prompt as `style_prefix`, its ref
-// image travels as a generation ref exactly like the single-image branch) — the lead's
-// requirement that a style card's ref image work in packs is satisfied BY CONSTRUCTION, not a
-// separate code path.
+// image travels as a generation ref exactly like the single-image branch), so a style card's
+// ref image works in packs by construction, not through a separate code path.
 //
-// This is a TRANSPLANT, not a reimplementation: the build-spec's earlier v1 (a separate
-// pack-card TYPE, dual-reviewed, implemented, then superseded by the lead's merge decision)
-// proved the mechanics — normalizePackPatch's per-field rules -> normalizeRecipePack below
-// (axes/vary/grid/max_jobs, byte-for-byte the same validation); expandPack -> packPreview below
-// (reading recipe.* instead of a separate card's own `pack.*`; the old "picture is not sent"
-// warning is DELETED — the picture IS sent in the generate branch, see the "One system" note
-// above — replaced with an info flag, `style_ref_image`). `recipe.pack` itself is SLIM (v1,
-// axes, vary, grid, max_jobs only) — a first review draft put background/candidates inside it
-// too, but that was superseded by a SECOND lead decision (2026-07-07, on top of the
-// focus-review): rather than duplicate a background/candidate-count concept the recipe already
-// half-has (`params.bg_key`/`params.n_candidates`, previously write-once-at-creation, dead
-// weight since patchRecipe never touched `params` at all), `params` itself is UNFROZEN for
-// exactly those two fields (plus size/quality) — see normalizeRecipePatch's own `params`
-// handling. `subject_template`/`style_ref` are likewise NOT part of `recipe.pack` — they were
-// never duplicated in the first place, recipe's own `prompt`/`style_ref` cover them.
+// `recipe.pack` is SLIM (v1, axes, vary, grid, max_jobs only): background and candidate count
+// come from `recipe.params.bg_key`/`n_candidates` (patchable for that reason, plus
+// size/quality), and the subject template and style come from recipe's own `prompt`/`style_ref`.
 
 export const PACK_KNOWN_FIELDS = ["axes", "vary", "grid", "max_jobs"]; // `v` is a stamped constant
 // (like recipe's own top-level `v`) — never a patchable field.
 
 // Validate + normalize a FULL (non-null) `recipe.pack` value — NOT a partial patch.
-// normalizeRecipePatch's `pack` field REPLACES `recipe.pack` WHOLESALE (build-spec: "patch
-// ЗАМЕНЯЕТ pack целиком" — recipe itself only merges shallow, see patchRecipe's
+// normalizeRecipePatch's `pack` field REPLACES `recipe.pack` WHOLESALE (recipe itself only
+// merges shallow, see patchRecipe's
 // `{...group.recipe, ...resolved}`), so every one of these four fields must be present in
 // full; a caller that only wants to tweak ONE field (cli.mjs's recipe-set, a future UI) is
 // responsible for reading the project's CURRENT recipe.pack first and merging its own change
 // on top BEFORE calling patchRecipe — a CLI/UI convenience, this op itself never merges onto
 // the stored value (missing a field here is a loud error, not a silent carry-forward from the
-// old blob). Field-level rules transplanted verbatim from phase A's normalizePackPatch: axes
+// old blob). Field rules: axes
 // (object of axisName -> non-empty array of non-empty strings, insertion order preserved for
 // expand_jobs.py's own cartesian-product order); grid ([rows, cols] integers in 1..3); max_jobs
-// (a positive integer). Unknown keys (including phase A's now-removed subject_template/
+// (a positive integer). Unknown keys (including subject_template/
 // style_ref/params/background/candidates) are a loud error. Throws before any write.
 export function normalizeRecipePack(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -948,8 +922,7 @@ export function normalizeRecipePack(value) {
 // bg_key -> expand_jobs.py's `background` enum — pack mode's own narrower pairing on top of
 // `params.bg_key`'s generic hex validation (normalizeRecipePatch accepts ANY hex there; this
 // mapping is where "must be exactly the magenta or green key" is actually enforced, loudly, at
-// preview/generate time — build-spec: "иной hex — громкая ошибка в packPreview/pack-ветке
-// generate, НЕ на patch-time"). Keys are lowercase to match hexColor's own normalization.
+// preview/generate time, not on patch). Keys are lowercase to match hexColor's own normalization.
 export const BG_KEY_BACKGROUND = { "#ff00ff": "magenta", "#00ff00": "green" };
 
 // Path-safe slug (mirrors expand_jobs.py's own `slugify`, JS-side, for the config's `pack`
@@ -965,27 +938,25 @@ export function slugifyPackName(value, fallback = "pack") {
   return (text || fallback).slice(0, 80);
 }
 
-// The ONE expander (T0330) — never reimplemented on the canvas side. Path is relative to the
+// The ONE expander — never reimplemented on the canvas side. Path is relative to the
 // repo root, exactly like every other runToolPython call in this file.
 export const PACK_EXPANDER_SCRIPT = ".codex/skills/nt-asset-image-generation/scripts/expand_jobs.py";
 
-// Shared pack-mode config assembly (T0332 v2 build-spec §3: "экспандер вызывается СВЕЖИМ" for
-// BOTH packPreview and generateFromRecipe's pack branch — extracted here so the two paths can
-// never disagree on what recipe.* maps to expand_jobs.py's flat config; the build-spec's own
-// config-assembly table lives in exactly ONE place, this function). Assembles `subject_template`
+// Shared pack-mode config assembly: the expander runs fresh for BOTH packPreview and
+// generateFromRecipe's pack branch, and this is the one place that maps recipe.* to
+// expand_jobs.py's flat config, so the two paths never disagree. Assembles `subject_template`
 // = `recipe.prompt` VERBATIM — NEVER resolveRecipePromptText/`expanded` (pack mode ignores
 // Expand-prompt entirely, by design: a stale/hand-edited `expanded` string must never silently
-// leak into an axes-driven sheet the lead did not review); `style_prefix` = a style card's
+// leak into an axes-driven sheet nobody reviewed); `style_prefix` = a style card's
 // prompt, verbatim, "" when `style_ref` is null (unlike the single-image branch, pack mode never
 // appends "Style: ..." — that framing is the single-image branch's alone); `axes`/`vary`/`grid`/
 // `max_jobs` from `recipe.pack`; `background` DERIVED from `recipe.params.bg_key` via
 // BG_KEY_BACKGROUND (loud if it is not EXACTLY the magenta/green pair — bg_key itself is generic
 // hex at patch-time, this is where the pack-specific pairing is actually enforced) and
 // `candidates` from `recipe.params.n_candidates`; `gen` (size/quality/model) is `recipe.params`
-// wholesale. Every RECIPE_ENGINES value is legal here — codex, gemini/agy (grid adherence
-// smoke-checked 2026-07-07), and "both" (lead decision 2026-07-07: compare mode on packs —
-// every sheet generates on BOTH engines at 2x the paid calls, sheet identity = (sheet_axes,
-// engine); see generatePackSheets). Only a hand-edited unknown engine is loud (defensive,
+// wholesale. Every RECIPE_ENGINES value is legal here — codex, gemini/agy, and "both" (compare
+// mode on packs — every sheet generates on BOTH engines at 2x the paid calls, sheet identity =
+// (sheet_axes, engine); see generatePackSheets). Only a hand-edited unknown engine is loud (defensive,
 // checked HERE, i.e. in both packPreview and the generate pack branch, never at patch-time,
 // since a cross-field refusal at patch-time would depend on edit order) and
 // on a SET `style_ref` that doesn't resolve to a real style-card group (defensive re-check;
@@ -995,8 +966,8 @@ export const PACK_EXPANDER_SCRIPT = ".codex/skills/nt-asset-image-generation/scr
 // goes through the codex-seam directly, never gen_batch.py). Does not call the expander itself
 // (no filesystem/subprocess work) — pure assembly + validation, so it never needs a workDir.
 // Returns `{ config, styleRefImage, styleSnapshot }`: `styleRefImage` is an INFO flag (the style
-// card's ref image IS sent as a generation ref in the pack branch, never phase A's old
-// "not sent" warning); `styleSnapshot`, present only when style_ref is set, mirrors the
+// card's ref image IS sent as a generation ref in the pack branch);
+// `styleSnapshot`, present only when style_ref is set, mirrors the
 // single-image branch's own `{cardId, name, prompt}` shape for meta.pack's style_snapshot parity.
 export function buildPackConfig(project, card) {
   const recipe = card.recipe;
@@ -1004,8 +975,7 @@ export function buildPackConfig(project, card) {
   if (!RECIPE_ENGINES.has(recipe.engine)) {
     // Defensive only (mirrors the single-image branch's own check) — patchRecipe validates
     // engine on write; a hand-edited project.json is the only way to reach this. "both" IS
-    // legal for packs (lead, 2026-07-07: «почему если я выбрал значит мне это нужно» — cost
-    // is the lead's call): every sheet generates on BOTH engines, identity = (sheet_axes,
+    // legal for packs: every sheet generates on BOTH engines, identity = (sheet_axes,
     // engine) — see generatePackSheets.
     throw new Error(`recipe card "${cardLabel}" (${card.id}) has an invalid engine: ${JSON.stringify(recipe.engine)}`);
   }
@@ -1057,8 +1027,8 @@ export function buildPackConfig(project, card) {
 }
 
 // packPreview: an EPHEMERAL preview, not a mutation — no commitMutation, no journal entry, no
-// write to the card at all (build-spec: "экспандер чист -> превью полностью деривативно от
-// блоба"). Config assembly + engine/bg_key/candidates/style_ref validation is shared with
+// write to the card at all (the expander is pure, so the preview is entirely derived from the
+// blob). Config assembly + engine/bg_key/candidates/style_ref validation is shared with
 // generateFromRecipe's pack branch via buildPackConfig above; this function only adds its OWN
 // `out_dir` (an ephemeral tmp dir, torn down before returning) and strips the expander's raw
 // job objects down to `{name, prompt, cells}` (job.out/job.input_image are dead fields on the
@@ -1102,7 +1072,7 @@ export async function packPreview(root, { projectId, groupId } = {}) {
 
     const jobs = JSON.parse(readFileSync(jobsPath, "utf8"));
     // expand_jobs.py's own jobs.json is a FLAT list (sheets * candidates); "sheets" for the
-    // lead's readout is the sheet count alone (matches the expander's own stdout summary,
+    // preview's readout is the sheet count alone (matches the expander's own stdout summary,
     // `_summary`'s `len(jobs) // candidates`), not the raw job count.
     const sheets = config.candidates > 0 ? Math.round(jobs.length / config.candidates) : jobs.length;
     return {
@@ -1115,7 +1085,7 @@ export async function packPreview(root, { projectId, groupId } = {}) {
   }
 }
 
-// The big-axis-only identity of a job (build-spec's `sheet_axes`): every cell in job.cells
+// The big-axis-only identity of a job (`sheet_axes`): every cell in job.cells
 // shares the same big-axis values — only `vary` differs per cell (expand_jobs.py's own
 // row-major fill, see its `cells` comprehension) — so cells[0]'s axes minus the vary key IS
 // the sheet identity RESUME/`--sheet` key off of. Pure, no I/O.
@@ -1136,26 +1106,23 @@ export function axesEqual(a, b) {
   return keysA.every((key, index) => key === keysB[index] && a[key] === b[keysB[index]]);
 }
 
-// Deep-review поправка (build-spec's "Поправка по deep-ревью", 2026-07-07): the artifacts a
-// forced `--sheet` regen REPLACES, scoped to `runGroupId` ONLY (build-spec: "продвинутые за
-// пределы run-группы копии не затрагиваются" — a promoted/copied cut living outside the run
-// group is untouched even though its `meta.pack.sheet_element_id` still points at the old
-// sheet). Two kinds of artifact fall out of one lookup:
+// The artifacts a forced `--sheet` regen REPLACES, scoped to `runGroupId` ONLY: a
+// promoted/copied cut living outside the run group is untouched even though its
+// `meta.pack.sheet_element_id` still points at the old sheet. Two kinds of artifact fall out of
+// one lookup:
 //   - the prior sheet element(s) themselves — this card's sheets inside `runGroupId` whose
 //     `meta.pack.sheet_axes` matches the forced job's sheet_axes (axesEqual — the SAME key the
 //     RESUME dedup check above already uses);
 //   - each such sheet's own slice subgroup, if packSlice already cut it. A slice subgroup
-//     carries no meta of its own — sliceRegions mints it bare, name + parentId only (its own
-//     doc comment, ~4809-4836) — so the durable link back to the ORIGINATING sheet lives on
-//     the subgroup's CHILD cut elements' `meta.pack.sheet_element_id` (packSlice's own
-//     perRegionMeta assembly, ~4986-4988: `{pack: {cardId, sheet_element_id: sheet.id, cell,
-//     axes}}`). A cut still living directly in the run group with no wrapper (T0246's
-//     single-crop edge case, sliceRegions ~4860-4863) has no subgroup to remove, but the lone
+//     carries no meta of its own — sliceRegions mints it bare, name + parentId only — so the
+//     durable link back to the ORIGINATING sheet lives on the subgroup's CHILD cut elements'
+//     `meta.pack.sheet_element_id` (packSlice's perRegionMeta assembly: `{pack: {cardId,
+//     sheet_element_id: sheet.id, cell, axes}}`). A cut living directly in the run group with no
+//     wrapper (sliceRegions' single-crop edge case) has no subgroup to remove, but the lone
 //     cut is still this sheet's own artifact and is removed too. Only cuts/subgroups CURRENTLY
 //     inside `runGroupId`'s scope qualify (`cut.groupId === runGroupId` directly, or a group
 //     whose `parentId === runGroupId`) — a cut (or its group) moved out of that scope keeps its
-//     meta.pack pointer but falls outside this walk, so it survives untouched, matching the
-//     build-spec's "copy placed outside the run group survives".
+//     meta.pack pointer but falls outside this walk, so it survives untouched.
 export function findForcedSheetReplacementTargets(project, runGroupId, cardId, jobSheetAxes, engine) {
   const elements = project.elements || [];
   const groups = groupsOf(project);
@@ -1177,7 +1144,7 @@ export function findForcedSheetReplacementTargets(project, runGroupId, cardId, j
     const cuts = elements.filter((el) => el.meta && el.meta.pack && el.meta.pack.sheet_element_id === oldSheet.id);
     for (const cut of cuts) {
       if (cut.groupId === runGroupId) {
-        elementIds.add(cut.id); // T0246 single-crop edge case: no wrapper — the lone cut IS in-scope
+        elementIds.add(cut.id); // single-crop edge case: no wrapper — the lone cut IS in-scope
         continue;
       }
       const cutGroup = cut.groupId ? groups.find((g) => g.id === cut.groupId) : null;
@@ -1192,10 +1159,10 @@ export function findForcedSheetReplacementTargets(project, runGroupId, cardId, j
   return { elementIds, groupIds };
 }
 
-// One per-sheet commit (build-spec §3): optionally mints the run GROUP (first successful sheet
+// One per-sheet commit: optionally mints the run GROUP (first successful sheet
 // of a fresh run only) + an image element (`mintPayload` present), always updates
-// `recipe.last_run` to the CURRENT cumulative verdict/failed[] ("обновляется ПОСЛЕ КАЖДОГО
-// листа" — an unattended agent watching the project sees partial progress even mid-run), and
+// `recipe.last_run` to the CURRENT cumulative verdict/failed[] (after every sheet, so
+// an unattended agent watching the project sees partial progress even mid-run), and
 // appends ONE tool_runs summary entry when `isLast` (parity with the single-image branch's own
 // one-entry-per-call tool_runs write — never one per sheet). `sheetBefore` is the snapshot taken
 // right before whatever (possibly slow, possibly skipped) work preceded THIS sheet only —
@@ -1221,7 +1188,7 @@ export async function commitPackSheetOutcome(root, projectId, {
     if (mintPayload) {
       if (!targetGroupId) {
         // First successful sheet of a fresh run mints the result-group RIGHT of the card
-        // (build-spec: "первый лист минтит result-группу рядом с картой"), carrying the
+        // (the first sheet creates the group beside the card), carrying the
         // pack_run PROVENANCE marker (resolve --run, gate the Slice-pack button — no export
         // role, that is `group.screen`'s alone). Name: "<style card name | 'no-style'>/<vary>
         // <ts>" — several runs stay distinguishable without digging through meta.
@@ -1247,7 +1214,7 @@ export async function commitPackSheetOutcome(root, projectId, {
       }
 
       if (forced) {
-        // Deep-review поправка: REPLACE, not duplicate — drop the prior sheet(s) sharing this
+        // REPLACE, not duplicate — drop the prior sheet(s) sharing this
         // job's sheet_axes (and their own slice subgroup, if already cut) from the run group,
         // in this SAME commit, right before minting the fresh sheet below. See
         // findForcedSheetReplacementTargets's own doc comment for the identification rule.
@@ -1337,7 +1304,7 @@ export async function commitPackSheetOutcome(root, projectId, {
   });
 }
 
-// generateFromRecipe's pack branch (T0332 v2 build-spec §3): `recipe.pack` set -> generate the
+// generateFromRecipe's pack branch: `recipe.pack` set -> generate the
 // expander's flat job list as a SEQUENCE of sheets instead of one single mint. Loud, upfront,
 // BEFORE any generation call: the engine gate + bg_key/candidates/style_ref validation
 // (buildPackConfig, shared with packPreview), the ref-count cap (MAX_RECIPE_REFS, shared with
@@ -1345,8 +1312,8 @@ export async function commitPackSheetOutcome(root, projectId, {
 // that doesn't match any expanded job. Refs (member images + the style card's ref image, when
 // set) are resolved ONCE here — the SAME resolve the single-image branch uses — and travel to
 // EVERY sheet's generation call unchanged. The expander is invoked FRESH (its own ephemeral tmp
-// dir, torn down before generation even starts) — never packPreview's, and never stale: build-
-// spec "никакого стейла по построению". Sheets generate SEQUENTIALLY via the card's own engine
+// dir, torn down before generation even starts) — never packPreview's, so it cannot be stale.
+// Sheets generate SEQUENTIALLY via the card's own engine
 // seam (`generators` injection respected, exactly like the single-image branch); each finished sheet
 // mints under its OWN short commit (commitPackSheetOutcome) as soon as it lands, so a crash on
 // sheet 3 never loses sheets 1-2 and per-sheet HEAD_CONFLICT tolerance never voids the whole
@@ -1354,15 +1321,15 @@ export async function commitPackSheetOutcome(root, projectId, {
 // failed" throw) — failures land in `failed`/`recipe.last_run.failed` instead (each row naming
 // its sheet_axes AND engine), since a partial pack run is a normal, resumable outcome, not an
 // all-or-nothing gesture. The generator(s) are the card's OWN recipe.engine — codex, gemini, or
-// "both" (fan every job out to both engines, 2x the paid calls — lead decision 2026-07-07) —
+// "both" (fan every job out to both engines, 2x the paid calls) —
 // same `{prompt, refPaths, params}` seam as the single-image branch; each sheet records the
 // engine that ACTUALLY generated it in meta.pack, and sheet identity everywhere (resume dedup,
 // forced replace) is the (sheet_axes, engine) pair, legacy engineless sheets counting as codex.
 export async function generatePackSheets(root, { projectId, groupId, generators, runGroupId, sheetSlug, before, card, recipe, cardLabel, startedAt, noLock = false }) {
   const { config: baseConfig, styleSnapshot } = buildPackConfig(before, card);
 
-  // opts.sheetSlug WITHOUT an explicit opts.runGroupId (deep-review поправка, 2026-07-07): a
-  // silent new-group fork is forbidden — "принудительный реген" only ever means "into an
+  // opts.sheetSlug WITHOUT an explicit opts.runGroupId: a
+  // silent new-group fork is forbidden — a forced regen only ever means "into an
   // EXISTING pack run", so resolve `recipe.last_run.run_group_id` here, loud if there is none
   // (a forced regen with nowhere to land is a caller mistake, not "start a fresh run of one").
   // An explicit opts.runGroupId always wins over this resolution.
@@ -1393,7 +1360,7 @@ export async function generatePackSheets(root, { projectId, groupId, generators,
     }
   }
 
-  // Refs (build-spec: "референсы = те же refPaths, что собрала бы одиночная ветка") — resolved
+  // Refs are the same set the single-image branch would collect — resolved
   // ONCE, before the sheet loop, exactly like the single-image branch's own members + style-ref-
   // image resolution (never re-resolved per sheet).
   const members = recipeCardMembers(before, groupId);
@@ -1419,7 +1386,7 @@ export async function generatePackSheets(root, { projectId, groupId, generators,
     }
   }
 
-  // Expand FRESH (build-spec: "пересобрать config и вызвать экспандер СВЕЖИМ") — a brand-new
+  // Expand FRESH (rebuild the config and call the expander again) — a brand-new
   // tmp workDir + config, never packPreview's (torn down before generation even starts here;
   // out_dir/job.out/job.input_image are dead fields on the canvas path either way).
   const generationOrigin = resolveGenerationOrigin(root, before, { noLock });
@@ -1438,8 +1405,8 @@ export async function generatePackSheets(root, { projectId, groupId, generators,
 
   const varyAxis = recipe.pack.vary;
 
-  // opts.sheetSlug (build-spec: "принудительный реген именно этого листа ... по имени/слагу
-  // джобы экспандера") — matches the expander's own job.name verbatim, the only stable,
+  // opts.sheetSlug (forced regen of this sheet) matches the expander's own job.name verbatim,
+  // the only stable,
   // human-legible identifier a caller could have copied off a prior run/preview. Forced jobs
   // NEVER skip (even when their sheet_axes already exist in the group) — that IS the point of
   // --sheet.
@@ -1459,12 +1426,12 @@ export async function generatePackSheets(root, { projectId, groupId, generators,
   // sheet's meta.pack.at, recipe.last_run.at, and the run group's name's <ts> all share it.
   const gens = { codex: generateImageCodex, gemini: generateImageGemini, ...(generators || {}) };
 
-  // The run's ATTEMPT engines: "both" (lead decision 2026-07-07) fans every job out to codex
-  // AND gemini — 2x the paid calls, the lead's explicit choice, exactly like the single-image
+  // The run's ATTEMPT engines: "both" fans every job out to codex
+  // AND gemini — 2x the paid calls, an explicit choice, exactly like the single-image
   // compare mode. The unit of everything below (dedup, forced replace, mint, failed[], result
   // rows) is a (job, engine) PAIR, never the bare job: sheet identity is (sheet_axes, engine).
-  // A sheet minted before engines were recorded (no meta.pack.engine, pre-2026-07-07) counts
-  // as codex — factually true, codex was the only pack engine then. Deliberate consequence:
+  // A sheet with no meta.pack.engine counts as codex (the only pack engine that wrote
+  // none). Deliberate consequence:
   // resuming --run after FLIPPING the card's engine regenerates every sheet on the new engine
   // (the old engine's sheets stay put) — that IS the cheap "get the agy versions side by side"
   // gesture, not double-billing: per-sheet skip lines still print for anything already landed.
@@ -1573,7 +1540,7 @@ export async function generatePackSheets(root, { projectId, groupId, generators,
   };
 }
 
-// ---- animation card (T0265 increment 1, video route) --------------------------
+// ---- animation card (video route) ---------------------------------------------
 //
 // An animation card is a GROUP carrying an additive `anim` object — the SAME "group + additive
 // blob" shape as a recipe/style card, not a new element type (see contracts/animation.md).
@@ -1581,21 +1548,21 @@ export async function generatePackSheets(root, { projectId, groupId, generators,
 // card's ordinary member IMAGE elements (assignToGroup / drag-in), ordered left-to-right by X
 // (§5); the card blob itself owns only the motion/profile/seed/matte/loop settings. Generate
 // mints a FLIPBOOK element (`element.flipbook`, §1.2) beside the card in its PARENT scope —
-// the per-frame RGBA matte sequence, editable frame-by-frame later (increment 2); the sprite
-// SHEET is a derived export (increment 2), never baked here. `updateProject` spreads `groups`
+// the per-frame RGBA matte sequence; the sprite
+// SHEET is a derived export, never baked here. `updateProject` spreads `groups`
 // verbatim (store.mjs), so `group.anim` round-trips through every snapshot/undo/redo/copy-paste
 // with zero store/tree changes, exactly like `recipe`/`style`.
 
 export const ANIM_PROFILES = new Set(["draft", "final"]); // WAN draft/final workflow choice
-// Matte TOOL choice (video/matte stage). Default "corridorkey" (lead decision, design open
-// question 1): soft glow/translucency; "key_matte" is the clean-licence opaque-sprite cutout.
+// Matte TOOL choice (video/matte stage). Default "corridorkey": soft glow/translucency;
+// "key_matte" is the clean-licence opaque-sprite cutout.
 export const ANIM_MATTES = new Set(["corridorkey", "key_matte"]);
 
-// Default anim blob for a freshly-minted card (design §1.1, schema ai_studio.canvas.anim_card.v1).
+// Default anim blob for a freshly-minted card (schema ai_studio.canvas.anim_card.v1).
 // `seed:null` = a fresh random seed on every Generate; `gen_fps:null` = the workflow's own fps.
 // `loop:true` -> the flipbook plays as a loop; `style_ref`/`accepted_ref` are reserved nullable
-// by-id pointers (style mixing = increment 4, Accept = increment 2); `columns`/`trim` feed the
-// derived sheet export (increment 2); `last_run` is written by generateAnimFromCard.
+// by-id pointers (style mixing and Accept); `columns`/`trim` feed the
+// derived sheet export; `last_run` is written by generateAnimFromCard.
 export function defaultAnim() {
   return {
     v: 1,
@@ -1707,7 +1674,7 @@ export const ANIM_CARD_MEMBER_PAD = 24;
 // memberId is a loud refusal (never a silent geometry fight). Refuses a member that is not an
 // image, is missing, or is already committed to another card (a member of a recipe/style/anim
 // card, or a claimed style ref — assignToGroup/applyStyleAutoRef claim refs on membership):
-// stealing it would silently strip the other card, so the lead duplicates the image first.
+// stealing it would silently strip the other card, so the user duplicates the image first.
 export function createAnimCard(root, { projectId, name, x, y, w, h, parentId, memberId } = {}) {
   if (!projectId) throw new Error("createAnimCard requires projectId");
   const startedAt = performance.now();
@@ -1925,7 +1892,7 @@ export async function generateAnimFromCard(root, { projectId, groupId, generator
   // generator omits meta.seed (a refusal-path fake) — such a run never persists.
   const resolvedSeed = Number.isFinite(Number(genMeta.seed)) ? Number(genMeta.seed) : anim.seed;
   const runDir = runResult.runDir ?? null;
-  const playMode = anim.loop ? "loop" : "once"; // ping-pong is increment 2
+  const playMode = anim.loop ? "loop" : "once"; // a card's boolean `loop` cannot select the player's "pingpong"
   const frameCount = framePaths.length;
 
   // Locked around ONLY the final import+commit — the multi-minute generate above ran OUTSIDE
@@ -2036,15 +2003,14 @@ export async function generateAnimFromCard(root, { projectId, groupId, generator
   return { project, element, group, run };
 }
 
-// ---- extractFromElement / promoteExtractedRecipe / promoteExtractedStyle (T0239
-// increment 4: the codex VISION half of the prompt-assist seam) -------------------------
+// ---- extractFromElement / promoteExtractedRecipe / promoteExtractedStyle (the codex
+// VISION half of the prompt-assist seam) --------------------------------------------
 //
-// FINAL shape (lead, 2026-07-03, supersedes two earlier drafts of this increment):
-// extraction is a SINGLE vision call that writes IMAGE META ONLY (`element.meta.extracted`)
+// Extraction is a SINGLE vision call that writes IMAGE META ONLY (`element.meta.extracted`)
 // — no card is minted by the vision call itself. Minting a card is a SEPARATE, CHEAP,
 // non-codex "promotion" gesture (promoteExtractedRecipe / promoteExtractedStyle) that just
-// re-slices the ALREADY-STORED `meta.extracted` blob, so the lead can extract ONCE and mint
-// as many recipe/style cards from the same extraction as he likes, at zero extra codex cost.
+// re-slices the ALREADY-STORED `meta.extracted` blob, so one extraction can mint
+// any number of recipe/style cards at zero extra codex cost.
 // extractFromElement mirrors alphaDualPlateGenerate's own shape for the call itself: the
 // slow external call runs BEFORE the single commitMutation ("generation outside the
 // journal, only the mint commits"); the two promotion ops are plain synchronous mutations
@@ -2054,10 +2020,10 @@ export async function generateAnimFromCard(root, { projectId, groupId, generator
 // into a recipe card's `style_ref` to reuse it across many generations); a promoted RECIPE
 // card's prompt is deliberately the SUBJECT-ONLY text (`prompt_subject`, not `prompt_full`)
 // so it composes cleanly with a separately-linked style card instead of doubling up style
-// wording. `prompt_full` (the complete, standalone, paste-elsewhere prompt — lead: "точный
-// промпт и уйти попробовать в другом месте") never lands in a card; it is a read/copy-only
-// row in the inspector. If the lead later links a style card into a promoted recipe card and
-// their style wording overlaps, that is his edit to make — neither op guards against it.
+// wording. `prompt_full` (the complete, standalone, paste-elsewhere prompt)
+// never lands in a card; it is a read/copy-only
+// row in the inspector. If the user later links a style card into a promoted recipe card and
+// their style wording overlaps, that is their edit to make — neither op guards against it.
 
 // The Extract button / `extract` CLI verb / POST .../elements/<eid>/extract route. Loud on a
 // non-image element. Calls the injectable `assistant.extract` (default
@@ -2106,7 +2072,7 @@ export async function extractFromElement(root, { projectId, elementId, assistant
 
   // Re-read to avoid clobbering a concurrent edit (mirrors generateFromRecipe/
   // alphaDualPlateGenerate — the vision call above may have taken real time). Locked
-  // (T0254 Tier 1 #1) around just this final critical section — see
+  // around just this final critical section — see
   // expandRecipePrompt's identical comment / withProjectLock's doc in store.mjs. The
   // refuseIfHeadMoved check runs BEFORE the write below (not just at commitMutation
   // time) for the same reason expandRecipePrompt's does — see its comment.
@@ -2159,8 +2125,7 @@ export function promoteExtractedRecipe(root, { projectId, elementId } = {}) {
 
   const groupId = `grp_${randomUUID().slice(0, 8)}`;
   const refElementId = `el_${randomUUID().slice(0, 8)}`;
-  // Fit-to-content (lead 2026-07-03: "карточкам при создании можно сразу сделать fit to
-  // content"): the frame hugs the copied image + padding instead of a fixed default size —
+  // Fit-to-content: the frame hugs the copied image + padding instead of a fixed default size —
   // a big source (e.g. 1254px) would otherwise overflow a 360x280 frame on every side.
   const cardBounds = {
     x: element.x,
@@ -2288,10 +2253,10 @@ export function promoteExtractedStyle(root, { projectId, elementId } = {}) {
   return { project, card, refElement };
 }
 
-// ---- animateElementFromText (T0264: the text->animation bridge) ----------------------------
+// ---- animateElementFromText (the text->animation bridge) -----------------------------------
 //
 // The Animation inspector's [Animate] input / `animate` CLI verb / POST .../elements/<eid>/animate
-// route. The lead selects art, types a description ("крылья медленно машут"), and the codex seam
+// route. The user selects art, types a description ("wings flap slowly"), and the codex seam
 // authors (or minimally patches) the element's `ai_studio.canvas.animation.v1` spec so the preview
 // can play it immediately. Slow-op shape copied from extractFromElement: the codex call runs BEFORE
 // any write, OUTSIDE the journal (mirrors alphaDualPlateGenerate — a multi-minute call must never

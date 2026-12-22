@@ -1,4 +1,4 @@
-// Chat context digest + per-project chat history store (T0242 increment 1).
+// Chat context digest + per-project chat history store.
 //
 // Two independent read/write surfaces, BOTH scoped under one project's own store dir
 // (never a shell-global chat dir) — the chat history belongs WITH the project it talks
@@ -124,7 +124,7 @@ export function formatSelectionRef(project, target) {
 // bounded by SELECTION size, never project size (design doc section 2). `selection` is an
 // array of targets in the shape formatSelectionRef expects (above); an empty/omitted
 // selection is valid ("act on the project as a whole"). `head` is the current journal head
-// (listHistory's own value — the T0234 `--expect-head` seed the driving contract points the
+// (listHistory's own value — the `--expect-head` seed the driving contract points the
 // agent at before any undo/redo/history-jump).
 export function buildChatContext(root, { projectId, selection, store } = {}) {
   if (!projectId) throw new Error("buildChatContext requires projectId");

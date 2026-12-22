@@ -1,4 +1,4 @@
-// Style card ops tests (T0239 increment 3). A style card is a GROUP carrying an additive
+// Style card ops tests. A style card is a GROUP carrying an additive
 // `style` object — the SAME "group + additive blob" shape as a recipe card (recipe.test.mjs
 // is the structural precedent this file mirrors throughout): name + prompt + exactly ONE ref
 // image (the only member SENT to generation) + any number of example members (eyes-only,
@@ -7,8 +7,7 @@
 // duplicateNodes), generateFromRecipe's style-mixing section, patchRecipe's tightened
 // style_ref validation, the buildNodesSpec copy/paste pin (tree.mjs itself is untouched —
 // group.style rides the existing deep clone for free), and CLI/API parity. Codex/agy NEVER
-// spawn in this suite — every generation test injects a fake `generators` map (the T0238/
-// T0239 contract).
+// spawn in this suite — every generation test injects a fake `generators` map.
 // Run: node --test ai_studio/assets/canvas/tests/style.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -365,7 +364,7 @@ test("applyStyleAutoRef (pasteNodes/duplicateNodes): pasting an image straight i
 });
 
 // ================================================================================
-// Pointer remap (T0239-3 bug fix): a pasted card's style.ref / recipe.style_ref is an id
+// Pointer remap: a pasted card's style.ref / recipe.style_ref is an id
 // POINTER, not placement — pasteNodes now remaps/nulls it instead of carrying a dangling
 // original id (tree.mjs keeps ids in the spec specifically so this remap is possible).
 // ================================================================================
@@ -492,7 +491,7 @@ test("pasteNodes pointer remap: a recipe card whose style_ref matches nothing in
 });
 
 // ================================================================================
-// generateFromRecipe — style mixing (R1 increment 3).
+// generateFromRecipe — style mixing.
 // ================================================================================
 
 test("generateFromRecipe: style mixing — effective prompt appends '\\n\\nStyle: <prompt>', refPaths append the style ref LAST, style_snapshot frozen, refs_snapshot includes it, EXAMPLE members never travel", async (t) => {
@@ -621,7 +620,7 @@ test("historyEntryLabel maps generateFromRecipe's style-mixed run the same as an
 });
 
 // ================================================================================
-// patchRecipe's tightened style_ref validation (T0239 increment 3).
+// patchRecipe's tightened style_ref validation.
 // ================================================================================
 
 test("patchRecipe: style_ref must be null or an existing style-card group id (T0239 increment 3 tightening)", (t) => {

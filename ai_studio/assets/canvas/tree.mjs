@@ -4,7 +4,7 @@
 // loads it statically over the /ai_studio/ route — paint order itself obeys tool
 // parity: ONE implementation, two clients.
 //
-// Model (lead's call — flat Defold-style, NO stored tree): project.elements[] and
+// Model (flat Defold-style, NO stored tree): project.elements[] and
 // project.groups[] are the source of truth; nesting is expressed by additive
 // optional fields — element.groupId (its parent group; absent/null = root) and
 // group.parentId (its parent group; absent/null = root). An optional numeric
@@ -28,15 +28,15 @@ function elementsArr(project) {
   return Array.isArray(project && project.elements) ? project.elements : [];
 }
 
-// ---- per-project derived-structure cache (T0253 F3) ----------------------------
+// ---- per-project derived-structure cache -------------------------------------
 //
 // groupMap/childrenOf/orderedChildren/subtreeGroupIds are read on every render frame,
 // every hitElement walk (mousemove), and every layersSignature refresh -- at a few
-// hundred elements spread over a few dozen groups this became the dominant per-frame
-// JS cost (T0253 measured 3.35ms just to WALK the tree at 800el/60groups, before a
-// single drawImage; superlinear -- 1000el/80groups nearly quadruples that). The lead
-// wants headroom for THOUSANDS of objects, so the walk itself must stop being
-// recomputed from scratch on every call.
+// hundred elements spread over a few dozen groups, walking the tree from scratch is the
+// dominant per-frame JS cost (3.35ms just to WALK it at 800el/60groups, before a
+// single drawImage; superlinear -- 1000el/80groups nearly quadruples that). The
+// target is headroom for THOUSANDS of objects, so the walk must not be
+// recomputed on every call.
 //
 // Design: memoize the STRUCTURAL indices (which ids exist, which scope each id
 // resolves to, the v1 array-index fallback, the group parent/child adjacency) keyed by
@@ -46,8 +46,8 @@ function elementsArr(project) {
 // anywhere (in particular, app.js's ingestProject needs NO change: swapping in a new
 // project object IS the invalidation).
 //
-// WHY identity-keyed caching is SAFE here (T0253 audit of every tree.mjs caller, node
-// AND site, before choosing this over a site-only wrapper):
+// WHY identity-keyed caching is SAFE here (audit of every tree.mjs caller, node
+// AND site):
 //  - Node (ops.mjs): every op reads `before` via store.readProjectFile -- a FRESH
 //    JSON.parse per call (store.mjs never keeps an in-memory project cache), and every
 //    write goes through updateProject, which re-parses and spreads into a NEW object.
@@ -63,8 +63,8 @@ function elementsArr(project) {
 //    a response in place). The ONLY in-place mutation of a LIVE project on the site is
 //    drag preview (`element.x =`/`.y =`/`.w =`/`.h =`/`.rotation =` in workspace.js) --
 //    geometry fields this cache never reads, so a mid-drag repaint still hits every
-//    cached index and only the drawImage placement (read straight off the live `ref`,
-//    same as before this change) moves.
+//    cached index and only the drawImage placement (read straight off the live `ref`)
+//    moves.
 //  - The one spot a non-geometry field IS mutated in place on a held reference
 //    (tests/tree.test.mjs's "ancestor toggled visible" case, `project.groups[0].visible
 //    = true` between two isNodeHidden calls) stays correct: this cache never memoizes
@@ -120,9 +120,9 @@ function elementIndexById(project) {
 }
 
 // Direct-child GROUP ids per parent scope (null = root), memoized per project. Backs
-// subtreeGroupIds below: the naive walk scanned ALL of groupsArr(project) per node
-// popped off the stack (O(G) per node, O(G^2) total for a subtree spanning most of the
-// project's groups -- T0253's measured 800el/60groups blowup traces straight to this).
+// subtreeGroupIds below: scanning ALL of groupsArr(project) per node
+// popped off the stack would be O(G) per node, O(G^2) total for a subtree spanning most
+// of the project's groups.
 // With the adjacency built ONCE, each stack-pop is an O(1) lookup instead.
 function childGroupsIndex(project, gmap) {
   const cache = cacheFor(project);
@@ -236,9 +236,9 @@ export function orderedChildren(project, scopeId) {
       keyOf = (node) => node.ref.order;
     } else {
       const gmap = groupMap(project);
-      // Memoized per project (elementIndexById), not rebuilt per scope -- this used to
+      // Memoized per project (elementIndexById), not rebuilt per scope -- rebuilding would
       // be an O(E) Map allocation on EVERY orderedChildren call in the v1-fallback
-      // branch, paid once per scope per frame (T0253's superlinear-with-groups finding).
+      // branch, paid once per scope per frame.
       const indexById = elementIndexById(project);
       keyOf = (node) => {
         if (node.kind === "element") return indexById.has(node.id) ? indexById.get(node.id) : 0;
@@ -403,7 +403,7 @@ export function wouldCycle(project, groupId, newParentId) {
   return subtreeGroupIds(project, groupId).has(newParentId);
 }
 
-// ---- rotation-aware geometry (T0232 increment 3a) ------------------------------
+// ---- rotation-aware geometry ---------------------------------------------------
 //
 // `element.rotation` is DEGREES CLOCKWISE ON SCREEN about the node's own box center
 // (x+w/2, y+h/2) — the one load-bearing convention the canvas (`ctx.rotate(+theta)`) and
@@ -470,7 +470,7 @@ export function isNodeTransformed(node) {
   return (Number(node.rotation) || 0) !== 0 || node.flipH === true || node.flipV === true;
 }
 
-// ---- align / distribute (T0232 increment 1) -----------------------------------
+// ---- align / distribute -------------------------------------------------------
 //
 // Pure target-position math for the inspector's Align row + the CLI/API nodes-align /
 // nodes-distribute verbs. Both compute [{nodeId, x, y}] ABSOLUTE top-lefts for only the
@@ -516,8 +516,8 @@ function resolveNode(project, nodeId) {
   return node;
 }
 
-// The ALIGN REFERENCE FRAME for a resolved node set (Figma-auto semantics — the lead's
-// call, T0232): 2+ nodes align to the UNION bounding box of the selection; EXACTLY 1 node
+// The ALIGN REFERENCE FRAME for a resolved node set (Figma-auto semantics):
+// 2+ nodes align to the UNION bounding box of the selection; EXACTLY 1 node
 // aligns to its PARENT GROUP's frame (the "center this widget inside the screen" case that
 // directly serves screen assembly); 1 node with no parent is a loud error (nothing to align
 // to). `reference` can force a mode: "selection" always wants the union bbox (2+ nodes — a
@@ -621,8 +621,7 @@ export function distributeMoves(project, nodeIds, axis) {
   return moves;
 }
 
-// ---- group subtree scale (T0271: lead override of T0232 Q2's shipped "frame-only"
-// default) --------------------------------------------------------------------------
+// ---- group subtree scale ------------------------------------------------------
 //
 // mapNodeBox/mapFontSize mirror site/viewport.mjs's mapItemBox/scaledFontSize EXACTLY
 // (same formulas) — reimplemented here rather than imported, because viewport.mjs imports
@@ -656,11 +655,11 @@ function mapFontSize(origFontSize, ratio, minSize = 1) {
 const SCALE_GROUP_MIN_SIZE = 1;
 
 // scaleGroupMoves(project, groupId, newFrame) -> [{kind:"group"|"element", id, x, y, w, h, fontSize?}]
-// The pure math behind the NEW default group-handle drag (T0271): scale the group's OWN
+// The pure math behind the default group-handle drag: scale the group's OWN
 // frame AND its FULL descendant closure (descendantsOf — nested subgroup frames AND every
 // element in the subtree) as one rigid block, mapping every node's box from the group's
 // CURRENT frame to `newFrame` by the SAME per-axis factors — a group-subtree scale IS a
-// block scale (T0232's multi-select mapItemBox path), just anchored on the group's own
+// block scale (the multi-select mapItemBox path), just anchored on the group's own
 // frame instead of a selection's AABB. The group's own patch is `newFrame` verbatim (the
 // caller's exact final drag frame); every descendant is `mapNodeBox`'d through it.
 //
@@ -670,7 +669,7 @@ const SCALE_GROUP_MIN_SIZE = 1;
 // (scaled by the mapping's `sy`, mirroring scaledFontSize) INSTEAD of `w`/`h`. Every other
 // node (image, note, nested group) gets its `x`/`y`/`w`/`h` box remapped and NOTHING else —
 // in particular a rotated element's `rotation` field is left completely untouched, exactly
-// like the existing multi-select block-scale path: T0232 never invented a subtree-rotation
+// like the existing multi-select block-scale path: there is no subtree-rotation
 // convention (a rotated child's ANGLE never changes in a block scale, only its box), and
 // this doesn't invent one either.
 //
@@ -727,7 +726,7 @@ export function scaleGroupMoves(project, groupId, newFrame) {
   return patches;
 }
 
-// ---- copy/paste node spec (T0227) --------------------------------------------
+// ---- copy/paste node spec -----------------------------------------------------
 //
 // The serialized shape a Ctrl+C snapshot / CLI nodes-duplicate builds and the paste
 // op (ops.pasteNodes) instantiates. PURE spec math, so the page and the agent capture
@@ -746,8 +745,8 @@ function taggedNode(project, nodeId) {
 
 // Serialize ONE node into a paste-spec entry: a deep clone of the stored record MINUS the
 // PLACEMENT keys the paste re-mints (groupId/parentId, order — a pasted node always lands
-// fresh into whatever scope/z-slot the paste call chooses). `id` is KEPT (T0239-3 fix, was
-// deleted before): pasteNodes always mints a FRESH id for every instantiated node regardless
+// fresh into whatever scope/z-slot the paste call chooses). `id` is KEPT: pasteNodes always
+// mints a FRESH id for every instantiated node regardless
 // (`{...def, id: fresh}` — the explicit id always wins the spread), so keeping the ORIGINAL
 // id here is purely additive — nothing downstream that reads a serialized node needs it. What
 // it buys: an id-carrying blob field (a style card's `style.ref`, a recipe card's

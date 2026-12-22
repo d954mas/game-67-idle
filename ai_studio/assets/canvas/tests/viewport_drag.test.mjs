@@ -1,8 +1,8 @@
-// T0236 world-anchored drag math: a move/pan drag stores its grab point in IMAGE (world)
+// World-anchored drag math: a move/pan drag stores its grab point in IMAGE (world)
 // space and re-derives the delta from the CURRENT pointer through the CURRENT viewport every
 // frame. The invariant this guards: a wheel-zoom in the MIDDLE of a drag keeps the grabbed
-// point exactly under the cursor (the old screen-anchor path re-interpreted the whole
-// accumulated delta at the new scale and drifted). Pure math, no DOM — runs in node.
+// point exactly under the cursor (a screen-anchored delta would be re-interpreted at the new
+// scale and drift). Pure math, no DOM — runs in node.
 //   node --test ai_studio/assets/canvas/tests/viewport_drag.test.mjs
 import { strict as assert } from "node:assert";
 import test from "node:test";

@@ -93,7 +93,7 @@ test("alphaCutout (auto) keys the whole element: alpha channel, transparent bg, 
   const ran = await runAlpha("auto");
   const { projectId, elementId, result, original } = ran;
 
-  // The cutout is a NEW element beside the source; the source is untouched (T0336 copy semantics).
+  // The cutout is a NEW element beside the source; the source is untouched (copy semantics).
   assert.notEqual(result.element.id, elementId, "result is a NEW element, not the source");
   assert.equal(result.element.assetStatus, "quarantine", "derived cutouts re-enter review in quarantine");
   const afterProj = getProject(REPO_ROOT, projectId);
@@ -142,7 +142,7 @@ test("alphaCutout is ONE journal entry: undo removes the copy (source untouched)
   assert.equal(redoneCopy.src, result.element.src);
 });
 
-// ---- batch (T0230: multi-selection, ONE journal entry / undo) -----------------
+// ---- batch (multi-selection, ONE journal entry / undo) ------------------------
 
 test("alphaCutout batch (elementIds) mints 2 copies in ONE journal entry; one undo removes both, sources untouched", async (t) => {
   tempProjects(t);
@@ -200,7 +200,7 @@ test("alphaCutout (regions) keys ONLY inside the region; outside stays untouched
   // and the far magenta corner sit OUTSIDE the region and must stay original + opaque.
   const ran = await runAlpha("matte", [{ id: "r1", rect: [4, 4, 28, 28] }]);
   const { projectId, elementId, result, original } = ran;
-  // The cut lives on the NEW copy element; the source is byte-identical (T0336).
+  // The cut lives on the NEW copy element; the source is byte-identical.
   assert.deepEqual(getProject(REPO_ROOT, projectId).elements.find((el) => el.id === elementId), original, "source untouched");
   assert.equal(result.element.meta.alpha.parentElementId, elementId, "copy links back to the source");
   const png = decodePng(readFileSync(resolveProjectFile(REPO_ROOT, projectId, result.element.src)));
@@ -399,11 +399,11 @@ test("alpha API and CLI both drive elementIds batches, one journal entry each (p
   assert.equal(getProject(REPO_ROOT, project.id).history_seq, seqBeforeCli + 1, "CLI batch is one journal entry too");
 });
 
-// ---- corridorkey (T0261: neural GREEN-screen matte; T0262: magenta shim + regions) ----
+// ---- corridorkey (neural GREEN-screen matte; magenta shim + regions) -----------
 //
 // The real path spends a ~13-16s cold GPU model load per call, so the suite NEVER runs it: the
-// CK inference is an injectable seam (`corridorKey` on the op — the alphaDualPlateGenerate
-// `generator` precedent) that tests fake, and the pure green/magenta classifiers are unit-tested
+// CK inference is an injectable seam (`corridorKey` on the op, like alphaDualPlateGenerate's
+// `generator`) that tests fake, and the pure green/magenta classifiers are unit-tested
 // directly. ONE live GPU smoke exists OUT of the suite (tests/live/ck_smoke.mjs), covering both
 // the native-green and magenta-shim paths.
 
@@ -474,7 +474,7 @@ test("corridorkey green classifier: isCorridorKeyGreenKey accepts green, rejects
   assert.equal(isCorridorKeyGreenKey([]), false, "malformed key -> not green");
 });
 
-// Magenta classifier truth table (T0262) — mirrors trick_run.py's magenta_hint dominance rule
+// Magenta classifier truth table — mirrors trick_run.py's magenta_hint dominance rule
 // EXACTLY (min(r,b) - g > 40 AND min(r,b) > 110), the mirror image of the green rule above.
 test("corridorkey magenta classifier: isCorridorKeyMagentaKey accepts magenta, rejects green/neutral/blue/dim/insufficient-dominance", () => {
   assert.equal(isCorridorKeyMagentaKey([255, 0, 255]), true, "pure magenta screen");
@@ -523,7 +523,7 @@ test("corridorkey (faked GPU run) mints a copy + records provenance/timings; ONE
 
   const result = await alphaCutout(REPO_ROOT, { projectId: project.id, elementId: element.id, method: "corridorkey", corridorKey: ck.invoke });
   assert.equal(ck.calls.n, 1);
-  // The cutout is a NEW element beside the source; the source is untouched (T0336).
+  // The cutout is a NEW element beside the source; the source is untouched.
   assert.notEqual(result.element.id, element.id, "result is a NEW element, not the source");
   assert.deepEqual(getProject(REPO_ROOT, project.id).elements.find((el) => el.id === element.id), original, "source untouched");
   assert.notEqual(result.element.src, original.src, "the copy carries the new alpha file");
@@ -629,7 +629,7 @@ test("corridorkey regions (faked GPU run, real compose_regions python) composes 
     corridorKey: ck.invoke,
   });
   assert.equal(ck.calls.n, 1, "CK seam invoked exactly once (whole-frame, never per-region)");
-  // The composite lives on the NEW copy; the source element is untouched (T0336).
+  // The composite lives on the NEW copy; the source element is untouched.
   assert.notEqual(result.element.id, element.id, "result is a NEW element, not the source");
   assert.deepEqual(getProject(REPO_ROOT, project.id).elements.find((el) => el.id === element.id), original, "source untouched");
   assert.equal(result.element.meta.alpha.method, "corridorkey");
@@ -653,7 +653,7 @@ test("corridorkey (real key gate) refuses a NEUTRAL key with a clean message BEF
   const { element } = addImage(REPO_ROOT, project.id, { name: "neutral.png", bytes: darkBgPng() });
   const original = getProject(REPO_ROOT, project.id).elements.find((el) => el.id === element.id);
   // No injected seam: the DEFAULT invoke runs the real key gate (route_cutout, repo venv, NO GPU).
-  // T0262: green (native) and magenta (hue180 shim) are both supported now — a NEUTRAL border key
+  // Green (native) and magenta (hue180 shim) are both supported; a NEUTRAL border key
   // (neither) must still be rejected before the CorridorKey model is ever loaded.
   try {
     await alphaCutout(REPO_ROOT, { projectId: project.id, elementId: element.id, method: "corridorkey" });
@@ -665,7 +665,7 @@ test("corridorkey (real key gate) refuses a NEUTRAL key with a clean message BEF
   assert.deepEqual(getProject(REPO_ROOT, project.id).elements.find((el) => el.id === element.id), original, "element untouched after a refusal");
 });
 
-// ---- vitmatte + birefnet (T0335: two EXPLICIT-only neural methods; bench 2026-07-07) ----
+// ---- vitmatte + birefnet (two EXPLICIT-only neural methods) --------------------
 //
 // Both real paths spend real GPU/CPU seconds (+ a one-time model download), so the suite NEVER runs
 // them: each inference is an injectable seam (`vitmatte` / `birefnet` on the op — the same
@@ -775,7 +775,7 @@ test("vitmatte (faked GPU run) mints a copy + records provenance/timings; ONE un
 
   const result = await alphaCutout(REPO_ROOT, { projectId: project.id, elementId: element.id, method: "vitmatte", vitmatte: vm.invoke });
   assert.equal(vm.calls.n, 1);
-  // The cutout is a NEW element beside the source; the source is untouched (T0336).
+  // The cutout is a NEW element beside the source; the source is untouched.
   assert.notEqual(result.element.id, element.id, "result is a NEW element, not the source");
   assert.deepEqual(getProject(REPO_ROOT, project.id).elements.find((el) => el.id === element.id), original, "source untouched");
   assert.notEqual(result.element.src, original.src, "the copy carries the new alpha file");
@@ -816,7 +816,7 @@ test("birefnet (faked CPU run) mints a copy + records provenance (no key_color);
 
   const result = await alphaCutout(REPO_ROOT, { projectId: project.id, elementId: element.id, method: "birefnet", birefnet: bn.invoke });
   assert.equal(bn.calls.n, 1);
-  // The cutout is a NEW element beside the source; the source is untouched (T0336).
+  // The cutout is a NEW element beside the source; the source is untouched.
   assert.notEqual(result.element.id, element.id, "result is a NEW element, not the source");
   assert.deepEqual(getProject(REPO_ROOT, project.id).elements.find((el) => el.id === element.id), original, "source untouched");
   assert.notEqual(result.element.src, original.src, "the copy carries the new alpha file");
@@ -934,7 +934,7 @@ test("vitmatte (real key gate) refuses a NEUTRAL key with a clean message BEFORE
   assert.deepEqual(getProject(REPO_ROOT, project.id).elements.find((el) => el.id === element.id), original, "element untouched after a refusal");
 });
 
-// ---- alphaDualPlate (T0237: white+black plate pair -> ONE new cut element) ----
+// ---- alphaDualPlate (white+black plate pair -> ONE new cut element) ------------
 
 // ---- validation (no Python) --------------------------------------------------
 

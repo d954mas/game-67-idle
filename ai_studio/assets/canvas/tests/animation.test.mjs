@@ -1,4 +1,4 @@
-// T0260 Track A (increment 1) — procedural animation: the shared pure module
+// Procedural animation: the shared pure module
 // (animation.mjs: validateAnimation + sampleAnimation), the setElementAnimation op,
 // static element.opacity on patchElement, the API PUT animation / PATCH opacity routes,
 // the CLI animation-set / element-set --opacity, and render-pixel parity for a

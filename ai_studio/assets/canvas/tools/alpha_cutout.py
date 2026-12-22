@@ -47,7 +47,7 @@ if str(ROOT) not in sys.path:
 
 from ai_studio.assets.tools.lib.atomic_io import save_image_atomic, write_json_atomic
 
-# LAW (lead, 2026-07-02): no silent fallbacks. The canvas alpha op reuses the image-tools
+# No silent fallbacks. The canvas alpha op reuses the image-tools
 # alpha modules; if they cannot be imported we raise loudly instead of degrading.
 try:
     from ai_studio.assets.tools.image.alpha_matte.key_matte import key_matte_cutout

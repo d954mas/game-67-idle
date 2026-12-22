@@ -5,10 +5,10 @@
 // download route, or one STORE-mode .zip over the export-zip route). Here we hand a
 // Blob to the lead's chosen location via a SAVE-FILE dialog with an editable name.
 //
-// Behavior (Figma-style, T0229 — replaces the T0206 directory picker that Chrome
-// refused for Downloads/системные папки):
+// Behavior (Figma-style; a directory picker is not used because Chrome
+// refuses it for Downloads/system folders):
 //   - showSaveFilePicker with suggestedName = "<element/screen name>.<ext>" (single) or
-//     "<project/selection>.zip" (multiple) — the lead can rename in the dialog.
+//     "<project/selection>.zip" (multiple) — the name is editable in the dialog.
 //   - User ABORT (Cancel in the dialog) = a quiet cancel (the caller shows an info toast:
 //     "Отмена в диалоге = отмена экспорта"); nothing is written.
 //   - Any OTHER picker/write failure is LOUD (thrown → error toast); there is NO silent

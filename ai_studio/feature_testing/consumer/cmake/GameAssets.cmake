@@ -15,7 +15,7 @@ file(GLOB_RECURSE GAME_PACK_SOURCE_ASSETS CONFIGURE_DEPENDS
 if(NOT EMSCRIPTEN)
     # The engine's face is the BASE, not the shipped font: it draws Ń ń Ё ё in a
     # lighter, narrower hand it borrowed from another typeface, and carries no
-    # Turkish or Polish letters at all (engine issue #441). tools/merge_font_glyphs.py
+    # Turkish or Polish letters at all. tools/merge_font_glyphs.py
     # composes those from the base's own outlines. The result is built here rather
     # than committed -- 14 MB the recipe reproduces byte for byte.
     set(GAME_FONT_BASE

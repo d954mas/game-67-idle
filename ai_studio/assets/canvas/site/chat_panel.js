@@ -1,5 +1,5 @@
-// AI chat panel (T0242 increment 4): a collapsible right-side column that lets the lead
-// type a Russian/English request and have an agent perform it on the LIVE project through
+// AI chat panel: a collapsible right-side column where the user
+// types a Russian/English request and has an agent perform it on the LIVE project through
 // the exact same ops layer the page itself uses — the chat NEVER mutates project.json
 // directly, it only talks to /api/chat/ (chat/api.mjs spawns a codex-exec CLI driver;
 // see chat/README.md for the parity law). This module is a thin renderer over that API,
@@ -21,10 +21,10 @@
 // side; the chat panel slides in as a sibling column" (design doc section 4) — so History,
 // Inspector, and Chat can all be open together with no z-index fights.
 //
-// This module is NOT wired into app.js's shared refresh() bus (app.js is out of this
-// increment's file ownership, and every trigger this panel needs — project open/switch,
-// its own toggle, its own SSE stream — is already reachable directly from here or from
-// canvas.js, which calls renderChat() at the same points it calls refresh()).
+// This module is NOT wired into app.js's shared refresh() bus (every trigger this panel
+// needs — project open/switch, its own toggle, its own SSE stream — is already reachable
+// directly from here or from canvas.js, which calls renderChat() at the same points it
+// calls refresh()).
 import { el, elementById, groupById, reloadProject, setStatus, state } from "./app.js";
 import { canvasRefBase, canvasStoreHeaders, projectKey } from "./store_scope.js";
 

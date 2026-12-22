@@ -108,7 +108,7 @@ export function measureTextLines(content, style) {
   return { lines, widths, boxW };
 }
 
-// Greedy word-wrap for a NOTE card (T0268). Wraps each explicit-\n paragraph to
+// Greedy word-wrap for a NOTE card. Wraps each explicit-\n paragraph to
 // `innerWidth` (world px = the note box minus 2*NOTE_PADDING) using ctx.measureText, the
 // SAME way the note painter draws. This is a BROWSER-DISPLAY concern only — a note is a
 // canvas annotation that never reaches a PNG, so there is no PIL-parity wrap and no

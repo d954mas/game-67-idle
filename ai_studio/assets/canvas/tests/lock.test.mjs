@@ -1,4 +1,4 @@
-// T0254 Tier 1 #1 — per-project write lock tests. Covers both layers withProjectLock
+// Per-project write lock tests. Covers both layers withProjectLock
 // implements (store.mjs): the in-process promise-chain mutex (page+chat share one
 // server process) and the cross-process advisory lockfile (the CLI is a separate
 // process). Also covers the stale-before guard (ops.mjs commitMutation/
@@ -174,7 +174,7 @@ test("stale-before race: a mutation landing during a slow op's external call is 
 test("withProjectLock: a live cross-process lockfile blocks a second acquirer until it is released", async (t) => {
   tempProjects(t);
   const project = createProject(ROOT, { title: "File lock" });
-  // T0259: the lock now lives in the LOCAL cache dir, not the synced project dir. createProject
+  // The lock lives in the LOCAL cache dir, not the synced project dir. createProject
   // writes no history, so the cache dir may not exist yet — make it before planting the lock.
   const lockPath = projectCachePaths(ROOT, project.id).lock;
   mkdirSync(projectCachePaths(ROOT, project.id).dir, { recursive: true });
@@ -197,7 +197,7 @@ test("withProjectLock: a live cross-process lockfile blocks a second acquirer un
 test("withProjectLock: a stale (abandoned) lockfile is broken with a warning, not waited out", async (t) => {
   tempProjects(t);
   const project = createProject(ROOT, { title: "Stale lock" });
-  const lockPath = projectCachePaths(ROOT, project.id).lock; // lock lives in the cache dir (T0259)
+  const lockPath = projectCachePaths(ROOT, project.id).lock; // the lock lives in the cache dir
   mkdirSync(projectCachePaths(ROOT, project.id).dir, { recursive: true });
 
   // Older than LOCK_STALE_MS (30s) simulates a crashed holder that never released it —
@@ -238,7 +238,7 @@ test("withProjectLock: locking an id with no project folder never creates one (a
   const dir = tempProjects(t);
   await assert.rejects(() => withProjectLock(ROOT, "ghost-xyz", async () => getProject(ROOT, "ghost-xyz")));
   assert.equal(existsSync(join(dir, "ghost-xyz")), false, "no project folder was created just to acquire a lock on it");
-  // T0259: the lock moved to the cache — locking a nonexistent project must ALSO create no
+  // The lock lives in the cache — locking a nonexistent project must ALSO create no
   // cache folder (acquireFileLock returns null before it mkdirs the cache dir).
   assert.equal(existsSync(projectCachePaths(ROOT, "ghost-xyz").dir), false, "no cache folder was created either");
 });

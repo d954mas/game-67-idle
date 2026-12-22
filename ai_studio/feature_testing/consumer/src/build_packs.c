@@ -232,8 +232,8 @@ int main(int argc, char *argv[]) {
     bar_opts.name = "slider_fill";
     nt_atlas_add(ui_atlas, "assets/ui/slider_fill.png", &bar_opts);
 
-    // Design-size pair for the engine slider, whose baked borders are drawn 1:1
-    // (neotolis-engine#349); a game's own meters use the 4x pair above.
+    // Design-size pair for the engine slider, whose baked borders are drawn 1:1;
+    // a game's own meters use the 4x pair above.
     nt_atlas_sprite_opts_t bar_sm_opts = nt_atlas_sprite_opts_defaults();
     bar_sm_opts.slice9_left = bar_sm_opts.slice9_right = bar_sm_opts.slice9_top =
         bar_sm_opts.slice9_bottom = BAR_BORDER_SM;

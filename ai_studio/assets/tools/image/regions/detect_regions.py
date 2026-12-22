@@ -23,8 +23,8 @@ RGB = tuple[int, int, int]
 Rect = tuple[int, int, int, int]
 DEFAULT_CHROMA_REGION_PADDING = 8
 
-# T0254: local hex parse/format duplication -> shared lib/color (parse_hex,
-# format_hex). Kept as local aliases so this module's public names don't churn.
+# Shared hex parse/format (lib/color parse_hex, format_hex), aliased so this module's
+# public names stay as they are.
 parse_color = parse_hex
 format_color = format_hex
 

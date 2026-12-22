@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Advisory, CI-optional headless probe of the web DevAPI shim round-trip
-(closes the T0328 tail: "command.describe answers over window.__devapi").
+(command.describe answers over window.__devapi).
 
 NOT part of `ctest` -- headless Chrome is capricious across driver versions (see
 the repo's web-wasm-headless-verify recipe), so a SKIP here is not a test

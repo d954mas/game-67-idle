@@ -2,11 +2,10 @@
 // modules (workspace, actions, dnd, regions). Screen<->image point conversion,
 // fit-to-frame centering, and zoom-at-cursor that keeps the point under the
 // cursor stable. No DOM. Rect/polygon editing geometry is NOT here -- the region
-// workbench owns that in regions.js. Moved into the canvas module from the
-// retired asset_tools editor so the canvas owns its own viewport code.
+// workbench owns that in regions.js.
 //
 // Imports tree.mjs's rotatedCorners for the rotate-gizmo section near the end of this file
-// (T0232 increment 3b) -- tree.mjs itself has zero imports, so this stays acyclic.
+// -- tree.mjs itself has zero imports, so this stays acyclic.
 import { rotatedCorners } from "../tree.mjs";
 
 const minScale = 0.05;
@@ -78,12 +77,12 @@ export function panOffsetFor(grabWorld, screenPoint, viewport) {
   };
 }
 
-// ---- scale gizmo box math (T0232 increment 2 -- skeleton, NO rotation) --------
+// ---- scale gizmo box math (NO rotation) ----------------------------------------
 //
 // Pure element/group RESIZE geometry, mirroring this file's pan/zoom math: no DOM, world-
 // space in/out, shared by workspace.js's live drag preview AND its own headless test
 // (tests/scale_handles.test.mjs). This is a DIFFERENT gesture family from a translate drag
-// (dragWorldDelta/panOffsetFor above) -- resize never runs the T0244 snap path (site/snap.mjs);
+// (dragWorldDelta/panOffsetFor above) -- resize never runs the snap path (site/snap.mjs);
 // a scale drag's delta only ever feeds resizeBox/mapItemBox below.
 //
 // Eight handles as fractional positions on a box, back-compatible in shape with regions.js's
@@ -181,7 +180,7 @@ export function resizeBox(box, handle, delta, opts = {}) {
 // Maps ONE node's original box through the selection's AABB resize (origAABB -> newAABB),
 // keeping its position relative to the AABB proportional -- the "scale a block" math behind
 // a multi-selection drag: every selected node (including a selected GROUP's own frame --
-// never its descendants, T0232 Q2 "frame-only") is remapped by the SAME per-axis factors, so
+// never its descendants: "frame-only") is remapped by the SAME per-axis factors, so
 // the block resizes as one rigid composition. A single-node drag is the degenerate case
 // (itemBox === origAABB), which collapses to newAABB directly (sx/sy apply identically).
 // sx/sy are returned too: a TEXT item ignores w/h (auto-measured from font size, never
@@ -210,8 +209,8 @@ export function scaledFontSize(origFontSize, ratio, minSize = 1) {
   return Math.max(minSize, size * r);
 }
 
-// ---- rotate gizmo math (T0232 increment 3b -- the interactive rotate handle + rotated
-// hit-test/scale, deferred out of increment 3a's data+render+parity packet; see README
+// ---- rotate gizmo math (the interactive rotate handle + rotated
+// hit-test/scale; see README
 // "Rotation & flip"). Reuses tree.mjs's rotatedCorners (the SAME rotation convention:
 // degrees CW on a Y-down canvas, about the node's own box CENTER) so the page's gizmo
 // geometry and the pure hit-test math never diverge on the sign or pivot of a rotation.

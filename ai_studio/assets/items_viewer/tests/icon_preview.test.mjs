@@ -1,7 +1,7 @@
-// icon_preview.mjs tests (T0316 spec §3b/§5/§6).
+// icon_preview.mjs tests.
 // Run: node --test ai_studio/assets/items_viewer/tests/
 //
-// Fixture (spec §5): a REAL two-atlas pack (`ui` + `icons`) captured from a
+// Fixture: a REAL two-atlas pack (`ui` + `icons`) captured from a
 // native-debug build and repacked for NTPACK v5 -- tests/fixtures/icon_pack/{game.ntpack,icons_page0.png,
 // game_assets.h.slice} -- copied into a throwaway temp folder per test so the
 // module's own preset/file-layout lookup (build/<preset>/pack/...,

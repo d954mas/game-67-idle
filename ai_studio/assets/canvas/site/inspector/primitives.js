@@ -81,10 +81,10 @@ export function smallBtn(label, onClick) {
   return button;
 }
 
-// ---- prompt modal (T0250) -----------------------------------------------------
+// ---- prompt modal -------------------------------------------------------------
 //
-// A full-viewport modal for reading/editing a long prompt string (lead: "промпт тяжело
-// вот так читать" — the 3-row Recipe textarea is too small to read a real prompt).
+// A full-viewport modal for reading/editing a long prompt string (the 3-row Recipe
+// textarea is too small to read a real prompt).
 // Reused for BOTH the Recipe card's LIVE prompt (editable — Save commits through the
 // caller's `onSave`, e.g. patchRecipeAction, so it is still just one journal entry) and a
 // minted element's FROZEN prompt_snapshot in the Generation section (read-only — pass
@@ -122,10 +122,9 @@ export function openPromptModal(title, initialValue, onSave, { readOnly: viewOnl
   const save = () => {
     if (viewOnly) return;
     // Match the inline textarea's change-event semantics: an unedited Save/Ctrl+Enter
-    // is a plain close, never a no-op journal entry. A save whose onSave THROWS (T0260's
+    // is a plain close, never a no-op journal entry. A save whose onSave THROWS (the
     // Animation JSON editor validates JSON.parse + the spec client-side) keeps the modal
-    // OPEN and toasts the reason, so the lead fixes the text instead of losing it — every
-    // pre-existing caller's onSave never throws, so their close-on-save is unchanged.
+    // OPEN and toasts the reason, so the user fixes the text instead of losing it.
     if (textarea.value !== (initialValue == null ? "" : String(initialValue))) {
       try {
         onSave(textarea.value);

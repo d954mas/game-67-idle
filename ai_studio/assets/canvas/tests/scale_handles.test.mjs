@@ -1,5 +1,5 @@
-// T0232 increment 2 -- transform gizmo skeleton (move + 8 scale handles + reset-to-source,
-// NO rotation/flip/rotate-handle -- those are increments 3a/3b). Pure box math only
+// Transform gizmo skeleton (move + 8 scale handles + reset-to-source,
+// no rotation/flip/rotate-handle). Pure box math only
 // (site/viewport.mjs's resizeBox/mapItemBox/scaledFontSize/SCALE_HANDLES): the drag
 // lifecycle (screen-space hit-test, live in-memory mutation, one-batch commit) lives in
 // site/workspace.js, which imports app.js (DOM) and so is verified on the page, not here

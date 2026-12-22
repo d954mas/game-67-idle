@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Flat-light-background REPORT for the AUTOMATIC dual-plate alpha flow (T0238/T0248).
+"""Flat-light-background REPORT for the AUTOMATIC dual-plate alpha flow.
 
 ops.alphaDualPlateGenerate needs to know whether an existing image element's
 CURRENT pixels are already a usable dual-plate LIGHT plate (flat + light
@@ -7,8 +7,7 @@ border) or need a white plate generated FIRST (arbitrary art — a subject
 already composited onto a busy scene, a gradient, a dark backdrop, ...). This
 tool answers that question; it does NOT decide the flow.
 
-T0248: this is REPORT-ONLY. Earlier (T0238) a non-flat/non-light border was a
-loud refusal (SystemExit) — the lead correctly called that wrong on real art:
+This is REPORT-ONLY: a non-flat/non-light border is not a refusal, because
 the reference script .codex/skills/nt-asset-image-generation/scripts/
 gen_dual_plate.sh never assumes a flat background either; it GENERATES the
 white plate from arbitrary source art first. So this tool always writes its
@@ -17,7 +16,7 @@ verdict and exits 0; the caller (ops.alphaDualPlateGenerate) reads
 pixels are the light plate); false generates the white plate first, exactly
 like gen_dual_plate.sh's chain. A genuine tool/environment failure (missing or
 corrupt source image) still raises loudly — only the flat/not-flat JUDGMENT
-stopped refusing.
+never refuses.
 
 Border-ring sampling mirrors the idea in
 ai_studio/assets/tools/image/alpha_dualplate/pair_align.py's _border_median: the
@@ -49,7 +48,7 @@ if str(ROOT) not in sys.path:
 from ai_studio.assets.tools.lib.atomic_io import write_json_atomic
 
 # Below this median border luma (0-255) the background reads as too dark/mid-tone
-# to be a "flat LIGHT" plate (lead spec, T0238: "~200").
+# to be a "flat LIGHT" plate.
 MEDIAN_LUMA_MIN = 200.0
 # Above this per-channel std across the sampled border ring, the background is
 # "clearly non-flat" (gradient, texture, busy scene) rather than a solid fill.
@@ -113,7 +112,7 @@ def main() -> int:
     except (ValueError, FileNotFoundError) as exc:
         # Genuine usage/environment failure (missing or corrupt source) still travels the
         # worker's SystemExit path as ONE clean message — no Python traceback in the
-        # operator-facing toast. The flat/not-flat JUDGMENT itself no longer refuses (T0248).
+        # operator-facing toast. The flat/not-flat JUDGMENT itself does not refuse.
         raise SystemExit(str(exc)) from exc
     print(f"report: flat_light={report['flat_light']} (median luma {report['median_luma']:.0f}, spread {report['spread']:.1f})")
     return 0

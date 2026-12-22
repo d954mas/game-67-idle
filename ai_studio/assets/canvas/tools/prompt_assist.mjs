@@ -1,11 +1,11 @@
-// Prompt-assist seam for ops.expandRecipePrompt / ops.extractFromElement (T0239 increment
-// 4). The ONE place the codex TEXT/VISION spawn lives — structural mirror of
+// Prompt-assist seam for ops.expandRecipePrompt / ops.extractFromElement.
+// The ONE place the codex TEXT/VISION spawn lives — structural mirror of
 // tools/recipe_generate.mjs / tools/dual_plate_generate.mjs: pure instruction builders
 // (tested directly, no spawn) + the DEFAULT impls ops.mjs falls back to when the caller does
 // not inject its own `assistant`. Tests always inject a fake assistant, so codex NEVER
-// spawns in the suite (the T0238 contract, extended to text/vision).
+// spawns in the suite.
 //
-// FINAL shape (lead, 2026-07-03, after two earlier drafts of this increment): extraction is
+// Extraction is
 // ONE unified vision call (extractFromImage) that returns everything the "Extracted"
 // inspector section + BOTH card-promotion gestures need in a single JSON object — a
 // complete standalone prompt (prompt_full), a subject-only prompt (prompt_subject, no style
@@ -17,32 +17,28 @@
 //
 // Transport: `codex exec` — the CLI's own non-interactive mode, already used in this repo
 // by scripts/generate_image.py's gen_codex path and .codex/skills/.../codex_imagegen.sh for
-// image generation, and by the T0251 research note as an independent vision judge (`codex
-// exec -i <ref> -i <out>`; T0251). Two invocation shapes,
-// BOTH verified live on this box on 2026-07-03 (`codex exec --help`; two real spawns):
+// image generation, and by independent vision judging (`codex
+// exec -i <ref> -i <out>`). Two invocation shapes
+// (see `codex exec --help`):
 //
-//   - TEXT ONLY (expandPrompt): the instruction as a plain positional PROMPT argument —
-//     `codex exec --skip-git-repo-check --output-last-message <file> "<instruction>"`.
+//   - TEXT ONLY (expandPrompt): a bare "-" as the PROMPT positional, with the instruction
+//     piped over stdin: `codex exec --skip-git-repo-check --output-last-message <file> -`.
 //   - VISION (extractFromImage): ONE `-i <imagePath>`. `-i, --image <FILE>...` is a
 //     variadic clap option that GREEDILY consumes any further non-flag token — a plain-text
 //     instruction placed AFTER `-i <imagePath>` would be silently swallowed as a SECOND
-//     image path (the T0251 variadic-argument guard, verified
-//     against this box's actual `codex exec --help`, not assumed). The documented,
-//     empirically-verified workaround (same note): pass a bare "-" as the PROMPT positional
+//     image path. The workaround: pass a bare "-" as the PROMPT positional
 //     — codex's own --help: "If not provided as an argument (or if `-` is used),
 //     instructions are read from stdin" — and pipe the instruction text over stdin instead:
 //     `codex exec --skip-git-repo-check --output-last-message <file> -i <imagePath> -`.
 //
 //   Both shapes pass `--output-last-message <file>` and read THAT file for the answer,
-//   never raw stdout: verified empirically (2026-07-03, a live `codex exec` call on this
-//   repo) that plain stdout carries the full session banner + hook-warning + transcript
-//   noise around the actual answer, so `--output-last-message` (the CLI's own documented
-//   clean-answer file) is the only reliable place to read a parseable result from — matches
-//   this repo's established "verify by file, not the transcript" law (codex_imagegen.sh's
-//   own comment; the agy `.seen.txt` guard in recipe_generate.mjs). Neither shape needs
+//   never raw stdout: plain stdout carries the full session banner + hook-warning +
+//   transcript noise around the actual answer, so `--output-last-message` (the CLI's own
+//   documented clean-answer file) is the only reliable place to read a parseable result
+//   from — the "verify by file, not the transcript" rule (see codex_imagegen.sh and the agy
+//   `.seen.txt` guard in recipe_generate.mjs). Neither shape needs
 //   `--dangerously-bypass-approvals-and-sandbox`: a plain non-interactive `codex exec` text/
-//   vision reply needs no tool execution, so it already runs unattended (verified: a live
-//   call with neither that flag nor any sandbox override completed cleanly).
+//   vision reply needs no tool execution, so it already runs unattended.
 import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -107,7 +103,7 @@ async function runCodexText(instruction) {
     const promise = execFileAsync(command, args, { timeout: CODEX_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
     // Close stdin IMMEDIATELY: execFile always gives the child a stdin pipe, and codex exec
     // reads "additional input from stdin" whenever stdin is a pipe — left open, it stalls
-    // waiting for EOF and the call dies (verified live 2026-07-03: same argv succeeds with
+    // waiting for EOF and the call dies (the same argv succeeds with
     // stdin closed, fails with it open). The vision path below closes it via write+end.
     if (promise.child && promise.child.stdin) {
       promise.child.stdin.write(instruction);
@@ -201,7 +197,7 @@ async function runCodexVision(instruction, imagePath) {
     const { command, args } = buildVisionCommand({ imagePath, outputPath });
     const promise = execFileAsync(command, args, { timeout: CODEX_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
     // util.promisify(execFile) attaches the live ChildProcess to the returned promise as
-    // `.child` (documented Node behavior, verified live on this box 2026-07-03) — this is
+    // `.child` (documented Node behavior) — this is
     // how the instruction text reaches codex despite the argv itself carrying only "-".
     if (promise.child && promise.child.stdin) {
       promise.child.stdin.write(instruction);

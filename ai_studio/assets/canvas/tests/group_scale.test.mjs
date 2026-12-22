@@ -1,7 +1,6 @@
-// T0271 — group subtree scale (the lead's override of T0232 Q2's shipped frame-only
-// default): dragging a group's scale handles now scales its FULL content by default
+// Group subtree scale: dragging a group's scale handles scales its FULL content by default
 // (children move/resize proportionally, text font sizes scale); Ctrl+drag keeps the
-// original frame-only behavior. Pure target math (tree.scaleGroupMoves) plus the
+// frame-only behavior. Pure target math (tree.scaleGroupMoves) plus the
 // journaled op (scaleGroup) — same "compute the whole result purely, ONE commitMutation"
 // law every other op here follows. Exercised over the pure tree math, the op directly,
 // the HTTP adapter, and the CLI (tool parity). Run:

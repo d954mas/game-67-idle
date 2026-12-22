@@ -81,8 +81,8 @@ function canvasRedirectLocation(pathname, search) {
   return `/ai_studio/assets/canvas/site/canvas.html${search || ""}`;
 }
 
-// Short deep-link route: /items(/) redirects to the Items Viewer site page (T0316
-// phase 1), keeping the query string, mirroring canvasRedirectLocation above.
+// Short deep-link route: /items(/) redirects to the Items Viewer site page,
+// keeping the query string, mirroring canvasRedirectLocation above.
 function itemsViewerRedirectLocation(pathname, search) {
   if (pathname !== "/items" && pathname !== "/items/") return null;
   return `/ai_studio/assets/items_viewer/site/items.html${search || ""}`;

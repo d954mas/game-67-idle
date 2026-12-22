@@ -67,7 +67,7 @@ export function encodePng(width, height, pixel, { alpha = false } = {}) {
 // (default 0, byte-identical to the original fixture) nudges the first blob's blue
 // channel so distinct tags produce distinct content-addressed files — pack.test.mjs's
 // packSlice tests need several "sheet" fixtures that must NOT collide in the
-// content-addressed store (T0332 B3).
+// content-addressed store.
 export function magentaSheetPng(tag = 0) {
   const width = 64;
   const height = 48;
@@ -137,7 +137,7 @@ export function dualPlatePairPng({ offset = 0 } = {}) {
   return { white, black };
 }
 
-// A "not flat light" background fixture for T0238's automatic dual-plate flow: a DARK
+// A "not flat light" background fixture for the automatic dual-plate flow: a DARK
 // gray border (median luma ~20, well under the check_flat_background.py 200 threshold)
 // with a subject blob — the fail-fast refusal case BEFORE any generation is attempted.
 // Same 40x30 dims as dualPlatePairPng so it drops straight into the same-shaped tests.

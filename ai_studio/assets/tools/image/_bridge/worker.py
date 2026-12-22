@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Warm Python worker for the image-tool bridge (T0202).
+"""Warm Python worker for the image-tool bridge.
 
 A long-lived process that speaks a minimal line-delimited JSON protocol over
 stdio. It pays the interpreter startup + heavy-import tax (numpy / scipy / Pillow)

@@ -1,4 +1,4 @@
-// Batched multi-element ops (T0200 fix H): patchElements / removeElements.
+// Batched multi-element ops: patchElements / removeElements.
 // Each is ONE journal entry for the whole gesture, so a single undo restores it;
 // bad input is rejected atomically (no partial write). Run:
 //   node --test ai_studio/assets/canvas/tests/batched.test.mjs

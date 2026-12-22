@@ -3,7 +3,7 @@
 straight 8-bit RGBA PNGs.
 
 Runs in the CorridorKey venv (its cv2 has OpenEXR). Mirrors the exact
-conversion verified in T0257 phase-3 R2 (ck_exr_to_rgba.py): straight
+verified conversion: straight
 foreground color + linear alpha -> premult-free RGBA, apples-to-apples with
 key_matte output.
 

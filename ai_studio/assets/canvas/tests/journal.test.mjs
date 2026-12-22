@@ -21,7 +21,7 @@ import {
   removeElement,
   undoOp,
 } from "../ops.mjs";
-import { projectCachePaths } from "../store.mjs"; // T0259: journal now lives in the local cache
+import { projectCachePaths } from "../store.mjs"; // the journal lives in the local cache
 import { solidPng } from "./png_fixture.mjs";
 
 const ROOT = "C:/unused-repo-root";
@@ -127,7 +127,7 @@ test("patchProject renames the project and is journaled (undo/redo restore the t
   assert.equal(getProject(ROOT, project.id).title, "New Name");
 });
 
-// ---- history panel view + jumpHistory (T0204) --------------------------------
+// ---- history panel view + jumpHistory -----------------------------------------
 
 test("listHistory renders a labeled linear spine (Base + undo chain), current at the head", (t) => {
   tempProjects(t);
@@ -148,7 +148,7 @@ test("listHistory renders a labeled linear spine (Base + undo chain), current at
   // A pure label mapping is exported for reuse; unknown ops fall back to the raw name.
   assert.equal(historyEntryLabel("removeElements", { count: 3 }).label, "Delete elements");
   assert.equal(historyEntryLabel("removeElements", { count: 3 }).summary, "3 elements");
-  // alphaCutout (T0230): a batch (count) shows "N images"; a single-element entry still
+  // alphaCutout: a batch (count) shows "N images"; a single-element entry still
   // falls back to its method/region-count summary.
   assert.equal(historyEntryLabel("alphaCutout", { count: 2, method: "auto" }).label, "Alpha cutout");
   assert.equal(historyEntryLabel("alphaCutout", { count: 2, method: "auto" }).summary, "2 images");
@@ -266,12 +266,11 @@ test("jumpHistory is loud on an unknown, stale-branch, or invalid seq", (t) => {
   assert.equal(jumpHistory(ROOT, { projectId: project.id, seq: live }).project.elements[0].x, 99);
 });
 
-// ---- T0234: concurrency guard (expectHead) on undo/redo/jumpHistory ----------
+// ---- concurrency guard (expectHead) on undo/redo/jumpHistory -----------------
 //
-// Incident 2026-07-03: an agent read a project at head 823, the lead kept working
-// live to head 876, and the agent's jumpHistory forked the spine and orphaned the
-// lead's newest entries. expectHead makes the caller prove it read the CURRENT head
-// right before navigating.
+// The hazard: an agent reads a project at one head, a human keeps editing it live, and
+// the agent's jumpHistory would fork the spine and orphan the newest entries.
+// expectHead makes the caller prove it read the CURRENT head right before navigating.
 
 test("jumpHistory refuses a stale expectHead (drift) LOUDLY before any write; matching expectHead behaves exactly as without it", (t) => {
   const dir = tempProjects(t);
@@ -281,7 +280,7 @@ test("jumpHistory refuses a stale expectHead (drift) LOUDLY before any write; ma
   assert.equal(readHead, 1);
   patchElement(ROOT, project.id, element.id, { x: 50 }); // seq2, head2 — the lead keeps working live
 
-  const journalPath = projectCachePaths(ROOT, project.id).journal; // journal moved to the cache (T0259)
+  const journalPath = projectCachePaths(ROOT, project.id).journal; // the journal lives in the cache
   const projectPath = join(dir, project.id, "project.json");
   const journalBefore = readFileSync(journalPath, "utf8");
   const projectBefore = readFileSync(projectPath, "utf8");
@@ -311,7 +310,7 @@ test("undoOp / redoOp refuse a stale expectHead LOUDLY before any write; matchin
   const { element } = addImage(ROOT, project.id, { name: "a.png", bytes: solidPng() }); // seq1, head1
   patchElement(ROOT, project.id, element.id, { x: 50 }); // seq2, head2
 
-  const journalPath = projectCachePaths(ROOT, project.id).journal; // journal moved to the cache (T0259)
+  const journalPath = projectCachePaths(ROOT, project.id).journal; // the journal lives in the cache
   const journalBefore = readFileSync(journalPath, "utf8");
 
   // undoOp: stale expectHead (caller read head1 a while ago; actual head is now 2).

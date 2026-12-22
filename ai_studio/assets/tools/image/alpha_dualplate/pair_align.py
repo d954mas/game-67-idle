@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Translation alignment for a dual-plate white/black pair (T0243).
+"""Translation alignment for a dual-plate white/black pair.
 
 Dual-plate extraction (dual_plate_alpha.py) is exact only when the two plates
 show the SAME subject in the SAME place. Our pairs come from chained gpt-image

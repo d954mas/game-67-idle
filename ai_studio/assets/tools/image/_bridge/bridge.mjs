@@ -6,7 +6,7 @@
 // api.mjs bridges import from here so path-confinement and interpreter resolution
 // are never duplicated (and never diverge) across tools.
 //
-// LAW (lead, 2026-07-02): image tools have NO silent fallbacks. The Python
+// LAW: image tools have NO silent fallbacks. The Python
 // interpreter is resolved from studio config ONLY -- no candidate probing, no
 // PATH search. A missing venv or a missing dependency is a LOUD error whose
 // message names the interpreter and the exact one-shot setup command.

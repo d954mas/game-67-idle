@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded T0366 agent edit-loop benchmark."""
+"""Bounded agent edit-loop benchmark."""
 
 from __future__ import annotations
 

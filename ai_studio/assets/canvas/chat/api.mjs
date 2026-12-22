@@ -1,7 +1,7 @@
-// Chat HTTP/SSE adapter (T0242 increment 3). Studio Shell mounts this handler on the
+// Chat HTTP/SSE adapter. Studio Shell mounts this handler on the
 // /api/chat/ prefix, beside /api/canvas/ (server.mjs) — bind stays 127.0.0.1, the SAME
-// local-only trust boundary as the rest of studio_shell. T0350 additionally authenticates
-// every POST and requires an approval-aware transport.
+// local-only trust boundary as the rest of studio_shell. Every POST is additionally
+// authenticated and requires an approval-aware transport.
 //
 // Routes:
 //   POST /api/chat/projects/<id>/message    {text, selection?}   -> SSE stream

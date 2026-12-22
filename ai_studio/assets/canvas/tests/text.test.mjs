@@ -1,4 +1,4 @@
-// Canvas TEXT element tests (T0222 increment 1). The metadata ops (addText defaults +
+// Canvas TEXT element tests. The metadata ops (addText defaults +
 // validation, patchElement content/style merge + undo, export exclusion, fitGroup box)
 // need no Python; the render tests drive render_group.py / PIL. addText/render read the
 // bundled fonts.json from the repo root, so all

@@ -100,7 +100,7 @@ export function sanitizeTextPatch(root, project, elementId, patch = {}) {
   const element = (project.elements || []).find((item) => item.id === elementId);
   if (!element) throw new Error(`element not found: ${elementId}`);
   const isText = element.type === "text";
-  const isNote = element.type === "note"; // T0268: content/style also apply to a note (its own font subset)
+  const isNote = element.type === "note"; // content/style also apply to a note (its own font subset)
   const clean = { ...patch };
   if (patch.content !== undefined || patch.style !== undefined) {
     if (!isText && !isNote) {
@@ -114,7 +114,7 @@ export function sanitizeTextPatch(root, project, elementId, patch = {}) {
       ? mergeNoteStyle(element.style || defaultNoteStyle(), patch.style, manifest)
       : mergeTextStyle(element.style || defaultTextStyle(), patch.style, manifest);
   }
-  // Background is NOTE-only (T0268): a loud error on an image or a text element, mirroring
+  // Background is NOTE-only: a loud error on an image or a text element, mirroring
   // the content/style type gate above. Validated/normalized to null or {type:"color", color}.
   if (patch.background !== undefined) {
     if (!isNote) {
@@ -125,7 +125,7 @@ export function sanitizeTextPatch(root, project, elementId, patch = {}) {
   return clean;
 }
 
-// Validate + normalize an optional NOTE background (additive field, T0268). Accepts null
+// Validate + normalize an optional NOTE background (additive field). Accepts null
 // (no fill) or {type:"color", color:"#rrggbb"}; anything else throws a loud error (no
 // silent fallback). Reuses the group-background shape/validator via the shared hexColor
 // gate. Returns null or the normalized {type:"color", color} object.
@@ -161,10 +161,10 @@ export function normalizeFlipFlag(value, field) {
   return value;
 }
 
-// Sanitize a patch that may carry `rotation`/`flipH`/`flipV` (T0232 increment 3a —
-// additive transform schema on `patchElement`/`patchElements`, see README "Rotation &
+// Sanitize a patch that may carry `rotation`/`flipH`/`flipV` (additive transform schema
+// on `patchElement`/`patchElements`, see README "Rotation &
 // flip"). `rotation` is validated + normalized to [0,360) for EITHER element type ("text
-// rotates the box" too); `flipH`/`flipV` are IMAGE-ONLY booleans (R7 — mirroring pixels
+// rotates the box" too); `flipH`/`flipV` are IMAGE-ONLY booleans (mirroring pixels
 // makes no sense for a text box), a loud error on a text element. A no-op fast path when
 // the patch carries none of the three fields, so an untouched patch never pays for the
 // element lookup (mirrors sanitizeTextPatch above).
@@ -184,13 +184,13 @@ export function sanitizeTransformPatch(project, elementId, patch = {}) {
   return clean;
 }
 
-// Validate a patch's optional `opacity` (T0260 Track A prerequisite): a finite number in
+// Validate a patch's optional `opacity`: a finite number in
 // [0,1] (loud otherwise). Returns undefined when the patch carries no opacity (the fast
 // path — an untouched patch never pays for this). Unlike x/y/w/h etc, opacity is NOT a
 // store-handled field (store.applyElementFields owns geometry/name/visible/text/transform
 // only), so patchElement applies the stored-only-when-!=1 write itself — mirroring the
 // slice9.scale / rotation:0 "absent = default (1)" convention so an opaque element stays
-// byte-identical to a pre-T0260 save.
+// byte-identical to a save that predates the field.
 export function normalizeOpacityPatch(patch) {
   if (patch.opacity === undefined) return undefined;
   const num = Number(patch.opacity);
@@ -303,17 +303,17 @@ export function snapshotForEntry(root, projectId, entry) {
 // snapshot to a sidecar and keeps the journal line thin (op metadata + duration_ms),
 // then compacts history past the depth cap. `startedAt` is a performance.now() taken
 // at op entry, so the recorded duration_ms covers the whole op (incl. any Python).
-// Actor attribution (T0228): which kind of client drives the ops — "user" (the page
+// Actor attribution: which kind of client drives the ops — "user" (the page
 // over HTTP; also the default for direct imports/tests) or "agent" (the CLI). Set once
 // per process at the transport seam (cli.mjs boot); no per-op signature churn. Recorded
-// on every mutation entry; readers treat an absent field (pre-T0228 entries) as "user".
+// on every mutation entry; readers treat an absent field (older entries) as "user".
 export let opsActor = "user";
 export function setOpsActor(actor) {
   if (actor !== "user" && actor !== "agent") throw new Error(`unknown ops actor: ${JSON.stringify(actor)}`);
   opsActor = actor;
 }
 
-// T0254 Tier 1 #1: `before` was read at the START of an op — for the ops that do slow
+// `before` was read at the START of an op — for the ops that do slow
 // external work (codex/agy) before their final write, that could be minutes ago. If
 // another mutation landed on this project in the meantime, anything computed from
 // `before` was built on a state this op never actually saw: writing it anyway would

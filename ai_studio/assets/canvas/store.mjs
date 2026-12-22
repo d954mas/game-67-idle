@@ -84,11 +84,11 @@ function projectJsonPath(root, id) {
   return join(projectDir(root, id), "project.json");
 }
 
-// ---- local cache location (T0259) --------------------------------------------
+// ---- local cache location -----------------------------------------------------
 //
 // The per-gesture history subsystem — journal.jsonl, sidecar snapshots/, the compaction
 // archive and the cross-process .lock — lives in a LOCAL, per-machine
-// cache OFF the (cloud-synced) projects folder, so a gesture no longer churns ~0.5MB of sync
+// cache OFF the (cloud-synced) projects folder, so a gesture does not churn ~0.5MB of sync
 // traffic. project.json and files/ STAY in the synced project dir (current state + assets
 // still travel); undo history deliberately does not. The cache is keyed by a short hash of
 // the RESOLVED projects root so two different store roots — including parallel tests reusing
@@ -273,10 +273,9 @@ function finiteOr(value, fallback) {
 
 // ---- per-project write lock ---------------------------------------------------
 //
-// T0254 Tier 1 #1: page + chat (same Node server process) and the CLI (a SEPARATE
-// process) can now all mutate the same project.json concurrently — previously this
-// was a "single-writer local tool" (see appendJournalLine's old comment above); that
-// assumption is gone. withProjectLock(root, projectId, fn) serializes the CALLER-GIVEN
+// The page + chat (same Node server process) and the CLI (a SEPARATE
+// process) can all mutate the same project.json concurrently.
+// withProjectLock(root, projectId, fn) serializes the CALLER-GIVEN
 // critical section per project with two layers:
 //   - in-process: a promise-chain mutex (projectLockQueues: projectDir -> tail
 //     promise) so two concurrent callers IN THIS PROCESS (a page request and a chat
@@ -299,7 +298,7 @@ const LOCK_RETRY_TOTAL_MS = 2000; // total time a caller waits on a live lock be
 const LOCK_RETRY_INTERVAL_MS = 100;
 
 function lockFilePath(root, id) {
-  // Per-machine + transient, so the lock lives in the LOCAL cache (T0259): a synced lockfile
+  // Per-machine + transient, so the lock lives in the LOCAL cache: a synced lockfile
   // from another machine would otherwise cause false cross-process refusals here.
   return join(cacheProjectDir(root, id), ".lock");
 }
@@ -493,7 +492,7 @@ const NUMERIC_ELEMENT_FIELDS = ["x", "y", "w", "h"];
 // For a TEXT element it also applies `content` (string) and `style` (a fully
 // validated/normalized style OBJECT — the op layer does the fonts-manifest validation
 // before this runs, so the store only stores the object verbatim). `rotation`/`flipH`/
-// `flipV` (T0232 increment 3a — additive transform schema) are likewise pre-validated by
+// `flipV` (additive transform schema) are likewise pre-validated by
 // the op layer (ops.sanitizeTransformPatch: finite degrees normalized to [0,360), real
 // booleans, flip rejected on a text element) — this just stores them, mirroring
 // `group.clip`'s "absent means the default" rule: `rotation === 0` and `flipH`/`flipV
@@ -517,7 +516,7 @@ function applyElementFields(element, patch = {}) {
   if (patch.style !== undefined && patch.style && typeof patch.style === "object") {
     element.style = patch.style;
   }
-  // Note background (T0268): the op layer validated/normalized this to null or
+  // Note background: the op layer validated/normalized this to null or
   // {type:"color", color:"#rrggbb"} before the store runs, so this just stores the
   // pre-validated value; `null` clears it to an ABSENT field (mirrors rotation:0 above).
   if (patch.background !== undefined) {
@@ -574,7 +573,7 @@ export function addText(root, id, { x = 0, y = 0, w = 0, h = 0, content = "Text"
   return { project: saved, element };
 }
 
-// Append a NOTE element (T0268 — a Miro/FigJam sticky card). Parallel to addText but the
+// Append a NOTE element (a Miro/FigJam sticky card). Parallel to addText but the
 // box is FULLY fixed (both w and h are user-set/resizable; no auto-measure) and it carries
 // an optional `background` fill. `style` (the validated font-subset object), `background`
 // (null or {type:"color", color}), and `name` are computed by the op layer before this
@@ -639,7 +638,7 @@ export function deleteProject(root, id) {
   const dest = join(trashDir, `${id}-${stamp}`);
   renameSync(dir, dest);
   // The undo history is per-machine and local (not recoverable from the synced trash), so
-  // its cache entry is removed outright rather than trashed (T0259).
+  // its cache entry is removed outright rather than trashed.
   const cacheDir = cacheProjectDir(root, id);
   rmSync(cacheDir, { recursive: true, force: true });
   return { id, trashed: dest };
@@ -691,8 +690,8 @@ export function readElementBytes(root, id, elementId) {
 
 // ---- operation journal -------------------------------------------------------
 //
-// One append-only journal.jsonl lives in the project's LOCAL cache dir (T0259 —
-// cacheProjectDir, OFF the synced projects folder). Each line is a small JSON object of op
+// One append-only journal.jsonl lives in the project's LOCAL cache dir
+// (cacheProjectDir, OFF the synced projects folder). Each line is a small JSON object of op
 // METADATA only: mutation entries
 // ({seq, at, op, args_summary, parent, duration_ms, has_snapshot:true}) and
 // undo/redo markers ({seq, at, op, target_seq, duration_ms}). The fat before/after
@@ -772,8 +771,8 @@ function lastJournalSeq(root, id) {
 // The project's own head seq from project.json (0 when absent/unset). It is the FLOOR for
 // the next journal seq: on a machine where project.json arrived via sync but the local cache
 // journal is empty or stale, a fresh local mutation must continue from the SYNCED head, not
-// restart at 1 — the local journal legitimately begins mid-history there (T0259 cross-machine
-// semantics). Same-machine, the journal tail already dominates (lastSeq >= head after any
+// restart at 1 — the local journal legitimately begins mid-history there (cross-machine
+// case). Same-machine, the journal tail already dominates (lastSeq >= head after any
 // mutation, and after an undo the redo tail's seq still dominates), so this floor is a no-op.
 function projectHeadSeq(root, id) {
   try {
@@ -792,9 +791,9 @@ export function nextJournalSeq(root, id) {
 // level regardless of writer count; the file is never rewritten here, so a crash at
 // worst drops the last partial line \u2014 tolerated on read). Concurrent WRITERS across
 // the seq-allocate + append + snapshot sequence are serialized by withProjectLock
-// above (T0254) \u2014 this function itself makes no locking assumption.
+// above \u2014 this function itself makes no locking assumption.
 export function appendJournalLine(root, id, line) {
-  mkdirSync(cacheProjectDir(root, id), { recursive: true }); // the journal lives in the cache (T0259)
+  mkdirSync(cacheProjectDir(root, id), { recursive: true }); // the journal lives in the cache
   appendFileSync(journalPath(root, id), `${JSON.stringify(line)}\n`);
   return line;
 }
@@ -832,7 +831,7 @@ export function deleteSnapshot(root, id, seq) {
 // serialized in order; the last kept line still carries the max seq, so the tail
 // seq read stays correct afterward.
 export function rewriteJournal(root, id, lines) {
-  mkdirSync(cacheProjectDir(root, id), { recursive: true }); // journal lives in the cache (T0259)
+  mkdirSync(cacheProjectDir(root, id), { recursive: true }); // journal lives in the cache
   const body = lines.map((line) => JSON.stringify(line)).join("\n");
   writeAtomic(journalPath(root, id), body ? `${body}\n` : "");
 }
@@ -841,7 +840,7 @@ export function rewriteJournal(root, id, lines) {
 // of what fell past the history horizon; the fat snapshots themselves are dropped).
 export function appendArchive(root, id, lines) {
   if (!lines.length) return;
-  const dir = cacheProjectDir(root, id); // the archive rides with the journal in the cache (T0259)
+  const dir = cacheProjectDir(root, id); // the archive rides with the journal in the cache
   mkdirSync(dir, { recursive: true });
   const body = lines.map((line) => JSON.stringify(line)).join("\n");
   appendFileSync(join(dir, "journal.archive.jsonl"), `${body}\n`);

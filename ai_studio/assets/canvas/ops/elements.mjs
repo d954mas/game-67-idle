@@ -93,7 +93,7 @@ export function addImages(root, projectId, { images } = {}) {
 // re-upload, no duplicate bytes (content-addressing already dedupes identical bytes to
 // the same files/ entry, so this is a plain disk read + the SAME addImage op every other
 // add goes through: front-order hook, journaling, meta all included for free). Backs the
-// inspector's per-plate "Add to canvas" button (T0238): promote a dual-plate-generate
+// inspector's per-plate "Add to canvas" button: promote a dual-plate-generate
 // plate (light or dark) straight onto the canvas as its own element. Loud when `src` is
 // missing, unsafe (resolveProjectFile's own path confinement), or not found on disk.
 export function addImageFromFile(root, projectId, { src, name, x, y } = {}) {
@@ -162,7 +162,7 @@ export function addText(root, projectId, args = {}) {
   return { project, element };
 }
 
-// Add a NOTE element (T0268 — a Miro/FigJam sticky card). Mirrors addText's shape (store
+// Add a NOTE element (a Miro/FigJam sticky card). Mirrors addText's shape (store
 // build + front-order hook + ONE journaled entry), but the box is FULLY user-fixed (both
 // w and h; defaults to DEFAULT_NOTE_SIZE, both resizable afterward), the `style` is the
 // note font SUBSET merged over the note defaults + validated against the fonts manifest,
@@ -258,7 +258,7 @@ function imageForAssetStatus(project, elementId) {
 
 // Asset review state is a dedicated, journaled workflow field rather than a generic
 // element patch. Legacy images remain untracked (status:null) until an explicit writer
-// sets them; generation defaults arrive in T0326 increment 3.
+// sets them.
 export function getAssetStatus(root, { projectId, elementId } = {}) {
   if (!projectId) throw new Error("getAssetStatus requires projectId");
   if (!elementId) throw new Error("getAssetStatus requires elementId");
@@ -483,7 +483,7 @@ export function reorderElement(root, { projectId, elementId, index } = {}) {
 // with the parent), never twice. Loud + atomic: an unknown nodeId, a non-object move, or a
 // non-finite x/y throws before any write; an empty moves list is a loud error (the page only
 // calls this with real moves). One commitMutation, so a single undo restores every position.
-// Shared overlap-safe move cascade (T0232 extraction — the core moveNodes always had,
+// Shared overlap-safe move cascade (the core of moveNodes,
 // reused by alignNodes/distributeNodes too): resolve each move's DIRECT delta against
 // `before`, then apply the EFFECTIVE delta (the delta of the TOPMOST moved node in a
 // node's ancestor-or-self chain — ancestorsOf is nearest-first, so overwriting ends on
@@ -547,7 +547,7 @@ export function moveNodes(root, { projectId, moves } = {}) {
 }
 
 // Align 2+ nodes (elements AND/OR groups, mixed OK) — or exactly 1 node that lives inside a
-// parent group — to a shared reference frame in ONE journaled gesture (T0232 increment 1):
+// parent group — to a shared reference frame in ONE journaled gesture:
 // the inspector's Align row / the agent's nodes-align. Target math is PURE (tree.alignMoves
 // — Figma-auto reference: the union bbox of 2+ selected nodes, or the PARENT GROUP frame for
 // exactly 1 node inside a group — see tree.mjs for the exact reference rules); this op only
@@ -575,7 +575,7 @@ export function alignNodes(root, { projectId, nodeIds, align, reference } = {}) 
 }
 
 // Distribute 3+ nodes (elements AND/OR groups, mixed OK) with equal gaps along an axis in
-// ONE journaled gesture (T0232 increment 1) — the inspector's Distribute buttons / the
+// ONE journaled gesture — the inspector's Distribute buttons / the
 // agent's nodes-distribute. Target math is PURE (tree.distributeMoves — sorted by position
 // along the axis, endpoints fixed); applied through the SAME shared cascade + no-op guard as
 // alignNodes. Loud + atomic: an unknown nodeId, an unknown axis, or <3 nodes throws before
@@ -764,19 +764,18 @@ export function setRegions(root, { projectId, elementId, regions } = {}) {
   return { project, element: updated, regions: (updated && updated.regions) || [] };
 }
 
-// ---- 9-slice element display (T0233) ------------------------------------------
+// ---- 9-slice element display --------------------------------------------------
 //
 // An IMAGE element carries an optional `element.slice9 = {left, top, right,
 // bottom, scale?}` — insets in SOURCE PIXELS; corners paint at a FIXED size while
 // the box resizes (edges stretch one axis, the center stretches both). Absent =
 // today's single-drawImage/resize behavior everywhere (additive, zero migration).
 // Top-level, not `meta` — like `regions`/`export`, slice9 is a live render
-// property, not provenance. A DEDICATED op (not a `patchElement` field, T0233
-// design section 0/8 decision 0): matches the setRegions/setExportSettings
-// structural precedent (top-level, separately-validated render property with its
-// own inspector panel, Packet 2), localizes the source-dim loud validation, and
-// gives a clean null-to-clear. `scale` (T0233 scope addition, lead: «важно чтобы я
-// мог скейлить края, иногда мне нужно больше или меньше») multiplies the
+// property, not provenance. A DEDICATED op (not a `patchElement` field): matches the
+// setRegions/setExportSettings structural precedent (top-level, separately-validated
+// render property with its own inspector panel), localizes the source-dim loud
+// validation, and gives a clean null-to-clear. `scale` lets corners/edges be scaled
+// up or down: it multiplies the
 // DESTINATION corner/edge band only — see slice9.mjs for the exact math.
 
 // Replace (or clear) an element's slice9 insets — the page's inspector Slice-9
@@ -826,7 +825,7 @@ export function setSlice9(root, { projectId, elementId, insets } = {}) {
   return { project, element: updated };
 }
 
-// ---- procedural animation (T0260 Track A) -------------------------------------
+// ---- procedural animation -----------------------------------------------------
 //
 // An element carries an optional `element.animation = { v:1, channels:[...] }` — the
 // shared `ai_studio.canvas.animation.v1` spec (see animation.mjs for the model, units,
@@ -834,8 +833,8 @@ export function setSlice9(root, { projectId, elementId, insets } = {}) {
 // a live property, not provenance. A DEDICATED op (mirrors setSlice9/setExportSettings):
 // element-scoped, its own loud validation at set time, one journal entry, clean
 // null-to-clear. Image AND text elements both allowed (animation is geometry/opacity-
-// level, never pixel-level). No renderer integration in this increment — the preview
-// (increment 2) and bake (increment 3) consume it via animation.mjs's sampleAnimation.
+// level, never pixel-level). This op does no rendering — the canvas preview (and any
+// baked-frame render) must consume the spec via animation.mjs's sampleAnimation.
 
 // Replace (or clear) an element's animation spec. `animation` an object -> validateAnimation
 // (loud on a bad kind/prop, a duplicate-property channel, non-increasing keyframes, period
@@ -873,8 +872,8 @@ export function setElementAnimation(root, { projectId, elementId, animation } = 
 //
 // An element carries an optional `export` array of rows
 // [{scale, format, quality?, resample, base?}] — the Figma Export section persisted on
-// the layer (T0229 removed the per-row suffix; file names are automatic at export time;
-// T0235 added the additive `base` field: "source" (default, absent) or "canvas").
+// the layer (no per-row suffix; file names are automatic at export time;
+// the additive `base` field is "source" or "canvas").
 // setExportSettings validates + normalizes the rows and journals them
 // like any metadata mutation (undo/redo restore the previous rows). The scale math
 // (resolveExportScale) also runs at export time; validated here so an unknown
@@ -882,15 +881,14 @@ export function setElementAnimation(root, { projectId, elementId, animation } = 
 
 export const EXPORT_FORMATS = new Set(["png", "jpg", "webp"]);
 export const EXPORT_RESAMPLE = new Set(["lanczos", "nearest"]);
-// T0235: export base — which dims a row's scale token resolves against. "canvas" (the
-// default since the lead's same-day flip, stored as an ABSENT field) resolves against
+// Export base — which dims a row's scale token resolves against. "canvas" (the
+// default, stored as an ABSENT field) resolves against
 // the element's CURRENT on-canvas w/h at export time (tracks later resizes — "2x" =
 // twice what you see); "source" resolves against the original source pixels
 // (source_w/h) for full-resolution export of a downscaled sprite.
 export const EXPORT_BASES = new Set(["source", "canvas"]);
-// T0229: the per-row filename suffix was removed — file naming is now automatic
-// (element/screen name + a Figma-style scale marker only when several rows would
-// collide). The default row therefore carries no suffix.
+// File naming is automatic (element/screen name + a Figma-style scale marker only
+// when several rows would collide), so the default row carries no suffix.
 export const DEFAULT_EXPORT_ROW = { scale: "1x", format: "png", resample: "lanczos" };
 
 // Parse a Figma-style scale token into a spec: a multiplier ("0.5x", "1x", "2x",
@@ -900,11 +898,11 @@ export const DEFAULT_EXPORT_ROW = { scale: "1x", format: "png", resample: "lancz
 
 // Validate + normalize export rows to {scale, format, resample, quality?, base?}.
 // quality (1-100) is kept only for the lossy formats (jpg/webp), defaulting to 90;
-// a png row never carries a quality. base (T0235) is kept ONLY when it resolves to
-// "canvas" — the default "source" (absent or explicit) is dropped so stored JSON stays
+// a png row never carries a quality. base is kept ONLY when it resolves to
+// "source" — the default "canvas" (absent or explicit) is dropped so stored JSON stays
 // minimal and old rows are untouched. Throws on any invalid field.
 //
-// Suffix (T0229): the field is GONE. `rejectSuffix` splits the two callers by the
+// Suffix: there is no such field. `rejectSuffix` splits the two callers by the
 // additive-schema stance: setExportSettings (a NEW WRITE) rejects any row carrying a
 // `suffix` LOUDLY (a stale client) so bad rows never persist; the export READERS
 // (rowsForElement / override rows) leave it false and simply ignore a legacy stored

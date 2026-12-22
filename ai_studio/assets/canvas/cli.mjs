@@ -11,20 +11,20 @@
 //   node ai_studio/assets/canvas/cli.mjs add-image <id> --file path.png [--meta-json provenance.json]
 //   node ai_studio/assets/canvas/cli.mjs add-images <id> --files a.png,b.png [--meta-json provenance.json]   (batched; one undo)
 //   node ai_studio/assets/canvas/cli.mjs add-text <id> [--x n --y n] [--content "..."] [--style-json path] [--group gid]
-//   node ai_studio/assets/canvas/cli.mjs add-note <id> [--x n --y n] [--w n --h n] [--content "..."] [--style-json path] [--background '#rrggbb'|none] [--group gid]   (T0268: sticky-note annotation; fixed clipped box; excluded from renders)
+//   node ai_studio/assets/canvas/cli.mjs add-note <id> [--x n --y n] [--w n --h n] [--content "..."] [--style-json path] [--background '#rrggbb'|none] [--group gid]   (sticky-note annotation; fixed clipped box; excluded from renders)
 //   node ai_studio/assets/canvas/cli.mjs detect-regions <id> --element <eid>
 //   node ai_studio/assets/canvas/cli.mjs move <id> --element <eid> --x 10 --y 20
-//   node ai_studio/assets/canvas/cli.mjs element-set <id> --element <eid> [--w n --h n] [--x n --y n] [--rotation <deg>] [--flip-h true|false] [--flip-v true|false] [--opacity <0..1>] [--filters-json '<json|null>']   (T0232 3a: rotation = degrees CW about the box center, normalized to [0,360); flip is image-only; T0260: opacity in [0,1], stored only when != 1; T0273: filters-json = {brightness?,saturation?,contrast?,tint?:{color,strength}} non-destructive image color adjustments, image-only, whole-object replace, "null" clears — see README "Image filters"; --w/--h/--x/--y are the same finite-number patchElement fields the API PATCH route accepts)
+//   node ai_studio/assets/canvas/cli.mjs element-set <id> --element <eid> [--w n --h n] [--x n --y n] [--rotation <deg>] [--flip-h true|false] [--flip-v true|false] [--opacity <0..1>] [--filters-json '<json|null>']   (rotation = degrees CW about the box center, normalized to [0,360); flip is image-only; opacity in [0,1], stored only when != 1; filters-json = {brightness?,saturation?,contrast?,tint?:{color,strength}} non-destructive image color adjustments, image-only, whole-object replace, "null" clears — see README "Image filters"; --w/--h/--x/--y are the same finite-number patchElement fields the API PATCH route accepts)
 //   node ai_studio/assets/canvas/cli.mjs asset-status-show <id> --element <eid>
 //   node ai_studio/assets/canvas/cli.mjs asset-status-set <id> --element <eid> --status quarantine|checked|accepted
 //   node ai_studio/assets/canvas/cli.mjs asset-status-check <id> --element <eid>   (trusted technical gate; PASS -> checked, FAIL -> quarantine)
 //   node ai_studio/assets/canvas/cli.mjs asset-style-check <id> --element <eid>   (trusted advisory vision verdict; status stays checked/accepted)
-//   node ai_studio/assets/canvas/cli.mjs asset-style-decide <id> --element <eid> --decision accept|revise|reject --reason "..."   (explicit lead backstop)
+//   node ai_studio/assets/canvas/cli.mjs asset-style-decide <id> --element <eid> --decision accept|revise|reject --reason "..."   (explicit human backstop)
 //   node ai_studio/assets/canvas/cli.mjs asset-promote <id> --element <eid> --metadata promotion.json   (accepted-only game-local Pack Manifest promotion)
 //   node ai_studio/assets/canvas/cli.mjs regions-set <id> --element <eid> --json path.json
 //   node ai_studio/assets/canvas/cli.mjs regions-show <id> --element <eid>
-//   node ai_studio/assets/canvas/cli.mjs slice9-set <id> --element <eid> [--left n --top n --right n --bottom n] [--scale n] | --clear   (T0233: 9-slice insets, SOURCE pixels; missing flags merge over the element's current slice9 (or 0s); --scale multiplies the DESTINATION corner/edge band only, default 1; --clear sends null)
-//   node ai_studio/assets/canvas/cli.mjs animation-set <id> --element <eid> --json spec.json | --clear   (T0260: set the ai_studio.canvas.animation.v1 spec {channels:[...]} from a file, or --clear; image + text)
+//   node ai_studio/assets/canvas/cli.mjs slice9-set <id> --element <eid> [--left n --top n --right n --bottom n] [--scale n] | --clear   (9-slice insets, SOURCE pixels; missing flags merge over the element's current slice9 (or 0s); --scale multiplies the DESTINATION corner/edge band only, default 1; --clear sends null)
+//   node ai_studio/assets/canvas/cli.mjs animation-set <id> --element <eid> --json spec.json | --clear   (set the ai_studio.canvas.animation.v1 spec {channels:[...]} from a file, or --clear; image + text)
 //   node ai_studio/assets/canvas/cli.mjs element-reorder <id> --element <eid> --index <n>
 //   node ai_studio/assets/canvas/cli.mjs node-reorder <id> --node <id> --index <n>
 //   node ai_studio/assets/canvas/cli.mjs nodes-move <id> --json moves.json
@@ -39,34 +39,34 @@
 //   node ai_studio/assets/canvas/cli.mjs alpha <id> --elements e1,e2 [--method auto|matte|corridorkey|vitmatte|birefnet]   (batch; N new copies; one undo)
 //   node ai_studio/assets/canvas/cli.mjs alpha-dual <id> --elements a,b   (white+black plate pair -> new element; one undo)
 //   node ai_studio/assets/canvas/cli.mjs alpha-dual-generate <id> --element <el> [--prompt "..."] [--no-lock]   (AUTOMATIC: element = light plate, generates the dark plate, gates, cuts; one undo)
-//   node ai_studio/assets/canvas/cli.mjs quantize <id> --element <eid> --colors N [--dither] [--preview <out.png>]   (T0207: with --preview, writes the preview PNG + prints the report, NO journal entry; without it, applies — one undo step)
-//   node ai_studio/assets/canvas/cli.mjs denoise <id> --element <eid> --strength 1|2|3 [--preview <out.png>]   (T0207: same preview/apply split as quantize)
-//   node ai_studio/assets/canvas/cli.mjs filters-bake <id> --element <eid>   (T0274 "Apply": rasterize the element's CURRENT filters+opacity into a new source file, then clear both; one undo)
+//   node ai_studio/assets/canvas/cli.mjs quantize <id> --element <eid> --colors N [--dither] [--preview <out.png>]   (with --preview, writes the preview PNG + prints the report, NO journal entry; without it, applies — one undo step)
+//   node ai_studio/assets/canvas/cli.mjs denoise <id> --element <eid> --strength 1|2|3 [--preview <out.png>]   (same preview/apply split as quantize)
+//   node ai_studio/assets/canvas/cli.mjs filters-bake <id> --element <eid>   ("Apply": rasterize the element's CURRENT filters+opacity into a new source file, then clear both; one undo)
 //   node ai_studio/assets/canvas/cli.mjs filters-bake <id> --elements e1,e2   (batch; one undo)
 //   node ai_studio/assets/canvas/cli.mjs add-image-from-file <id> --src files/<hash>.png [--name X] [--x n --y n]   (mint an element from an EXISTING project file, no re-upload)
 //   node ai_studio/assets/canvas/cli.mjs export-set <id> --element <eid> --json rows.json | --scale 2x [--format --quality --resample --base]
-//   node ai_studio/assets/canvas/cli.mjs export <id> --elements e1,e2 | --all | --project [--scale --format --quality --resample --base] [--to <dir>] [--zip <path>]   (--project: T0332 B1 — exports only top-level groups with the explicit screen:true flag; group-set --screen sets it)
+//   node ai_studio/assets/canvas/cli.mjs export <id> --elements e1,e2 | --all | --project [--scale --format --quality --resample --base] [--to <dir>] [--zip <path>]   (--project: exports only top-level groups with the explicit screen:true flag; group-set --screen sets it)
 //   node ai_studio/assets/canvas/cli.mjs group-create <id> --name X [--elements e1,e2 | --x --y --w --h] [--parent <gid>|none]
 //   node ai_studio/assets/canvas/cli.mjs group-reparent <id> --group g --parent <gid>|none [--index n]
 //   node ai_studio/assets/canvas/cli.mjs group-move <id> --group g --x --y
-//   node ai_studio/assets/canvas/cli.mjs group-set <id> --group g [--name] [--visible true|false] [--w --h] [--background '#rrggbb'|none] [--clip true|false] [--screen true|false]   (T0332 B1: --screen is the export opt-in flag — ONLY a screen:true top-level group is composited by `export --project`/counted by the page's Export button; absent by default, even on a freshly created group)
+//   node ai_studio/assets/canvas/cli.mjs group-set <id> --group g [--name] [--visible true|false] [--w --h] [--background '#rrggbb'|none] [--clip true|false] [--screen true|false]   (--screen is the export opt-in flag — ONLY a screen:true top-level group is composited by `export --project`/counted by the page's Export button; absent by default, even on a freshly created group)
 //   node ai_studio/assets/canvas/cli.mjs groups-set <id> --groups g1,g2 [--visible true|false] [--clip true|false]   (batched shared toggles; one undo)
 //   node ai_studio/assets/canvas/cli.mjs group-fit <id> --group g [--padding n]
-//   node ai_studio/assets/canvas/cli.mjs group-scale <id> --group g --x n --y n --w n --h n   (T0271: scale the group's full subtree -- frame + every descendant + text fontSize -- to a new frame; one undo step)
+//   node ai_studio/assets/canvas/cli.mjs group-scale <id> --group g --x n --y n --w n --h n   (scale the group's full subtree -- frame + every descendant + text fontSize -- to a new frame; one undo step)
 //   node ai_studio/assets/canvas/cli.mjs group-assign <id> --elements e1,e2 --group g|none
 //   node ai_studio/assets/canvas/cli.mjs group-ungroup <id> --group g
 //   node ai_studio/assets/canvas/cli.mjs group-delete <id> --group g
-//   node ai_studio/assets/canvas/cli.mjs recipe-create <id> [--name X] [--x n --y n --w n --h n] [--parent <gid>|none]   (T0239 increment 1: mint a recipe card — a group with an additive `recipe` blob; no generation yet)
-//   node ai_studio/assets/canvas/cli.mjs recipe-set <id> --group g [--prompt "..."] [--engine codex|gemini|both] [--style <id>|none] [--axes-json path] [--vary axisName] [--grid RxC] [--max-jobs n] [--pack none] [--bg-key '#rrggbb'] [--n-candidates n] [--size s] [--quality q]   (--style is a style-card group id from style-create; none clears it; T0332 v2: --axes-json/--vary/--grid/--max-jobs/--pack none patch recipe.pack — pack mode, full-replace, merged with the CURRENT pack in the CLI before sending; --bg-key/--n-candidates/--size/--quality patch recipe.params — partial, merges onto the existing params)
+//   node ai_studio/assets/canvas/cli.mjs recipe-create <id> [--name X] [--x n --y n --w n --h n] [--parent <gid>|none]   (mint a recipe card — a group with an additive `recipe` blob; no generation yet)
+//   node ai_studio/assets/canvas/cli.mjs recipe-set <id> --group g [--prompt "..."] [--engine codex|gemini|both] [--style <id>|none] [--axes-json path] [--vary axisName] [--grid RxC] [--max-jobs n] [--pack none] [--bg-key '#rrggbb'] [--n-candidates n] [--size s] [--quality q]   (--style is a style-card group id from style-create; none clears it; --axes-json/--vary/--grid/--max-jobs/--pack none patch recipe.pack — pack mode, full-replace, merged with the CURRENT pack in the CLI before sending; --bg-key/--n-candidates/--size/--quality patch recipe.params — partial, merges onto the existing params)
 //   node ai_studio/assets/canvas/cli.mjs recipe-generate <id> --group g [--no-lock]   (game-owned production requires an accepted style lock; --no-lock creates tainted explore output)
-//   node ai_studio/assets/canvas/cli.mjs recipe-expand <id> --group g   (T0239 increment 4: Expand-prompt — ONE codex TEXT call, real seconds/minutes; writes recipe.expanded only, no card minted; Generate sends it when the card's use_expanded is true)
-//   node ai_studio/assets/canvas/cli.mjs recipe-pack-preview <id> --group g   (T0332 v2: EPHEMERAL preview — assembles a config from recipe.pack + recipe.prompt/style_ref/params and runs the REAL expand_jobs.py expander; NOT journaled, writes nothing to the blob; prints sheet count + per-sheet prompts)
+//   node ai_studio/assets/canvas/cli.mjs recipe-expand <id> --group g   (Expand-prompt — ONE codex TEXT call, real seconds/minutes; writes recipe.expanded only, no card minted; Generate sends it when the card's use_expanded is true)
+//   node ai_studio/assets/canvas/cli.mjs recipe-pack-preview <id> --group g   (EPHEMERAL preview — assembles a config from recipe.pack + recipe.prompt/style_ref/params and runs the REAL expand_jobs.py expander; NOT journaled, writes nothing to the blob; prints sheet count + per-sheet prompts)
 //   node ai_studio/assets/canvas/cli.mjs recipe-pack-generate <id> --group g [--run <groupId>] [--sheet <slug>] [--no-lock]   (pack generation shares recipe generation's production lock/origin contract)
-//   node ai_studio/assets/canvas/cli.mjs recipe-pack-slice <id> --group g [--run <groupId>]   (T0332 B3: slice every sheet of a pack run — detectRegions -> hard gate region_count===cells.length -> sliceRegions, reparented into the run group; --run selects an explicit run group (must carry pack_run for this card), omitted resolves recipe.last_run.run_group_id; real region-detector/crop_regions.py spawns, no fake seam; never throws mid-sheet — prints one name/verdict/got-expected line per sheet + the final {contract:[{sheet_element_id,verdict,region_count,cells_len,cut_ids}]} JSON)
-//   node ai_studio/assets/canvas/cli.mjs style-create <id> [--name X] [--x n --y n --w n --h n] [--parent <gid>|none]   (T0239 increment 3: mint a style card — a group with an additive `style` blob: prompt + ONE ref image; no generation, style cards never generate)
+//   node ai_studio/assets/canvas/cli.mjs recipe-pack-slice <id> --group g [--run <groupId>]   (slice every sheet of a pack run — detectRegions -> hard gate region_count===cells.length -> sliceRegions, reparented into the run group; --run selects an explicit run group (must carry pack_run for this card), omitted resolves recipe.last_run.run_group_id; real region-detector/crop_regions.py spawns, no fake seam; never throws mid-sheet — prints one name/verdict/got-expected line per sheet + the final {contract:[{sheet_element_id,verdict,region_count,cells_len,cut_ids}]} JSON)
+//   node ai_studio/assets/canvas/cli.mjs style-create <id> [--name X] [--x n --y n --w n --h n] [--parent <gid>|none]   (mint a style card — a group with an additive `style` blob: prompt + ONE ref image; no generation, style cards never generate)
 //   node ai_studio/assets/canvas/cli.mjs style-set <id> --group g [--prompt "..."] [--ref <elementId>|none]   (partial style blob update; --ref must be a member IMAGE element id of THIS card, or none to clear — the "Make ref" gesture)
-//   node ai_studio/assets/canvas/cli.mjs extract <id> --element el   (T0239 increment 4: ONE codex VISION call, real seconds/minutes -> element.meta.extracted {prompt_full, prompt_subject, style, description}; no card minted; re-running overwrites)
-//   node ai_studio/assets/canvas/cli.mjs animate <id> --element el --text "..."   (T0264: ONE codex TEXT/VISION call, real seconds/minutes -> element.animation (the ai_studio.canvas.animation.v1 spec); authors fresh or minimally patches an existing spec; image + text)
+//   node ai_studio/assets/canvas/cli.mjs extract <id> --element el   (ONE codex VISION call, real seconds/minutes -> element.meta.extracted {prompt_full, prompt_subject, style, description}; no card minted; re-running overwrites)
+//   node ai_studio/assets/canvas/cli.mjs animate <id> --element el --text "..."   (ONE codex TEXT/VISION call, real seconds/minutes -> element.animation (the ai_studio.canvas.animation.v1 spec); authors fresh or minimally patches an existing spec; image + text)
 //   node ai_studio/assets/canvas/cli.mjs promote-recipe <id> --element el   (mint a RECIPE card BELOW the element from its ALREADY-STORED meta.extracted; NO codex call; run extract first)
 //   node ai_studio/assets/canvas/cli.mjs promote-style <id> --element el   (mint a STYLE card RIGHT of the element from its ALREADY-STORED meta.extracted; NO codex call; run extract first)
 //   node ai_studio/assets/canvas/cli.mjs render-group <id> --group g [--scale 2] [--background "#rrggbb"]
@@ -77,7 +77,7 @@
 //   node ai_studio/assets/canvas/cli.mjs history-jump <id> --seq <n> --expect-head <n>   (0 = base; like N undos/redos, undoable)
 //   (undo/redo/history-jump require --expect-head N: the project may be live, so read
 //   the current head from history-list right before acting — see README "History panel
-//   + jump" / T0234)
+//   + jump")
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -212,12 +212,11 @@ function withSelectedCanvasStore(repoRoot, flags, fn) {
   return withCanvasStore(selectedCanvasStore(repoRoot, flags), fn);
 }
 
-// Strict boolean flag parser (T0254 Tier 1 #4). Accepts true/false (case-insensitive)
-// or 1/0; anything else is a loud error naming the flag. Replaces the previous silent,
-// DIRECTION-DEPENDENT coercion: junk resolved to *false* in element-set (`=== "true"`)
-// but *true* in group-set (raw string forwarded to the op's own lenient check) — the
-// same flag, two opposite wrong answers, no error either way. Every boolean flag site
-// in this file routes through this one helper now, so junk is always a loud refusal,
+// Strict boolean flag parser. Accepts true/false (case-insensitive)
+// or 1/0; anything else is a loud error naming the flag. No silent coercion, which would be
+// direction-dependent: junk would read as *false* under `=== "true"` but stay truthy as a raw
+// string forwarded to a lenient op check. Every boolean flag site
+// in this file routes through this one helper, so junk is always a loud refusal,
 // never a guess. Call only when the flag IS present (`flags[x] !== undefined`); a
 // missing flag is the caller's own default-handling, not this function's concern.
 function parseBool(flag, value) {
@@ -250,8 +249,8 @@ function readMetaFlag(flags, command) {
 
 // A single ad-hoc export row from inline flags (--scale is the trigger). Returns
 // undefined when no --scale is given, so `export` then honors each element's stored
-// rows and `export-set` demands an explicit source. (T0229: --suffix is gone — export
-// file names are automatic. T0235: --base source|canvas selects which dims the scale
+// rows and `export-set` demands an explicit source. (There is no --suffix: export
+// file names are automatic. --base source|canvas selects which dims the scale
 // token resolves against; the row layer (ops.cleanExportRows) validates it loudly.)
 function exportRowFromFlags(flags) {
   if (!flags.scale || flags.scale === "true") return undefined;
@@ -367,12 +366,11 @@ function usage() {
 async function runCommand(command, id, positional, flags, { repoRoot, print }) {
   switch (command) {
     case "list": {
-      // T0254 Tier 1 #3: a summary by default — id/title/created/updated/counts/head,
-      // not every element+region+tool_run of every project (the CLI F1 95KB-overflow
-      // finding: `list` scales with total canvas content across ALL projects,
-      // unbounded, and no consumer parses element data out of it — that's what `show`
-      // is for). --full restores today's exact full-project dump (additive contract:
-      // nothing that worked before stops working).
+      // A summary by default — id/title/created/updated/counts/head,
+      // not every element+region+tool_run of every project (that
+      // would scale with total canvas content across ALL projects, unbounded, and no consumer
+      // parses element data out of it — that's what `show` is for). --full prints the
+      // full-project dump.
       const stores = canvasStoresForQuery(repoRoot, canvasStoreArgs(flags));
       const includeArchived = flags["include-archived"] === "true";
       const projects = stores.flatMap((store) =>
@@ -465,7 +463,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
     case "add-image-from-file": {
       // Mint a normal journaled image element from an EXISTING project file src — no
       // re-upload, no duplicate bytes (backs the inspector's per-plate "Add to canvas"
-      // button, T0238). --src is a project-relative ref like "files/<hash>.png".
+      // button). --src is a project-relative ref like "files/<hash>.png".
       if (!id) fail("add-image-from-file requires <id>");
       if (!flags.src || flags.src === "true") fail("add-image-from-file requires --src <files/hash.png>");
       const args = { src: flags.src };
@@ -488,7 +486,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(addText(repoRoot, id, args));
     }
     case "add-note": {
-      // T0268: add a sticky-note annotation. --w/--h set the FULLY FIXED box (default
+      // Add a sticky-note annotation. --w/--h set the FULLY FIXED box (default
       // sticky size otherwise); --content is plain text (\n for newlines, wrapped on the
       // page); --style-json is the note font subset (validated against fonts.json);
       // --background '#rrggbb' sets a solid fill, 'none' = no fill (default = yellow preset).
@@ -535,32 +533,32 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       if (flags["style-json"] && flags["style-json"] !== "true") {
         patch.style = JSON.parse(readFileSync(resolve(flags["style-json"]), "utf8"));
       }
-      // T0268: --background '#rrggbb' sets a NOTE's solid fill; 'none' clears it. The op
+      // --background '#rrggbb' sets a NOTE's solid fill; 'none' clears it. The op
       // refuses it loudly on a non-note element (background is note-only), same shape as
       // group-set's --background. Content/style above apply to a text OR a note element.
       if (flags.background !== undefined) {
         patch.background = flags.background === "none" ? null : { type: "color", color: flags.background };
       }
-      // T0232 increment 3a: rotation (degrees CW about the box center; the op normalizes
+      // rotation (degrees CW about the box center; the op normalizes
       // to [0,360) and throws on a non-finite value) + flip (image-only booleans; a loud
       // error on a text element) — the SAME patchElement fields the page's inspector
       // Rotation input / Flip H/Flip V buttons commit (strict tool parity).
       if (flags.rotation !== undefined && flags.rotation !== "true") patch.rotation = Number(flags.rotation);
       if (flags["flip-h"] !== undefined) patch.flipH = parseBool("flip-h", flags["flip-h"]);
       if (flags["flip-v"] !== undefined) patch.flipV = parseBool("flip-v", flags["flip-v"]);
-      // T0254 Tier 1 #5: size/position — the SAME patchElement fields `move`/the API PATCH
+      // size/position — the SAME patchElement fields `move`/the API PATCH
       // route already accept (finite numbers; the op layer applies no positivity check —
-      // export.test.mjs:338 relies on w:0/h:0 being acceptable at patch time, the export
+      // export.test.mjs relies on w:0/h:0 being acceptable at patch time, the export
       // step is where a zero canvas size is refused — so the CLI stays byte-for-byte at
       // parity with the API instead of inventing a stricter CLI-only rule).
       if (flags.w !== undefined && flags.w !== "true") patch.w = Number(flags.w);
       if (flags.h !== undefined && flags.h !== "true") patch.h = Number(flags.h);
       if (flags.x !== undefined && flags.x !== "true") patch.x = Number(flags.x);
       if (flags.y !== undefined && flags.y !== "true") patch.y = Number(flags.y);
-      // T0260: --opacity in [0,1] (the op validates loudly, stores only when != 1) — the
+      // --opacity in [0,1] (the op validates loudly, stores only when != 1) — the
       // same patchElement field the inspector's Opacity input / the API PATCH route accept.
       if (flags.opacity !== undefined && flags.opacity !== "true") patch.opacity = Number(flags.opacity);
-      // T0273: --filters-json is an INLINE JSON value (not a file path, unlike --style-json)
+      // --filters-json is an INLINE JSON value (not a file path, unlike --style-json)
       // — {brightness?,saturation?,contrast?,tint?:{color,strength}}, validated + normalized
       // loudly by the op layer (image-only, whole-object replace); the literal string "null"
       // clears filters to absent — the same patchElement field the inspector's Filters
@@ -622,7 +620,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       // Batched multi-element patch (one journal entry). --json is a patches array
       // or a { patches: [...] } wrapper; each patch is {elementId, x?, y?, w?, h?,
       // name?, visible?, rotation?, flipH?, flipV?, opacity?, filters?} — same fields as
-      // `move`/`element-set` (incl. T0232 3a rotation/flip and T0273 filters/opacity),
+      // `move`/`element-set` (incl. rotation/flip and filters/opacity),
       // applied together.
       if (!id) fail("elements-set requires <id>");
       if (!flags.json || flags.json === "true") fail("elements-set requires --json <path> (a patches array or {patches:[...]})");
@@ -749,7 +747,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print({ elementId: element.id, regions, shapes });
     }
     case "slice9-set": {
-      // T0233: 9-slice insets — a DEDICATED op (not element-set), matching the
+      // 9-slice insets — a DEDICATED op (not element-set), matching the
       // regions-set/export-set precedent. --clear sends insets:null. Otherwise,
       // omitted --left/--top/--right/--bottom/--scale flags merge over the
       // element's CURRENT slice9 (or 0 for the insets / absent for --scale) —
@@ -776,7 +774,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(setSlice9(repoRoot, { projectId: id, elementId: flags.element, insets }));
     }
     case "animation-set": {
-      // T0260 Track A: set/clear an element's procedural animation spec — a DEDICATED op
+      // set/clear an element's procedural animation spec — a DEDICATED op
       // (matching slice9-set/export-set). --json reads the ai_studio.canvas.animation.v1
       // spec (a {channels:[...]} object or a bare channels array) from a file and the op
       // validates it loudly; --clear sends animation:null. Image AND text both accept one.
@@ -801,13 +799,13 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
     case "alpha": {
       // Alpha-cutout the element's current pixels (whole element, or only --regions r1,r2)
       // via the image-tools matte pipeline; mints the cutout as a NEW element beside the
-      // source (original untouched, for side-by-side A/B — T0336), one undo.
+      // source (original untouched, for side-by-side A/B), one undo.
       // --method auto (route; refuses a dual-plate soft zone), matte (force key_matte),
-      // corridorkey (T0261/T0262 — neural GREEN-screen matte for soft glow art; green native,
+      // corridorkey (neural GREEN-screen matte for soft glow art; green native,
       // magenta via a hue180 shim, ~15s GPU; a key that is neither is a loud refusal; --regions
-      // composites the whole-frame CK result into the requested regions), vitmatte (T0335 — neural
+      // composites the whole-frame CK result into the requested regions), vitmatte (neural
       // THIN detail on a green/magenta key + 2nd-choice glow, own GPU venv, ~1-3s, whole-element
-      // only), or birefnet (T0335 — SOD cutout for ANY/unknown background, no key, shared repo venv
+      // only), or birefnet (SOD cutout for ANY/unknown background, no key, shared repo venv
       // CPU ~10-30s, whole-element only). --elements e1,e2 batches 2+ images into ONE journal
       // entry/undo (regions are not allowed with a batch — regions stay single-element, use
       // --element).
@@ -830,7 +828,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(await alphaCutout(repoRoot, args));
     }
     case "alpha-dual": {
-      // Dual-plate alpha cutout (T0237): the SAME art on a white plate + a black plate
+      // Dual-plate alpha cutout: the SAME art on a white plate + a black plate
       // (either order — the tool auto-detects roles by overall brightness) -> ONE new
       // cut element in ONE undo step. Both plate elements stay untouched (non-destructive).
       if (!id) fail("alpha-dual requires <id>");
@@ -839,7 +837,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(await alphaDualPlate(repoRoot, { projectId: id, elementIds }));
     }
     case "alpha-dual-generate": {
-      // AUTOMATIC dual-plate alpha (T0238/T0248): works from ANY art — a flat-light
+      // AUTOMATIC dual-plate alpha: works from ANY art — a flat-light
       // element's own pixels are the LIGHT plate, any other background generates the
       // WHITE plate first (codex edit of the element); then the DARK plate as a codex
       // edit of the light plate, gate (one automatic retry on the dark only), key ->
@@ -852,7 +850,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(await alphaDualPlateGenerate(repoRoot, args));
     }
     case "quantize": {
-      // T0207: palette-quantize the element's CURRENT pixels (alpha untouched). With
+      // Palette-quantize the element's CURRENT pixels (alpha untouched). With
       // --preview, computes the result and writes it to the given PNG path + prints the
       // report — NOTHING is journaled (Cancel is free). Without --preview, applies: one
       // new content-addressed file + one journaled src swap.
@@ -870,7 +868,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(await cleanupApply(repoRoot, { projectId: id, elementId: flags.element, tool: "quantize", params }));
     }
     case "denoise": {
-      // T0207: light median denoise (alpha NEVER filtered). Same --preview/apply split as
+      // Light median denoise (alpha NEVER filtered). Same --preview/apply split as
       // quantize above.
       if (!id) fail("denoise requires <id>");
       if (!flags.element || flags.element === "true") fail("denoise requires --element <eid>");
@@ -885,7 +883,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(await cleanupApply(repoRoot, { projectId: id, elementId: flags.element, tool: "denoise", params }));
     }
     case "filters-bake": {
-      // T0274 "Apply": rasterize the element's CURRENT filters+opacity into a new source
+      // "Apply": rasterize the element's CURRENT filters+opacity into a new source
       // file, then clear both (one undo step). --elements batches 2+ images into ONE
       // journal entry (atomic — mirrors the alpha verb's single-vs-batch shape).
       if (!id) fail("filters-bake requires <id>");
@@ -1010,7 +1008,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       // boolean here via the shared strict parser; the op validates strictly too (a
       // boolean, no silent coercion) — belt and suspenders.
       if (flags.clip !== undefined) args.clip = parseBool("clip", flags.clip);
-      // --screen true|false (T0332 B1): the export opt-in flag — same strict-boolean
+      // --screen true|false: the export opt-in flag — same strict-boolean
       // handling as --clip, belt and suspenders with the op's own check.
       if (flags.screen !== undefined) args.screen = parseBool("screen", flags.screen);
       return print(patchGroup(repoRoot, args));
@@ -1037,7 +1035,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(fitGroup(repoRoot, args));
     }
     case "group-scale": {
-      // T0271: scale the group's full subtree (frame + descendants + text fontSize) to a
+      // Scale the group's full subtree (frame + descendants + text fontSize) to a
       // new frame — the default drag-mode counterpart to group-set's frame-only --w/--h.
       // All four dims are required (this IS the final frame, not a partial patch); the op
       // itself validates finite x/y and positive w/h, but fail early here with a clearer
@@ -1096,7 +1094,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       // --style <id> sets the reserved by-id pointer; --style none clears it.
       if (flags.style !== undefined) patch.style_ref = flags.style === "none" || flags.style === "true" ? null : flags.style;
 
-      // T0332 v2 pack-mode flags. `patchRecipe`'s own `pack` field REPLACES recipe.pack
+      // Pack-mode flags. `patchRecipe`'s own `pack` field REPLACES recipe.pack
       // WHOLESALE (it never merges onto the stored value — see ops.mjs's normalizeRecipePack
       // doc comment), so a caller that only means to tweak ONE field must assemble the FULL
       // object itself; this CLI does that by reading the card's CURRENT recipe.pack (or a
@@ -1131,7 +1129,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
         patch.pack = nextPack;
       }
 
-      // T0332 v2 params flags — UNLIKE pack above, this is a PARTIAL patch: the op itself
+      // Params flags — UNLIKE pack above, this is a PARTIAL patch: the op itself
       // merges it onto the stored recipe.params one level deep (ops.mjs's patchRecipe), so
       // there is nothing to assemble/read-back here.
       const paramsPatch = {};
@@ -1149,21 +1147,21 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(patchRecipe(repoRoot, { projectId: id, groupId: flags.group, patch }));
     }
     case "recipe-generate": {
-      // T0239 increment 2: real codex/agy spawn (minutes) — no fake-generator injection
+      // Real codex/agy spawn (minutes) — no fake-generator injection
       // from the CLI (that is a test-only seam), so this always runs the DEFAULT engine(s).
       if (!id) fail("recipe-generate requires <id>");
       if (!flags.group) fail("recipe-generate requires --group <gid>");
       return print(await generateFromRecipe(repoRoot, { projectId: id, groupId: flags.group, noLock: bareFlag(flags, "no-lock") }));
     }
     case "recipe-expand": {
-      // T0239 increment 4: real codex TEXT spawn — no fake-assistant injection from the
+      // Real codex TEXT spawn — no fake-assistant injection from the
       // CLI (test-only seam), so this always runs the DEFAULT expandPrompt impl.
       if (!id) fail("recipe-expand requires <id>");
       if (!flags.group) fail("recipe-expand requires --group <gid>");
       return print(await expandRecipePrompt(repoRoot, { projectId: id, groupId: flags.group }));
     }
     case "recipe-pack-generate": {
-      // T0332 v2: the pack-mode branch of generateFromRecipe — requires recipe.pack. Real
+      // The pack-mode branch of generateFromRecipe — requires recipe.pack. Real
       // engine spawns (codex or agy), sequential, one PER SHEET (N x 30-60s+; timeout=max, resume via --run
       // on a kill/timeout) — no fake-generator injection from the CLI, same law as
       // recipe-generate. --run <groupId> resumes an existing pack run group (sheets whose
@@ -1181,7 +1179,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(result.last_run);
     }
     case "recipe-pack-preview": {
-      // T0332 v2: runs the REAL expand_jobs.py expander (no fake injection seam; it is
+      // Runs the REAL expand_jobs.py expander (no fake injection seam; it is
       // offline/deterministic/stdlib, unlike recipe-generate/-expand's codex spawns). Not
       // journaled; writes nothing to the recipe blob.
       if (!id) fail("recipe-pack-preview requires <id>");
@@ -1196,7 +1194,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(result);
     }
     case "recipe-pack-slice": {
-      // T0332 B3 (build-spec §4): slice every sheet of a pack run into cuts — detectRegions
+      // Slice every sheet of a pack run into cuts — detectRegions
       // -> hard gate region_count === meta.pack.cells.length -> sliceRegions, reparented
       // into the run group. Real region-detector + crop_regions.py spawns (same pipeline as
       // plain `detect-regions`/`slice` — no fake seam, unlike the codex-calling recipe-
@@ -1305,7 +1303,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       return print(patchAnim(repoRoot, { projectId: id, groupId: flags.group, patch }));
     }
     case "anim-generate": {
-      // T0265 increment 1: the real Track B video pipeline (ComfyUI + CorridorKey, minutes) —
+      // The real video pipeline (ComfyUI + CorridorKey, minutes) —
       // no fake-generator injection from the CLI (that is a test-only seam), so this always
       // runs the DEFAULT generator (tools/anim_generate.mjs).
       if (!id) fail("anim-generate requires <id>");
@@ -1317,14 +1315,14 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       }));
     }
     case "extract": {
-      // T0239 increment 4: real codex VISION spawn — no fake-assistant injection from the
+      // Real codex VISION spawn — no fake-assistant injection from the
       // CLI (test-only seam), so this always runs the DEFAULT extractFromImage impl.
       if (!id) fail("extract requires <id>");
       if (!flags.element || flags.element === "true") fail("extract requires --element <eid>");
       return print(await extractFromElement(repoRoot, { projectId: id, elementId: flags.element }));
     }
     case "animate": {
-      // T0264: the text->animation bridge — a real codex TEXT/VISION spawn (no fake-runner
+      // The text->animation bridge — a real codex TEXT/VISION spawn (no fake-runner
       // injection from the CLI, test-only seam), so this always runs the DEFAULT codex runner.
       if (!id) fail("animate requires <id>");
       if (!flags.element || flags.element === "true") fail("animate requires --element <eid>");
@@ -1352,7 +1350,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
     }
     case "undo": {
       if (!id) fail("undo requires <id>");
-      // T0234: the CLI is the agent transport — undo must prove it read the CURRENT
+      // The CLI is the agent transport — undo must prove it read the CURRENT
       // head before applying (the project may be live; see history-jump below).
       if (flags["expect-head"] === undefined || flags["expect-head"] === "true") {
         fail("undo requires --expect-head <n> — the project may be live; run history-list to read the current head, then retry with it");
@@ -1374,7 +1372,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       // history panel renders; the parity list for undo/redo/history-jump's --expect-head.
       if (!id) fail("history-list requires <id>");
       const list = listHistory(repoRoot, { projectId: id });
-      // T0234: print the current head prominently as its own line BEFORE the JSON, so
+      // Print the current head prominently as its own line BEFORE the JSON, so
       // an agent reading the output can't miss it — the value to pass as --expect-head.
       console.log(`head: ${list.head}`);
       return print(list);
@@ -1384,7 +1382,7 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
       // undos/redos, undoable. Loud on an unknown/out-of-range seq.
       if (!id) fail("history-jump requires <id>");
       if (flags.seq === undefined || flags.seq === "true") fail("history-jump requires --seq <n>");
-      // T0234: same live-project guard as undo/redo — prove the caller read the
+      // Same live-project guard as undo/redo — prove the caller read the
       // CURRENT head (history-list) before the jump is allowed to apply.
       if (flags["expect-head"] === undefined || flags["expect-head"] === "true") {
         fail("history-jump requires --expect-head <n> — the project may be live; run history-list to read the current head, then retry with it");
@@ -1405,29 +1403,29 @@ async function runCommand(command, id, positional, flags, { repoRoot, print }) {
   }
 }
 
-// T0254 Tier 1 #1: slow codex/agy generation commands lock only their OWN
+// Slow codex/agy generation commands lock only their OWN
 // final commit internally (ops.mjs — generateFromRecipe/expandRecipePrompt/
 // extractFromElement/animateElementFromText/alphaDualPlateGenerate), so a multi-minute
 // generation never blocks other mutations on the project. Wrapping them AGAIN here would try to
 // acquire the SAME per-project lock twice in one call stack (the outer acquire would
 // never release until the inner one finishes, and the inner one waits on the outer)
 // — excluded on purpose. Every other project-scoped command is wrapped in main()
-// Additional exceptions: alpha and alpha-dual are self-locking now that their evaluators run
+// Additional exceptions: alpha and alpha-dual are self-locking: their evaluators run
 // before one guarded final mint. Non-self-locking commands are wrapped below so the CLI (a SEPARATE process from
 // the server) respects the same
 // cross-process lockfile the API adapter does.
-// recipe-pack-generate (T0332 v2) is likewise self-locking — its own generateFromRecipe pack
+// recipe-pack-generate is likewise self-locking — its own generateFromRecipe pack
 // branch acquires the per-project lock ONCE PER SHEET (short, per-sheet commits), so wrapping
 // the WHOLE multi-sheet, multi-minute call in an outer lock here would deadlock the same way
 // (the outer acquire never releases until every per-sheet inner acquire finishes, and the first
 // inner acquire waits on the outer).
-// recipe-pack-slice (T0332 B3) is the OPPOSITE case, deliberately left OUT of this set: it
+// recipe-pack-slice is the OPPOSITE case, deliberately left OUT of this set: it
 // calls detectRegions/sliceRegions in a loop, and NEITHER of those acquires the project lock
-// itself (unlike the five codex/agy ops above) — exactly like the plain `detect-regions`/
+// itself (unlike the codex/agy ops above) — exactly like the plain `detect-regions`/
 // `slice` commands, which are also not self-locking. So the whole multi-sheet slice pass
 // needs the SAME single outer lock main() already gives every non-self-locking command; no
 // deadlock risk here since there is no inner acquire to collide with.
-// anim-generate (T0265) is self-locking too — generateAnimFromCard acquires the per-project
+// anim-generate is self-locking too — generateAnimFromCard acquires the per-project
 // lock ONCE internally (short commit), so wrapping it here would deadlock the same way.
 const SELF_LOCKING_COMMANDS = new Set(["recipe-generate", "recipe-pack-generate", "recipe-expand", "extract", "animate", "alpha", "alpha-dual", "alpha-dual-generate", "anim-generate", "asset-status-check", "asset-style-check"]);
 
@@ -1472,7 +1470,7 @@ export async function main(argv, { repoRoot = DEFAULT_REPO_ROOT, print = default
 
 if (isMain(import.meta.url)) {
   // The CLI is the AGENT transport: every mutation it commits is attributed as
-  // agent-made so history marks it (🤖, T0228). Set ONLY when actually running as
+  // agent-made so history marks it (🤖). Set ONLY when actually running as
   // the CLI — importing this module (tests do) must not flip the process actor.
   setOpsActor("agent");
   main(process.argv.slice(2)).catch((error) => fail(error && error.message ? error.message : String(error)));

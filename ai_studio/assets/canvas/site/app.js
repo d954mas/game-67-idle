@@ -20,7 +20,7 @@ import {
 } from "./store_scope.js";
 import { toastError, toastInfo, toastPinned } from "./toasts.js";
 
-// Video-animation generation is frozen (lead, 2026-07-06): unreliable local motion model,
+// Video-animation generation is frozen: unreliable local motion model,
 // slow, no economics for iteration. Contract: contracts/animation.md. Gates
 // only the GENERATION UI (context menu's "Animate this image" / "New animation card", the
 // inspector's anim-card Generate section) — offline playback (renderFlipbook / Play-Stop)
@@ -48,7 +48,7 @@ export const state = {
   selectedGroupIds: new Set(),
   // The group a plain click would select at the current scope (hover affordance). Page-only.
   hoverGroupId: null,
-  // Region isolation mode (increment 6). regionEditId is the element currently in
+  // Region isolation mode. regionEditId is the element currently in
   // region-edit mode (mode B / Figma-style isolation); null = object mode (mode A,
   // regions are passive, non-hit-testable overlays). selectedRegionIds are the
   // regions selected WITHIN mode B. Both are page-only, like the tool state, and
@@ -67,7 +67,7 @@ export const state = {
   // painting this element's glyphs while it is being edited.
   editingTextId: null,
   history: { canUndo: false, canRedo: false },
-  // Copy buffer for Ctrl+C/Ctrl+V of canvas nodes (T0227) — PAGE VIEW-STATE, never
+  // Copy buffer for Ctrl+C/Ctrl+V of canvas nodes — PAGE VIEW-STATE, never
   // journaled or persisted. { spec: <tree.buildNodesSpec output>, pastes: <count> };
   // null when nothing has been copied. Each repeat paste steps the offset again. The
   // journaled gesture is the pasteNodes op, not this buffer. Cleared on nothing.
@@ -76,12 +76,12 @@ export const state = {
   tool: "select", // "select" | "pan"
   spacePan: false, // Space-hold temporarily activates pan
   // Alt-hold peeks at the clip-ghost of a selected element's clipped-out portion. View-
-  // state only (never journaled/persisted) — the ghost is hidden by default (T0224 item 6).
+  // state only (never journaled/persisted) — the ghost is hidden by default.
   clipGhostPeek: false,
   // Group ids EXPANDED in the layers panel. Figma reveal model: groups collapse by
   // DEFAULT (only ids in this set show their children), the selection's ancestor path
   // auto-expands (revealSelectionPath), and the caret toggles membership. Page-only, kept
-  // while the page lives (T0224 item 8a).
+  // while the page lives.
   expandedGroups: new Set(),
   expandedElements: new Set(), // element ids whose region tree is expanded in layers (page-only)
   cssWidth: 0, // stage size in CSS pixels (backing store is dpr-scaled)
@@ -120,7 +120,7 @@ export function focusStage() {
   if (stage) stage.focus();
 }
 
-// Feedback goes through the toast layer (T0203) — there is no permanent status bar.
+// Feedback goes through the toast layer — there is no permanent status bar.
 // setStatus/setStatusLinks stay as the shared vocabulary every module already speaks;
 // they just route to the right toast kind: a transient confirmation is an info toast
 // (auto-hides), a failure is an error toast (persists until dismissed, never swallowed),
@@ -268,10 +268,10 @@ export function coverUrl(project) {
   return first ? fileUrlForProject(project, first.src, () => hooks.renderHome()) : null;
 }
 
-// Content-addressed image cache lookup by a bare src string (T0265 F4). This is the ONE image
+// Content-addressed image cache lookup by a bare src string. This is the ONE image
 // cache for the app: element images (imageFor) and flipbook keyframes (workspace's flipbook
-// player) both resolve through it, so there is no duplicated per-frame Map. Same
-// onload -> repaint path as before; a src is stable + content-addressed, so the cache never
+// player) both resolve through it, so there is no duplicated per-frame Map.
+// onload -> repaint; a src is stable + content-addressed, so the cache never
 // goes stale.
 export function imageForSrc(src) {
   const key = projectCacheKey(state.project, src);
@@ -310,7 +310,7 @@ export function selectOnly(elementId) {
 
 export function toggleSelect(elementId) {
   // Keeps any selected GROUPS: Ctrl/Shift-click builds a mixed element+group
-  // selection (lead 2026-07-03) — marquee already produces mixed selections and
+  // selection — marquee already produces mixed selections and
   // every node-batch op (move/reorder/delete/copy) handles them.
   state.selectedRegionIds = new Set();
   state.regionEditId = null;
@@ -430,7 +430,7 @@ export function selectRegion(elementId, regionId, additive = false) {
 // The contiguous run of ids between `anchorId` and `targetId` (inclusive) in the given
 // visual order, or null when either id is absent (the caller then falls back to a plain
 // select). PURE — shared by the layers panel and the inspector Regions list so Shift-range
-// behaves identically in both (T0224 item 5: one helper, no copy).
+// behaves identically in both (one helper, no copy).
 export function rangeSelectIds(orderedIds, anchorId, targetId) {
   const from = orderedIds.indexOf(anchorId);
   const to = orderedIds.indexOf(targetId);

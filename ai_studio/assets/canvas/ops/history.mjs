@@ -56,11 +56,11 @@ function pasteNodesImpl(root, { projectId, spec, dx, dy, scopeId } = {}, { prese
 
   const newElements = [];
   const newGroups = [];
-  // Pointer-remap maps (T0239-3 fix): original spec id -> freshly-minted paste id, for
+  // Pointer-remap maps: original spec id -> freshly-minted paste id, for
   // every node this paste actually instantiates. buildNodesSpec (tree.mjs) now KEEPS each
   // node's original id in the spec (`def.id`/`gdef.id` below) purely so it can be captured
   // HERE before instantiate overwrites it with a fresh one (`{...def, id: fresh}` always
-  // wins) — every minted node still gets a brand-new id exactly as before. A hand-authored
+  // wins) — every minted node still gets a brand-new id. A hand-authored
   // spec (CLI/API JSON with no `id` fields) simply never populates these maps, so every
   // pointer normalized below falls through to the "not found" branch — never a throw.
   const elementIdMap = new Map(); // old element id -> new element id
@@ -105,7 +105,7 @@ function pasteNodesImpl(root, { projectId, spec, dx, dy, scopeId } = {}, { prese
   let fo = frontOrder(before, scope); // null on a never-reordered (implicit) destination
   const roots = nodes.map((node) => instantiate(node, scope, fo === null ? null : fo++));
 
-  // Pointer normalization (T0239-3 fix): a pasted style/recipe card's blob may carry a bare
+  // Pointer normalization: a pasted style/recipe card's blob may carry a bare
   // element/group id POINTER captured verbatim from the spec (style.ref -> an element id;
   // recipe.style_ref -> a style-card group id) — those name the ORIGINAL nodes, not this
   // paste's fresh copies, so every pointer on a NEWLY PASTED group is normalized here, BEFORE
@@ -119,9 +119,9 @@ function pasteNodesImpl(root, { projectId, spec, dx, dy, scopeId } = {}, { prese
   //  - recipe.style_ref: remapped via groupIdMap when the linked style card was ALSO pasted
   //    this gesture (recipe + its style card copied together). Otherwise KEPT AS-IS when it
   //    still resolves to an existing style-card group IN THIS PROJECT — a same-project alias
-  //    to a SHARED style card is legitimate and desirable (R1's "one style card, many
+  //    to a SHARED style card is legitimate and desirable ("one style card, many
   //    recipes" reuse). Otherwise NULLED (a cross-project dangling pointer is never silently
-  //    kept — R1's cross-canvas reuse is copy-the-whole-card, not a stale cross-project id).
+  //    kept — cross-canvas reuse is copy-the-whole-card, not a stale cross-project id).
   const newGroupIds = new Set(newGroups.map((group) => group.id));
   const liveStyleCardIds = new Set(
     groupsOf(before)
@@ -143,7 +143,7 @@ function pasteNodesImpl(root, { projectId, spec, dx, dy, scopeId } = {}, { prese
     return next;
   });
 
-  // Auto-ref (R1 increment 3, applyStyleAutoRef — style-card section): any IMAGE minted by
+  // Auto-ref (applyStyleAutoRef — style-card section): any IMAGE minted by
   // this paste that lands as a member of a STYLE CARD whose ref is still null (including one
   // just nulled by the pointer normalization above) claims that ref — covers BOTH pasting
   // straight into an EXISTING style card (scope targets it) and a freshly-pasted style card
@@ -249,15 +249,14 @@ export function deleteNodes(root, { projectId, nodeIds } = {}) {
 
 // ---- undo / redo / history ---------------------------------------------------
 
-// Agent-side concurrency guard (T0234, after the 2026-07-03 history-jump race: an
-// agent read a project at head 823, the lead kept working live to head 876, and the
-// agent's jump forked the spine and orphaned the lead's newest entries). undoOp/
-// redoOp/jumpHistory accept an optional `expectHead` the caller reads BEFORE calling
-// (from listHistory/history-list); when given, it must still match the ACTUAL current
-// head or the call refuses LOUDLY before any write. `expectHead` may arrive as a
-// string from the CLI, so it is coerced with Number() and validated as a finite
-// integer here (a non-numeric value is its own loud error). Absent/null/"" means no
-// guard was requested — the page path today, byte-identical to pre-T0234 behavior.
+// Agent-side concurrency guard: an agent can read a project at one head while a human
+// keeps editing it live; a later history jump would then fork the spine and orphan the
+// newest entries. undoOp/redoOp/jumpHistory accept an optional `expectHead` the caller
+// reads BEFORE calling (from listHistory/history-list); when given, it must still match
+// the ACTUAL current head or the call refuses LOUDLY before any write. `expectHead` may
+// arrive as a string from the CLI, so it is coerced with Number() and validated as a
+// finite integer here (a non-numeric value is its own loud error). Absent/null/"" means
+// no guard was requested — the page path.
 export function checkExpectHead(expectHead, head) {
   if (expectHead === undefined || expectHead === null || expectHead === "") return;
   const expected = Number(expectHead);
@@ -268,7 +267,7 @@ export function checkExpectHead(expectHead, head) {
     const error = new Error(
       `history advanced: head is now ${head}, you read ${expected} — the project is live; re-read history (history-list) and retry`,
     );
-    // T0254 Tier 1 #2: a stable marker (not prose-matching) so api.mjs's
+    // A stable marker (not prose-matching) so api.mjs's
     // statusForError maps this to 409, same family as commitMutation's own
     // stale-before refusal above.
     error.code = "HEAD_CONFLICT";
@@ -409,7 +408,7 @@ export function opsStats(root, { projectId } = {}) {
   };
 }
 
-// ---- history panel view + jump navigation (T0204) ----------------------------
+// ---- history panel view + jump navigation --------------------------------------
 //
 // The Photoshop-style history panel (page) and `history-list` (CLI) are a THIN view
 // over the journal: the op layer computes the human LABEL/summary AND the current
@@ -566,7 +565,7 @@ export function listHistory(root, { projectId } = {}) {
   const { head, undoChain, redoChain } = historySpine(project, journal);
   const rowOf = (line, undone) => {
     const { label, summary } = historyEntryLabel(line.op, line.args_summary);
-    // Agent-made entries carry the robot marker IN the label (lead 2026-07-03), so the
+    // Agent-made entries carry the robot marker IN the label, so the
     // page palette and CLI history-list render identical text — parity by construction.
     const actor = line.actor === "agent" ? "agent" : "user";
     return {
@@ -586,8 +585,8 @@ export function listHistory(root, { projectId } = {}) {
     ...redoChain.map((line) => rowOf(line, true)),
   ];
   // `head` duplicates `history_seq` under the same vocabulary the concurrency-guard
-  // error message uses ("head is now N") — additive (T0234); history_seq is unchanged
-  // and still the field both existing clients (page, API) read.
+  // error message uses ("head is now N") — additive; history_seq
+  // is the field both existing clients (page, API) read.
   return { history_seq: head, head, canUndo: head > 0 && undoChain.length > 0, canRedo: redoChain.length > 0, entries };
 }
 
@@ -599,7 +598,7 @@ export function listHistory(root, { projectId } = {}) {
 // coherent and the jump is reversible. LOUD on a non-integer/negative seq or a seq that is
 // not on the current spine (an unknown or stale-branch seq). No-op (no marker) when already
 // there. Like undo/redo it never grows depth, so no compaction runs. Optional `expectHead`
-// (T0234) is the caller's concurrency guard — see checkExpectHead above.
+// is the caller's concurrency guard — see checkExpectHead above.
 export function jumpHistory(root, { projectId, seq, expectHead } = {}) {
   if (!projectId) throw new Error("jumpHistory requires projectId");
   if (seq === undefined || seq === null || seq === "") throw new Error("jumpHistory requires a target seq");

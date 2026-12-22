@@ -38,7 +38,7 @@ export function initDnd() {
   });
 
   // Clipboard paste (Ctrl/Cmd+V) — the SINGLE owner of paste (canvas.js keydown leaves
-  // Ctrl+V alone, so a node paste never double-fires). Deterministic rule (T0227): if the
+  // Ctrl+V alone, so a node paste never double-fires). Deterministic rule: if the
   // paste carries an OS image FILE, the existing image path wins (dropped at viewport
   // center); ONLY otherwise does the internal node copy buffer paste. No ambiguity, no
   // silent fallback.

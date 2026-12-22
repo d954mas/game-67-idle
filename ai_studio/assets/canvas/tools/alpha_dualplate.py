@@ -8,7 +8,7 @@ translation aligner (pair_align.align_pair), the pair-consistency gate
 (dual_plate_alpha.extract_dual_plate_alpha / build_report) — so there is no matte
 logic duplication and no second implementation.
 
-T0243: chained gpt-image edits (black = edit of the white plate) routinely drift the
+Chained gpt-image edits (black = edit of the white plate) routinely drift the
 subject a few px between plates. Before gating, the dark plate is translation-aligned
 to the light plate (align_pair, searching the SAME inconsistency metric the gate
 uses) — a shift that never makes the pair worse and leaves an already-aligned pair
@@ -56,7 +56,7 @@ if str(ROOT) not in sys.path:
 
 from ai_studio.assets.tools.lib.atomic_io import save_image_atomic, write_json_atomic
 
-# LAW (lead, 2026-07-02): no silent fallbacks. The canvas dual-plate op reuses the
+# LAW: no silent fallbacks. The canvas dual-plate op reuses the
 # image-tools dual-plate modules; if they cannot be imported we raise loudly instead of
 # degrading to a hand-rolled extractor.
 try:
@@ -115,7 +115,7 @@ def run(spec: dict[str, Any]) -> dict[str, Any]:
         # misalignment is still caught by the pair gate below.
         dark_image = dark_image.resize(light_image.size, Image.Resampling.LANCZOS)
 
-    # T0243: chained gpt-image edits (black = edit of the white plate) routinely
+    # Chained gpt-image edits (black = edit of the white plate) routinely
     # drift the subject a few px between plates — the pair gate's own "align"
     # verdict says as much ("a translation align may rescue it"). Search for that
     # rescue BEFORE gating: align_pair reuses the gate's own inconsistency metric

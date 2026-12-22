@@ -12,7 +12,7 @@ Two kinds of letter are fixed here. Seventeen codepoints the base does not carry
 at all -- five Turkish (U+011E U+011F U+015E U+015F U+0130) and twelve Polish
 (Ą ą Ć ć Ę ę Ś ś Ź ź Ż ż) -- and four it does carry but not in its own hand:
 Ń ń Ё ё came in with the Cyrillic/CJK merge from a lighter, narrower typeface
-and read as a second font mid-word (engine issue #441). Every one of them is a
+and read as a second font mid-word. Every one of them is a
 letter the base already draws plus a mark, so they are COMPOSED from the base's
 own outlines rather than copied out of another typeface. The one mark the base
 owns nowhere is the ogonek, mirrored from its own cedilla -- same hand, same

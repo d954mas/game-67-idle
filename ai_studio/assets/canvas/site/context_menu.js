@@ -3,7 +3,7 @@
 // background); every item calls an existing action. The menu is positioned at the
 // pointer, clamped to the viewport, supports one level of hover submenu ("Order"),
 // and closes on click-away or Escape. Pure rendering/input. Kept deliberately
-// SHORT (lead's menu diet): anything with an inspector/layers home stays out.
+// SHORT: anything with an inspector/layers home stays out.
 import { el, elementById, enterRegionEdit, groupById, groups, refresh, setStatus, state, VIDEO_ANIM_FROZEN } from "./app.js";
 import {
   addNoteAt,
@@ -30,7 +30,7 @@ import {
 import { isNodeTransformed } from "../tree.mjs";
 import { canvasRefBase } from "./store_scope.js";
 
-// R7 (T0232 increment 3a): the same grayed-out reason the inspector shows on its
+// R7: the same grayed-out reason the inspector shows on its
 // Detect/Slice/Alpha controls, here as a disabled-button title (mirrors the ops-layer
 // refusal message).
 const TRANSFORM_GUARD_TITLE = "Rotated/flipped — reset rotation/flip to edit regions or slice.";
@@ -201,15 +201,14 @@ function itemsFor(target) {
     const element = elementById(target.elementId);
     if (!element) return [];
     const transformed = isNodeTransformed(element);
-    // Diet (T0217): a short menu of frequent object actions. Region work is one
+    // A short menu of frequent object actions. Region work is one
     // "Edit regions" entry (double-click is the primary path; detect/slice/add live
     // in the inspector Regions section); rename is double-click, hide is the layers
-    // eye dot. Export moved to the inspector Export section (T0206), so it is no
-    // longer a context-menu item.
+    // eye dot. Export lives in the inspector Export section.
     const items = [
       {
         // Enabled for ANY image so a fresh sheet can draw its FIRST region in mode B.
-        // R7 (T0232 increment 3a): disabled on a rotated/flipped element — regions read
+        // R7: disabled on a rotated/flipped element — regions read
         // untransformed source pixels (mirrors workspace.js's own dblclick guard).
         label: "Edit regions",
         disabled: transformed,
@@ -220,14 +219,14 @@ function itemsFor(target) {
         },
       },
     ];
-    // Flip (T0232 increment 3a) — image-only, additive boolean flags; toggling either
+    // Flip — image-only, additive boolean flags; toggling either
     // is one patchElement (same path the inspector's Flip H/Flip V buttons use).
     if (element.type === "image") {
       items.push(
         { label: "Flip horizontal", onClick: () => toggleElementFlip(element.id, "h") },
         { label: "Flip vertical", onClick: () => toggleElementFlip(element.id, "v") },
       );
-      // T0265 F6: promote this image into a new animation card as its first keyframe (ONE POST
+      // Promote this image into a new animation card as its first keyframe (ONE POST
       // with memberId — the server fits the box + moves the image in as one journal entry).
       // Cheap client courtesy: hide the item when the image is ALREADY a member of a card
       // (recipe/style/anim) so we don't offer an action that would only toast a refusal — the
@@ -244,7 +243,7 @@ function itemsFor(target) {
       items.push({ label: "Group selection", onClick: () => createGroupFromSelection("New group") });
     }
     items.push({ label: "Order", submenu: orderItems(element.id) });
-    // "Move to group" removed everywhere (lead 2026-07-02: with many groups the
+    // No "Move to group" entry (with many groups the
     // submenu is unusable) — reparenting lives in the layers drag.
     items.push(
       { separator: true },
@@ -254,7 +253,7 @@ function itemsFor(target) {
     return items;
   }
   if (target.kind === "region") {
-    // Count-aware slice (lead): a right-click inside a multi-selection slices the
+    // Count-aware slice: a right-click inside a multi-selection slices the
     // whole selection; otherwise just the clicked region.
     const selected = state.regionEditId === target.elementId ? [...state.selectedRegionIds] : [];
     const multi = selected.length > 1 && selected.includes(target.regionId);
@@ -273,7 +272,7 @@ function itemsFor(target) {
   if (target.kind === "group") {
     const group = groupById(target.groupId);
     if (!group) return [];
-    // Diet (lead 2026-07-02, second pass): render/fit/background/clip live in the
+    // Render/fit/background/clip live in the
     // inspector, rename is dblclick, hide is the layers eye, reparent is layers drag.
     // The menu keeps only what has no better home.
     return [
@@ -286,8 +285,8 @@ function itemsFor(target) {
     ];
   }
   if (target.kind === "layers-empty") {
-    // Layers-panel background: group creation lives here (the "+ Screen" header
-    // button was removed — lead unified the naming on "group").
+    // Layers-panel background: group creation lives here (the panel header has no
+    // button for it; the user-facing name is "group", not "screen").
     return [
       { label: "Create group", onClick: () => createGroupOrDefault("New group") },
       copyIdItemFor(target),
@@ -297,18 +296,18 @@ function itemsFor(target) {
   return [
     { label: "Add image", onClick: () => el("file-input").click() },
     { label: "Paste", onClick: () => pasteFromClipboard() },
-    // T0268: mint a sticky note at the click point (double-click it to write text).
+    // Mint a sticky note at the click point (double-click it to write text).
     { label: "New note", onClick: () => addNoteAt(target.world) },
     { label: "Create group", onClick: () => createGroupOrDefault("New group") },
-    // T0239 increment 1: mint a recipe card at the click point (a group with an
-    // additive `recipe` blob — no generation yet, that lands in increment 2).
+    // Mint a recipe card at the click point (a group with an
+    // additive `recipe` blob — no generation on mint).
     { label: "New recipe card", onClick: () => createRecipeCardAction(target.world) },
-    // T0239 increment 3: mint a style card at the click point (a group with an
+    // Mint a style card at the click point (a group with an
     // additive `style` blob — name + style prompt + ONE ref + examples).
     { label: "New style card", onClick: () => createStyleCardAction(target.world) },
-    // T0265: mint an animation card at the click point (a group with an additive `anim`
-    // blob — the video-route flipbook workflow, design §1.1). Hidden while
-    // VIDEO_ANIM_FROZEN (video-anim generation frozen 2026-07-06; see contracts/animation.md).
+    // Mint an animation card at the click point (a group with an additive `anim`
+    // blob — the video-route flipbook workflow). Hidden while
+    // VIDEO_ANIM_FROZEN (video-anim generation is frozen; see contracts/animation.md).
     ...(VIDEO_ANIM_FROZEN ? [] : [{ label: "New animation card", onClick: () => createAnimCardAction(target.world) }]),
     { label: "Fit", onClick: () => el("zoom-fit").click() },
     { separator: true },

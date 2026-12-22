@@ -1,4 +1,4 @@
-// Warm Python worker manager (T0202). One long-lived Python process per interpreter
+// Warm Python worker manager. One long-lived Python process per interpreter
 // serves EVERY image-tool + canvas Python entrypoint over the line-delimited JSON
 // protocol in worker.py, so the ~165-278ms interpreter-startup + numpy/PIL import
 // floor is paid once at boot instead of on every detect/slice/render/export.

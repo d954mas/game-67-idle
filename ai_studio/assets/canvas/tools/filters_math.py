@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Shared canonical math for the non-destructive image filters (T0273: brightness/
+"""Shared canonical math for the non-destructive image filters (brightness/
 saturation/contrast/tint) — the ONE Python implementation both `render_group.py` (live
 render/export, filters still non-destructive on the element) and `bake_filters.py`
-(T0274 "Apply" — burns the CURRENT filters + opacity into a NEW source file) call, so
+("Apply" — burns the CURRENT filters + opacity into a NEW source file) call, so
 there is exactly one formula, never two copies that could drift. See the canvas
 README's "Image filters" section for the full contract (both renderers — this PIL side
 and the browser's own CSS-filter approximation — implement the SAME per-pixel math).
 
-`apply_filters` was originally inline in `render_group.py`; extracted here (T0274) with
-its exact body — render_group.py's own tests/behavior are unchanged, just imported
-from one level over instead of defined locally.
+Both scripts import `apply_filters` from here; neither defines its own copy.
 """
 from __future__ import annotations
 

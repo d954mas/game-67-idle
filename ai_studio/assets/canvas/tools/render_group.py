@@ -35,11 +35,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from ai_studio.assets.tools.lib.atomic_io import save_image_atomic, write_json_atomic
-# T0233: the exact Python twin of slice9.mjs — see its module docstring for the
+# The exact Python twin of slice9.mjs — see its module docstring for the
 # shared model/algorithm; paint_element's slice9 branch below calls slice9_patches.
 from ai_studio.assets.canvas.tools.slice9 import slice9_patches
-# T0274: apply_filters extracted to its own module so render_group.py (live render/export)
-# and bake_filters.py (T0274 "Apply" — burns filters+opacity into a NEW source file) share
+# apply_filters lives in its own module so render_group.py (live render/export)
+# and bake_filters.py ("Apply" — burns filters+opacity into a NEW source file) share
 # ONE implementation of the canonical brightness/saturate/contrast/tint chain — see
 # filters_math.py's module docstring and README "Image filters".
 from ai_studio.assets.canvas.tools.filters_math import apply_filters
@@ -62,7 +62,7 @@ def scaled_len(value: float, scale: float) -> int:
 
 def paint_element(out: Image.Image, node: dict[str, Any], origin: tuple[float, float], scale: float) -> None:
     """Paste one element image onto `out` at its scaled offset (relative to `origin`),
-    honoring an optional rotation/flip (T0232 increment 3a).
+    honoring an optional rotation/flip.
 
     Pasting onto a same-size transparent layer clips negative/overflow offsets to `out`'s
     bounds, then alpha-composites for correct z-order blending — so a clip layer (which is
@@ -80,10 +80,10 @@ def paint_element(out: Image.Image, node: dict[str, Any], origin: tuple[float, f
         rendered truth, so a ~1px edge-AA difference from the canvas's own resample is the
         declared acceptable approximation (same stance as text rendering).
 
-    Slice-9 (T0233): a `slice9` node REPLACES the plain resize with a 9-patch
+    Slice-9: a `slice9` node REPLACES the plain resize with a 9-patch
     assembly at the SAME box_w x box_h, so the result flows into the UNCHANGED
     flip -> rotate -> paste chain below unmodified — the drop-in composition
-    contract (design section 4.0): `image` is assigned BEFORE those steps, exactly
+    contract: `image` is assigned BEFORE those steps, exactly
     like the plain resize it replaces, so a rotated/flipped slice9 panel composes
     for free with no extra code here.
 
@@ -132,7 +132,7 @@ def paint_element(out: Image.Image, node: dict[str, Any], origin: tuple[float, f
     cx = round((float(node.get("x") or 0) + float(node.get("w") or 0) / 2 - origin[0]) * scale)
     cy = round((float(node.get("y") or 0) + float(node.get("h") or 0) / 2 - origin[1]) * scale)
     layer = Image.new("RGBA", out.size, (0, 0, 0, 0))
-    # T0273 fix (pre-existing bug, found while testing tint-vs-alpha parity): NO mask here.
+    # NO mask here.
     # `layer.paste(image, pos, image)` (passing `image` as its OWN mask) does not copy
     # `image`'s pixels verbatim — PIL blends EVERY channel (RGB **and** alpha) of the
     # destination toward `image` by the mask fraction (image's own alpha / 255). Against
@@ -143,7 +143,7 @@ def paint_element(out: Image.Image, node: dict[str, Any], origin: tuple[float, f
     # layer (verified: negative/overflow offsets still clip correctly with no mask), so
     # the one `alpha_composite` below is the single, correct source-over blend.
     layer.paste(image, (cx - image.width // 2, cy - image.height // 2))
-    # T0260: static element.opacity ([0,1], absent = 1) scales the element alpha before
+    # Static element.opacity ([0,1], absent = 1) scales the element alpha before
     # compositing — parity with the canvas's ctx.globalAlpha. Scaled on the pasted LAYER
     # (whose RGB is straight after a full-opacity paste), NOT on `image` beforehand: reducing
     # image alpha first would make the paste's own alpha-mask premultiply the RGB and then
@@ -171,10 +171,10 @@ def load_font(path: str, size: int) -> Any:
 def paint_text(out: Image.Image, node: dict[str, Any], origin: tuple[float, float], scale: float) -> None:
     """Draw a text node's lines onto `out` (an RGBA layer whose (0,0) maps to world `origin`).
 
-    NOTE (T0232 increment 3a): the spec forwards `rotation` on a text node too (a text
+    NOTE: the spec forwards `rotation` on a text node too (a text
     element's `rotation` field is valid, "rotates the box"), but glyph pixel rotation is
-    NOT yet applied here — deferred to a follow-up increment, scoped out to avoid touching
-    the auto-width live-measurement path. `node.get("rotation")` is intentionally unread.
+    NOT applied here (it would touch the auto-width live-measurement path), so
+    `node.get("rotation")` is intentionally unread.
 
     Parity with the browser canvas (the PIL side is the source of rendered truth):
       * textBaseline top / PIL anchor='la'; per-line origin y = top + i*(fontSize*lineHeight)

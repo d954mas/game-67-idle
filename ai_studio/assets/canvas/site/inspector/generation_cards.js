@@ -2,7 +2,7 @@ import { fileUrl, focusStage, memberElements, setStatus } from "../app.js";
 import { generateAnimFromCardAction, patchAnimAction, patchStyleAction } from "../actions.js";
 import { field, selectInput, textareaInput } from "./controls.js";
 import { collapsible, openPromptModal, smallBtn } from "./primitives.js";
-// ---- style card (T0239 increment 3) --------------------------------------------
+// ---- style card ----------------------------------------------------------------
 
 // Style card surface: additive, shown only when the selected group carries a `style` blob
 // (same pattern as renderRecipe). Prompt is live-editable through patchStyleAction (+ the
@@ -66,16 +66,16 @@ export function renderStyle(group, root) {
   }
 }
 
-// ---- animation card (T0265 increment 1, video route) ---------------------------
+// ---- animation card (video route) ----------------------------------------------
 
 // Animation card surface: additive, shown only when the selected group carries an `anim`
-// blob (design §1.1 — same "presence of the additive field" pattern as renderRecipe/
+// blob (same "presence of the additive field" pattern as renderRecipe/
 // renderStyle). Motion + Profile + Matte + Seed + Loop are live-editable through
 // patchAnimAction (one journal entry per commit, mirrors every other inspector field).
 // Generate runs the video route via generateAnimFromCardAction (long-op queue, minutes;
 // disabled on an empty motion — the op refuses loudly anyway, the disable just says WHY up
-// front). Increment 1 covers the generation inputs only; the frame-editing animation mode
-// (timeline/trim/fps/play_mode/takes/export) is increment 2. Mirrors renderRecipe.
+// front). Covers the generation inputs only, not frame editing
+// (timeline/trim/fps/play_mode/takes/export). Mirrors renderRecipe.
 export function renderAnim(group, root) {
   const anim = group.anim;
   if (!anim || typeof anim !== "object") return;

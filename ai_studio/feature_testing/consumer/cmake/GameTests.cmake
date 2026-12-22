@@ -553,7 +553,7 @@ if(NOT EMSCRIPTEN)
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     set_tests_properties(test_game_storage PROPERTIES LABELS "core")
 
-    # T0055: the contract between the two write modes lives beside the FEATURE,
+    # The contract between the two write modes lives beside the FEATURE,
     # not in a game's test file -- it is game_storage being tested, not the game.
     # Its own storage root: these tests deliberately hold handles on their slots,
     # and nothing else should be writing into the same directory while they do.
@@ -965,12 +965,12 @@ if(NOT EMSCRIPTEN)
     add_executable(test_progression
         tests/test_progression.c
         tests/test_progression_catalog.c                        # РУКОПИСНЫЙ k_tracks (НЕ .gen.c, R10)
-        "${PROGRESSION_CORE_SRC}/progression.c"                   # T0337 M2: in-place module
+        "${PROGRESSION_CORE_SRC}/progression.c"                   # in-place module
         "${PROGRESSION_STATE_GENERATED_SOURCE}"                  # progression_state.c
         "${PROGRESSION_STATE_GENERATED_EVENTS_SOURCE}"           # progression_state_events.gen.c
-        "${ITEMS_CORE_SRC}/items_containers.c"                    # items runtime (progression spends/reads purse; T0337 M1: in-place module)
+        "${ITEMS_CORE_SRC}/items_containers.c"                    # items runtime (progression spends/reads purse; in-place module)
         "${ITEMS_STATE_GENERATED_SOURCE}" "${ITEMS_STATE_GENERATED_EVENTS_SOURCE}"
-        "${ITEMS_CORE_SRC}/items_reconcile.c"                     # items reconcile (T0337 M1 split, link completeness)
+        "${ITEMS_CORE_SRC}/items_reconcile.c"                     # items reconcile (link completeness)
         "${GAME_STATE_SRC}/game_state_json.c" "${GAME_EVENTS_SRC}/game_events.c")
     add_dependencies(test_progression progression_tracks_gen)   # H2: guarantees progression_tracks.gen.h before progression.c compiles
     configure_items_runtime_catalog_test(test_progression)
@@ -1304,7 +1304,7 @@ if(NOT EMSCRIPTEN)
             TIER slow)
     endif()
 
-    # T0327 tail: 4-fragment composition test -- lifts settings/items/progression/game
+    # 4-fragment composition test -- lifts settings/items/progression/game
     # through the REAL game_save registry (envelope + on_new_game fan-out + skip-reset).
     # GAME_SAVE_TESTING injects clocks & avoids nt_time (precedent test_game_save).
     add_executable(test_template_composition
@@ -1329,7 +1329,7 @@ if(NOT EMSCRIPTEN)
         "${GAME_SOURCE_GENERATED_DIR}/loc_strings.gen.c")
     add_dependencies(test_template_composition progression_tracks_gen)  # progression.c #includes .gen.h
     configure_items_runtime_catalog_test(test_template_composition)
-    # nt_ui_interface (review #1 smoke-check): settings.h pulls ui/nt_ui.h for
+    # nt_ui_interface (smoke check): settings.h pulls ui/nt_ui.h for
     # nt_ui_context_t; header-only include-root + NT_UI_DEBUG_TOOLS define, no
     # Clay/impl chain -- draw_ui is never called in this TU, only declared.
     target_link_libraries(test_template_composition PRIVATE cjson unity nt_hash nt_log nt_core nt_ui_interface nt_memory)

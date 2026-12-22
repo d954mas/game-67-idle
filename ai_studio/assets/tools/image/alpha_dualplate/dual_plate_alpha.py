@@ -335,7 +335,7 @@ def main() -> int:
     started = perf_counter()
     timings: dict[str, float] = {}
 
-    # T0243: chained gpt-image edits drift the subject a few px between plates —
+    # Chained gpt-image edits drift the subject a few px between plates —
     # align the dark plate to the light plate BEFORE gating/extraction, using the
     # gate's own inconsistency metric as the alignment objective. Never makes the
     # pair worse; an already-aligned pair passes through unchanged.

@@ -1,6 +1,6 @@
-// Prompt-assist seam tests (T0239 increment 4: Expand-prompt + Extract). Only the PURE
+// Prompt-assist seam tests (Expand-prompt + Extract). Only the PURE
 // instruction/argv builders are exercised here — codex NEVER spawns in this suite (the
-// T0238 contract, extended to text/vision). The default spawning impls (expandPrompt/
+// dual_generate.test.mjs contract, extended to text/vision). The default spawning impls (expandPrompt/
 // extractFromImage) are covered indirectly through ops.mjs's own tests (tests/recipe.test.mjs),
 // which always inject a fake `assistant` instead of letting the default impls run.
 // Run: node --test ai_studio/assets/canvas/tests/prompt_assist.test.mjs
@@ -120,7 +120,7 @@ test("buildVisionCommand: codex exec -i <imagePath> with a bare '-' as the PROMP
   assert.equal(command, CODEX_COMMAND);
   const prefix = process.platform === "win32" ? ["/d", "/s", "/c", "codex.cmd"] : [];
   assert.deepEqual(args, [...prefix, "exec", "--skip-git-repo-check", "--output-last-message", "C:/tmp/last.txt", "-i", "C:/tmp/ref.png", "-"]);
-  // T0251 variadic-argument guard: no instruction text
+  // Variadic-argument guard: no instruction text
   // token anywhere in argv — it must travel over stdin instead, never as a positional that
   // -i could greedily swallow.
   assert.ok(!args.some((arg) => arg.includes(" ")), "no free-text instruction token in argv");

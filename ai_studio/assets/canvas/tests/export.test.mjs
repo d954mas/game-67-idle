@@ -86,7 +86,7 @@ test("setExportSettings persists rows, journals one entry, and round-trips undo/
     ],
   });
   // png rows drop quality; lossy rows keep a clamped quality; defaults filled in. No
-  // suffix field (T0229 removed it — file names are automatic).
+  // suffix field (file names are automatic).
   assert.deepEqual(set.rows, [
     { scale: "2x", format: "jpg", resample: "nearest", quality: 80 },
     { scale: "1x", format: "png", resample: "lanczos" },
@@ -111,13 +111,13 @@ test("setExportSettings rejects unknown format/scale and a removed suffix field"
   assert.throws(set([{ scale: "1x", format: "tiff" }]), /format must be png\/jpg\/webp/);
   assert.throws(set([{ scale: "bogus", format: "png" }]), /invalid export scale/);
   assert.throws(set([{ scale: "1x", format: "png", resample: "bicubic" }]), /resample must be/);
-  // T0229: suffix is gone — a NEW write carrying it is rejected LOUDLY (a stale client),
+  // There is no suffix — a NEW write carrying it is rejected LOUDLY (a stale client),
   // whatever the value (even an empty string), so bad rows never persist.
   assert.throws(set([{ scale: "1x", format: "png", suffix: "@2x" }]), /removed "suffix" field/);
   assert.throws(set([{ scale: "1x", format: "png", suffix: "" }]), /removed "suffix" field/);
 });
 
-// ---- export base (T0235: "source" vs "canvas") -------------------------------
+// ---- export base ("source" vs "canvas") --------------------------------------
 
 test("setExportSettings whitelists + validates row.base and keeps stored JSON minimal", (t) => {
   tempProjects(t);
@@ -125,7 +125,7 @@ test("setExportSettings whitelists + validates row.base and keeps stored JSON mi
   const { element } = addImage(REPO_ROOT, project.id, { name: "hero.png", bytes: solidPng(8, 8) });
 
   // "source" is kept; an explicit "canvas" and an absent base are both normalized away
-  // (canvas is the DEFAULT base since the lead's flip — the allowlist would otherwise
+  // (canvas is the DEFAULT base — the allowlist would otherwise
   // silently DROP the field either way; here it must be whitelisted through, then
   // minimized) so old/default rows stay minimal in storage.
   const set = setExportSettings(REPO_ROOT, {
@@ -195,7 +195,7 @@ test("exportElements scales to the requested pixels per format", async (t) => {
     ],
   });
 
-  // Several rows on one element -> automatic Figma scale markers (T0229): @2x, @0.5x, @128w.
+  // Several rows on one element -> automatic Figma scale markers: @2x, @0.5x, @128w.
   const base = slugName("sheet.png");
   const byName = Object.fromEntries(result.items.map((item) => [item.file, item]));
   const two = decodePng(readFileSync(join(result.folder, `${base}@2x.png`)));
@@ -211,7 +211,7 @@ test("exportElements scales to the requested pixels per format", async (t) => {
 test("exportElements JPEG/WebP quality changes the encoded file size", async (t) => {
   tempProjects(t);
   const project = createProject(REPO_ROOT, { title: "Quality" });
-  // Without a suffix column (T0229), distinct file names come from distinct element names;
+  // Without a suffix column, distinct file names come from distinct element names;
   // each element carries one row so it exports to a clean per-element name.
   const hi = addImage(REPO_ROOT, project.id, { name: "hi.png", bytes: magentaSheetPng() }).element;
   const lo = addImage(REPO_ROOT, project.id, { name: "lo.png", bytes: magentaSheetPng() }).element;
@@ -227,7 +227,7 @@ test("exportElements JPEG/WebP quality changes the encoded file size", async (t)
   assert.ok(existsSync(join(result.folder, `${slugName("wp.png")}.webp`)), "webp row encoded a .webp file");
 });
 
-// Automatic disambiguation (T0229): two elements sharing a name collide on the same base
+// Automatic disambiguation: two elements sharing a name collide on the same base
 // file; the second gets a deterministic numeric "_02". Pure copy, so no Python needed.
 test("exportElements auto-disambiguates same-named elements with a numeric suffix", async (t) => {
   tempProjects(t);
@@ -243,7 +243,7 @@ test("exportElements auto-disambiguates same-named elements with a numeric suffi
   );
 });
 
-// ---- export base: "canvas" resolves against on-canvas size (T0235) -----------
+// ---- export base: "canvas" resolves against on-canvas size --------------------
 
 // File naming only (no Python needed): a source-base row must never collide with the
 // unmarked CANVAS 1x baseline (canvas is the default base), even at 1x — so it always
@@ -337,7 +337,7 @@ test("exportProject renders every visible screen into one folder", async (t) => 
   const project = createProject(REPO_ROOT, { title: "Project export" });
   const { element } = addImage(REPO_ROOT, project.id, { name: "sheet.png", bytes: magentaSheetPng() });
   let group = createGroup(REPO_ROOT, { projectId: project.id, name: "Screen A", fromElements: [element.id] }).group;
-  // T0332 B1: a group is a screen ONLY with the explicit screen:true flag — a freshly
+  // A group is a screen ONLY with the explicit screen:true flag — a freshly
   // created group does not export until ticked (group-set --screen true).
   group = patchGroup(REPO_ROOT, { projectId: project.id, groupId: group.id, screen: true }).group;
 
@@ -404,7 +404,7 @@ test("cli export --to writes the exported files to an explicit directory", (t) =
   assert.equal(existsSync(join(exported.folder, "manifest.json")), true);
 });
 
-// ---- CLI parity: --base source|canvas (T0235) ---------------------------------
+// ---- CLI parity: --base source|canvas ----------------------------------------
 
 test("cli export-set/export --base source|canvas: persists, exports, and rejects an unknown value loudly", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "canvas-export-base-cli-"));
@@ -500,7 +500,7 @@ test("canvas API sets export rows and exports with them (no Python for 1x png)",
     rows: [{ scale: "1x", format: "png" }],
   });
   assert.equal(put.status, 200);
-  assert.equal(put.json().rows[0].suffix, undefined); // T0229: no suffix field persisted
+  assert.equal(put.json().rows[0].suffix, undefined); // no suffix field persisted
   assert.equal(put.json().rows[0].scale, "1x");
 
   // A stale client PUTting a suffix is rejected LOUDLY (400), not silently dropped.

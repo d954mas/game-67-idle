@@ -225,7 +225,7 @@ target_sources(${GAME_TARGET} PRIVATE
     "${GRAPHICS_QUALITY_SRC}/graphics_quality.c" # the Graphics step's device policy the settings read
     "${ITEMS_STATE_GENERATED_SOURCE}"         # generated items fragment state
     "${ITEMS_STATE_GENERATED_EVENTS_SOURCE}"  # non-empty items.txn event
-    "${ITEMS_CORE_SRC}/items_reconcile.c"    # T0337 M1: reconcile/seq-reseed split out of items_bootstrap.c (in-place module)
+    "${ITEMS_CORE_SRC}/items_reconcile.c"    # reconcile/seq-reseed (in-place module)
     "${ITEMS_CORE_SRC}/items_containers.c"   # dynamic persistent/ephemeral containers, entries, and bounded inspection
     "${PROGRESSION_STATE_GENERATED_SOURCE}"        # generated progression fragment state
     "${PROGRESSION_STATE_GENERATED_EVENTS_SOURCE}" # non-empty progression.levelup event
@@ -248,7 +248,7 @@ target_compile_definitions(${GAME_TARGET} PRIVATE
 target_include_directories(${GAME_TARGET} PRIVATE "${GAME_STATE_INC}" "${GAME_STATE_GENERATED_DIR}")
 if(GAME_DEVAPI_ENABLED)
     # The DevAPI dispatch is a hand-written shell TU (universal over the
-    # fragment registry), no longer a generated per-fragment source.
+    # fragment registry), not a generated per-fragment source.
     target_sources(${GAME_TARGET} PRIVATE
         src/iteration_proof_devapi.c
         src/game_items_devapi.c
