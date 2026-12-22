@@ -394,7 +394,7 @@ test("exportElements writes a stamped folder with copied files + manifest", asyn
   assert.ok(firstFile, "at least one exported png");
 });
 
-test("actor attribution: agent-made ops carry actor + robot label, user default unmarked (T0228)", (t) => {
+test("actor attribution: agent-made ops carry actor + robot label, user default unmarked", (t) => {
   tempProjects(t);
   const project = createProject(ROOT, { title: "Actors" });
   const { element } = addImage(ROOT, project.id, { name: "a.png", bytes: solidPng() });

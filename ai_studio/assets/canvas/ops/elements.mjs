@@ -913,7 +913,7 @@ export function cleanExportRows(rows, { rejectSuffix = false } = {}) {
     if (!row || typeof row !== "object") throw new Error(`export row ${index} is not an object`);
     if (rejectSuffix && row.suffix !== undefined) {
       throw new Error(
-        `export row ${index} carries a removed "suffix" field — export file names are automatic now (T0229); drop suffix`,
+        `export row ${index} carries a removed "suffix" field — export file names are automatic; drop suffix`,
       );
     }
     const scale = String(row.scale == null ? "" : row.scale).trim() || "1x";

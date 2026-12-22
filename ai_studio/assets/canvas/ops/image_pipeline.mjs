@@ -38,7 +38,7 @@ export function refuseIfTransformed(element, elementId) {
 // these ops refuse a flipbook element loudly rather than corrupt it.
 export function refuseIfFlipbook(element, elementId) {
   if (element && element.flipbook && typeof element.flipbook === "object") {
-    throw new Error(`element ${elementId} has a flipbook — frame-level editing lands in increment 2`);
+    throw new Error(`element ${elementId} has a flipbook — frame-level editing is not supported`);
   }
 }
 

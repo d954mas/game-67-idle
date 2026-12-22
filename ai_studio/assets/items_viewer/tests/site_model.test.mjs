@@ -76,7 +76,7 @@ test("Workbench offers only levels whose provenance matches the selected operati
   assert.deepEqual(editableLevels(detail, "curve-set", "attack"), []);
 });
 
-test("Workbench builds the exact T0366 patch contract with expected hash", () => {
+test("Workbench builds the exact patch contract with expected hash", () => {
   assert.deepEqual(buildEditPatch({
     operation: "level-set",
     item: "game.sword",

@@ -349,7 +349,7 @@ test("cli subprocess prints the head prominently and attributes mutations to the
   assert.equal(parsed.entries.at(-1).label, "🤖 Add image");
 });
 
-test("cli undo/redo/history-jump REQUIRE --expect-head (T0234); missing flag fails loudly and writes nothing", async (t) => {
+test("cli undo/redo/history-jump REQUIRE --expect-head; missing flag fails loudly and writes nothing", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "canvas-cli-expecthead-"));
   const env = { AI_STUDIO_ROOT: dir, CANVAS_PROJECTS_ROOT: join(dir, "canvas-projects") };
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -456,7 +456,7 @@ test("cli group-set --clip toggles the frame clip flag (no python)", async (t) =
   assert.equal("clip" in (await runInProcess(env, "show", projectId)).project.groups[0], false, "clip false removes the field");
 });
 
-test("cli group-set --screen toggles the export opt-in flag (T0332 B1, no python); absent by default", async (t) => {
+test("cli group-set --screen toggles the export opt-in flag (no python); absent by default", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "canvas-cli-screen-"));
   const env = { AI_STUDIO_ROOT: dir, CANVAS_PROJECTS_ROOT: join(dir, "canvas-projects") };
   t.after(() => rmSync(dir, { recursive: true, force: true }));

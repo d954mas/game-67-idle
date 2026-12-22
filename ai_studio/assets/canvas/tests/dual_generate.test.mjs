@@ -108,7 +108,7 @@ test("buildBlackPlatePrompt: subject-lock + background-swap clauses, extra text 
   assert.match(withExtra, /a pair of angel wings$/);
 });
 
-test("buildWhitePlatePrompt (T0248): background-swap-to-white + subject-lock clauses, extra text appended", () => {
+test("buildWhitePlatePrompt: background-swap-to-white + subject-lock clauses, extra text appended", () => {
   const base = buildWhitePlatePrompt();
   assert.match(base, /replace its background with solid flat white #ffffff/);
   assert.match(base, /solid flat white #ffffff/);
@@ -290,7 +290,7 @@ test("alphaDualPlateGenerate: game-owned production refuses before checks/genera
   });
 });
 
-test("alphaDualPlateGenerate (non-flat element, T0248): generates the WHITE plate FIRST from the element's OWN pixels, THEN the dark plate as an edit of that white plate — no refusal", async (t) => {
+test("alphaDualPlateGenerate (non-flat element): generates the WHITE plate FIRST from the element's OWN pixels, THEN the dark plate as an edit of that white plate — no refusal", async (t) => {
   tempProjects(t);
   const project = createProject(REPO_ROOT, { title: "Dual generate non-flat happy" });
   const { white, black } = dualPlatePairPng();
@@ -334,7 +334,7 @@ test("alphaDualPlateGenerate (non-flat element, T0248): generates the WHITE plat
   assert.deepEqual(after.elements.find((el) => el.id === source.id), originalSource);
 });
 
-test("alphaDualPlateGenerate (non-flat element, T0248): a gate refusal retries only the DARK plate; loud error names the GENERATED white plate + both dark attempts", async (t) => {
+test("alphaDualPlateGenerate (non-flat element): a gate refusal retries only the DARK plate; loud error names the GENERATED white plate + both dark attempts", async (t) => {
   tempProjects(t);
   const project = createProject(REPO_ROOT, { title: "Dual generate non-flat gate-fail" });
   const { white, black } = dualPlatePairPng({ offset: 10 }); // misaligned -> gate "regenerate"

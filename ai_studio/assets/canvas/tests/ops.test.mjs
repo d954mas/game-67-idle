@@ -227,7 +227,7 @@ test("sliceRegions masks alpha outside a polygon region (in-poly opaque, out tra
   assert.equal(crop.at(18, 18)[3], 0, "out-of-polygon pixel is transparent");
 });
 
-test("sliceRegions with ONE region mints a loose element - no wrapper group (T0246)", async (t) => {
+test("sliceRegions with ONE region mints a loose element - no wrapper group", async (t) => {
   tempProjects(t);
   const project = createProject(REPO_ROOT, { title: "Single slice" });
   const { element } = addImage(REPO_ROOT, project.id, { name: "sheet.png", bytes: magentaSheetPng() });
@@ -308,7 +308,7 @@ test("sliceRegions: perRegionMeta merges onto each crop's meta (index-aligned wi
   );
 });
 
-test("sliceRegions: targetParentId on a SINGLE-crop slice (no wrapper group, T0246) lands the lone crop directly in that group", async (t) => {
+test("sliceRegions: targetParentId on a SINGLE-crop slice (no wrapper group) lands the lone crop directly in that group", async (t) => {
   tempProjects(t);
   const project = createProject(REPO_ROOT, { title: "Slice opts single" });
   const { element } = addImage(REPO_ROOT, project.id, { name: "sheet.png", bytes: magentaSheetPng() });

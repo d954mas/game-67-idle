@@ -430,7 +430,7 @@ import json
 import os
 import sys
 
-# Same import shape render_group.py uses (T0233): cwd is REPO_ROOT (the warm
+# Same import shape render_group.py uses: cwd is REPO_ROOT (the warm
 # worker's cwd, set from the root this script is invoked with), seeded onto
 # sys.path so the package import below resolves.
 sys.path.insert(0, os.getcwd())

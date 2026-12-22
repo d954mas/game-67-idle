@@ -371,7 +371,7 @@ test("packPreview requires projectId/groupId; an unknown group, a non-recipe gro
     groupId: card.id,
     patch: { prompt: "a thing", pack: { axes: { grade: ["a"] }, vary: "grade", grid: [1, 1], max_jobs: 1 }, engine: "both" },
   }).group;
-  assert.equal(withPack.recipe.engine, "both", "engine 'both' + pack is a LEGAL card state (lead decision 2026-07-07) — no engine gate anywhere in pack mode");
+  assert.equal(withPack.recipe.engine, "both", "engine 'both' + pack is a LEGAL card state — no engine gate anywhere in pack mode");
 });
 
 test("packPreview: its OWN defensive style_ref re-check fires on a hand-edited blob (patchRecipe already blocks this at write time)", async (t) => {
@@ -427,7 +427,7 @@ test("packPreview (real expand_jobs.py): sheets/jobs/cells shape, no style_ref -
   assert.equal(JSON.stringify(after.groups), JSON.stringify(before.groups), "packPreview never mutates the blob");
 });
 
-test("packPreview (real expand_jobs.py): engine gemini and engine both both pass the gate and expand the SAME sheets — engines don't shape prompts, only who generates (review gap 2026-07-07)", async (t) => {
+test("packPreview (real expand_jobs.py): engine gemini and engine both both pass the gate and expand the SAME sheets — engines don't shape prompts, only who generates", async (t) => {
   tempProjects(t);
   const project = createProject(REPO_ROOT, { title: "Preview engines" });
   const { group: card } = createRecipeCard(REPO_ROOT, { projectId: project.id, name: "Generators" });
@@ -1153,7 +1153,7 @@ test("packSlice REJECT path: region count mismatch rejects that sheet (got/expec
   assert.equal(okRow.verdict, "OK");
   assert.equal(okRow.cut_ids.length, 2, "the sibling sheet still slices despite the other's rejection");
   assert.equal(rejectRow.verdict, "REJECT");
-  assert.equal(rejectRow.region_count, 2, "got — the build-spec's own got/expected pair");
+  assert.equal(rejectRow.region_count, 2, "got");
   assert.equal(rejectRow.cells_len, 3, "expected");
   assert.deepEqual(rejectRow.cut_ids, [], "a rejected sheet mints no cuts");
 

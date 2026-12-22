@@ -1856,7 +1856,7 @@ export async function generateAnimFromCard(root, { projectId, groupId, generator
   }
   if (keyframes.length > 1) {
     throw new Error(
-      `animation card "${cardLabel}" (${groupId}) has ${keyframes.length} keyframes — increment 1 is plain I2V (1 keyframe); multi-keyframe FLF/piecewise is increment 3`,
+      `animation card "${cardLabel}" (${groupId}) has ${keyframes.length} keyframes — only plain I2V (1 keyframe) is supported; multi-keyframe FLF/piecewise is not`,
     );
   }
   const keyframePaths = keyframes.map((el) => resolveProjectFile(root, projectId, el.src));

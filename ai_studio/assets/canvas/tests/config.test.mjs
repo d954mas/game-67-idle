@@ -127,7 +127,7 @@ test("Canvas optional config defaults do not hide malformed config", (t) => {
   assert.throws(() => canvasLocalCacheRoot(root), /invalid studio config JSON/);
 });
 
-test("canvasLocalCacheRoot: env override > CANVAS_PROJECTS_ROOT redirect > config value > repo-local default (T0259)", (t) => {
+test("canvasLocalCacheRoot: env override > CANVAS_PROJECTS_ROOT redirect > config value > repo-local default", (t) => {
   const saved = {
     CANVAS_PROJECTS_ROOT: process.env.CANVAS_PROJECTS_ROOT,
     CANVAS_LOCAL_CACHE_ROOT: process.env.CANVAS_LOCAL_CACHE_ROOT,

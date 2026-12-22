@@ -321,7 +321,7 @@ def main() -> int:
     parser.add_argument(
         "--skip-align",
         action="store_true",
-        help="Do not translation-align the dark plate to the light plate before gating/extraction (T0243; on by default).",
+        help="Do not translation-align the dark plate to the light plate before gating/extraction (on by default).",
     )
     parser.add_argument("--profile", action="store_true", help="Record extraction, cleanup, save, and report timings.")
     args = parser.parse_args()

@@ -101,7 +101,7 @@ def run(spec: dict[str, Any]) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Report whether an element's border ring reads as a flat light background (report-only, T0248 — the caller routes, this never refuses)."
+        description="Report whether an element's border ring reads as a flat light background (report-only — the caller routes, this never refuses)."
     )
     parser.add_argument("--spec", required=True, type=Path, help="check spec JSON (ai_studio.canvas.check_flat_bg_spec.v1)")
     args = parser.parse_args()

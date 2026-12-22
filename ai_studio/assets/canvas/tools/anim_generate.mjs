@@ -62,9 +62,9 @@ export async function runAnimGenerate({
 } = {}) {
   if (!Array.isArray(keyframePaths) || keyframePaths.length !== 1) {
     throw new Error(
-      `anim_generate: increment 1 is plain I2V — exactly 1 keyframe required, got ${
+      `anim_generate: only plain I2V is supported — exactly 1 keyframe required, got ${
         Array.isArray(keyframePaths) ? keyframePaths.length : typeof keyframePaths
-      } (multi-keyframe FLF/piecewise is increment 3)`,
+      } (multi-keyframe FLF/piecewise is not supported)`,
     );
   }
   if (!motion || !String(motion).trim()) throw new Error("anim_generate requires a non-empty motion text");

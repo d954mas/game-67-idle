@@ -447,7 +447,7 @@ test("canvas API history-list + history-jump routes drive the panel (jump folds 
   assert.equal(bad.status >= 400, true, "unknown seq is a loud error");
 });
 
-test("canvas API undo/redo/history-jump pass expectHead through (T0234 concurrency guard)", async (t) => {
+test("canvas API undo/redo/history-jump pass expectHead through (concurrency guard)", async (t) => {
   tempProjects(t);
   const handler = createCanvasApi(ROOT);
   const created = await invokeApi(handler, "POST", "/api/canvas/projects", { title: "Expect Head API" });
@@ -605,7 +605,7 @@ test("canvas API PATCH group sets and clears the clip flag", async (t) => {
   assert.match(bad.json().error, /clip must be a boolean/);
 });
 
-test("canvas API PATCH group sets and clears the screen (export opt-in) flag — T0332 B1", async (t) => {
+test("canvas API PATCH group sets and clears the screen (export opt-in) flag", async (t) => {
   tempProjects(t);
   const handler = createCanvasApi(ROOT);
   const projectId = (await invokeApi(handler, "POST", "/api/canvas/projects", { title: "Screen API" })).json().project.id;

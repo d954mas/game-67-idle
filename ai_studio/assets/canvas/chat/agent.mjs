@@ -15,7 +15,7 @@ export function buildDrivingContract(context) {
       ? `For the full project state beyond the selection summary below, run: node ai_studio/assets/canvas/cli.mjs show <projectId> --store ${storeId}`
       : "For the full project state beyond the selection summary below, run: node ai_studio/assets/canvas/cli.mjs show <projectId>",
     "",
-    "HISTORY NAVIGATION GUARD (T0234): before ANY undo, redo, or history-jump call, run",
+    "HISTORY NAVIGATION GUARD: before ANY undo, redo, or history-jump call, run",
     storeId
       ? `  node ai_studio/assets/canvas/cli.mjs history-list <projectId> --store ${storeId}`
       : "  node ai_studio/assets/canvas/cli.mjs history-list <projectId>",

@@ -21,7 +21,7 @@ test("driving contract keeps CLI parity, live history guard, and permission boun
   const text = buildDrivingContract(CONTEXT);
   assert.match(text, /node ai_studio\/assets\/canvas\/cli\.mjs/);
   assert.match(text, /NO arguments/);
-  assert.match(text, /HISTORY NAVIGATION GUARD \(T0234\)/);
+  assert.match(text, /HISTORY NAVIGATION GUARD:/);
   assert.match(text, /--expect-head N/);
   assert.match(text, /journaled, undoable/);
   assert.match(text, /delete the project/);

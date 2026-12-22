@@ -318,7 +318,7 @@ test("generateAnimFromCard: unknown group, non-anim group, empty motion, 0 keyfr
   const k1 = addImage(ROOT, project.id, { name: "k1.png", bytes: solidPng(8, 8, [1, 2, 3]) }).element;
   const k2 = addImage(ROOT, project.id, { name: "k2.png", bytes: solidPng(8, 8, [4, 5, 6]) }).element;
   assignToGroup(ROOT, { projectId: project.id, elementIds: [k1.id, k2.id], groupId: card.id });
-  await assert.rejects(() => generateAnimFromCard(ROOT, { projectId: project.id, groupId: card.id, generators: gen }), /increment 3/);
+  await assert.rejects(() => generateAnimFromCard(ROOT, { projectId: project.id, groupId: card.id, generators: gen }), /multi-keyframe FLF\/piecewise is not/);
 
   assert.equal(gen.calls.length, 0, "the generator is never called before validation passes");
 });
@@ -618,7 +618,7 @@ test("pixel ops refuse a flipbook element (src-swap would diverge frame 0): alph
   const flip = await makeFlipbook(t, project.id);
   assert.ok(flip.flipbook, "the minted element carries a flipbook");
 
-  const msg = /has a flipbook — frame-level editing lands in increment 2/;
+  const msg = /has a flipbook — frame-level editing is not supported/;
   await assert.rejects(() => alphaCutout(ROOT, { projectId: project.id, elementId: flip.id }), msg);
   await assert.rejects(() => alphaCutout(ROOT, { projectId: project.id, elementIds: [flip.id] }), msg);
   await assert.rejects(() => cleanupApply(ROOT, { projectId: project.id, elementId: flip.id, tool: "quantize", params: { colors: 8 } }), msg);

@@ -20,7 +20,7 @@ redrawn/misaligned pair.
   `pass` | `align` | `regenerate`. Also exposes `compute_inconsistency(light_rgb,
   dark_rgb)`, the core metric, so the aligner optimizes the SAME objective
   instead of inventing a second one.
-- `pair_align.py` -> `align_pair(light, dark, max_shift=8)` (T0243): when the
+- `pair_align.py` -> `align_pair(light, dark, max_shift=8)`: when the
   gate says "align" ("a translation align may rescue it"), searches small
   integer translations of the dark plate that minimize the gate's own
   inconsistency metric and returns `(dx, dy, fraction, aligned_dark)`. Never

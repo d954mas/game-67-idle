@@ -188,7 +188,7 @@ export function verifyAgyRefProof(outPath, refPaths) {
   if (!seenText.trim()) {
     throw new Error(
       `agy produced ${outPath} but no non-empty ${seenPath} proof it read the ${refPaths.length} reference image(s) — ` +
-        "silent-divergence guard (T0251): agy can generate from the text prompt " +
+        "silent-divergence guard: agy can generate from the text prompt " +
         "alone and exit 0 without ever opening a ref; file-existence alone would pass that case falsely",
     );
   }

@@ -281,7 +281,7 @@ test("copy/paste and duplicate carry the recipe blob through with a fresh group 
   assert.deepEqual(dupedGroup.recipe, seeded.recipe);
 });
 
-test("exportProject never exports a top-level recipe-card group (a card is a workshop object, not a screen) — T0332 B1: the card simply never carries screen:true, no special-case skip needed", async (t) => {
+test("exportProject never exports a top-level recipe-card group (a card is a workshop object, not a screen): the card simply never carries screen:true, no special-case skip needed", async (t) => {
   tempProjects(t);
   const project = createProject(REPO_ROOT, { title: "Export" });
   const screen = createGroup(REPO_ROOT, { projectId: project.id, name: "Screen", x: 0, y: 0, w: 20, h: 20 }).group;
@@ -811,7 +811,7 @@ test("generateFromRecipe (engine=both, partial success): one engine failing stil
   assert.equal(stored.groups.find((g) => g.id === card.id).recipe.last_run.verdict, "partial");
 });
 
-test("legacy params.supersample (pre-2026-07-07 blob): survives an unrelated params patch inert AND never leaks into a run's params_snapshot", async (t) => {
+test("legacy params.supersample: survives an unrelated params patch inert AND never leaks into a run's params_snapshot", async (t) => {
   const projectsDir = tempProjects(t);
   const project = createProject(ROOT, { title: "Legacy supersample" });
   const card = createRecipeCard(ROOT, { projectId: project.id, name: "Old card" }).group;
@@ -850,7 +850,7 @@ test("generateFromRecipe (engine=both, refs present): BOTH engines are called wi
   const result = await generateFromRecipe(ROOT, { projectId: project.id, groupId: card.id, generators: { codex, gemini } });
 
   assert.equal(codex.calls.length, 1, "gemini having refs no longer skips codex's own attempt");
-  assert.equal(gemini.calls.length, 1, "gemini IS attempted now that agy ref support is verified (T0251)");
+  assert.equal(gemini.calls.length, 1, "gemini IS attempted now that agy ref support is verified");
   assert.equal(codex.calls[0].refPaths.length, 1);
   assert.deepEqual(gemini.calls[0].refPaths, codex.calls[0].refPaths, "both engines receive the SAME refPaths");
   assert.equal(result.elements.length, 2);

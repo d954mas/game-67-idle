@@ -213,7 +213,7 @@ test("cards do not nest inside cards: createStyleCard refuses a recipe-card pare
   assert.equal(nestedRecipe.parentId, plain.id);
 });
 
-test("exportProject never exports a top-level style-card group either (mirrors the recipe-card case) — T0332 B1: createStyleCard never sets screen:true", async (t) => {
+test("exportProject never exports a top-level style-card group either (mirrors the recipe-card case): createStyleCard never sets screen:true", async (t) => {
   tempProjects(t);
   const project = createProject(REPO_ROOT, { title: "Export style" });
   const screen = createGroup(REPO_ROOT, { projectId: project.id, name: "Screen", x: 0, y: 0, w: 20, h: 20 }).group;
@@ -623,7 +623,7 @@ test("historyEntryLabel maps generateFromRecipe's style-mixed run the same as an
 // patchRecipe's tightened style_ref validation.
 // ================================================================================
 
-test("patchRecipe: style_ref must be null or an existing style-card group id (T0239 increment 3 tightening)", (t) => {
+test("patchRecipe: style_ref must be null or an existing style-card group id", (t) => {
   tempProjects(t);
   const project = createProject(ROOT, { title: "Recipe style_ref validation" });
   const card = createRecipeCard(ROOT, { projectId: project.id }).group;

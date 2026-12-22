@@ -243,7 +243,7 @@ test("nodeAABB wraps a rotated element's footprint so createGroup/fitGroup paddi
 
 // ---- buildNodesSpec / serializeNode (ids are KEPT, not stripped) ----------------
 
-test("buildNodesSpec KEEPS element.id and group.id (T0239-3 fix — was stripped before); still strips groupId/parentId/order", () => {
+test("buildNodesSpec KEEPS element.id and group.id; still strips groupId/parentId/order", () => {
   const project = {
     elements: [{ id: "el_a", type: "image", groupId: "grp_outer", order: 7, name: "a" }],
     groups: [{ id: "grp_outer", parentId: null, order: 3, name: "Outer" }],
