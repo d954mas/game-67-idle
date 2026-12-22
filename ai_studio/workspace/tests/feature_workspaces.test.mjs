@@ -175,6 +175,31 @@ test("source game must be on an attached integration branch", (t) => {
   assert.throws(() => inspectRepository(root, { requireAttached: true }), /attached branch/i);
 });
 
+test("art masters stay LFS pointers unless the workspace asks for them", async (t) => {
+  const fixture = pairFixture();
+  t.after(() => rmSync(fixture.fixtureRoot, { recursive: true, force: true }));
+  const master = "art-source/binary/poster/poster.bin";
+  write(fixture.gameRoot, ".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+  write(fixture.gameRoot, master, "layers\n");
+  write(fixture.gameRoot, "assets/shipped.bin", "mesh\n");
+  git(fixture.gameRoot, "add", ".");
+  git(fixture.gameRoot, "commit", "-m", "art");
+  const config = git(fixture.gameRoot, "config", "--local", "--list");
+  const create = (task, name, options) => createFeatureWorkspace({ root: fixture.studioRoot, base: fixture.base, game: "fixture-game", task, name, ...options });
+
+  const light = await create("T0001", "light");
+  assert.match(readFileSync(join(light.gameWorktree, master), "utf8"), /^version https:\/\/git-lfs/);
+  assert.equal(readFileSync(join(light.gameWorktree, "assets/shipped.bin"), "utf8"), "mesh\n");
+  assert.equal(git(light.gameWorktree, "status", "--porcelain"), "");
+  assert.equal(git(fixture.gameRoot, "config", "--local", "--list"), config);
+  git(light.gameWorktree, "lfs", "checkout", "art-source/binary");
+  assert.equal(readFileSync(join(light.gameWorktree, master), "utf8"), "layers\n");
+  await removeFeatureWorkspace({ base: fixture.base, name: "light" });
+
+  const full = await create("T0002", "full", { withArt: true });
+  assert.equal(readFileSync(join(full.gameWorktree, master), "utf8"), "layers\n");
+});
+
 test("creation makes detached Studio and branched game worktrees at committed heads", async (t) => {
   const fixture = pairFixture({ withLfs: true });
   t.after(() => rmSync(fixture.fixtureRoot, { recursive: true, force: true }));

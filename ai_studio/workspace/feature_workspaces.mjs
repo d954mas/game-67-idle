@@ -118,9 +118,9 @@ export function parseCommandLine(argv) {
   if (!registryWide.has(command) && args[0] && !args[0].startsWith("--")) {
     options.name = normalizeWorkspaceName(args.shift());
   }
-  const booleans = new Set(["json", "noTask", "apply", "python"]);
+  const booleans = new Set(["json", "noTask", "apply", "python", "withArt"]);
   const allowed = new Set(command === "new"
-    ? ["game", "task", "noTask", "name", "root", "base", "branch", "devapiPort", "webPort", "python", "json"]
+    ? ["game", "task", "noTask", "name", "root", "base", "branch", "devapiPort", "webPort", "python", "withArt", "json"]
     : command === "reallocate-ports"
       ? ["base", "devapiPort", "webPort", "json"]
       : command === "remove-merged" || command === "forget-missing"
@@ -575,6 +575,18 @@ function rollbackCreate(manifest, manifestPath, activePath) {
   return errors;
 }
 
+const ART_MASTERS = "art-source/binary/";
+
+// Art masters are gigabytes that code never reads: they stay Git LFS pointers. The filters are switched off for this one
+// command, so the repository the worktrees share keeps its configuration.
+function addGameWorktree(sourceGameRoot, gameWorktree, branch, commit, { withArt }) {
+  const add = ["worktree", "add", "-b", branch, gameWorktree, commit];
+  if (withArt || !git(sourceGameRoot, ["ls-tree", "-r", "--name-only", commit, "--", ART_MASTERS])) return git(sourceGameRoot, add);
+  git(sourceGameRoot, ["-c", "filter.lfs.smudge=cat", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false", ...add]);
+  const needed = git(gameWorktree, ["lfs", "ls-files", "--name-only"]).split(/\r?\n/).filter((path) => path && !path.startsWith(ART_MASTERS));
+  if (needed.length) git(gameWorktree, ["lfs", "checkout", "--", ...needed]);
+}
+
 export async function createFeatureWorkspace(input) {
   const name = normalizeWorkspaceName(input.name);
   // A workspace without a card is for exploration: its branch carries no Taskboard id and
@@ -691,7 +703,7 @@ export async function createFeatureWorkspace(input) {
     updateTransaction(manifestPath, paths.active, manifest, "engine-initialized");
     injectCrash(input, "after-engine");
     mkdirSync(join(studioWorktree, "games", "private"), { recursive: true });
-    git(sourceGameRoot, ["worktree", "add", "-b", branch, gameWorktree, game.commit]);
+    addGameWorktree(sourceGameRoot, gameWorktree, branch, game.commit, { withArt: input.withArt === true });
     updateTransaction(manifestPath, paths.active, manifest, "game-worktree-added");
     injectCrash(input, "after-game-worktree");
     validateCreatedWorkspace(studioWorktree, gameId, taskId);

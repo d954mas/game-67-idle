@@ -169,6 +169,10 @@ heads; source working-tree changes are intentionally not transferred.
   agent that produced it deletes the frames in the same task. Only the accepted
   take keeps its frames, and its doc names that folder; a rejected or superseded
   take keeps at most its video, recipe and receipt.
+- Draft videos and screenshots in `tmp/` go the same way: when a round is judged,
+  the agent that made it keeps the accepted variant and deletes the rest. For what
+  is left, `node ai_studio/workspace/clean_drafts.mjs` lists old drafts and builds;
+  its `--apply` needs the lead's yes.
 - A script that launches headless Chrome takes its `--user-data-dir` from
   `ai_studio/runtime_automation/chrome_profile.{mjs,py}` and disposes it in
   `finally`; never a bare `mkdtemp`. Windows will not delete a profile until

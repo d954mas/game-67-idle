@@ -91,8 +91,12 @@ reports a missing, externally resolving, or otherwise invalid workspace Python
 environment. When the source Studio has no configured `.venv`, Python setup is
 reported as `not-configured` and workspace creation continues.
 
+Art masters under `art-source/binary/` stay small Git LFS pointer files in a new
+workspace: they are gigabytes that code never reads. Pass `--with-art` to `new`,
+or run `git lfs checkout art-source/binary` in the game worktree later.
+
 ```powershell
-node ai_studio/workspace/feature_workspaces.mjs new --game <game-id> --task T0001 --name <feature> [--python]
+node ai_studio/workspace/feature_workspaces.mjs new --game <game-id> --task T0001 --name <feature> [--python] [--with-art]
 node ai_studio/workspace/feature_workspaces.mjs new --game <game-id> --no-task --name <probe>
 node ai_studio/workspace/feature_workspaces.mjs list
 node ai_studio/workspace/feature_workspaces.mjs check <feature>
@@ -109,6 +113,18 @@ named `agent/<name>` with no task id, and no Taskboard check. Use it for
 experiments and probes that may be thrown away. Work that will merge into the
 integration branch still needs a card: create the card first, or open a task
 workspace and cherry-pick the probe onto it.
+
+Drafts and old builds are what makes workspaces and games large. This lists them
+and, with `--apply`, deletes the entries of `tmp/` and `build/` in which nothing
+changed for 3 days in a workspace or 14 days in a game:
+
+```powershell
+node ai_studio/workspace/clean_drafts.mjs [--only <game or workspace>] [--workspace-days 3] [--game-days 14] [--apply]
+```
+
+It keeps what Git tracks, what holds a link, a `tmp/` entry that a committed file
+of the game names, editable sources such as `.blend` or `.psd`, and a folder with a
+`.keep` file. Deleting needs the lead's yes.
 
 The default base is the sibling `<studio-folder>-workspaces`; pass `--base` to
 every command when using another location. Each active workspace owns a
