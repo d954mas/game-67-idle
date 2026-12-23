@@ -707,6 +707,20 @@ test("a game with its own web layout names its artifact, validator and portal pr
   assert.throws(() => portalCheckPlan("/studio", "/g", "itch", { exists: () => true, gameArtifact: { args: () => [], replacesFeatureInspect: " " } }), /must say why/);
 });
 
+test("tunnel opens the web build of the asked target and names the build command when there is none", async (t) => {
+  const game = mkdtempSync(join(tmpdir(), "game-tunnel-"));
+  t.after(() => rmSync(game, { recursive: true, force: true }));
+  const opened = [];
+  const tunnel = (dir) => { opened.push(dir); };
+  const args = parseGameArgs(["tunnel", "--target", "itch"]);
+  await assert.rejects(executeGameCommand(args, { gameDir: game, tunnel }), /game\.mjs build --target itch$/);
+  const site = join(game, "build", "wasm-release-itch", "bin");
+  mkdirSync(site, { recursive: true });
+  writeFileSync(join(site, "index.html"), "");
+  await executeGameCommand(args, { gameDir: game, tunnel });
+  assert.deepEqual(opened, [site]);
+});
+
 test("focused and non-core CTest runs do not start the unrelated Node suite", async () => {
   for (const [options, node] of [[{ only: ["sim_movement"] }, false], [{ tier: "slow" }, false], [{ tier: "core" }, true], [{ all: true }, true]]) {
     const calls = [];

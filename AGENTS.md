@@ -42,6 +42,11 @@ release. How to write one: `ai_studio/runtime_automation/README.md#scenarios`.
 Never start `game.exe` directly: it opens the player's real saves. Measurements and
 other sessions by hand: `ai_studio/runtime_automation/README.md#a-session-of-your-own`.
 
+For a link to a phone or another device, only when the lead asks: `node tools/game.mjs tunnel`
+gives a public one to the game's web build, `node ai_studio/game_tools/tunnel.mjs --dir <folder>`
+to any other page; no other tunnel service. The link has no password: check the folder for
+private files first, and stop the command when the lead is done.
+
 `node tools/game.mjs test --only <ctest-name>` runs one test while you edit.
 
 While editing, run the smallest relevant test; run the owner's checks when the

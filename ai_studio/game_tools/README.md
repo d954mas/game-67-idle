@@ -46,6 +46,9 @@ and both CMake trees get `-DGAME_REPO_ROOT` set to it.
   the game root.
 - `serve_web.mjs`: a loopback server for a built artifact. Run it from the game
   root, or through `node tools/game.mjs run`.
+- `tunnel.mjs`: a public link for a phone or another device. `node tools/game.mjs tunnel`
+  takes the game's web build, `--dir <folder>` any other page. It needs `cloudflared` and
+  prints `TUNNEL_URL` only after the address answers; stopping it closes the link.
 - `web_memory_census.mjs`: a page script installed before the game loads that
   keeps a ledger of live WebGL resources (estimated bytes by kind, programs) and
   the WebAssembly memory size and grows; needs no DevAPI. As a CLI it writes a GL

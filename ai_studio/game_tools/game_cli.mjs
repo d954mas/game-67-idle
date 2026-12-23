@@ -12,6 +12,7 @@ import {
   validateWebArtifact,
   verifyDependencySources,
 } from "./package_web.mjs";
+import { holdTunnel } from "./tunnel.mjs";
 import { smokePackagedWebArtifact } from "./package_web_smoke.mjs";
 import { memorySummary, readMemoryBudget } from "./web_memory_budget.mjs";
 import { checkShaderPaths } from "../shaders/check_shaders.mjs";
@@ -28,11 +29,11 @@ const TARGET_CONFIG = await import(pathToFileURL(join(
 )).href);
 const PACKAGE_TARGETS = new Set(TARGET_CONFIG.portalTargetNames());
 const BUILD_TARGETS = new Set(TARGET_CONFIG.targetNames());
-const COMMANDS = new Set(["doctor", "native", "build", "run", "test", "playable", "package", "portal-check", "verify", "clean"]);
+const COMMANDS = new Set(["doctor", "native", "build", "run", "tunnel", "test", "playable", "package", "portal-check", "verify", "clean"]);
 // The tier vocabulary is shared with cmake/GameTests.cmake; CTest labels carry it.
 export const TEST_TIERS = ["core", "slow", "taste"];
 export const TEST_TIER_DEFAULT = "core";
-const USAGE = `usage: node tools/game.mjs <doctor|native|scenario|build|run|test|playable|package|portal-check|verify|clean> [native: --devapi] [native|test: --release] [--target ${TARGET_CONFIG.targetNames().join("|")}] [--assert-text] [--no-build] [--out <dir>] [--template-proof] [--skip-tests] [test: --tier core|slow|taste | --all | --only <test>] [--update-goldens] [test|verify: --verbose] [clean: --all]`;
+const USAGE = `usage: node tools/game.mjs <doctor|native|scenario|build|run|tunnel|test|playable|package|portal-check|verify|clean> [native: --devapi] [native|test: --release] [--target ${TARGET_CONFIG.targetNames().join("|")}] [--assert-text] [--no-build] [--out <dir>] [--template-proof] [--skip-tests] [test: --tier core|slow|taste | --all | --only <test>] [--update-goldens] [test|verify: --verbose] [clean: --all]`;
 
 function readJson(path, label) {
   let value;
@@ -102,7 +103,7 @@ export function parseGameArgs(argv, { tiers = [] } = {}) {
   if (args.skipTests && !args.templateProof) throw new Error("--skip-tests is valid only with --template-proof");
   if (args.outDir && !["package", "verify"].includes(command)) throw new Error(`--out is not valid for ${command}`);
   if (args.verbose && !["test", "verify"].includes(command)) throw new Error(`--verbose is not valid for ${command}`);
-  if (args.assertText && !["build", "run", "playable", "package", "portal-check", "verify"].includes(command)) {
+  if (args.assertText && !["build", "run", "tunnel", "playable", "package", "portal-check", "verify"].includes(command)) {
     throw new Error(`--assert-text is not valid for ${command}`);
   }
   delete args.targetSpecified;
@@ -762,6 +763,15 @@ export async function executeGameCommand(args, dependencies = {}, gates = {}) {
   if (args.command === "run") {
     run(process.execPath, [join(TOOLS_DIR, "serve_web.mjs"), "--preset", releasePreset(args.assertText), "--target", args.target], gameDir, "game server");
     return { message: "game server stopped" };
+  }
+  if (args.command === "tunnel") {
+    const site = artifactDirFor(gameDir, args.target, args.assertText);
+    if (!existsSync(join(site, "index.html"))) {
+      const flags = `${args.target === "local" ? "" : ` --target ${args.target}`}${args.assertText ? " --assert-text" : ""}`;
+      throw new Error(`no web build in ${site}; run: node tools/game.mjs build${flags}`);
+    }
+    await (dependencies.tunnel || holdTunnel)(site);
+    return { message: "tunnel closed" };
   }
   if (args.command === "test") {
     // Iteration gate: dependency shape/version checks stay hard, but a dirty

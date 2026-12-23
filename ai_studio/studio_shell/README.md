@@ -17,10 +17,7 @@ surface and map data. `taskboard/` owns the board surface and task state.
 
 ## Related Utility
 
-Temporary public sharing of self-contained static directories is handled by the
-`nt-app-tunnel` skill: `.codex/skills/nt-app-tunnel/`. Studio Shell surfaces can
-be shared through that skill, but `studio_shell/` does not own the tunnel
-workflow.
+A temporary public link to a static folder: `../game_tools/tunnel.mjs`.
 
 ## Start
 
