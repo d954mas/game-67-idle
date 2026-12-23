@@ -23,8 +23,14 @@ The consumer supplies:
   touch hands.
 
 Both sources are CC0. Their untouched PNGs and provenance live in
-`example/assets/`. A game may use them, remap their visual ids to equivalent
-packed regions, or replace every style with its own art.
+`example/assets/`. The feature returns symbolic ids; the game maps them to its own
+packed regions, to these files or to its own art:
+
+| Visual id | Sample file |
+|---|---|
+| `SOFTWARE_CURSOR_SAMPLE_POINTER_IDLE`, `..._POINTER_PRESS` | `kenney_pointer_c_shaded_cc0.png`; the press squash is runtime animation |
+| `SOFTWARE_CURSOR_SAMPLE_FINGER_OPEN` | `touch_hand_open.png` |
+| `SOFTWARE_CURSOR_SAMPLE_FINGER_PRESS` | `touch_hand_closed.png` |
 
 ### Runtime contract
 

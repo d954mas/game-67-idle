@@ -59,9 +59,7 @@ no name to misspell. On the wire the evaluator keeps the spaces apart:
 and a field carrying only the latter is a progression column this catalog never
 sees. One id declared in both spaces is two kinds and binds nothing across them.
 
-A core-only catalog has no game fields, so its generated header has no `weapon`
-or `attack` symbol. That is the proof an optional game schema cannot leak into
-Items core.
+A core-only catalog generates no `weapon` or `attack` symbol.
 
 ## Authoring items
 
@@ -161,28 +159,17 @@ cannot expose catalog strings or pointers. Required lookup and invalid ranges
 assert; `exists`/`try_get` cover expected absence. String lookup hashes first and
 still compares the original id.
 
-The generated header owns only game-specific capabilities. Capability structs,
-members, field-ID constants, row tables, and accessors derive from the field
-schema, not from hardcoded weapon properties. A declared capability with no
-current items still emits one portable zero sentinel row; its per-item spans and
-public counts stay zero, so the sentinel is never observable.
-
-`items_api.c` implements the base API unchanged for every catalog. Generated C
-owns only immutable data, the build-local internal seam, and capability
-accessors. Definition strings are reachable only for exact hash-plus-string
-lookup and debug-label registration.
+The generated header owns only game-specific capabilities, derived from the field
+schema. A declared capability with no current items still emits one portable zero
+sentinel row; its spans and public counts stay zero, so it is never observable.
+`items_api.c` implements the base API unchanged for every catalog.
 
 `ITEMS_CATALOG_SCHEMA_ABI` covers the accessor surface, the field schema, and the
 item id set. `ITEMS_CATALOG_CONTENT_FINGERPRINT` additionally covers the Snapshot
 digest, so any authored metadata edit moves it while the ABI holds still.
 
-All four outputs use temporary-file replacement only when bytes change,
-preventing partial output and needless recompilation.
-
-`items_catalog.luau` is a real LuaLS annotation module, not a metadata table. It
-starts with `---@meta` and generates typed capability level-row classes with
-`---@field` entries carrying field identity and unit, giving developers and
-agents completion without becoming another authoring source.
+`items_catalog.luau` holds LuaLS annotations (`---@meta`) for editor completion. It is
+not an authoring source.
 
 ## Commands
 

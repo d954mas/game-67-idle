@@ -130,24 +130,18 @@ A parser loops on `ok` and `net_bits_reader_left`, and checks
 `net_bits_quat_error(bits)` is a true upper bound on the angle between the
 rotation written and the one read, with q and -q the same rotation.
 
-Let the written unit quaternion be `q = (s, a)`: `s` the three kept
-components, `a` the dropped one. Because `a` is the largest, `a >= 1/2`, so
-`|s| <= r = sqrt(3)/2`, and each kept component is within `[-A, A]`. Rounding
-moves each kept component by at most `h = unit / 2`, so the kept part moves by
-`|e| <= d = sqrt(3) * h`. Without clamping (`r + d < 1`, which holds at every
-width from 4) the read quaternion is `p = (c, b)` with `b = sqrt(1 - |c|^2)`:
+The dropped component `a` is the largest, so `a >= 1/2` and the kept part `s` has
+`|s| <= r`. Rounding moves `s` by at most `d`, so `a` moves by `||s|^2 - |c|^2| / (a + b)`,
+`c` and `b` being the read parts: at most the second term below. The angle between unit
+4-vectors is `2 asin(chord / 2)`, the rotation angle at most twice that, and `2^-22`
+covers float rounding.
 
-- `|b - a| = ||s|^2 - |c|^2| / (a + b) <= d (2r + d) / (1/2 + sqrt(1 - (r + d)^2))`,
-  since the right side grows with `|s|` and `|s| <= r`;
-- the chord `|p - q| <= sqrt(d^2 + |b - a|^2)`, plus `2^-22` for the float
-  rounding of the result and of the check's renormalisation;
-- the angle between unit 4-vectors is `2 asin(chord / 2)` and the rotation
-  angle is at most twice that: `bound = 4 asin(chord / 2)`, rounded up to float.
-
-The worst case is the corner (1/2, 1/2, 1/2, 1/2) with every rounding error
-outward, so the bound is tight to first order; the tests reach 0.7 to 0.98 of
-it. Some values: 4 bits 24.9°, 8 bits 1.1°, 9 bits about 0.55°, 12 bits
-0.069°, 16 bits 0.0043°. A width outside 4..20 returns pi.
+With `h = A / (2 * mid)`, `d = sqrt(3) * h` and `r = sqrt(3) / 2`:
+`chord = sqrt(d^2 + (d (2r + d) / (1/2 + sqrt(1 - (r + d)^2)))^2) + 2^-22` and
+`bound = 4 asin(chord / 2)`, rounded up to float. The worst case is the corner
+(1/2, 1/2, 1/2, 1/2) with every rounding error outward. Some values: 4 bits 24.9°,
+8 bits 1.1°, 9 bits about 0.55°, 12 bits 0.069°, 16 bits 0.0043°. A width outside
+4..20 returns pi.
 
 ## Table hash
 
@@ -196,27 +190,16 @@ net_bits_layout_t layout;
 net_bits_layout_init(&layout, BODY_COPY, 6, sizeof(body_copy_t)); /* bits = 10 + 15 + 15 + 12 + 29 + 1 = 82 */
 ```
 
-`x` has `last = 32767` points past min, so 15 bits. With `max = 32.0` the grid
-would need a 32769th point and 16 bits: when the span is a power-of-two count
-of steps, put `max` one step lower. Writing `x = 1.3` sends code
-`floor((1.3 + 32) * 512 + 0.5) = 17050`; the reader gets
+Writing `x = 1.3` sends code `floor((1.3 + 32) * 512 + 0.5) = 17050`; the reader gets
 `-32 + 17050 / 512 = 1.30078125`, within half a step (`1/1024`).
 
-## Range pitfalls
+## Choosing a range
 
-Measured with `net_bits_range_width` and `net_bits_quantize`:
-
-| Range `{min, max, step}` | Bits | 0.0 reads as | Why |
-|---|---|---|---|
-| `{-32, 32 - 1/32, 1/32}` | 11 | `0` | power-of-two step, min a multiple of it, max one step lower |
-| `{-32, 32, 1/32}` | 12 | `0` | 2048 steps of span need a 2049th point and one more bit |
-| `{-32, 32, 64/2047}` | 12 | `0.0156326` | the step rounds in float, so the span is a hair over 2047 steps: one more point and bit; 32 is 1023.5 steps, so zero falls between points |
-| `{-32, 32, 0.03}` | 12 | `0.0099993` | min is not a multiple of the step, so zero is not a grid point |
-
-For body records: take a power-of-two step, a `min` that is a multiple of
-it, and `max` one step lower than `min` plus a power-of-two number of steps.
-Then every grid point is an exact float, zero is on the grid and no bit is
-wasted.
+Take a power-of-two step, a `min` that is a multiple of it, and `max` one step lower
+than `min` plus a power-of-two number of steps. Then every grid point is an exact
+float, zero is on the grid and no bit is wasted: `{-32, 32 - 1/32, 1/32}` takes 11 bits.
+With `max = 32` the span needs one more point and a 12th bit. With a step of 0.03 zero
+is not a grid point and reads back as 0.0099993.
 
 ## Known answers
 

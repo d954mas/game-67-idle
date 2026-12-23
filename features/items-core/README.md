@@ -282,7 +282,13 @@ cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target t
 ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "items|progression|feature_consumer_composition" --output-on-failure
 ```
 
-[`benchmarks/README.md`](benchmarks/README.md) measures the pipeline.
+To time the authoring loop (evaluate, validate, build, edit, rebuild), configure a
+single-config Release build of the feature consumer (`-G Ninja -DCMAKE_BUILD_TYPE=Release`) and run
+`features/items-core/benchmarks/benchmark_items_pipeline.py --project-root ai_studio/feature_testing/consumer --build-dir <that build> --out <result.json>`
+through `ai_studio/dev_environment/python_run.mjs`. Edits run on a copy of
+the `items_cli` test fixture. Most of the
+time is the start of a fresh evaluator process; that process is the isolation, so a
+persistent evaluator or a cache is not worth its state.
 
 ## Extension points
 

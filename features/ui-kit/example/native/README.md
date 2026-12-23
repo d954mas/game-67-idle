@@ -60,12 +60,7 @@ node features/ui-kit/example/native/tools/lab.mjs shots          # every scene x
 node features/ui-kit/example/native/tools/lab.mjs shot upgrade-buy --scene upgrade --size 390x844 --tap 278,289
 ```
 
-Frames land in `tmp/ui-lab/*.png`. The interaction matrix used for the first
-acceptance: tap the HUD action (opens the sheet), buy an upgrade (wallet and
-card change), close by the cross and by the backdrop (back to the HUD), tap a
-volume slider, open the language list, flip the catalogue toggles, scroll the
-catalogue with the wheel, pick a theme, and the HUD and sheets at 1280x800,
-390x844, 320x568 and 844x390.
+Frames land in `tmp/ui-lab/*.png`.
 
 ## Layout
 
@@ -78,8 +73,8 @@ src/lab.*             demo state, scene registry, navigation
 src/lab_chrome.*      lab-only furniture: swatch, section heading, flat ground
                       (every player-facing widget is the kit's own)
 src/scenes/*.c        one file per scene
-src/build_packs.c     the pack: shaders, font, one UI atlas (4 themes x 9
-                      regions, 5 icons, the backdrop)
+src/build_packs.c     the pack: shaders, font, one UI atlas (the art of 4 themes,
+                      5 demo icons, the kit's glyphs, the backdrop)
 themes/*.json         lab-owned token sheets (forest, ember, night); Studio B is
                       the kit's own tokens/studio_b.json
 assets/ui/<theme>/    generated kit art per theme; not tracked, `tools/lab.mjs build` draws it
@@ -118,7 +113,7 @@ panel and tile colours are baked into the PNGs. To add one:
    lists match) and run `tools/lab.mjs art` to draw `assets/ui/<id>/`.
 4. Rebuild. The theme appears in the Themes scene and under `--theme <id>`.
 
-A game does the same with one theme: its sheet, its `ui_tokens_t`, its nine
+A game does the same with one theme: its sheet, its `ui_tokens_t`, its atlas
 regions bound through `ui_theme_init`. The feature is never edited.
 
 ## Boundaries
@@ -127,9 +122,7 @@ regions bound through `ui_theme_init`. The feature is never edited.
   template keeps `ui_tokens_studio_default()`; a game selects Studio B by
   calling `ui_tokens_studio_b()` in its own theme binding and regenerating its
   art from `tokens/studio_b.json`.
-- Engine is read-only. Every call is a public engine API; the engine tree is
-  not modified. What the lab found that belongs to the engine or the kit is in
-  `SCENES.md` under findings.
+- What the lab found that belongs to the engine or the kit is in `SCENES.md`.
 - Assets. The kit art is generated from the token sheets at build and is not
   tracked. The demo icons are the feature consumer's CC0 Kenney files, read in place.
   The backdrop (`assets/scene/world.png`, manifest `assets/packs/ui-lab-backdrop`)
@@ -137,11 +130,8 @@ regions bound through `ui_theme_init`. The feature is never edited.
   pack's `provenance.json`. It is scene content for the lab, not a kit asset and not a shipping asset. The
   font is the engine's Lilita One face (OFL) packed with ASCII, the full
   Russian alphabet including `ё`, and the arrow, times, bullet and dash glyphs.
-- No game. Wallet, upgrades, level and rewards are demo numbers that show what
-  a card or a counter has to display. No music, no progression, no lore.
-- Web build. Not wired in this slice; the CMake refuses an Emscripten
-  configure rather than half-linking one. The pack has no native-only content,
-  so the engine's ui_showcase web block is the recipe when it is wanted.
+- Wallet, upgrades, level and rewards are demo numbers.
+- Native only: the CMake refuses an Emscripten configure.
 
 ## Verify
 

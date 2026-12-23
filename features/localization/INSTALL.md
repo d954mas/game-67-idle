@@ -41,11 +41,10 @@ add_custom_command(
     VERBATIM)
 ```
 
-Sources and include path:
-
 `loc_strings.gen.txt` is a searchable key-to-text companion. Do not include it
-in C targets or asset-pack dependencies; ordinary copy edits leave the API and
-charset headers unchanged when their contracts stay the same.
+in C targets or asset-pack dependencies.
+
+Sources and include path:
 
 ```cmake
 target_sources(${GAME_TARGET} PRIVATE

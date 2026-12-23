@@ -316,19 +316,13 @@ scene builders run bottom-to-top:
 
 PASSIVE scenes build their complete visual UI, but every interactive `nt_ui`
 widget must be declared disabled/display-only, including text fields, menus,
-dropdowns, and keyboard-focus widgets. They must not act on widget results.
-On the first passive frame, every previously focused widget that remains visible
-must be redeclared disabled; `nt_ui_input(..., enabled=false)` clears its own
-focus. Focus owned by a now-hidden scene is cleared by the normal next
-`nt_ui_begin` focus reconciliation.
-The Neotolis host additionally declares a shell-owned full-screen pointer gate
-after all scene/global UI while navigation is gated. The gate prevents pointer
-fall-through only. Keyboard, text, and focus isolation come from redeclaring
-every visible widget PASSIVE/disabled, omitting hidden/global keyboard UI, and
-gating raw input through `scene_manager_can_process_input`.
+dropdowns, and keyboard-focus widgets, and must not act on widget results. `nt_ui_input`
+redeclared with `enabled=false` drops its own focus, a menu row keeps it; focus owned by a now-hidden scene is
+cleared by the next `nt_ui_begin`.
 
-Global shell UI must be disabled or omitted while navigation is gated. Placing
-an enabled keyboard/text widget below the pointer gate is not sufficient.
+While navigation is gated, the host also declares a shell-owned full-screen pointer
+gate after all scene and global UI. The gate stops pointer fall-through only, so
+global shell UI with keyboard or text widgets must be disabled or omitted too.
 
 ### 6.4 Rendering
 
@@ -485,14 +479,9 @@ Core asserts:
 - lifecycle/transition reentrancy or illegal state;
 - load or transition deadline.
 
-Scene/resource code logs resource detail before its own assert. In debug builds,
-the default core assertion identifies the violated expression and aborts. In
-`NDEBUG` builds it remains an unconditional abort without diagnostic formatting.
-The core deliberately does not pull formatting/logging into the runtime. A
-consumer that needs scene id, operation id, or phase telemetry records it before
-invoking the core operation or supplies its own debug assertion integration.
-
-There is no recovery, rollback, retry, or error scene in any build.
+Scene and resource code logs its own detail before it asserts: in `NDEBUG` builds the
+core aborts without a message. There is no recovery, rollback, retry, or error scene
+in any build.
 
 Shutdown is the only operation allowed to abandon pending/active work. It does
 not wait for navigation or transitions to finish. It:
@@ -507,20 +496,7 @@ not wait for navigation or transitions to finish. It:
 
 ## 12. Automation
 
-Generic methods:
-
-```text
-game.scene.list
-game.scene.status
-game.scene.operation_status
-game.scene.preload
-game.scene.show
-game.scene.replace
-game.scene.reload
-game.scene.back
-game.scene.back_to
-game.scene.close_modals
-```
+The generic methods are `game.scene.*` (`scene_manager_devapi.c`).
 
 The Neotolis transport owns the request/response envelope. Scene handlers
 strictly validate their `params` object and reject unknown/duplicate keys,
@@ -533,16 +509,6 @@ endpoint. That endpoint validates JSON, constructs a typed local struct, and
 calls the binary core API. Core has no JSON codec registry or
 machine-readable JSON-to-memory system.
 
-Generic history status exposes scene id and argument byte size, not raw bytes or
-decoded values. A typed scene endpoint may expose its domain status separately.
-
-Navigation responses return operation id; agents poll operation status. Status
-distinguishes PENDING/ACTIVE/COMPLETED and retains only the last completed id.
-BUSY identifies the blocking operation.
-
-Preload returns scheduled/already-scheduled/already-loading/already-ready with
-no operation id. Agents poll scene residency.
-
-Capture scenes use the same lifecycle, but capture parameters, actions,
-readiness, semantic hashes, and endpoint schemas remain game/runtime-automation
-extensions rather than `scenes-core` types.
+Generic history status exposes scene id and argument byte size, not values. A
+navigation response returns an operation id to poll; preload returns no operation id,
+so poll scene residency.

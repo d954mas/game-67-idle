@@ -61,13 +61,17 @@ The cook path is read-only and requires no DLLs or receipts. Add `blob` to the a
 
 ## Load a cooked outfit (zero-alloc view)
 
-Request the blob with the outfit's model and view it in place into a caller-owned `GarmentView` once its winner is
-published. Keep the blob alive and immutable while the view or any actor bound to it is in use:
+Request the blob with the outfit's model and view it in place into a caller-owned `GarmentView` once it is ready. The
+game links `nt_blob` and `nt_resource`, starts `nt_blob` and registers it for `NT_ASSET_BLOB` before it mounts a pack (`features/audio-core/INSTALL.md`
+shows the calls). Keep the blob alive and immutable while the view or any actor bound to it is in use:
 
 ```c
+#include "blob/nt_blob.h"
+#include "resource/nt_resource.h"
 #include "garment/garment.h"
 
-uint32_t winner = nt_resource_is_ready(blob) ? nt_resource_winner_gen(blob) : 0;
+/* A blob handle is generational, so a new winner arrives under a new id. */
+uint32_t winner = nt_resource_is_ready(resource) ? nt_resource_get(resource) : 0;
 if (winner != outfit->winner) {
     if (outfit->set) {
         garment_actor_clear(&wearer->actor);
@@ -75,9 +79,8 @@ if (winner != outfit->winner) {
     }
     outfit->winner = winner;
     if (winner) {
-        uint32_t size = 0;
-        const uint8_t *bytes = nt_resource_get_blob(blob, &size);
-        outfit->set = garment_view(bytes, size, &outfit->view_storage);
+        const nt_blob_view_t blob = nt_blob_read((nt_blob_t){winner});
+        outfit->set = garment_view(blob.data, blob.size, &outfit->view_storage);
     }
 }
 ```

@@ -24,6 +24,7 @@ mac = first 16 bytes of HMAC-SHA256(key, the 18 bytes before it)
 | kind | subject | issued by | used for |
 |---|---|---|---|
 | `0x54` player | the account key: the player id, never 0 | metaserver, `/api/enter` | the client's HELLO to the room |
+| `0x50` page entry | the same | metaserver, `/api/enter` with `{"page_entry": true}` | the same HELLO: the page was opened or reloaded, not a seat lost |
 | `0x52` room | the room's incarnation: this process's start time in ms, never 0, below 2^63 | the room itself, fresh per call | `Authorization: Bearer <hex of the 34 bytes>` on every room call |
 
 A room bearer's `expires_at` is at most now + 300 s by the room's clock. The metaserver refuses
@@ -35,7 +36,7 @@ Test vector (key `000102…1f`, player, subject `0x0102030405060708`, room 7, ex
 `02540807060504030201070000001ef1536528d7b8b8d3fa973c90b19ce275f8c85c`.
 
 The room verifies a player ticket in this order, all before a seat is touched: length 34 and
-version 2; kind `0x54`; mac in constant time; `room_id` is its own; `expires_at + 5 ≥ now` (5 s of
+version 2; kind `0x54` or `0x50`; mac in constant time; `room_id` is its own; `expires_at + 5 ≥ now` (5 s of
 clock skew each way); subject not 0. The TTL is `META_TICKET_TTL` (30 s default, 5 s..2 min).
 
 Replay rule (room side): a player ticket is single-use. The room remembers the mac of every ticket it
@@ -46,7 +47,8 @@ empty, which is safe because the metaserver issues tickets only for rooms that r
 
 ## Entry (client → metaserver)
 
-`POST /api/enter`, `Authorization: Bearer <session secret>`, body ignored.
+`POST /api/enter`, `Authorization: Bearer <session secret>`. The body is empty, `{}` or
+`{"page_entry": true|false}`, at most 128 bytes; anything else is refused with 400 `entry_intent`.
 
 | status | body | client does |
 |---|---|---|
@@ -64,6 +66,8 @@ it left within 70 s, then company under `META_ROOM_COMFORT_PERCENT`.
 `POST /rooms/status` with the room bearer and the status body version 3
 (`features/metaserver/testdata/room_status_v3.json`). `accounts` must list every seat that holds an
 account, including seats in grace, because entry routes a returning or second login by it.
+Answers: 204 recorded; 409 this process is an older life of the room id and must stop
+hosting; 400 unreadable body or wrong version, which also fences the room; 401 as for load.
 
 The room also lists, after its seats, every account whose profile it still holds unsaved: a seat
 whose profile has not come yet, an occupant leaving, a last save still out. A player whose grace

@@ -55,24 +55,13 @@ Declared explicitly, never inferred from the placeholder name.
 | `float:g` | `float` | shortest round-trip (`%g`), same mark |
 | `str` | `LocStr` | verbatim |
 
-Both number marks are language data because they *are* language data: Russian
-groups from five digits with a space and separates with a comma, English groups
-from four with a comma and separates with a dot. A game-side number formatter
-cannot be both.
+The marks are language data: Russian groups from five digits with a space and
+separates with a comma, English groups from four with a comma and separates with a
+dot. `decimal_separator` defaults to `"."`; it may not equal `group_separator` or
+contain a digit.
 
-`decimal_separator` is optional and defaults to `"."`. It may not equal
-`group_separator` — `1,234` would have two readings — and may not contain a
-digit. Both are checked at generate time.
-
-The substitution happens after `snprintf`, never through `setlocale`:
-`setlocale` is process-global, and a text module has no business changing how
-the whole program parses numbers.
-
-**A formatter outside this module** — an abbreviated `1,2m`, say — should not
-gain a dependency on localization for one character. The ladder (when to
-abbreviate, how many digits, which suffixes) is game design and reads the same
-in every language; only the mark is language data. So such a formatter takes
-the mark as a parameter, and the call site reads `loc_decimal_separator()`.
+A formatter outside this module, such as an abbreviated `1,2m`, takes the mark as a
+parameter, and the call site passes `loc_decimal_separator()`.
 
 ### Escaping
 
@@ -82,46 +71,22 @@ format string ever originates at a call site.
 
 ### Plurals
 
-`plural_on` names the numeric argument that selects the form — explicit, like
-the types. Each language's required category set comes from its rule, which the
-generator derives from the language code (or from an explicit `"plural_rule"`
-in the language block for a code it does not know). The set must match exactly:
-a missing form is an error, and so is an unreachable extra one.
+`plural_on` names the numeric argument that selects the form. Each language's
+required category set comes from its rule, which the generator derives from the
+language code, or from an explicit `"plural_rule"` in the language block for a code it
+does not know. The set must match exactly: a missing form is an error, and so is one
+the rule never selects. English needs `one` and `other`; Russian and Polish need
+`one`, `few` and `many`, with no `other`; Japanese, Chinese, Korean, Turkish, Hungarian and
+Indonesian only `other`.
+`PLURAL_RULES` in `loc.py` lists all rules and locales.
 
-The table is **24 partitions over 172 locales, ported verbatim from the
-studio's Defold i18n project** — a rule set already shipped in a released game,
-including where it takes an older, simpler CLDR snapshot than cldr-latest
-(French has no `many` at 10⁶; Portuguese and Hebrew are plain one/other).
-Matching that reference is the point: it is the spec, not an approximation.
+The rules are ported from the studio's Defold i18n project, which follows an older
+CLDR snapshot: French has no `many`, Portuguese and Hebrew are plain one/other. Keep
+them that way. `loc.c` carries the same rules in C, and `test_loc_e2e` compares the two
+halves, so change both.
 
-The required categories are **derived**, not written down: each rule is
-evaluated over the integers and the categories it can actually return become
-the required set. So "which forms must exist" cannot disagree with the
-arithmetic that picks them. Some rules therefore have no `other` at all —
-Russian and Polish select one/few/many for every integer.
-
-| rule | locales | required categories |
-|---|---|---|
-| `one_other` | en de es it nl pt sv he ca ta … (89) | `one` `other` |
-| `other_only` | ja zh ko th vi id tr hu fa ka … (31) | `other` |
-| `slavic` | ru uk be hr sr bs sh | `one` `few` `many` |
-| `polish` | pl | `one` `few` `many` |
-| `czech` | cs sk | `one` `few` `other` |
-| `french` | fr ff kab | `one` `other` |
-| `arabic` | ar | `zero` `one` `two` `few` `many` `other` |
-| `slovenian` | sl | `one` `two` `few` `other` |
-| … 16 more | br cy ga gd gv ksh lag lt lv mk ro mt shi tzm iu-family hi-family | see `PLURAL_RULES` in `loc.py` |
-
-`loc.c` carries the same 24 partitions again, in C. Neither half is trusted:
-`loc.py plural-cases` emits every (rule, n) → category pair from the Python
-table as a C array, and `test_loc_e2e` walks all 10 152 of them through the
-compiled `loc_plural_category()`. Editing one half without the other is a red
-test, not a wrong word on screen.
-
-**One deliberate divergence from the reference.** It selects on the raw number,
-so French 1.5 is `one`. Here a fractional value always takes `other`, so a
-`plural_on` bound to a float type must declare exactly `other` in every
-language, and the rules only ever see integers.
+A fractional value always takes `other`: a `plural_on` bound to a float type must
+declare exactly `other` in every language.
 
 ## The generated C
 
@@ -170,26 +135,15 @@ engine's per-frame arena (`g_nt_mem_scratch`, sized exactly), valid until
 the next reset. Copy it if it must outlive the frame. The arena is reset at the top of
 the frame, before anything allocates (`INSTALL.md`).
 
-## Contracts are asserts, holes are data
+## Asserts and fallbacks
 
-The engine's rule — *"asserts are contracts, not error handling; never use them
-for conditions that can legitimately occur"* — cuts this module in two.
+What generated code cannot produce asserts: an unbound table (`loc_init()` not
+called), a key, language or plural argument index out of range, a `LocKey0` the corpus
+never declared, too many arguments, a malformed table at bind time.
 
-**NT_ASSERT**, because generated code cannot produce it and a plausible string
-painted over the bug is worse than a crash: an unbound table (`loc_init()` not
-called), a key index out of range, a `LocKey0` a data table carries but the
-corpus never declared, an argument count over `LOC_MAX_ARGS`, a NULL `args`
-with a non-zero count, a plural argument index outside the argument list, a
-language index out of range, a malformed table at bind time.
-
-**Fallback**, because it legitimately happens: a language with no text for a
-key (falls back and logs), an absent OS locale passed to `loc_lang_from_code`
-(returns -1), a buffer too small for the grouped form in `loc_group_i64`
-(drops separators, never digits).
-
-`loc_bind_table` validates the table once so the accessors can trust it
-afterwards. `test_loc.c` proves both halves through the engine's hookable
-`nt_assert_handler`.
+What legitimately happens falls back: a language with no text for a key, an absent OS
+locale passed to `loc_lang_from_code` (returns -1), a buffer too small for the grouped
+form in `loc_group_i64` (drops separators, never digits).
 
 ## Numbers that have no key
 
@@ -241,7 +195,7 @@ sixty lines a second. `loc_fallback_log_count()` exposes the count for tests.
 - a malformed or unbalanced brace, or a control character other than tab/newline
 - an unknown language code with no explicit `plural_rule`
 - `ё` or `Ё` in Russian copy, and a `ru` or `be` language whose `alphabet` does
-  not declare `ё` (see *The letter Russian copy does not spell out* below)
+  not declare `ё` (see below)
 
 and warns (without failing) on a missing non-fallback translation.
 
@@ -251,31 +205,14 @@ some form in English still uses `{n}`.
 
 ## The letter Russian copy does not spell out
 
-Russian text in a corpus writes `е`, never `ё`. A packed font carries only the
-charset the build asked for, and `ё` is the glyph a Russian sheet is missing most
-often; the word then renders with a hole in the middle, in copy nobody re-reads
-before release. Russian orthography accepts `е` in its place, so the corpus never
-puts the studio in that position. The generator refuses the letter rather than
-substituting it: the source and what the player reads must be the same string.
+Russian text in a corpus writes `е`, never `ё`: packed fonts often lack that glyph and
+the word renders with a hole. The generator refuses the letter instead of replacing it,
+so the source and the screen hold the same string. Belarusian requires `ё`, and `be`
+is exempt.
 
-The ban is Russian-only. Belarusian requires the letter, and `е` there is a
-spelling error, so `be` is untouched.
-
-The `alphabet` MUST still declare it, and the generator refuses a `ru` or `be`
-block that does not. The charset is not the copy: it is built from what the
-corpus happens to say, so a letter the copy no longer writes would stop being
-packed — and the first one the game did not write (a portal player name, a
-Belarusian line) would draw as a box. Declaring it costs two glyphs.
-
-`loc.py fonts` is the other half: it checks every packed face can actually
-render every non-ASCII codepoint the charset carries, so a declared letter
-that a font does not have fails the build instead of the screen.
-
-## Output determinism
-
-Keys are emitted in sorted order, so the generated diff does not depend on
-where a machine-run import happened to append. `write_if_changed` keeps the
-build idempotent.
+The `alphabet` of `ru` and `be` must still declare `ё`, or the generator refuses the
+block: text the game did not write, such as a portal player name, would draw a box.
+`loc.py fonts` checks that every packed face can render every declared codepoint.
 
 ## Adding a language
 

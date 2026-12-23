@@ -131,8 +131,9 @@ among saves of its own kind and group. The rings of all groups together are
 capped (`config`'s `ring_total`, default 12): a ring save past it first deletes
 the oldest ring saves of other groups, so finished playthroughs cannot fill web
 storage; manual saves are never deleted. Each save is the storage slot `save-<id>`: a short `NTSAVE 1` header
-(`kind`, `group`, `name`, `saved_at`, `playtime_ms`, opaque game `meta`), a blank line,
-then the `game_save_export_string()` document. The list is a storage scan
+(`kind`, `group`, `name`, `saved_at`, `playtime_ms`, opaque game `meta`, an optional
+base64 `thumb`), a blank line, then the `game_save_export_string()` document. When a
+write with a thumbnail fails, it is retried once without it. The list is a storage scan
 (`game_storage_list`), newest first, of every group or of one; a save whose header cannot be read is
 listed with `readable = false` and can still be deleted. Listing reads only each
 slot's head (`game_storage_read_head`) and changes nothing; `newest(kind, group)`
@@ -192,7 +193,12 @@ that owns the schema.
 node ai_studio/dev_environment/python_run.mjs features/game-state/scripts/run_tests.py
 ```
 
-`benchmarks/README.md` describes the generator's local timing check.
+A change that may slow the generator is timed on one machine: before it with
+`--update-baseline`, after it without the flag, using
+`node ai_studio/dev_environment/python_run.mjs features/game-state/benchmarks/benchmark_codegen.py`.
+A warm median more than 15% above `baseline.json` prints `investigate locally` and
+never fails. A baseline from another Python or OS version is `incompatible` and is not
+compared.
 
 ## Boundaries
 

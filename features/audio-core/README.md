@@ -15,7 +15,8 @@ The only game-facing header is
 ready `NT_ASSET_BLOB` hash (decoded whole, or streamed), generation-checked
 clip/voice handles, playback and stop queries, live per-voice gain and pitch,
 MUSIC/SFX buses, mix controls, pause/enable state, and browser
-user-gesture unlock. Its fixed limits are 64 clips and 32 voices.
+user-gesture unlock. Its fixed limits are 64 clips, 32 voices, and 128 MiB of
+decoded PCM per clip, 256 MiB in total; a clip over that fails to load.
 Backend types, file paths, codecs, and JavaScript handles stay private.
 `audio_set_mix` and `audio_voice_set_gain` may be called every frame: a repeated value
 does not reach the backend.
@@ -133,79 +134,38 @@ where it left off rather than where it would have been.
 - Native: each voice is an `ma_sound` over its own `ma_decoder`, so miniaudio
   decodes on the audio thread. The main thread only opens the decoder when the
   voice starts.
-- Web: miniaudio's MP3 decoder, built into the wasm with no device, threads
-  or WAV support, decodes on the main thread in 2048-frame chunks (64 ms at
-  32 kHz). A web stream is MP3 only; a WAV opened with `audio_clip_stream`
-  fails there, while `audio_clip_load` still takes WAV through the browser.
-  Each chunk becomes an `AudioBuffer` at the track's own rate and channel
-  count, and the browser resamples it. Chunks play back to back on the
-  track's own timeline (origin + frames / track rate), so rounding never adds
-  up, and each carries one guard frame, the next chunk's first, so the
-  browser's interpolation across a join reads the real next sample. A chunk
-  ends half a context frame before the first frame the next chunk renders,
-  so no frame plays twice or drops, whatever the two rates. Checked in an
-  `OfflineAudioContext` in Chrome against one whole buffer, contexts at
-  44.1, 48 and 96 kHz with tracks at 32, 44.1 and 48 kHz: at most 3e-8
-  apart. A stream starts, or restarts after a gap, twice the context's
-  output latency ahead of the clock and at least 50 ms ahead, and a restart
-  or a resume fades in over 8 ms. A parked voice keeps its unplayed chunks
-  and schedules them again when it resumes.
+- Web: miniaudio's MP3 decoder, built into the wasm, decodes on the main thread
+  in 2048-frame chunks. A web stream is MP3 only; a WAV opened with
+  `audio_clip_stream` fails there, while `audio_clip_load` still takes WAV
+  through the browser. Each chunk is an `AudioBuffer` at the track's own rate,
+  scheduled on the track's own timeline and carrying one guard frame, so joins
+  and the loop seam are sample-exact whatever the context rate is.
 
-Web robustness, because a main-thread decoder only runs when the main thread
-does:
+A main-thread decoder only runs when the main thread does, so on the web:
 
-- Lookahead: 3.25 s per stream voice, grown ×1.5 after each gap up to 4 s,
-  so a 3 s main-thread stall plays through; the quarter second covers the
-  frames on either side of it. Stop and gain act on the voice's gain
-  node, so the lookahead adds no control latency. At 32 kHz mono that is
-  416 KB of PCM per playing voice, 512 KB at the cap. Effects are unaffected.
-- Fill: a voice up to three chunks below its lookahead is topped up at
-  pace, three chunks an update at most. A bigger deficit (a start, a
-  resume, a gap, a stall, a slow update rate) fills in turn, a chunk per
-  voice, within 4 ms of main-thread time per update for all voices: in -O3
-  wasm the first update schedules 3.25 s in 2.6 ms, so a load right after
-  the music starts does not starve it. That keeps up at 60 fps, at the
-  150 ms timer and at one update a second alike. One gap grows the
-  lookahead once, however many updates the fill takes.
-- A timer every 150 ms feeds the streams when the game loop has not called
-  for 200 ms and the context runs, so music continues while frames stop but
-  the page stays visible (an offscreen or throttled frame).
-- Context recovery: `onstatechange` resumes a context the browser or OS
-  suspended or interrupted, unless the game is hidden, paused, disabled or
-  never unlocked, and retries every 2 s and on `focus` and `pageshow`. A
-  context that closes or fails is replaced: effect voices and streams that
-  already ended go with it, and stream voices are scheduled again on the
-  new context from where they were. Repeated failures back off (0.5, 1, 2,
-  4 s); past five rebuilds a minute, or when no context can be made, the
-  next gesture or return to the page tries again, and until then stream
-  voices wait parked.
+- Each stream voice keeps 3.25 s decoded ahead, grown x1.5 after a gap up to
+  4 s: a 3 s stall plays through. Stop and gain act on the gain node, so the
+  lookahead adds no control latency.
+- Filling a large deficit is capped at 4 ms of main-thread time per update for
+  all voices.
+- A 150 ms timer feeds the streams when the game loop has not called for 200 ms,
+  so music continues while frames stop but the page stays visible.
+- A context the browser suspended is resumed, unless the game is hidden, paused,
+  disabled or never unlocked. A closed or failed context is replaced: playing
+  effects and streams already decoded to their end go with it, other streams
+  continue from where they were. After repeated
+  failures the next gesture or return to the page tries again.
 
-Why this web path, measured on a game's music tracks (32 kHz mono MP3,
-48 kHz context):
+Measured on 32 kHz mono MP3 music: `decodeAudioData` of a whole 90 s track keeps
+16.4 MB of PCM; a stream keeps 416 KB per playing voice (512 KB at the cap) and
+costs 0.008 ms per 60 Hz frame on average. An `<audio>` element is not
+sample-accurate at the loop seam. `decodeAudioData` on MP3 segments clicks at the
+joins, because each segment is primed and resampled on its own. An `AudioWorklet` gains nothing at this lookahead
+and needs a module that a portal CSP may refuse.
 
-- `decodeAudioData` of the whole track decodes off
-  the main thread but keeps 16.4 MB of PCM per 90 s track.
-- The chosen path, in -O3 wasm with three beds of which one is audible and
-  two parked, costs 0.008 ms per 60 Hz frame on average and 0.31 ms at most
-  once filled; the first update after a start fills 3.25 s in 2.7 ms.
-  It keeps 416 KB of PCM per playing voice. Played back in Chrome, it matches
-  Chrome's own resampling of the whole track as one buffer to 1.7e-5 across
-  every join and the loop seam, with no drift over a minute. The decoder is
-  the one the native path uses.
-- `MediaElementAudioSourceNode` over a Blob URL keeps no PCM, but an
-  `<audio>` loop is not sample-accurate: it gaps or clicks at the seam, and the
-  MP3 delay handling depends on the browser.
-- An `AudioWorklet` ring buffer is sample-exact as well, but it needs a worklet
-  module (a Blob URL that a portal CSP may refuse) and a message channel. It
-  gains nothing over scheduled buffers at this lookahead.
-- `decodeAudioData` on MP3 segments keeps the decode off the main thread. But
-  each segment is primed and resampled on its own, so the joins click unless
-  the frames overlap and are trimmed. That trimming depends on the browser's
-  decoder.
-- Games that only use `audio_clip_load()` on the web (short loops or SFX-only)
-  may define `AUDIO_CORE_WEB_NO_STREAM=1` to omit `miniaudio`/`dr_mp3` from
-  `audio_backend_web.c` (saving ~39 KB of linked WASM code+data; calling
-  `audio_clip_stream()` then asserts in debug and returns 0 in release).
+A game that uses only `audio_clip_load()` on the web may define
+`AUDIO_CORE_WEB_NO_STREAM=1` to leave the decoder out (about 39 KB of linked wasm);
+`audio_clip_stream()` then asserts in debug and returns 0 in release.
 
 ## Validation
 

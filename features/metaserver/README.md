@@ -37,7 +37,7 @@ Package `metaserver/admin`: `Main(Brand{Name, Mark})` runs the operator console;
 `bootstrap-owner` and `recover-owner` are the owner's terminal ceremonies. See
 [admin/README.md](admin/README.md).
 
-The usual mount, which both current games use:
+The usual mount:
 
 | Route | Handler | Answer |
 |---|---|---|
@@ -75,17 +75,10 @@ the seat, locking the row, so a burst spreads and two picks never take one last
 seat. A room lists its seats and every account whose profile it still holds
 unsaved, up to three times its capacity.
 
-The ticket is `version u8 (2) | kind u8 | subject u64 | room_id u32 |
-expires_at u32 | mac[16]`, HMAC-SHA256 under the key the rooms share
-(`ticket.go`; the room's C test pins the same vector). Every life of a room
-carries an incarnation; a status from a life below the one on record is
-refused (409), and a profile's owner is the pair (room, incarnation), so a
-restarted room cannot have its predecessor's late saves land.
-
-Profiles are opaque documents with a compare-and-swap on `rev`, idempotent
-saves by save id (the SHA-256 of the document tells a retry from a reused id)
-and a size limit (`META_PROFILE_MAX_BYTES`, 64 KiB). A load makes the loading
-life of the room the owner; another room's saves are refused from then on.
+The ticket, the room's bearer, the profile store with its compare-and-swap on `rev`,
+and the fencing of a restarted room are specified in
+`features/online-room/CONTRACT.md`. The room's C test pins the same ticket vector as
+`ticket.go`.
 
 Configuration is `META_*` (`config.go`): `META_ADDR`, `META_DATABASE_URL`,
 `META_DATABASE_PASSWORD_FILE`, `META_TICKET_KEY_FILE`, `META_ROOM_URL`

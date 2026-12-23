@@ -46,10 +46,6 @@ theme keeps the same reading:
 | `UI_KIT_BUTTON_AD` | blue (`info`) | a rewarded ad and nothing else: Poki reads a blue button as "watch an ad" | `hud/ad` (+240 with the play glyph), Реклама |
 | `UI_KIT_BUTTON_DANGER` | red (`danger`) | a destructive action, always behind a confirmation | Сбросить прогресс |
 
-Stays opt-in and out of the template: the scenes, the demo state, the lab
-navigation, the scripted pointer and capture, the four theme folders, the
-backdrop.
-
 ## Findings
 
 Kit, open:
@@ -88,9 +84,3 @@ Engine, seen on an older revision; test again before relying on it:
 - A region is keyed by the hash of its own name (`b/panel`); the atlas prefix
   in the generated macro comment (`ui/b/panel`) is a label. Hashing the
   prefixed string resolves nothing.
-
-Lab:
-
-- The scene list is compact chips (one row across a desk, two rows of three in
-  a hand) and is not drawn under `upgrade`, `result` and `settings`; those
-  return to the HUD through their own close, or Esc.

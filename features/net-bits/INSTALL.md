@@ -24,7 +24,7 @@ game's `dependencies.json`.
 1. Describe each record as a `static const net_bits_field_t` table built from
    the `NET_BITS_*` macros, and call `net_bits_layout_init` once at start-up
    with `sizeof` the record struct. A table that fails is a bug in the table:
-   stop there. Pick ranges by README.md, "Range pitfalls".
+   stop there. Pick ranges by README.md, "Choosing a range".
 2. Mix every layout's `hash` and the protocol version into one value with
    `net_bits_hash_mix`, in a fixed order, and compare it in the handshake.
 3. To send: `net_bits_writer_init` over the packet buffer, ask
