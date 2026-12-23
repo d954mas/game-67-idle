@@ -106,9 +106,8 @@ Each `game.shot` compares the screen with the list and the run ends with advice,
 a failure: a window that is not in the list, a modal without a name, content that
 scrolls without permission, and after `--all` the listed windows no scenario showed.
 A window is recognised by an element id that ends in `/window` or stands in the list.
-`adaptive` is not checked. A window that is neither a modal nor named goes unnoticed. An
-older list with `source` and `open` keeps its format, because its game's own tests
-read it; scenarios understand it too. A game without the file gets one line saying so.
+`adaptive` is not checked. A window that is neither a modal nor named goes unnoticed. A game
+without the file gets one line saying so.
 
 ## Fast web preview
 
