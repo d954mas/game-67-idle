@@ -3,7 +3,7 @@
 // tunnel — so the lead can view/test/play an app from a phone or another device.
 //
 // Run as a BACKGROUND task; it prints `TUNNEL_URL <https://...trycloudflare.com>`
-// once ready, then stays alive holding the tunnel. Stop the background task to
+// once the address answers, then stays alive holding the tunnel. Stop the background task to
 // tear it down (kills cloudflared + closes the server).
 //
 //   node .codex/skills/nt-app-tunnel/scripts/serve_tunnel.mjs --dir tmp/asset-review-ll
@@ -71,6 +71,22 @@ export function startServer(dir, port) {
   return new Promise((ok) => server.listen(port, "127.0.0.1", () => ok(server)));
 }
 
+// cloudflared names the address before it resolves, and a tunnel can register without its
+// name ever reaching DNS, so an address counts only once it has answered.
+export async function waitUntilAnswers(url, { timeoutMs = 90000, pauseMs = 5000 } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  let reason = "";
+  while (Date.now() < deadline) {
+    await new Promise((ok) => setTimeout(ok, pauseMs));
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+      if (res.ok) return "";
+      reason = `HTTP ${res.status}`;
+    } catch (e) { reason = e.cause?.code || e.message; }
+  }
+  return reason || "no answer";
+}
+
 async function main() {
   const a = parseArgs(process.argv.slice(2));
   if (!existsSync(resolve(a.dir))) throw new Error(`--dir not found: ${resolve(a.dir)}`);
@@ -82,7 +98,14 @@ async function main() {
   let printed = false;
   const scan = (buf) => {
     const m = String(buf).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
-    if (m && !printed) { printed = true; process.stdout.write(`TUNNEL_URL ${m[0]}\n`); }
+    if (!m || printed) return;
+    printed = true;
+    waitUntilAnswers(m[0]).then((reason) => {
+      if (!reason) { process.stdout.write(`TUNNEL_URL ${m[0]}\n`); return; }
+      process.stderr.write(`the tunnel address does not answer: ${reason}\n`);
+      cf.kill();
+      process.exit(1);
+    });
   };
   cf.stdout.on("data", scan);
   cf.stderr.on("data", scan);
