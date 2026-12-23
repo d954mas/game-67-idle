@@ -32,7 +32,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from devapi_client import DevApiError, running_game  # noqa: E402
-from png_io import COLOR_TYPE_RGB, bytes_per_pixel, read_png, write_png_rgb  # noqa: E402
+from png_io import COLOR_TYPE_RGB, read_png, write_png_rgb  # noqa: E402
 import portal_zones  # noqa: E402
 
 
@@ -311,17 +311,10 @@ def png_to_rgb(path: str) -> tuple[int, int, bytes]:
     width, height, color_type, pixels = read_png(path)
     if color_type == COLOR_TYPE_RGB:
         return width, height, pixels
-    bpp = bytes_per_pixel(color_type)
-    rgb = bytearray(width * height * 3)
-    dst = 0
-    for src in range(0, len(pixels), bpp):
-        if color_type == 0:
-            r = g = b = pixels[src]
-        else:
-            r, g, b = pixels[src], pixels[src + 1], pixels[src + 2]
-        rgb[dst : dst + 3] = bytes((r, g, b))
-        dst += 3
-    return width, height, bytes(rgb)
+    from PIL import Image
+
+    mode = "L" if color_type == 0 else "RGBA"
+    return width, height, Image.frombytes(mode, (width, height), pixels).convert("RGB").tobytes()
 
 
 def make_contact_sheet(entries: list[dict[str, Any]], output: Path, *, columns: int = 3, padding: int = 8) -> str:
