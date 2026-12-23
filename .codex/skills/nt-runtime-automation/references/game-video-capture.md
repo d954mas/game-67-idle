@@ -1,39 +1,30 @@
-# Game Video Capture
+# Game video
 
-Load this when recording game video or changing the capture workflow.
+The running game records itself: `game.record.start` and `game.record.stop` from
+`features/game-recording` write an MP4 of the engine's frames with the game's real
+sound mix. The game must have that module; if the commands are missing, install it
+(`features/game-recording/INSTALL.md`). It works in Windows native DevAPI builds only.
+Raw engine `record.*` commands attach no sound; do not use them instead.
 
-For routine game video, start in the game root and use:
+## Record
 
-```text
-capture live
-capture shot <id>
-```
+- In a scenario: `with game.video("name"):` around the action. It unlocks the sound,
+  switches to real time and checks the recorder's receipt.
+- A game with `capture/catalog.json` also has authored shots: `capture shot <id>`, and
+  `capture live` for free play. Read the catalog before choosing an id.
+- In a script of your own: unlock the sound with an ordinary key press, start, act on
+  the wall clock, stop.
 
-Read the game-owned `capture/catalog.json` before choosing an id. The shared
-`capture_game.py` route uses `game.record.start` and `game.record.stop` from
-`features/game-recording`, combining engine framebuffer capture with audio-core's
-actual post-mix stereo samples. Use legacy `record_game.py` only for explicitly
-requested desktop/OBS work; it is not a fallback for missing native integration.
+The recording is real time: do not call it deterministic or frame-exact. In Codex, run
+it with `sandbox_permissions: "require_escalated"` when the sandbox cannot reach the
+game's window or audio device.
 
-Use Windows native DevAPI builds and the approved host execution path. In Codex,
-launch the game-owned capture command with `sandbox_permissions: "require_escalated"`
-when the managed command sandbox cannot access the interactive game's window,
-audio device or build metadata. Production and web builds exclude this native
-integration. Discover the live command contract first, require a nonzero
-framebuffer, and unlock audio through ordinary player input before recording.
+## Check
 
-`live` records continuous play. `shot` runs the catalog's authored scenario on
-the live wall clock; setup frame waits are host-paced. Do not claim deterministic
-or frame-exact simulation from a realtime recording. Do not substitute raw
-engine `record.*` commands: those do not attach the game's audio mixer.
+Each take is a draft. Look at frames from different moments and check that the sound is
+not silent. `valid` in the receipt proves the encoder, not the picture, and an FPS value
+does not prove smooth motion. `capture` decodes the whole file by itself; elsewhere use
+`validate_native_media` from `native_record_media.py`. To prove sync, find one event
+that is both seen and heard.
 
-Treat each take as a draft. Check the recorder receipt and fully decode the
-saved media: codec, dimensions, cadence, audio stream and sample count. Inspect
-distinct frames and audio level; static or muted takes need an appropriate
-scenario expectation. FPS metadata alone does not prove smooth motion. Check
-an observable audiovisual event when proving sync. After capture-workflow
-changes, exercise mute, pause, restart and shutdown.
-
-A shot becomes a true master only when recording validation, scenario completion,
-and the applicable universal safe-area gate all pass. An incomplete safe-area
-policy remains guidance and keeps the take in `draft/`.
+After changing the recording code, try mute, pause, restart and shutdown.

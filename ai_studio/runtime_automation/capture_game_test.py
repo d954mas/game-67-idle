@@ -12,6 +12,7 @@ from ai_studio.runtime_automation.capture_game import (
     main,
     parse_args,
     play_timeline,
+    resolve_capture_settings,
     resolve_game_executable,
     resolve_shot,
     run,
@@ -40,6 +41,17 @@ def native_build_record(executable: Path) -> dict:
         "sourceFingerprint": "a" * 64,
         "executable": executable_identity(executable),
     }
+
+
+class CaptureSettingsTest(unittest.TestCase):
+    def test_explicit_size_and_fps_override_the_preset(self) -> None:
+        settings = resolve_capture_settings("landscape", "2560x1440", 60)
+        self.assertEqual((settings.width, settings.height, settings.fps), (2560, 1440, 60))
+
+    def test_invalid_size_is_rejected(self) -> None:
+        for size in ("1080", "0x1080", "1081x1920"):
+            with self.subTest(size=size), self.assertRaises(ValueError):
+                resolve_capture_settings("social", size, None)
 
 
 class CaptureGameCliTest(unittest.TestCase):
@@ -286,7 +298,7 @@ class CaptureGameCliTest(unittest.TestCase):
                             "fps": 30,
                             "ticks_per_frame": 2,
                         },
-                        "shots": {"intro": {"seconds": 0.1, "preset": "social", "size": "1080x1920", "fps": 60, "backend": "game", "ticks_per_frame": 1, "setup": [{"method": "game.planet.stage_intro"}], "events": []}},
+                        "shots": {"intro": {"seconds": 0.1, "preset": "social", "size": "1080x1920", "fps": 60, "ticks_per_frame": 1, "setup": [{"method": "game.planet.stage_intro"}], "events": []}},
                     }
                 ),
                 encoding="utf-8",

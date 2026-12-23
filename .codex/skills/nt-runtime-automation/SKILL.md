@@ -1,18 +1,23 @@
 ---
 name: nt-runtime-automation
-description: "Collect game runtime proof through DevAPI discovery, input, frame waits, GPU pass timings, OpenGL captures, screenshots, and recordings; maintain the shared automation helpers."
+description: "Drive a running game through its DevAPI: explore commands and state, send input, take screenshots, record video with sound, measure GPU passes. Also for changing the shared automation helpers."
 ---
 
 # NT Runtime Automation
 
-Drive a running game and collect evidence with the helpers in
-`ai_studio/runtime_automation/`; its `README.md` lists them all.
+Control a running game and collect evidence with the helpers in
+`ai_studio/runtime_automation/`; its `README.md` describes them.
 
-## Launch
+## Scenario or session
 
-A path worth repeating is a scenario, not a session: `node tools/game.mjs scenario`
-(`ai_studio/runtime_automation/README.md`, "Scenarios"). Open a session to explore,
-to measure, or for several windows at once.
+A path worth repeating is a scenario: `node tools/game.mjs scenario`
+(`ai_studio/runtime_automation/README.md`, "Scenarios"). It launches the game, keeps
+the player's saves safe, checks each picture for a blank frame and records video.
+Look in the game's `devapi/scenarios/` first.
+
+Open a session by hand to explore, to measure, or for several windows at once.
+
+## Session
 
 Launch or reuse the game's native DevAPI build as its `README.md` says; use a web
 build only when the question is about the web. The default port is `17890`, and the
@@ -23,9 +28,8 @@ node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/devap
 ```
 
 `endpoints` and `command.describe` on the live game are the contract; do not keep a
-separate list of commands. For scripts use `devapi_client.py`.
-
-## Drive
+separate list of commands. A script uses `devapi_client.py`: `running_game(...,
+empty_saves=True)` launches a game that cannot touch the player's saves.
 
 Observe, act, `frame.wait`, observe.
 
@@ -34,24 +38,13 @@ Observe, act, `frame.wait`, observe.
   tree array index is never stable.
 - Wrap `ui.click` and `input.*` in `DevApiClient.player_gated()`, so a live mouse does
   not push the synthetic input into another pointer slot.
-
-## Capture
-
-Take `capture.frame` or `capture.region` once the state is stable, then open the image.
-`capture_window.py` is only for evidence about the operating-system window.
-
-```powershell
-node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/pixel_health.py tmp/captures/screenshot.png
-```
-
-It finds blank or flat frames. Many states at once: `state_capture.py`.
+- Take `capture.frame` or `capture.region` once the state is stable, then open the image.
 
 Read before the work it covers:
 
+- [Video](references/game-video-capture.md): recording the game with its own sound.
 - [GPU measurements](references/gpu-measurements.md): GPU pass times, GL call counts,
   upload sizes or bandwidth.
-- [Game video capture](references/game-video-capture.md): recording with the game's
-  own sound.
 
 ## Boundaries
 

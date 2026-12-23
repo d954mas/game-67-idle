@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import redirect_stdout
+from dataclasses import dataclass
 from datetime import datetime
 import json
 import math
@@ -22,7 +23,6 @@ try:
         prepare_native_capture,
         validate_native_capture_final,
     )
-    from .record_game import PRESETS, resolve_capture_settings
     from .native_record_media import validate_native_media
 except ImportError:
     from devapi_client import running_game  # type: ignore[no-redef]
@@ -32,8 +32,38 @@ except ImportError:
         prepare_native_capture,
         validate_native_capture_final,
     )
-    from record_game import PRESETS, resolve_capture_settings  # type: ignore[no-redef]
     from native_record_media import validate_native_media
+
+
+@dataclass(frozen=True)
+class CaptureSettings:
+    width: int
+    height: int
+    fps: int
+
+
+PRESETS = {
+    "landscape": CaptureSettings(1920, 1080, 30),
+    "social": CaptureSettings(1080, 1920, 30),
+    "square": CaptureSettings(1080, 1080, 30),
+}
+
+
+def resolve_capture_settings(preset: str, size: str | None, fps: int | None) -> CaptureSettings:
+    settings = PRESETS[preset]
+    width = settings.width
+    height = settings.height
+    if size is not None:
+        parts = size.lower().split("x")
+        if len(parts) != 2 or not all(part.isdigit() for part in parts):
+            raise ValueError("size must use WIDTHxHEIGHT, for example 1080x1920")
+        width, height = (int(part) for part in parts)
+    resolved_fps = settings.fps if fps is None else fps
+    if width < 2 or height < 2 or width % 2 or height % 2:
+        raise ValueError("capture width and height must be positive even numbers")
+    if resolved_fps not in (24, 25, 30, 50, 60):
+        raise ValueError("fps must be one of 24, 25, 30, 50, or 60")
+    return CaptureSettings(width, height, resolved_fps)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -119,7 +149,7 @@ def _validate_capture_fields(values: dict, label: str) -> None:
     fps = values.get("fps")
     if fps is not None and (not isinstance(fps, int) or isinstance(fps, bool)):
         raise ValueError(f"{label} fps must be an integer")
-    resolve_capture_settings(preset, size, fps, backend=values.get("backend", "window"))
+    resolve_capture_settings(preset, size, fps)
     if "ticks_per_frame" in values:
         _positive_int(values["ticks_per_frame"], f"{label} ticks_per_frame")
     for key in ("expect_motion", "expect_audio"):
@@ -136,7 +166,7 @@ def _validate_capture_fields(values: dict, label: str) -> None:
 def _capture_options(defaults: dict, shot: dict | None, args: argparse.Namespace | None = None) -> tuple:
     values = dict(defaults)
     if shot is not None:
-        for key in ("preset", "size", "fps", "ticks_per_frame", "backend", "expect_motion", "expect_audio", "audio_unlock", "max_freeze_seconds"):
+        for key in ("preset", "size", "fps", "ticks_per_frame", "expect_motion", "expect_audio", "audio_unlock", "max_freeze_seconds"):
             if key in shot:
                 values[key] = shot[key]
     if args is not None:
@@ -147,7 +177,6 @@ def _capture_options(defaults: dict, shot: dict | None, args: argparse.Namespace
     _validate_capture_fields(values, "capture")
     settings = resolve_capture_settings(
         values.get("preset", "landscape"), values.get("size"), values.get("fps"),
-        backend=values.get("backend", "window"),
     )
     return settings, _positive_int(values.get("ticks_per_frame", 2), "capture ticks_per_frame")
 
