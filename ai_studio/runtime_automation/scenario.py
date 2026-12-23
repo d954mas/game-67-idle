@@ -288,6 +288,8 @@ def play(path: Path, exe: Path, out: Path, windows: dict[str, Any] | None = None
         old.unlink()
     with running_game(exe=str(exe), cwd=str(exe.parent), fresh_state=False, autosave_enabled=True, empty_saves=True,
                       window_size=size, extra_args=list(getattr(module, "ARGS", [])), startup_timeout=LOAD_TIMEOUT) as client:
+        # Thirty drawn frames outlast the usual five seconds when another program holds the GPU.
+        client.sock.settimeout(LOAD_TIMEOUT)
         # The player's mouse and keyboard must not steer the run.
         client.result("input.set_player_enabled", {"enabled": False})
         wait_for_first_screen(client)
