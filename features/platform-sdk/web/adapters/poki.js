@@ -214,9 +214,8 @@ export function createPokiPlatformAdapter({ host, lifecycle }) {
   }
 
   // Host init gate: adapter readiness, not SDK readiness. Reporting the SDK
-  // outcome here would put platform_sdk into BOOT_FAILED under an adblocker
-  // and game_loading_finished would refuse forever — the loading overlay
-  // would never lift for adblocked players.
+  // outcome here would put platform_sdk into BOOT_FAILED under an adblocker,
+  // which drops every later call, even if the SDK arrives late.
   function ready() {
     void sdkAvailable();
     return true;

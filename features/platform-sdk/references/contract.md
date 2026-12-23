@@ -166,8 +166,8 @@ portal branches.
   and turn their calls into no-ops. Yandex, Playgama, CrazyGames and Wavedash
   answer false, and the facade moves to `PLATFORM_SDK_BOOT_FAILED` with no
   retry. Yandex, Playgama and CrazyGames have no init timeout: a vendor `init()`
-  that hangs leaves the facade initializing. The game plays in both cases, without
-  portal calls.
+  that hangs leaves the facade initializing. The game's own loading screen lifts in
+  both cases, and the game runs without portal calls.
 - `platform_sdk_game_loading_progress(progress01)` is a monotonic, clamped
   `0..1` loading signal. It is allowed before SDK init has completed so the web
   shell can show boot progress while the selected portal SDK and game runtime
@@ -306,5 +306,6 @@ Used by `local` and `itch`; needs no network.
 ### `playgama`
 
 The first gameplay start sends `level_started`, a start after a stop sends
-`level_resumed`, a stop sends `level_paused`. `game_ready` goes out in the
-same tick that starts hiding the loading screen.
+`level_resumed`, a stop sends `level_paused`. `game_ready` goes out when the
+game is playable and Bridge has answered. Bridge also draws a loading screen of its
+own, which the facade cannot hide while `initialize()` hangs.

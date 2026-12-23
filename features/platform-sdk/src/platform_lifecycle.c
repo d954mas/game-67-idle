@@ -4,6 +4,7 @@
 
 static bool s_platform_lifecycle_initialized;
 static bool s_gameplay_input_seen;
+static bool s_loading_finished;
 
 void platform_lifecycle_init(void) {
     s_platform_lifecycle_initialized = true;
@@ -31,7 +32,8 @@ void platform_lifecycle_update(bool playable_shell_ready, bool gameplay_allowed)
         return;
     }
 
-    const bool should_play = playable_shell_ready && gameplay_allowed && platform_sdk_has_input() &&
+    // Portals expect "loading finished" before the first gameplay start, and a late SDK hears both.
+    const bool should_play = s_loading_finished && playable_shell_ready && gameplay_allowed && platform_sdk_has_input() &&
                              (s_gameplay_input_seen || platform_sdk_has_gameplay_started());
     if (should_play) {
         (void)platform_sdk_gameplay_start();
@@ -46,6 +48,7 @@ void platform_lifecycle_after_frame_present(bool playable_shell_ready) {
     }
     (void)platform_sdk_game_loading_progress(1.0f);
     if (platform_sdk_game_loading_finished() == PLATFORM_SDK_RESULT_OK) {
+        s_loading_finished = true;
         (void)platform_sdk_game_ready();
     }
 }
@@ -78,4 +81,5 @@ void platform_lifecycle_shutdown(void) {
     platform_sdk_destroy();
     s_platform_lifecycle_initialized = false;
     s_gameplay_input_seen = false;
+    s_loading_finished = false;
 }

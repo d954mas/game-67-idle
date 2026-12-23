@@ -33,6 +33,7 @@ int fixture_boot(void) {
     return (int)platform_sdk_init();
 }
 
+int fixture_loading_finished(void) { return (int)platform_sdk_game_loading_finished(); }
 int fixture_status(void) { return (int)platform_sdk_status(); }
 int fixture_portal_paused(void) { return platform_sdk_portal_paused() ? 1 : 0; }
 int fixture_audio_enabled(void) { return platform_sdk_portal_audio_enabled() ? 1 : 0; }

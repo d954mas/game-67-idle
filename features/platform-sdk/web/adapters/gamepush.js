@@ -313,9 +313,8 @@ export function createGamePushPlatformAdapter({ config, host, lifecycle }) {
   }
 
   /* The adapter is operational whether or not the SDK ever answers, and it must
-     say so at once: the facade turns a failed boot into a game that never
-     leaves its loading screen, while a player with an adblocker must still
-     reach the game. */
+     say so at once: a failed boot is final, and the facade would drop every
+     later call even when the SDK arrives late. */
   function ready() {
     sdk().then((instance) => {
       if (!instance || destroyed) return;

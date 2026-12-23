@@ -64,7 +64,7 @@ async function buildFixture() {
     "-sEXPORT_NAME=createPlatformSdkWebFixture",
     "-sENVIRONMENT=web",
     "-sALLOW_MEMORY_GROWTH=1",
-    "-sEXPORTED_FUNCTIONS=[\"_fixture_boot\",\"_fixture_status\",\"_fixture_portal_paused\",\"_fixture_audio_enabled\",\"_fixture_break_active\",\"_fixture_sound_switches\",\"_fixture_sound_muted\",\"_fixture_set_sound_muted\",\"_fixture_pause_count\",\"_fixture_resume_count\",\"_fixture_show_interstitial\",\"_fixture_active_interstitial_id\",\"_fixture_complete_interstitial\",\"_fixture_interstitial_completions\",\"_fixture_last_interstitial_reason\",\"_fixture_cloud_load\",\"_fixture_cloud_load_status\",\"_fixture_cloud_take_is\",\"_fixture_cloud_store\",\"_fixture_cloud_write_status\",\"_malloc\",\"_free\"]",
+    "-sEXPORTED_FUNCTIONS=[\"_fixture_boot\",\"_fixture_loading_finished\",\"_fixture_status\",\"_fixture_portal_paused\",\"_fixture_audio_enabled\",\"_fixture_break_active\",\"_fixture_sound_switches\",\"_fixture_sound_muted\",\"_fixture_set_sound_muted\",\"_fixture_pause_count\",\"_fixture_resume_count\",\"_fixture_show_interstitial\",\"_fixture_active_interstitial_id\",\"_fixture_complete_interstitial\",\"_fixture_interstitial_completions\",\"_fixture_last_interstitial_reason\",\"_fixture_cloud_load\",\"_fixture_cloud_load_status\",\"_fixture_cloud_take_is\",\"_fixture_cloud_store\",\"_fixture_cloud_write_status\",\"_malloc\",\"_free\"]",
     "-o", join(OUTPUT, "fixture.js"),
   ]);
 }
@@ -74,13 +74,15 @@ function writePage() {
 <meta charset="utf-8">
 <script>
   globalThis.__platformSdkLifecycleState = { paused: true, audioEnabled: false, soundMuted: [false, true, false] };
-  globalThis.__fixture = { ads: [], loads: [], stores: [], sounds: [], rejections: 0 };
+  globalThis.__fixture = { ads: [], loads: [], stores: [], sounds: [], rejections: 0, screenHidden: 0, portalLoaded: 0 };
+  globalThis.__platformSdkHideLoadingOverlay = () => { globalThis.__fixture.screenHidden += 1; };
   globalThis.addEventListener("unhandledrejection", (event) => {
     globalThis.__fixture.rejections += 1;
     event.preventDefault();
   });
   globalThis.__platformSdkInternalBackend = {
-    ready: () => Promise.resolve(true),
+    ready: () => new Promise((resolve) => { globalThis.__fixture.answerReady = () => resolve(true); }),
+    gameLoadingFinished() { globalThis.__fixture.portalLoaded += 1; },
     getLocale: () => "en-US",
     getPlayer: () => Promise.resolve({}),
     soundSwitches: () => true,
@@ -174,7 +176,16 @@ test("web bridge replays lifecycle and rejects stale ads and storage completions
               globalThis.__fixture.sounds];
     })()`, deadline);
     assert.deepEqual(sounds, [1, [0, 1, 0], 0, 1, [[2, true]]]);
+
+    const loading = `(() => {
+      fixtureModule._fixture_loading_finished();
+      fixtureModule._fixture_loading_finished();
+      return [globalThis.__fixture.screenHidden, globalThis.__fixture.portalLoaded];
+    })()`;
+    assert.deepEqual(await evaluate(client, loading, deadline), [1, 0], "a silent SDK does not hold the screen");
+    await evaluate(client, "globalThis.__fixture.answerReady()", deadline);
     await waitFor(client, "fixtureModule._fixture_status() === 2", deadline);
+    assert.deepEqual(await evaluate(client, loading, deadline), [1, 1], "a late SDK hears it once");
 
     const first = await evaluate(client, `(() => {
       const m = globalThis.fixtureModule;

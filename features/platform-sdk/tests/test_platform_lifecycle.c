@@ -140,8 +140,24 @@ static void test_a_late_sdk_still_hears_that_loading_finished(void) {
     TEST_ASSERT_EQUAL_INT(1, g_backend_state.game_ready_calls);
 }
 
+static void test_a_late_sdk_hears_loading_before_gameplay(void) {
+    g_backend_state.init_pending = true;
+    platform_lifecycle_init();
+    platform_lifecycle_after_frame_present(true);
+    platform_lifecycle_mark_gameplay_input();
+    platform_sdk_backend_complete_init(true);
+
+    platform_lifecycle_update(true, true);
+    TEST_ASSERT_EQUAL_INT(0, g_backend_state.gameplay_start_calls);
+    platform_lifecycle_after_frame_present(true);
+    TEST_ASSERT_EQUAL_INT(1, g_backend_state.loading_finished_calls);
+    platform_lifecycle_update(true, true);
+    TEST_ASSERT_EQUAL_INT(1, g_backend_state.gameplay_start_calls);
+}
+
 static void test_menu_input_does_not_start_gameplay(void) {
     platform_lifecycle_init();
+    platform_lifecycle_after_frame_present(true);
     platform_sdk_mark_input();
 
     platform_lifecycle_update(true, true);
@@ -153,6 +169,7 @@ static void test_menu_input_does_not_start_gameplay(void) {
 
 static void test_any_keyboard_input_starts_gameplay(void) {
     platform_lifecycle_init();
+    platform_lifecycle_after_frame_present(true);
 
     TEST_ASSERT_TRUE(platform_lifecycle_on_input(true));
     platform_lifecycle_update(true, true);
@@ -171,6 +188,7 @@ static void test_input_poll_reports_no_gesture_without_an_edge(void) {
 
 static void test_touch_input_starts_gameplay(void) {
     platform_lifecycle_init();
+    platform_lifecycle_after_frame_present(true);
 
     TEST_ASSERT_TRUE(platform_lifecycle_on_input(true));
     platform_lifecycle_update(true, true);
@@ -183,6 +201,7 @@ static void test_touch_input_starts_gameplay(void) {
 
 static void test_input_does_not_start_gameplay_while_gameplay_is_disallowed(void) {
     platform_lifecycle_init();
+    platform_lifecycle_after_frame_present(true);
 
     TEST_ASSERT_TRUE(platform_lifecycle_on_input(true));
     platform_lifecycle_update(true, false);
@@ -198,6 +217,7 @@ static void test_input_does_not_start_gameplay_while_gameplay_is_disallowed(void
 
 static void test_gameplay_intent_starts_and_menu_stops_gameplay(void) {
     platform_lifecycle_init();
+    platform_lifecycle_after_frame_present(true);
     platform_lifecycle_mark_gameplay_input();
 
     platform_lifecycle_update(true, true);
@@ -228,6 +248,7 @@ int main(void) {
     RUN_TEST(test_lifecycle_init_and_playable_ready_are_one_shot);
     RUN_TEST(test_a_blocked_sdk_does_not_hold_the_loading_screen);
     RUN_TEST(test_a_late_sdk_still_hears_that_loading_finished);
+    RUN_TEST(test_a_late_sdk_hears_loading_before_gameplay);
     RUN_TEST(test_menu_input_does_not_start_gameplay);
     RUN_TEST(test_any_keyboard_input_starts_gameplay);
     RUN_TEST(test_input_poll_reports_no_gesture_without_an_edge);

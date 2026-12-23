@@ -160,9 +160,8 @@ export function createPikabuPlatformAdapter({ config, host, lifecycle }) {
   }
 
   /* The adapter is operational whether or not the SDK ever answers, and it
-     must say so at once: the facade turns a failed boot into a game that never
-     leaves its loading screen, while the portal requires a build that plays
-     with an adblocker on and this SDK stays silent outside the platform. */
+     must say so at once: a failed boot is final, and the facade would drop
+     every later call even when the SDK arrives late. */
   function ready() {
     sdk().then((instance) => {
       if (!instance || destroyed) return;

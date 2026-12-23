@@ -15,9 +15,9 @@
       "bundleBytes": 3953
     },
     "poki": {
-      "sourceSha256": "8c59ed981711c2b46a9696f3f00e6557abc779315b3c038643f7fa20da4f92f4",
+      "sourceSha256": "586e680231d876d09dc9b4e95a4389705fb6980193a7be53f8cc07ada3155269",
       "bundleSha256": "eb9b21bf61162e7d0b7a12ce91d5c774e1b6c94255ff1e23971eb98c53741450",
-      "sourceBytes": 15397,
+      "sourceBytes": 15342,
       "bundleBytes": 6732
     },
     "yandex": {
@@ -45,15 +45,15 @@
       "bundleBytes": 6553
     },
     "pikabu": {
-      "sourceSha256": "6828fa36fccc8d830bd5dd4ff32f219591ea5e8722d627dca836b53d284bac28",
+      "sourceSha256": "9e7ce69f41b2b00753cdc2f19df6aa2a559f95ef95ec7c9b8c8102634daf406e",
       "bundleSha256": "3d1f81c0702b238cd578345d4754ce6f87600ee735379c61f84c5811aaf75487",
-      "sourceBytes": 17291,
+      "sourceBytes": 17190,
       "bundleBytes": 6715
     },
     "gamepush": {
-      "sourceSha256": "6a647f60dc65cb9f69767f54a616cfeb1c9e22de2502fe96adaf4083eaa5192f",
+      "sourceSha256": "4a2bf8aa7747c63c9d55d22ae148394dd4878d2ee63e79f37554a5ce1b494655",
       "bundleSha256": "e213359da192c322c9d129eb639fb2dbf480c23e87fcc9897d2a583d68815d34",
-      "sourceBytes": 29240,
+      "sourceBytes": 29193,
       "bundleBytes": 10802
     }
   },
