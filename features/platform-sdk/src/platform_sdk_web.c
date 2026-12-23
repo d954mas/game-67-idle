@@ -102,11 +102,14 @@ EM_JS(void, platform_sdk_web_backend_game_loading_progress, (double progress01),
 
 EM_JS(void, platform_sdk_web_backend_game_loading_finished, (void), {
     var backend = globalThis.__platformSdkInternalBackend;
+    if (!backend || typeof backend.gameLoadingFinished !== "function") return;
+    Promise.resolve(backend.gameLoadingFinished());
+})
+
+EM_JS(void, platform_sdk_web_backend_hide_loading_screen, (void), {
     if (typeof globalThis.__platformSdkHideLoadingOverlay === "function") {
         globalThis.__platformSdkHideLoadingOverlay();
     }
-    if (!backend || typeof backend.gameLoadingFinished !== "function") return;
-    Promise.resolve(backend.gameLoadingFinished());
 })
 
 EM_JS(void, platform_sdk_web_backend_show_banner, (void), {
@@ -579,6 +582,11 @@ static void web_backend_game_loading_progress(float progress01, void *userdata) 
     platform_sdk_web_backend_game_loading_progress((double)progress01);
 }
 
+static void web_backend_hide_loading_screen(void *userdata) {
+    (void)userdata;
+    platform_sdk_web_backend_hide_loading_screen();
+}
+
 static void web_backend_game_loading_finished(void *userdata) {
     (void)userdata;
     platform_sdk_web_backend_game_loading_finished();
@@ -696,6 +704,7 @@ void platform_sdk_web_backend_core(platform_sdk_backend_t *backend) {
     backend->init = web_backend_init;
     backend->locale = web_backend_locale;
     backend->game_loading_progress = web_backend_game_loading_progress;
+    backend->hide_loading_screen = web_backend_hide_loading_screen;
     backend->game_loading_finished = web_backend_game_loading_finished;
     backend->game_ready = web_backend_game_ready;
     backend->gameplay_start = web_backend_gameplay_start;

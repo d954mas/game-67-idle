@@ -102,6 +102,7 @@ typedef struct platform_sdk_runtime_t {
     char locale[PLATFORM_SDK_LOCALE_MAX];
     bool locale_resolved;
     bool loading_progress_sent;
+    bool loading_screen_hidden;
     bool loading_finished_sent;
     bool game_ready_sent;
     float last_loading_progress;
@@ -778,6 +779,13 @@ platform_sdk_result_t platform_sdk_game_loading_progress(float progress01) {
 platform_sdk_result_t platform_sdk_game_loading_finished(void) {
     if (g_platform_sdk.status == PLATFORM_SDK_BOOT_DESTROYED) {
         return PLATFORM_SDK_RESULT_DESTROYED;
+    }
+    // A portal SDK that is blocked or never answers must not keep a playable game covered.
+    if (!g_platform_sdk.loading_screen_hidden) {
+        g_platform_sdk.loading_screen_hidden = true;
+        if (g_platform_sdk.has_backend && g_platform_sdk.backend.hide_loading_screen != NULL) {
+            g_platform_sdk.backend.hide_loading_screen(g_platform_sdk.backend_userdata);
+        }
     }
     if (!platform_sdk_is_ready()) {
         return PLATFORM_SDK_RESULT_NOT_READY;

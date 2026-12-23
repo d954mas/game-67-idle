@@ -20,7 +20,7 @@
     {
       "id": "platform-sdk",
       "source": "features/platform-sdk",
-      "version": "4.0.2",
+      "version": "4.0.3",
       "compatibility": "web bootstrap and selected target adapter; no gameplay, ads, or native SDK composition is installed"
     }
   ],

@@ -193,6 +193,8 @@ typedef struct platform_sdk_backend_t {
        read refuses a game that answers from navigator.language. */
     bool (*locale)(char *out, size_t out_size, void *userdata);
     void (*game_loading_progress)(float progress01, void *userdata);
+    /* Called once when the game is playable, whether or not the portal SDK answered. */
+    void (*hide_loading_screen)(void *userdata);
     void (*game_loading_finished)(void *userdata);
     void (*game_ready)(void *userdata);
     void (*gameplay_start)(void *userdata);

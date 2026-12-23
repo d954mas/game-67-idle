@@ -164,17 +164,21 @@ portal branches.
   `platform_sdk_backend_complete_init()`. When the portal SDK is blocked or
   absent, the adapter's `ready()` decides. Poki, GamePush and Pikabu answer true
   and turn their calls into no-ops. Yandex, Playgama, CrazyGames and Wavedash
-  answer false, and the facade moves to `PLATFORM_SDK_BOOT_FAILED`: there is no
-  retry, and `platform_sdk_game_loading_finished()` refuses for good, so a loading
-  overlay that only it hides never lifts. Yandex, Playgama and CrazyGames have no
-  init timeout: a vendor `init()` that hangs leaves the facade initializing.
+  answer false, and the facade moves to `PLATFORM_SDK_BOOT_FAILED` with no
+  retry. Yandex, Playgama and CrazyGames have no init timeout: a vendor `init()`
+  that hangs leaves the facade initializing. The game plays in both cases, without
+  portal calls.
 - `platform_sdk_game_loading_progress(progress01)` is a monotonic, clamped
   `0..1` loading signal. It is allowed before SDK init has completed so the web
   shell can show boot progress while the selected portal SDK and game runtime
   load in parallel. It may forward to portal APIs such as Poki
   `gameLoadingProgress`, but it is not a game event and must not emit
   `game.loading_progress`.
-- `platform_sdk_game_loading_finished()` is one-shot. It emits
+- `platform_sdk_game_loading_finished()` hides the web loading screen on its first
+  call, whatever the SDK's state, and returns `PLATFORM_SDK_RESULT_NOT_READY` until
+  the SDK answers; repeat it each frame until it returns OK. A game that must wait
+  for a cloud save calls it only after that wait, with a time limit of its own.
+- The portal's part of it is one-shot. It emits
   `game.loading_finished` through `features/game-events`, and calls the selected
   backend's loading-finished hook at most once per wrapper instance. Web games
   should call it only after the initial required assets are ready and at least

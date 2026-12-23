@@ -7,6 +7,8 @@
 
 typedef struct lifecycle_backend_state_t {
     int init_calls;
+    bool init_pending;
+    int loading_screen_calls;
     int loading_progress_calls;
     int loading_finished_calls;
     int game_ready_calls;
@@ -20,7 +22,12 @@ static lifecycle_backend_state_t g_backend_state;
 static bool backend_init(void *userdata) {
     lifecycle_backend_state_t *state = (lifecycle_backend_state_t *)userdata;
     state->init_calls++;
-    return true;
+    return !state->init_pending;
+}
+
+static void backend_hide_loading_screen(void *userdata) {
+    lifecycle_backend_state_t *state = (lifecycle_backend_state_t *)userdata;
+    state->loading_screen_calls++;
 }
 
 static void backend_loading_progress(float progress01, void *userdata) {
@@ -53,6 +60,7 @@ static platform_sdk_backend_t backend(void) {
     return (platform_sdk_backend_t){
         .init = backend_init,
         .game_loading_progress = backend_loading_progress,
+        .hide_loading_screen = backend_hide_loading_screen,
         .game_loading_finished = backend_loading_finished,
         .game_ready = backend_game_ready,
         .gameplay_start = backend_gameplay_start,
@@ -96,10 +104,40 @@ static void test_lifecycle_init_and_playable_ready_are_one_shot(void) {
 
     platform_lifecycle_after_frame_present(true);
     platform_lifecycle_after_frame_present(true);
+    TEST_ASSERT_EQUAL_INT(1, g_backend_state.loading_screen_calls);
     TEST_ASSERT_EQUAL_INT(1, g_backend_state.loading_finished_calls);
     TEST_ASSERT_EQUAL_INT(1, g_backend_state.game_ready_calls);
     TEST_ASSERT_EQUAL_INT(2, g_backend_state.loading_progress_calls);
     TEST_ASSERT_TRUE(float_close(g_backend_state.last_loading_progress, 1.0f));
+}
+
+static void test_a_blocked_sdk_does_not_hold_the_loading_screen(void) {
+    g_backend_state.init_pending = true;
+    platform_lifecycle_init();
+    platform_sdk_backend_complete_init(false);
+
+    platform_lifecycle_after_frame_present(false);
+    TEST_ASSERT_EQUAL_INT(0, g_backend_state.loading_screen_calls);
+    platform_lifecycle_after_frame_present(true);
+    platform_lifecycle_after_frame_present(true);
+    TEST_ASSERT_EQUAL_INT(1, g_backend_state.loading_screen_calls);
+    TEST_ASSERT_EQUAL_INT(0, g_backend_state.loading_finished_calls);
+}
+
+static void test_a_late_sdk_still_hears_that_loading_finished(void) {
+    g_backend_state.init_pending = true;
+    platform_lifecycle_init();
+
+    platform_lifecycle_after_frame_present(true);
+    TEST_ASSERT_EQUAL_INT(1, g_backend_state.loading_screen_calls);
+    TEST_ASSERT_EQUAL_INT(0, g_backend_state.loading_finished_calls);
+
+    platform_sdk_backend_complete_init(true);
+    platform_lifecycle_after_frame_present(true);
+    platform_lifecycle_after_frame_present(true);
+    TEST_ASSERT_EQUAL_INT(1, g_backend_state.loading_screen_calls);
+    TEST_ASSERT_EQUAL_INT(1, g_backend_state.loading_finished_calls);
+    TEST_ASSERT_EQUAL_INT(1, g_backend_state.game_ready_calls);
 }
 
 static void test_menu_input_does_not_start_gameplay(void) {
@@ -188,6 +226,8 @@ static void test_loading_progress_mapping_handles_unknown_total(void) {
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_lifecycle_init_and_playable_ready_are_one_shot);
+    RUN_TEST(test_a_blocked_sdk_does_not_hold_the_loading_screen);
+    RUN_TEST(test_a_late_sdk_still_hears_that_loading_finished);
     RUN_TEST(test_menu_input_does_not_start_gameplay);
     RUN_TEST(test_any_keyboard_input_starts_gameplay);
     RUN_TEST(test_input_poll_reports_no_gesture_without_an_edge);
