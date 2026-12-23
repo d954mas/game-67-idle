@@ -173,9 +173,10 @@ them for arrangement: stack a row, move a control under the thumb, replace a
 hover-only affordance with a visible button, leave a little more room around
 something a finger has to hit. `UI_KIT_IN_HAND=1` forces the touch answer on a
 development machine. A dialog's dropdown needs a content-width override; the
-UI Lab `settings` scene shows it. Whether a window may scroll is the game's
-window contract (`ai_studio/runtime_automation/window_layout_contract.md`):
-settings never scroll, and a declared scroll keeps Close outside its region.
+UI Lab `settings` scene shows it. A window scrolls only where the lead allowed it
+and the game's window list says so
+(`ai_studio/runtime_automation/README.md#the-window-list`); Close stays outside
+the scrolling region.
 
 ## 6. Build a screen
 

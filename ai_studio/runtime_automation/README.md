@@ -105,11 +105,13 @@ open it stays in a scenario.
 ```
 
 `scroll` and `adaptive` (another arrangement in a tall window) are exceptions; the
-value is the reason. Without them a window neither scrolls nor rearranges.
+value is the reason. Without them a window neither scrolls nor rearranges. A scroll
+is allowed by the lead alone: never add the key to silence a note, make the content
+fit or ask.
 
 Each `game.shot` compares the screen with the list and the run ends with advice, not
 a failure: a window that is not in the list, a modal without a name, content that
-scrolls without a reason, and after `--all` the listed windows no scenario showed.
+scrolls without permission, and after `--all` the listed windows no scenario showed.
 A window is recognised by an element id that ends in `/window` or stands in the list.
 `adaptive` is not checked. A game without the file is left alone.
 

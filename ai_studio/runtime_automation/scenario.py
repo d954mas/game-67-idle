@@ -98,7 +98,7 @@ def check_windows(tree: dict[str, Any], listed: dict[str, Any]) -> tuple[set[str
             continue
         window = window_of(region)
         if window in listed and not listed[window].get("scroll"):
-            notes.append(f"{window} scrolls, the list gives no reason for it")
+            notes.append(f"{window} scrolls, and the lead has not allowed it: make it fit or ask")
     return seen, notes
 
 

@@ -62,7 +62,7 @@ restored on return; keep each tab's scroll position.
 
 ## Scroll
 
-Declared in the window contract with a reason. `nt_ui_scroll_*` or
+Only where the lead allowed it and the window list says so. `nt_ui_scroll_*` or
 `nt_ui_vlist_*` for long lists. Floating content inside a scroll or clip is cut to
 its parent with `CLAY_CLIP_TO_ATTACHED_PARENT`, not a manual scissor; the engine's
 `engine/ui/nt_ui_input.c` shows it for text, caret and selection. Keep the close button outside the scroll region.

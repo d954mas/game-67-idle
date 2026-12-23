@@ -39,10 +39,10 @@ windows), do not extend that code: report it to the lead.
   PC-only game needs no portrait here or in the checks below. Never fix a
   failing size with a size- or device-specific branch. `portrait`/`in_hand`
   may change arrangement only, with the reason in the window contract.
-- Scroll only where content can outgrow the window, declared in the contract.
-  Settings and small fixed windows never scroll. The ui-kit dialog body
-  auto-scrolls when content outgrows the safe area: treat that as a declared
-  scroll or make the content fit.
+- No window scrolls by default; only the lead allows it, window by window. Make the
+  content fit. When it cannot without becoming cramped, show the lead the window and
+  ask; after the yes, record it as `scroll` in the game's window list. The ui-kit
+  dialog body scrolls by itself when content outgrows the safe area: that counts.
 - HUD stays inside `ui_metrics()` safe insets and out of portal reserved zones
   (Poki Pill, top-left); one inset conversion, no guessed device margins.
 - UI icons: ui-kit glyphs, CC0/MIT/ISC sets, or `nt-asset-image-generation`. CC-BY and
@@ -99,7 +99,7 @@ After a change to the root layout, HUD shell, scaling or safe area, run
 19.5:9, each in portrait and landscape.
 
 Keep `design/ui_window_contracts.json` complete as windows change: one line per
-window with its ID (`/window` at the end for new ones), what it is for, and the reason
-for any scroll. A scenario opens the window and compares the screen with the list:
+window with its ID (`/window` at the end for new ones), what it is for, and any
+scroll the lead allowed. A scenario opens the window and compares the screen with the list:
 `ai_studio/runtime_automation/README.md#the-window-list`. Report evidence paths and
 what stayed unverified.
