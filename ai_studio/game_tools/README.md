@@ -1,8 +1,7 @@
 # Game Tools
 
-The build, test, package and release CLI every game runs. It used to be copied
-into each game's `tools/`, and every copy drifted; it now lives here once and a
-game keeps two thin entrypoints:
+The build, test, package and release CLI every game runs. A game keeps two thin
+entrypoints:
 
 - `tools/game.mjs` passes the game directory, and the game's own extra commands,
   to `game_cli.mjs`.
@@ -13,9 +12,6 @@ Both locate the Studio with `tools/lib/studio_root.mjs`, which stays in the game
 because it is what finds this module. The CLI then builds and proves against the Studio it
 was loaded from only: a `GAME_REPO_ROOT` that names another Studio is an error,
 and both CMake trees get `-DGAME_REPO_ROOT` set to it.
-
-Games already compile `features/` and the engine from the Studio checkout they
-sit in, so loading the CLI from the same checkout adds no new coupling.
 
 ## Contents
 
@@ -75,8 +71,9 @@ sit in, so loading the CLI from the same checkout adds no new coupling.
 - `lib/game_asset_packs.mjs`: validates game-owned deferred pack declarations,
   stages required packs and extends the package allowlist. Its source is also
   part of the runtime tooling fingerprint.
-- `lib/copied_tooling.mjs`: the one test for a game that still carries copied
-  tooling (`tools/package_web.mjs` present).
+- `lib/copied_tooling.mjs`: the one test for a game that builds and packages the web
+  with its own tools (`tools/package_web.mjs` present); see "Games with their own web
+  tools" below.
 
 ZIP writing comes from `ai_studio/core_harness/tool_lib/zip_store.mjs`.
 
@@ -128,9 +125,7 @@ optimised DevAPI build for performance measurements.
 
 Use `node tools/game.mjs package --target <portal> --assert-text` for a portal playtest, then `node tools/game.mjs package --target <portal>` for the final release. The assert-text release uses `wasm-release-asserts`: Release optimization and minification, `NT_ASSERT_MODE=2`, and a shared platform-sdk assert reporter that writes the failed expression, file, and line into the engine crash log before trapping. The final release uses `wasm-release` with `NT_ASSERT_MODE=1` and no assert text. An assert-text archive has `-asserts-` in its filename; both its ZIP metadata and compiled WASM witness identify the preset. Separate build directories and runtime fingerprints keep the two variants apart. `--assert-text` also works with `build`, `run`, `playable`, `portal-check`, and `verify`. Only the human lead starts Poki playtests.
 
-Games using a copied `cmake/GameOptions.cmake` must allow `wasm-release-asserts` as a runtime profile. The shared `platform_sdk_crash()` CMake helper installs the assert reporter automatically in FULL web builds; games that do not use that helper still get FULL assertions on stderr but do not get the assertion text in the crash report. Capture starts after the game calls `nt_crash_init`.
-
-The Studio template and live games support this mode. Frozen games retain their copied build tools until they are reopened and migrated.
+A game's `cmake/GameOptions.cmake` must allow `wasm-release-asserts` as a runtime profile. The shared `platform_sdk_crash()` CMake helper installs the assert reporter automatically in FULL web builds; games that do not use that helper still get FULL assertions on stderr but do not get the assertion text in the crash report. Capture starts after the game calls `nt_crash_init`.
 
 ## Deferred game packs
 
@@ -207,8 +202,8 @@ node ai_studio/game_tools/release_opt_flags.mjs --build <tree>     # a configure
 
 ## Release ZIPs and pack inputs
 
-New itch.io packages use lossless Deflate. Verification also opens earlier
-canonical STORE itch.io archives. Other targets continue to use STORE.
+itch.io packages use lossless Deflate, other targets STORE. Verification also opens
+STORE itch.io archives.
 
 Games whose pack builders resolve binary paths from manifests can use
 `ai_studio.game_release_assets.v2` in `assets/release_inputs.json`. The native
@@ -218,13 +213,13 @@ fingerprint in `pack-input-receipt.json` beside `bin/`. The packager checks the
 receipt against the release input and provenance lists. This runner keeps the
 receipt outside the upload ZIP.
 
-## Older games
+## Games with their own web tools
 
-Games created before this module still carry their own copies in `tools/`.
-Runtime automation (`preview_game.mjs`, native capture fingerprints) uses a
-game's own copy when it has one and this module otherwise. Moving such a game to
-the shim is a port: replace its `tools/` copies with the two entrypoints and keep
-only what is really game-specific as `commands`.
+A game with `tools/package_web.mjs` builds, packages and serves its web version with
+its own files in `tools/`; the CLI, tests and PC build still come from here.
+`preview_game.mjs` then loads the game's own `tools/build_web.mjs`. To port such a
+game, replace those files with the shared ones and keep only what is really its own,
+as the hooks above.
 
 ## Tests
 

@@ -9,10 +9,15 @@ downsampling. The slider thumb and small slider variants keep their design-size
 exports; the play glyph uses half export scale. Colors, radii, slice9 borders
 and final dimensions are unchanged by the antialiasing update.
 
+The files in `assets/ui/` are the kit's slots: `panel`, `button`, `tile`, `header`,
+`slider_track`, `slider_fill`, `slider_track_sm`, `slider_fill_sm`, `slider_thumb`,
+`icon_play`. The kit's glyphs are not copied: the pack builder reads
+`features/ui-kit/assets/icons/` in place.
+
 Regenerate from the Studio root with:
 
 ```sh
-python features/ui-kit/tools/gen_ui_kit.py --out <consumer>/assets/ui
+node ai_studio/dev_environment/python_run.mjs features/ui-kit/tools/gen_ui_kit.py --out ai_studio/feature_testing/consumer/assets/ui
 ```
 
 Use `--tokens <sheet.json>` for a game-owned sheet. Refresh the SHA-256 and byte

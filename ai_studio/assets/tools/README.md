@@ -17,11 +17,9 @@ model, or checking a texture. They are not a separate top-level asset group.
 ## Groups
 
 - `lib/`: low-level shared Python helpers for asset tools.
-- `image/`: the 2D image pipeline, decomposed per media type over a shared
-  `_bridge` (background normalization, region detection, slicing, key-matte and
-  dual-plate alpha,
-  routing). Source images in `tmp`,
-  region JSON, sliced images, review sheets, and ZIP/PNG exports.
+- `image/`: generation, background normalization, region detection, slicing, alpha
+  extraction and the quality gate.
+- `video/`: image plus motion text to a spritesheet.
 - `conversion/`: format conversion helpers such as OBJ/MTL to GLB.
 - `model/`: 3D-model preparation and provider integrations. The Meshy client
   under `model/meshy/` is dry-run-first, credit-gated, resumable, and writes

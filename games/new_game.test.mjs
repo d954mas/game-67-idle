@@ -273,10 +273,10 @@ test("private derivative rejects malformed network configuration before publicat
 });
 
 test("argument contract keeps explicit visibility and strict identities", () => {
-  assert.equal(resolveVisibility(parseArgs(["--id", "demo"])), "public");
+  assert.equal(resolveVisibility(parseArgs(["--id", "demo", "--visibility", "public"])), "public");
   assert.equal(resolveVisibility(parseArgs(["--id", "demo", "--visibility", "private"])), "private");
   assert.throws(() => parseArgs(["--id", "demo", "--private"]), /unknown argument/);
-  assert.throws(() => resolveVisibility(parseArgs(["--id", "demo", "--require-visibility"])), /missing visibility choice/);
+  assert.throws(() => resolveVisibility(parseArgs(["--id", "demo"])), /missing visibility choice/);
   assert.throws(() => validateRequestedIdentity(parseArgs(["--id", "Bad"])), /lowercase kebab-case/);
   assert.match(usageText(), /--visibility public\|private/);
   assert.doesNotMatch(usageText(), /--private/);

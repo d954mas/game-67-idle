@@ -14,6 +14,8 @@
   pipeline. The blank foundation has no game assets.
 - Use engine public APIs before adding custom platform, save, rendering, or UI
   infrastructure.
+- A developer probe reports through DevAPI, or is drawn only behind an explicit
+  build flag. The player never sees it.
 - Skip drawing while the graphics context is lost. A feature with persistent
   GPU resources restores them on the engine's `context_restored` signal before
   drawing. Web recovery is acknowledged only after presenting a restored frame.

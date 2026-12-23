@@ -46,8 +46,8 @@ Load a topic when it informs a current decision or resolves a knowledge gap.
 | Gate | Knowledge topics |
 | --- | --- |
 | Concept | [player need lanes](../knowledge_base/knowledge/player_need_lanes.md), [iteration scope](../knowledge_base/knowledge/iteration_scope.md), [hybrid-casual patterns](../knowledge_base/knowledge/hybrid_casual_patterns.md) |
-| References | [reference deconstruction](../knowledge_base/knowledge/reference_deconstruction.md), [design review](../knowledge_base/knowledge/design_review.md), [art contract](../knowledge_base/knowledge/art_contract.md) |
-| Visual proof | [visual direction](../knowledge_base/knowledge/visual_direction.md), [art contract](../knowledge_base/knowledge/art_contract.md), [live-state matrix](../knowledge_base/knowledge/live_state_acceptance_matrix.md) |
+| References | [reference deconstruction](../knowledge_base/knowledge/reference_deconstruction.md), [design review](../knowledge_base/knowledge/design_review.md), [art contract](../../assets/style_lock/README.md) |
+| Visual proof | [visual direction](../knowledge_base/knowledge/visual_direction.md), [art contract](../../assets/style_lock/README.md) |
 | First slice | [core loop](../knowledge_base/knowledge/core_loop.md), [reward feedback](../knowledge_base/knowledge/reward_feedback.md), [FTUE](../knowledge_base/knowledge/ftue.md) |
 | Handoff | [GDD application](../knowledge_base/knowledge/gdd_application.md), [iteration scope](../knowledge_base/knowledge/iteration_scope.md), [playtest validation](../knowledge_base/knowledge/playtest_validation.md) |
 
@@ -75,7 +75,7 @@ Add more files only when they remove implementation ambiguity.
 
 Use the existing game design folder and relevant accepted decisions. When a new
 game folder is required, choose visibility and use
-`node games/new_game.mjs --id <id> --visibility public|private --require-visibility`.
+`node games/new_game.mjs --id <id> --visibility public|private`.
 Check the working tree before edits and keep temporary/generated output ignored.
 Define the requested result and accepted evidence; load references only for
 the work in scope.

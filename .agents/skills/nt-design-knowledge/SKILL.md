@@ -16,7 +16,8 @@ description: "Maintain cited game-design sources and reusable knowledge; route g
 - Taskboard: work status. `tmp/`: extracts and rejected material.
 
 Edit an existing page before adding one. Model a new file on a recent
-neighbour, frontmatter included, and link it from its folder's `README.md`.
+neighbour, frontmatter included, and link it from
+`knowledge_base/README.md`.
 
 ## Evidence
 

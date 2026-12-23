@@ -171,6 +171,13 @@ print(bpy_io.export_glb("tmp/crate.glb", [crate], preset="static"))
 
 ## Retarget
 
+Look for a clip in the library first (`catalog/search.mjs --query "<action> animation"`):
+its Mixamo-skeleton packs cover most locomotion and combat basics. What it lacks is
+authored in Blender on the character's own rig. Open the review card before handing a
+clip on: the checks catch foot slide, pops and soles under the floor, not a wrong or
+lifeless pose. A clip enters a game through asset intake and stays bound by the licenses
+of both the character and the source clip.
+
 ```powershell
 python retarget.py --source clips/*.glb --target body.glb --out body_clips.glb --foot-lock
 python retarget.py --source walk.glb run.glb --source-rig rig.glb --target body.glb --out-dir out --output clip

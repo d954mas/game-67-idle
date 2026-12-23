@@ -11,8 +11,8 @@ packs. It keeps asset metadata simple to add, review, diff, and merge, while
 This module does not own binary conversion, preview rendering, or browser UI.
 
 It also owns the repository-wide tracked-binary integrity core. The checked-in
-`tracked_binary_inventory.json` classifies every tracked binary blob and gitlink
-boundary, and routes each blob to owner-local structured metadata. The core
+`tracked_binary_inventory.json` classifies every tracked file with a known binary
+extension and every gitlink boundary, and routes each blob to owner-local structured metadata. The core
 reuses this Pack Manifest reader, the canonical license registry, and the shared
 SHA helper; `../licenses/restricted_assets_guard.mjs` remains the only CLI.
 
@@ -90,11 +90,7 @@ names that image in `texture` (pack-relative, often another row's file) or
 {"asset_id":"kit__bag__own","kind":"model","resource":"files/kit__bag__own/bag.glb","texture":"files/kit__bag-palette__own/bag-palette.png"}
 ```
 
-For CC-BY or any `attribution_required: true` asset, `credit_text` or
-`author_vendor` plus `source_page` are required before the asset is considered
-ready for project use. For notice-bearing licenses such as OFL, keep
-`notice_required: true` plus author/vendor and license evidence. Custom licenses
-default to restricted until the record explicitly proves publish rights.
+Credit, notice and publishing fields: `../licenses/README.md`.
 
 Repository-tracked binary rows also carry `classification`, `provenance`,
 `origin`, `sha256`, and `bytes`. Supported classifications are
@@ -123,7 +119,7 @@ Games declare binary release inputs in `assets/release_inputs.json` with schema
 list: it must agree exactly with explicit binary literals consumed by
 `src/build_packs.c`.
 
-`standalone_inputs` is an optional, additive list for tracked binary assets
+`standalone_inputs` is an optional list for tracked binary assets
 that ship outside an `.ntpack`, such as a web loading image. It uses the same
 unique safe `assets/...` path rules, metadata, license, provenance, hash, byte
 size, regular-file, root-confinement, and Git-tracking checks as `inputs`.
@@ -132,8 +128,6 @@ checks. They must also be a literal source of a bounded local web staging call
 in `cmake/GamePlatform.cmake`: either `configure_file(... COPYONLY)` or
 `${CMAKE_COMMAND} -E copy_if_different`. A declaration without this consumer
 fails the release audit.
-
-Omitting `standalone_inputs` preserves the existing v1 contract and audit API.
 
 ## Current Use
 

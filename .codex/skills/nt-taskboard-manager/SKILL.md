@@ -23,5 +23,4 @@ node ai_studio/taskboard/cli.mjs validate --game <game-id> --json
   logged; the command refuses otherwise. Then validate the board.
 - An update the lead already asked for needs no extra confirmation.
 
-Fields, statuses and closing options: `ai_studio/taskboard/task-store-reference.md`.
-Archive, the board page and the API: `ai_studio/taskboard/README.md`.
+Fields, statuses, closing, the archive and the board page: `ai_studio/taskboard/README.md`.

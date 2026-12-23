@@ -1,9 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-// Games created before ai_studio/game_tools carry a full copy of the CLI in
-// tools/; their packager is the marker. Such a game keeps using its own copy
-// until it is ported to the shim.
+// Some games keep their own web build and packaging tools in tools/ beside the
+// shared CLI; their packager is the marker.
 export function hasCopiedGameTooling(gameDir) {
   return existsSync(join(gameDir, "tools", "package_web.mjs"));
 }

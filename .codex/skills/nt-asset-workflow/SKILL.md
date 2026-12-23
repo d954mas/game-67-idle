@@ -5,53 +5,32 @@ description: "Source, model in Blender, import, prepare, promote, or validate ga
 
 # NT Asset Workflow
 
-Keep source art, prepared outputs, library storage, game-local copies, previews,
-and engine integration distinct. Choose the work needed for the requested target.
+1. Search the library, then free CC0/OFL sources, before making or generating anything:
 
-## Workflow
+   ```powershell
+   node ai_studio/assets/catalog/search.mjs --query "<need>" --kind <model|texture|material|audio|font|ui> --json
+   ```
 
-- For reuse, search the library, then practical free CC0/OFL sources before
-  generation. Use `node ai_studio/assets/catalog/search.mjs --query "<need>"
-  --kind <kind> --json`; add `--refresh` only when changed files must be included.
-- For library intake or promotion, preserve source metadata and refresh affected
-  indexes/previews after changes. Existing valid metadata can be reused.
-- For game-only intake, use the game's asset root and manifests. Games consume
-  local copies, never runtime dependencies on global library paths.
-- Verify the changed claim: license/provenance for intake, prepared output for
-  conversion, viewer preview for discovery, and runtime evidence for game use.
-- After conversion, check that textures, UVs and material assignments survived.
-  Judge a material from the game's camera and at gameplay size, not only close up:
-  it must not vanish or turn into noise there, and front and side faces must still
-  read as one surface.
+   Search reads the generated index; add `--refresh` only when files changed. To look
+   at the assets, start the site and open `http://127.0.0.1:8765/asset_viewer/`:
 
-## Conditional References
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File ai_studio/studio_shell/start_site_windows.ps1 -Restart -Open
+   ```
 
-- Models and textures: reuse, modeling and checking in Blender, paid
-  generation, conversion, seam checks, engine loading: `references/3d-models.md`.
-- Character clips and retargeting: `references/animation.md`.
-- License decisions, credit, paid or account-gated files:
-  `references/restricted-assets.md` before moving binaries.
-- Search, intake, pull and promote commands:
-  `references/source-library-and-license.md`.
-- Raster creation, cutouts, sheets and slice9:
-  `nt-asset-image-generation`; return here for preparation and acceptance.
+2. Settle the license before moving a file: `ai_studio/assets/licenses/README.md`.
+   Paid and account-gated files have their own path in `ai_studio/assets/intake/README.md`.
+3. Bring it in: into the library through `ai_studio/assets/intake/README.md`, from the
+   library into a game through `ai_studio/assets/gallery/README.md#commands`. A game
+   ships its own copy in its asset root and never loads from the library.
+4. Prepare it: models and textures in [3d-models.md](references/3d-models.md), clips and
+   retargeting in `ai_studio/assets/tools/blender/README.md#retarget`, sound in
+   `ai_studio/assets/tools/audio/README.md`, raster art and cutouts through
+   `nt-asset-image-generation`.
+5. After a conversion, check that textures, UVs and material assignments survived.
+6. Judge it in the running game, at the game's camera and gameplay size: a material must
+   not vanish or turn into noise there, and front and side faces must still read as one
+   surface. A preview or a successful pack is not acceptance.
 
-## Asset Contract
-
-- Accepted assets need license, provenance, integrity/hash, `origin`, and useful
-  searchable metadata. Custom/unknown licenses remain non-publishable until
-  the license registry supports a publishable decision.
-- Restricted binaries stay out of git except the explicit per-game grant in a
-  private game's `assets/PURCHASED_EXPORTS.md`. That grant covers only shipped
-  game-ready purchased exports, never source archives or unused pack content.
-- Heavy non-shipping authoring files belong in synchronized
-  `<YandexDisk>/gamedev/games/<game-id>/`; follow
-  `ai_studio/assets/external_game_workfiles.md` and retain logical paths/hashes.
-- Generated indexes/previews belong in `tmp/ai_studio/assets/`.
-- Source-first and the Studio restriction on procedural final art still apply.
-
-## Handoff
-
-Report the accepted files, provenance/license status, verification evidence,
-and remaining preparation or integration gaps. A preview alone is not
-asset acceptance.
+Report the accepted files, their license and provenance, the evidence from the game and
+what is left to prepare or integrate.

@@ -51,12 +51,8 @@ from `ai_studio/runtime_automation/` when the layout or target changes.
 
 ## Store And Console
 
-- Put store materials in `games/<id>/release/store/<portal>/`; follow
-  `ai_studio/store_kit/README.md` for capture and validation.
-- Capture screenshots/video from the running game through its own capture bot.
-  Icons/covers use game art through the asset pipeline, not screenshots.
-- Produce required shapes and language variants. Switch language as a player
-  does and verify it in the running game before assigning a capture to a slot.
+- Put store materials in `games/<id>/release/store/<portal>/`. How to capture and check
+  them: `ai_studio/store_kit/README.md`.
 - When a build or store set is ready, ask the lead whether to upload it, naming the
   portal, the game and the version. Upload or edit the draft after a yes; a request
   to upload is already a yes. Then read back saved fields and automatic verdicts;

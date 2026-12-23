@@ -1,58 +1,25 @@
 # Assets
 
-Reviewed AI Studio home for asset-related modules.
+Sourcing, storing, checking and preparing game assets. Search the shared library
+first; the order of work is in `.codex/skills/nt-asset-workflow/SKILL.md`.
 
-Top-level groups:
+- `gallery/`: the Asset Viewer: browse sources, review game assets, promote and pull.
+- `catalog/`: search and the generated SQLite index of each source.
+- `sources/`: registration of the shared libraries, template and game sources.
+- `manifests/`: the Pack Manifest format and the tracked-binary inventory.
+- `intake/`: stage, accept and reject candidates.
+- `licenses/`: licence decisions and the repository guard.
+- `previews/`: the preview cache.
+- `items_viewer/`: the viewer and editor of a game's item catalog.
+- `style_lock/`: a game's art contract and the style lock made from it.
+- `tools/`: image, audio, Blender, texture, conversion, video and Meshy tools.
+- `fonts/`: shared OFL fonts that games build from.
+- `external_game_workfiles.md`: where authoring masters and heavy workfiles live.
 
-- `gallery/`: browser-facing asset surface. This is the clear visual group for
-  browsing registered asset sources, inspecting packs/assets, reviewing
-  game-local assets, promoting keepers, pulling reusable assets into a game,
-  and recording gallery sessions.
-- `tools/`: concrete asset work utilities. The 2D image pipeline is decomposed
-  per media type under `tools/image/` (`sources`, `bg_fix`, `regions`, `slice`,
-  `alpha_matte`, `alpha_dualplate`, `route`, over a shared `_bridge`), used by
-  agents. Older source-sheet, crop, and review tools stay
-  in place until replaced stage by stage.
-  Blender scene work uses `tools/blender/`: optional helpers and advisory model checks.
-- `fonts/`: shared OFL fonts that games build from; see `fonts/README.md`.
-- `style_lock/`: game-owned operational art-direction schema, validator
-  and example.
-- `catalog/`: compact search/index operations and generated SQLite catalog
-  lifecycle, split into store, source-record, query, and snapshot boundaries.
-- `sources/`: explicit global-library, template, and game source registration.
-- `manifests/`: Pack Manifest parsing plus the shared integrity inventory.
-- `intake/`: stage, accept, and reject operations for candidate assets.
-- `licenses/`: publishability policy and the fail-closed repository guard.
-- `previews/`: preview cache preparation and project-owned preview resources.
-Budget-gated 3D generation through Meshy lives under
-`tools/model/meshy/`. It creates local candidates and provenance only; accepted
-models still enter through intake/catalog ownership.
-Raster generation is handled by the `nt-asset-image-generation` skill after
-source-first search fails. This module does not own shared raster-generation
-job scaffolds, prompt contracts, or prompt records. If a game needs durable
-generation context, keep it with that game's design/assets metadata. The Meshy
-client is the narrow 3D-provider exception and keeps only local task recovery
-and spend provenance under `tmp/`.
+Global libraries are registered in `sources/libraries.json`; templates and games
+come from their identity manifests. Nothing scans the repository to guess a source.
 
-Asset sources are explicit. Global libraries are registered in
-`sources/libraries.json`; templates and games resolve through
-the workspace catalog plus their identity manifests.
-Asset Viewer does not scan the repository to guess source folders.
+The index and the previews refresh only when asked. Do not add filesystem watching.
 
-Asset refresh is explicit. Do not add filesystem watch mode to this module.
-Local additions or edits should become visible through page reload, a manual
-refresh/reindex action, or a targeted asset operation.
-
-Large source reads go through `catalog/ops.mjs`. Each source gets its own
-generated SQLite database. The index is rebuilt explicitly from manifests, the
-folder scan, then serves pages, search, filters, packs, and model lookups
-without rescanning on every request.
-
-Preview generation is local asset storage preparation, not browser rendering.
-Asset Viewer should display prepared previews, report missing/stale previews,
-and offer explicit refresh or regenerate actions that run local preparation jobs
-outside the page.
-
-This repository is public. Paid, private, unknown-license, or
-non-redistributable asset binaries must stay out of git. The canonical guard is
-`licenses/restricted_assets_guard.mjs`.
+This repository is public: paid, private, unknown-license and non-redistributable
+binaries stay out of git (`licenses/README.md`).

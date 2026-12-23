@@ -1,41 +1,30 @@
 # Blank Game Foundation
 
-This template starts a runnable game with an intentionally empty screen. It
-provides a native and web build, the state/save foundation, optional DevAPI,
-and an explicit game lifecycle without entities, UI, content, audio, economy,
-or portal behavior.
+A runnable game with an intentionally empty screen: a native and a web build, state
+and saves, optional DevAPI and an explicit lifecycle, without entities, UI, content,
+audio, economy or portal behavior.
 
 ## Start here
 
-For local iteration, run `node tools/game.mjs native` and start the `game.exe` it
-names; `--devapi` builds the one automation drives, and
-`node tools/game.mjs scenario` plays the scripts in `devapi/scenarios/`. Build web for browser questions
-and before a portal release.
-Use `node tools/game.mjs test --only <ctest-name>` for a changed native contract;
-this focused mode skips unrelated tooling suites. Ordinary `test` retains them.
+- `node tools/game.mjs native` builds the PC game; `--devapi` builds the one
+  automation drives.
+- `node tools/game.mjs scenario <name>` plays a script from `devapi/scenarios/` in a
+  fresh game with empty saves. Create that folder with the first script.
+- `node tools/game.mjs test --only <ctest-name>` runs one native test;
+  `node tools/game.mjs test` runs all core tests and the tooling checks.
 
-Before accepting changes to the starter itself, run
-`node tools/game.mjs test --template-proof`. Preview is explicitly non-proof;
-use an ordinary build for capture and release checks.
+`src/main.c` sequences the shell: startup, one frame, shutdown. The frame is four
+phases in a fixed order, `platform begin -> tick -> present -> platform end`, each in
+its own `src/shell/shell_<phase>.c`; `src/shell/shell.h` states the contract. Game
+logic belongs in feature modules, called by `src/features/game_features.c`. The
+supplied renderer only clears the frame.
 
-`src/main.c` sequences the shell: startup, one frame, and shutdown. The frame is
-four phases in a fixed order, `platform begin -> tick -> present -> platform end`,
-each in its own `src/shell/shell_<phase>.c`; `src/shell/shell.h` states the
-contract. Game logic belongs in feature modules and is sequenced by
-`src/features/game_features.c`.
-Presentation belongs in renderer or UI modules; it receives state and input but
-does not own game rules. The supplied renderer only clears the frame.
+The template uses `features/game-state` and the `platform-sdk` web bootstrap. Add
+other modules only when the game uses them.
 
-The template seeds `features/game-state` and the `platform-sdk` web bootstrap.
-It installs no ad points, economy, or portal gameplay policy. Add dependencies only
-when the game uses them. For a fuller integration reference with optional
-examples, see `ai_studio/feature_testing/consumer`.
-
-Native audiovisual recording is optional. The blank starter keeps
-`NT_DEVAPI_GROUP_RECORDER=OFF` because it has no audio device. Once a game installs
-audio-core, follow [game-recording installation](../../features/game-recording/INSTALL.md)
-to enable recording in Windows DevAPI builds. Production and web builds keep it
-disabled; recording uses the game's ordinary audio gesture and pause lifecycle.
+Recording needs an audio device, so the starter keeps
+`NT_DEVAPI_GROUP_RECORDER=OFF`. Once the game has audio-core, follow
+[game-recording installation](../../features/game-recording/INSTALL.md).
 
 ## Lifecycle
 
@@ -61,7 +50,7 @@ Run `node tools/build_web.mjs --preset wasm-release`, then
 `node tools/game.mjs verify --target itch --template-proof`. The CI scaffold and release procedure
 are retained so a game can add features without rebuilding its delivery path;
 the build and release CLI itself is Studio-owned (`ai_studio/game_tools`) and
-`tools/game.mjs` and `tools/build_web.mjs` are thin entrypoints into it. See `release/README.md`.
+`tools/game.mjs` and `tools/build_web.mjs` are thin entrypoints into it.
 
 The template proof requires an empty frame and two WebGL context-loss/recovery
 cycles. Normal game verification requires rendered content. The foundation has

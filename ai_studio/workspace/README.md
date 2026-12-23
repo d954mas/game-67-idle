@@ -1,13 +1,5 @@
 # Workspace Discovery
 
-The [reuse audit](reuse_audit.md) records the source decomposition, reusable
-boundaries, and separation of the blank starter from the independent feature
-consumer. The [iteration audit](iteration_audit.md) records recurring workflow
-constraints, inspected evidence and measured Studio improvements.
-The [iteration performance research](iteration_performance_research.md)
-separates current native-loop measurements, dependency readiness, confirmed
-overhead and withdrawn optimization proposals.
-
 Workspace owns the single resolver for game and template mounts. It scans
 `templates/<id>`, `games/<id>`, and (when explicitly requested)
 `games/private/<id>`; there is no mount registry.
@@ -21,14 +13,11 @@ Workspace owns the single resolver for game and template mounts. It scans
   games are skipped unless named).
 - `game.json` may carry `lifecycle` for a frozen game; see
   `games/README.md#frozen-games`.
-- Engine `version` can be the eight-character prefix of its pinned Git revision.
-  Older engine pins may retain exact SemVer; feature versions remain SemVer.
-- `templates/<id>/game-dependencies.json` is the strict creation seed;
-  `games/new_game.mjs` resolves its entries to clean, exact Git revisions. The
-  seed names no engine version: the engine has none besides its commit
-  (`nt_version_engine()`), so a new game records the revision prefix.
-  A game whose copied `tools/package_web.mjs` still reads `NT_VERSION_*` from
-  `nt_core.h` fails on that engine until it takes the template's copy.
+- The engine `version` is the eight-character prefix of its pinned Git revision;
+  feature versions are SemVer.
+- `templates/<id>/game-dependencies.json` is the creation seed;
+  `games/new_game.mjs` turns it into the game's record and refuses a dirty engine or
+  feature folder.
 
 Public mount roots must be direct children of `games/` or `templates/`; private
 mounts must be direct children of `games/private/`. The resolver rejects public
@@ -110,8 +99,11 @@ node ai_studio/workspace/feature_workspaces.mjs forget-missing [--apply]
 `--no-task` creates an exploration workspace: the same isolation, a game branch
 named `agent/<name>` with no task id, and no Taskboard check. Use it for
 experiments and probes that may be thrown away. Work that will merge into the
-integration branch still needs a card: create the card first, or open a task
-workspace and cherry-pick the probe onto it.
+integration branch needs a card from the lead; open a task workspace for it and
+cherry-pick the probe onto it.
+
+Final `done` and archiving of a card happen after the merge, in the main game
+checkout.
 
 Drafts and old builds are what makes workspaces and games large. This lists them
 and, with `--apply`, deletes the entries of `tmp/` and `build/` in which nothing

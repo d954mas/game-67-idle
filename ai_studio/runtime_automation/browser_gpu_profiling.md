@@ -31,13 +31,10 @@ Run every command from the Studio repo root.
 
 1. Launch Chrome with `--remote-debugging-port=9222`. Chrome 136+ ignores that
    flag on the default profile, so headed and headless launches both need a
-   non-default `--user-data-dir`. Take it from
-   `ai_studio/runtime_automation/chrome_profile.py` (`chrome_profile.mjs` in node)
-   and dispose it in `finally`. A hand-made throwaway dir is allowed only if it is
-   removed after Chrome has exited; never a bare `mkdtemp`.
+   `--user-data-dir` from [the profile helper](README.md#headless-chrome-profiles).
    Run the game scenario that shows the slowdown and keep it running.
 2. Trace the GPU process, 5 s:
-   `python ai_studio/runtime_automation/chrome_gpu_trace.py --port 9222 --seconds 5 --out tmp/perf_tools/trace.json`
+   `node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/chrome_gpu_trace.py --port 9222 --seconds 5 --out tmp/perf_tools/trace.json`
    (`--summarize tmp/perf_tools/trace.json` re-reads a saved trace). Output: busy %,
    ms per present, presents/s, top inclusive events per present. A present is
    `DXGISwapChainImageBacking::Present` on `CrGpuMain`; `SwapBuffers` counts only
@@ -68,9 +65,9 @@ Run every command from the Studio repo root.
 5. Analyse the folded stacks:
 
    ```powershell
-   python ai_studio/runtime_automation/stack_fold.py callers tmp/perf_tools/folded.txt <fn>
-   python ai_studio/runtime_automation/stack_fold.py callees tmp/perf_tools/folded.txt <fn>
-   python ai_studio/runtime_automation/stack_fold.py paths   tmp/perf_tools/folded.txt <substring>
+   node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/stack_fold.py callers tmp/perf_tools/folded.txt <fn>
+   node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/stack_fold.py callees tmp/perf_tools/folded.txt <fn>
+   node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/stack_fold.py paths   tmp/perf_tools/folded.txt <substring>
    ```
 
    `paths` gives the share of busy stacks that contain the substring, grouped by
@@ -103,15 +100,9 @@ Use it when GPU memory, shader compile time or per-frame GL calls are above what
 the scene shows, typically in a game that inherited another game's renderer.
 
 1. Inventory the packaged release, never a preview, on the budget viewport, with
-   a save that reaches the heaviest normal content. Hook WebGL2 before the module
-   starts. `ai_studio/game_tools/web_memory_census.mjs` gives the ledger by kind.
-   For owners, record the wasm stack at each create call and resolve it through
-   the build's `.js.symbols` map. Check the byte counts first: compressed storage,
-   `bindBufferRange` and a VAO's element binding are easy to miscount.
-2. Walk a real route through every scene and window. At each place record draw
-   calls, programs, binds, triangles and upload bytes. For the whole run record
-   which programs drew, which texture each sampler read, and how many bytes each
-   buffer's high-water mark reached.
+   a save that reaches the heaviest normal content:
+   [GL inventory](../game_tools/README.md#gl-inventory).
+2. Give it places along a real route through every scene and window.
 3. Classify each object: never drawn, drawn to nothing (a target nothing samples),
    bound but skipped by the shader, or capacity far above its high-water mark. A
    size alone is a guess: confirm the owner by its stack before cutting.

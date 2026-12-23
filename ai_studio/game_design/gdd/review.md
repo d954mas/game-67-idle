@@ -11,7 +11,7 @@ missing proof, stale source-of-truth, and player-facing confusion.
 ## Gate Review
 
 Check the current gate against
-[`core_workflow.md#Gates`](core_workflow.md#gates). If it is not satisfied,
+[`core_workflow.md#Scope And Gates`](core_workflow.md#scope-and-gates). If it is not satisfied,
 report `partial` and name the missing piece.
 
 ## Common Findings

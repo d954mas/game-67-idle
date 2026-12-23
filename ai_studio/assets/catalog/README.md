@@ -1,4 +1,4 @@
-﻿# Asset Index
+# Asset Index
 
 SQLite-backed local index for AI Studio asset browsing.
 
@@ -33,8 +33,8 @@ viewer/
 
 ## Storage
 
-The first implementation uses the built-in `node:sqlite` runtime and writes
-one generated database per source under:
+It uses the built-in `node:sqlite` runtime and writes one generated database per
+source under:
 
 ```text
 tmp/ai_studio/assets/index/
@@ -87,8 +87,6 @@ No filesystem watch mode. Updates are explicit:
 
 The snapshot signature is a fast guard, not the source of truth. When it
 changes, the index is rebuilt from Pack Manifest metadata or the folder scan.
-The stored snapshot also records added/changed/deleted files for
-future incremental row updates.
 Preview folders are intentionally not part of the normal asset refresh
 signature. Use `Refresh previews` when preview files were added, regenerated, or
 became stale.
@@ -96,6 +94,12 @@ became stale.
 Rebuild rewrites a usable index in one transaction, so searches and the site keep
 answering from the old one until it commits. Only a missing or outdated database
 is replaced as a file.
+
+Search one folder instead of the shared library:
+
+```powershell
+node ai_studio/assets/catalog/search.mjs --source-path templates/template/assets --source-type local --query "<need>" --json
+```
 
 For rebuild profiling:
 

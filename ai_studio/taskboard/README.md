@@ -1,162 +1,106 @@
-# Task Store
+# Taskboard
 
-Source of truth for current work. Detailed protocol:
-`ai_studio/taskboard/task-store-reference.md`.
+The durable state of current work: Markdown files under
+`ai_studio/taskboard/items/` for the Studio and `games/<id>/.ai_studio/taskboard/items/`
+for a game.
 
-**Creating items is the lead's, in every store.** `new project`, `new epic` and
-`new task` are lead-only commands; an agent proposes work in its reply and waits.
-The CLI edits the board of the Studio checkout that contains it, whatever the
-shell's cwd is; a feature workspace therefore logs to its own copy. Set
-`TASKBOARD_ROOT` to point it elsewhere.
+**Creating items is the lead's, in every store.** `new project`, `new epic`,
+`new task` and `reopen` run only at the lead's request; an agent proposes work in
+its reply and waits. `set` is the agent's half: status, log, closure evidence.
 
-`set` is the agent's half of the board — status, log, closure evidence —
-and is how finished work gets reported. The invariant is in `AGENTS.md`.
-
-`reopen` brings an archived task back to the board, so it is the lead's call too:
-an agent runs it only on the lead's request.
-
-- Projects: `ai_studio/taskboard/items/projects/`; epics:
-  `ai_studio/taskboard/items/epics/`; active tasks:
-  `ai_studio/taskboard/items/active/`.
-- Closed history: ignored `items/archive/pending/` Markdown until an explicit
-  seal, then immutable `items/archive/*.zip` batches. There is no global archive
-  index.
-
-Archives are history; normal Taskboard reads and repository search exclude them.
-Load one archived task only for linked evidence, regression debug, review
-cleanup, or user request.
-
-## Product Surface
-
-The browser product is a compact task board: active work columns only
-(`backlog`, `todo`, `doing`, `review`) plus search, project filter, and epic
-filter. Projects are the top-level work owner; epics group slices inside a
-project; tasks are the actionable cards. Use the Statuses filter when reviewing
-raw ideas or closed state.
-
-Run it through Studio Shell:
+## Commands
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ai_studio/studio_shell/start_site_windows.ps1 -Restart -Open
+node ai_studio/taskboard/cli.mjs context --game <game-id> --json
+node ai_studio/taskboard/cli.mjs list --game <game-id> --json
+node ai_studio/taskboard/cli.mjs show T0001 --game <game-id> --json
+node ai_studio/taskboard/cli.mjs set T0001 --game <game-id> --status doing --log "..." --json
+node ai_studio/taskboard/cli.mjs validate --json
+node ai_studio/taskboard/cli.mjs help
 ```
 
-Open `/taskboard/`.
+- `context` is where to start: at most five rows without bodies. `currentWork`
+  holds `todo`, `doing` and `review`; `readyQueue` fills the remaining rows with at
+  most three ranked `backlog` tasks. `stale_review` names cards untouched in
+  `review` for 7 days. Only `show` returns a body.
+- `list` shows `backlog` through `review`; `--ideas` shows raw intake.
+- The CLI edits the board of the Studio checkout that contains it, whatever the
+  shell's folder is, so a feature workspace logs to its own copy. `TASKBOARD_ROOT`
+  points it elsewhere.
 
-## Agent API
+## Stores
 
-Prefer JSON when an agent needs task state:
+- Without `--game <id>` or `--store game:<id>` the command works on the Studio
+  store. Reads over all stores need `--include-private`; frozen games
+  (`games/README.md#frozen-games`) also need `--include-frozen`. `validate` always
+  covers the frozen ones.
+- Each store counts its own `P###`, `E###` and `T####`. A reference that crosses
+  stores is written `game:<id>:T0001`; reads over several stores refuse a bare id
+  that is ambiguous.
 
-- Orient and read current work: `node ai_studio/taskboard/cli.mjs context --json`.
-  `currentWork`
-  contains only `todo`, `doing`, and `review` (at most five body-free rows by
-  default); `readyQueue` fills the remaining row budget with at most three
-  ranked backlog candidates. Use an explicit `--tasks-limit <n>` only for a
-  scoped current-work decision.
-- List rows: `node ai_studio/taskboard/cli.mjs list --json`.
-- Read one file: `node ai_studio/taskboard/cli.mjs show T0001 --json`.
-- Read one historical file explicitly:
-  `node ai_studio/taskboard/cli.mjs show T0001 --archive --json`.
-- Seal pending history into a new immutable batch:
-  `node ai_studio/taskboard/cli.mjs archive seal --name 2026-07-closeout --json`.
-- Reopen an archived task, on the lead's request only:
-  `node ai_studio/taskboard/cli.mjs reopen T0001 [--status todo] [--log "why"] --json`.
-- Help: `node ai_studio/taskboard/cli.mjs help`.
-- Change: `node ai_studio/taskboard/cli.mjs new project --title "..." --kind game --target games/<id>`,
-  `node ai_studio/taskboard/cli.mjs new epic --title "..." --project P001`,
-  `node ai_studio/taskboard/cli.mjs new task --title "..." --project P001 --epic E001 --priority P1`,
-  `node ai_studio/taskboard/cli.mjs set T0001 --status doing --log "..." --json`.
-- Close with evidence in the log:
-  `node ai_studio/taskboard/cli.mjs set T0001 --status done --log "tests passed: <command>" --json`.
-- Validate store shape: `node ai_studio/taskboard/cli.mjs validate --json`.
+## Items
 
-Taskboard is store-qualified:
+- Projects own work, epics group it, tasks are the cards.
+- Project and epic status: `idea`, `active`, `done`. Project kind: `ai-studio`,
+  `game`, `template`, `tooling`, `research`, `other`. Priority: `P0` to `P3`.
+- Task status:
+  - `idea`: raw intake, not to be implemented;
+  - `backlog`: scope is clear and `## Done when` can be checked;
+  - `todo`: selected next;
+  - `doing`: in work;
+  - `review`: waits for a human;
+  - `done`: criteria checked and evidence logged, or closed on purpose.
+- From `backlog` on, a task needs non-empty `## What` and `## Done when`.
+- A task takes its project from its epic; `validate` rejects a mismatch and a
+  missing reference.
+- Prefer `new` to a hand-made file: it reserves the id and writes the sections.
+  Run `validate` after bulk edits.
 
-- The default store is public Studio state under `ai_studio/taskboard/items/`.
-- Game stores live under `games/<id>/.ai_studio/taskboard/items/` and are
-  discovered through `ai_studio/workspace/games.mjs`.
-- Private game stores are excluded unless a command/API request names the store
-  (`--store game:<id>`, `--game <id>`, or HTTP `x-ai-studio-store: game:<id>`)
-  or explicitly asks for aggregate private visibility (`--include-private` or
-  `?includePrivate=1`). `?store=game:<id>` and `?game=<id>` remain manual
-  fallback API inputs, not the browser UI contract.
-- Frozen games (`games/README.md#frozen-games`) stay out of aggregate reads
-  unless `--include-frozen` (HTTP `?includeFrozen=1`) is passed; naming the store still works, and
-  `validate` always includes them.
-- `context` reports `stale_review`: cards in `review` untouched for 7 days.
-- Rows include `storeId`, `visibility`, and `qualifiedId`. Bare IDs remain valid
-  inside a selected store; aggregate reads reject ambiguous bare IDs.
+`## Log` holds what the next session needs: decisions, evidence, open problems,
+the next step. Log when the status or the evidence changes, when work pauses, and
+when a delegated result is accepted or rejected.
 
-The browser board opens as a local aggregate view and shows a Store filter in
-the toolbar. It does not require a path or query parameter to see mounted private
-game stores. Creates go to the one selected store, or to Studio when the view is
-still aggregate; updates route by the edited row's store identity.
+## Closing
 
-The browser board uses `ai_studio/taskboard/api.mjs` for `/api/board`,
-`/api/projects`, `/api/epics`, `/api/tasks`, item reads like
-`/api/tasks/T0001`, and `/api/agent/context`. List endpoints return compact
-metadata; item reads return the markdown body for editing. Studio Shell only
-mounts the API and serves the surface.
+A task is created open and closed with `set --status done`. The command refuses
+unless one of these holds:
 
-Reusable integrations should treat Taskboard as a feature boundary:
+- `## Done when` has at least one `- [x] criterion` and no unchecked box;
+- the log has a waiver, which these two options write together:
 
-- Use `ai_studio/taskboard/cli.mjs` for agent/human commands.
-- Use `ai_studio/taskboard/store.mjs` for direct store operations:
-  `findRoot`, list/find, project ensure/create, item create/update, payload
-  builders, and validate.
-- Use `ai_studio/taskboard/stores.mjs` when a caller needs workspace-mounted
-  Studio/game store selection or aggregate store-qualified payloads.
-- Do not import the HTTP adapter for payload construction.
-- Do not treat private store details as public API.
+```powershell
+node ai_studio/taskboard/cli.mjs set T0001 --status done --waiver-reason "superseded" --closure-evidence "E001 decision" --json
+```
 
-Internal module ownership is intentionally small:
+Evidence must outlive the session: a waiver that points into `tmp/` or an agent
+scratchpad is refused. If a check was too slow or unavailable, write that down; do
+not close silently. A task from a feature workspace goes to `done` after its branch
+is merged, in the main game checkout.
 
-- `store.mjs`: markdown store, frontmatter parse/serialize, path layout,
-  constants, templates, create/update/list/find, archive routing, stable JSON
-  payloads, and validation.
-- `archive.mjs`: immutable ZIP sealing and explicit sealed-entry lookup.
-- `stores.mjs`: workspace store resolver for Studio/game Taskboard stores,
-  explicit private inclusion, qualified IDs, and aggregate payloads.
-- `cli.mjs`: public human/agent command surface.
-- `api.mjs`: HTTP adapter only; Studio Shell mounts it but does not own the
-  Taskboard domain.
+## Archive
 
-There is no root-level task-store fallback. The canonical store lives only under
-`ai_studio/taskboard/items/`.
+A closed task moves to the ignored `items/archive/pending/<epic>/`. Sealing packs
+the pending files into a new ZIP, verifies it, and only then deletes them:
 
-Search is currently an in-browser metadata filter over the loaded board payload:
-id, title, tags, project, epic, kind, and target. Markdown files remain the
-source of truth because they are readable, git-reviewable, and easy for agents
-to edit. SQLite is appropriate for Taskboard only as a generated index/cache if
-we later need large full-text search, 10k+ live items, cross-history analytics,
-or low-latency queries across archived logs. It should not replace markdown as
-the canonical store without that pressure.
+```powershell
+node ai_studio/taskboard/cli.mjs archive seal --name <batch-name> --json
+node ai_studio/taskboard/cli.mjs show T0001 --archive --json
+node ai_studio/taskboard/cli.mjs list --archive --json
+node ai_studio/taskboard/cli.mjs reopen T0001 --status todo --log "why" --json
+```
 
-Closed task bodies are not working knowledge. A guarded close first moves the
-Markdown file to ignored `archive/pending/<epic>/`. Periodic `archive seal`
-writes one deterministic STORE-mode ZIP, reopens it, verifies every byte and
-CRC, atomically publishes it, and only then deletes loose sources. Existing ZIP
-batches are never overwritten or rebuilt. Their entry names are the only
-archive index; `show --archive` returns only the requested body. Humans can open
-the ZIP directly in Explorer.
+- A sealed ZIP is never changed. `.counters.json` keeps ids unique after files leave.
+- Normal reads and repository search skip the archive. Open one archived task only
+  for linked evidence, a regression or the lead's request.
+- `reopen` keeps the id and defaults to `backlog`. A sealed copy stays in its ZIP;
+  the new file names the batch in `reopened_from`. Two pending copies or a broken
+  `reopened_from` chain are errors to fix by hand.
 
-## Minimal Context
+## Code
 
-For substantial work: `node ai_studio/taskboard/cli.mjs context --json` -> an
-explicitly scoped `list` query or `show <id>` -> needed evidence files ->
-`games/<game-id>/` only for game-specific work -> one matching skill. The
-default context payload is capped at five body-free task rows; only
-`show` returns a task body.
+`store.mjs` owns the files, rules and validation; `stores.mjs` selects Studio and
+game stores; `archive.mjs` the ZIP batches; `cli.mjs` the commands; `api.mjs` only
+the HTTP side. Other code calls `store.mjs` or `stores.mjs`, never `api.mjs`.
 
-Search current scope only. `.rgignore` excludes pending and sealed Taskboard
-history. Avoid explicit archive lookup, P3 ideas, broad design, and build
-artifacts unless linked.
-
-## Done And Validation
-
-A new task transition to `done` is guarded by the closure contract
-in `task-store-reference.md`, then waits under ignored
-`archive/pending/` until the next seal. Existing `done` history is
-grandfathered.
-Use the guide for lifecycle, evidence, CLI options, and canonical log formats.
-
-Taskboard validation checks task-store structure only.
+The board page is `/taskboard/` on the Studio site
+([studio_shell](../studio_shell/README.md)).

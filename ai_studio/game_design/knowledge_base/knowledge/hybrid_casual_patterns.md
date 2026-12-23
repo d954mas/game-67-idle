@@ -22,8 +22,7 @@ game. Source evidence: `ai_studio/game_design/knowledge_base/sources/voodoo_new_
    (2026 example: loop/conveyor Sort Puzzle, popularized by Pixel Flow!; VOODOO's
    Marble Sort! twist = marbles are thrown so they bounce/mix.)
 3. Learn-in-seconds first screen; add depth later (tighter spaces, new mechanics,
-   chaotic layouts). Pairs with [Iteration Scope](iteration_scope.md) and the
-   first-screen scope discipline in `AGENTS.md`.
+   chaotic layouts). Pairs with [Iteration Scope](iteration_scope.md).
 4. Plan to scale one proven formula across themes, not one-off novelties.
 
 ## Monetization shape (when a project targets ads/IAP)

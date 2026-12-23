@@ -1,49 +1,33 @@
 # Templates
 
-Reusable game starting points live here as `templates/<template-id>/`.
+Starting points for games live in `templates/<template-id>/`. There is one,
+`template`: a runnable game with an empty screen. How to create a game, and when to
+start from an existing one instead: [games/README.md](../games/README.md).
 
-- `template`: the default blank foundation; no gameplay, HUD, or sample world.
+## What a template is
 
-Shared features are tested separately in `ai_studio/feature_testing/`. They do
-not add test fixtures, sample content, or dependencies to the starter.
+- `template.json` is its identity. `games/new_game.mjs --template <id>` and the
+  Studio find templates by scanning for it; there is no registry.
+- `game-dependencies.json` names only the shared modules the template really
+  compiles, with their exact versions. Creation turns it into the game's
+  `dependencies.json`. A module whose `feature.json`
+  has the status `specified` cannot be listed.
+- A new game is a copy. Later template edits do not change existing games.
 
-The architecture and acceptance contract is [TEMPLATE.md](TEMPLATE.md).
+## What the starter may contain
 
-There can be multiple templates. Give each usable template a `template.json` so
-AI Studio surfaces and `games/new_game.mjs --template <template-id>` can find it
-by scanning `templates/<template-id>`.
-Each template also owns `game-dependencies.json`, the explicit engine/feature
-seed used to create exact game-owned dependency records.
-Reusable templates are maintained directly in their folders; the Studio scans
-their `template.json` manifests without a registration step.
+An application lifecycle, an input boundary, game-owned state with save and load, a
+pack and build path, and places for logic and presentation. No sample gameplay,
+currencies, progression, HUD, settings screen or sample world. Structure rules:
+[template/CONVENTIONS.md](template/CONVENTIONS.md).
 
-Creating a game copies the selected template into `games/<game-id>/`. After
-that copy, the game owns its files; later template edits do not automatically
-change existing games.
+A mature shared module is not a reason to install it in the starter. Examples to copy
+and tests of shared modules live in
+[feature_testing](../ai_studio/feature_testing/README.md); removing a module from the
+starter must not remove its tests there.
 
-New games can be created from a template as either public/tracked or private:
+## Proof of a change
 
-```powershell
-node games/new_game.mjs --id <game-id> --template <template-id> --visibility public
-node games/new_game.mjs --id <game-id> --template <template-id> --visibility private
-```
-
-Use `--visibility public` for a tracked game with parent Taskboard and generated
-VS Code entries. Use `--visibility private` for a nested private repository
-under `games/private/<game-id>/`; that ignored path keeps game-local taskboard,
-evidence, and workspace state inside the game.
-
-The template includes a `design/` scaffold with `concept.md`, `gdd.md`,
-`knowledge/`, and starter structured data. It also includes a game-owned
-`.ai_studio/` scaffold with `workspace.json`, `taskboard/items/`
-and `evidence/`. A new game gets its private GDD,
-knowledge base, local task/evidence roots, and asset workspace contract
-by copying this template.
-
-Feature ownership rules live in `features/README.md`. Reusable `*-core` modules
-compile in place from `features/`; template-owned feature implementations copy
-with the template and become game-owned. Follow each module's `INSTALL.md`
-rather than assuming every feature is copied.
-
-`.vscode/tasks.json` and `.vscode/launch.json` are generated from scanned public
-template and game folders.
+Run `node tools/game.mjs test --template-proof` in `templates/template`, then launch
+it and take a screenshot: the expected picture is one uniform colour, with no
+entities, HUD or menus.

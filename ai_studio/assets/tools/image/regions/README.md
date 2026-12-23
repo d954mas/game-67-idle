@@ -33,9 +33,8 @@ Each region contains:
   include key background around the component, not hug the visible edge.
 - `area_px`: foreground pixel count used to filter noise.
 
-In the site flow, this runs after `../bg_fix/normalize_background.py`. The
-site then lets the user add/delete rects and writes reviewed rect JSON under
-`tmp/`.
+Run it after `../bg_fix/normalize_background.py`, correct the rects by hand if needed,
+then cut with `../slice/`.
 
 This tool only finds initial rects. It does not decide asset names, licenses,
 provenance, storage, alpha cleanup, or game-engine import policy.

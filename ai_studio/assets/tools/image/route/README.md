@@ -10,24 +10,20 @@ gradient.
 Route to dual-plate when `soft_score >= 0.11` OR `depth90 >= 14px` (the OR catches
 a thin-but-deep glow ring). CPU + numpy/scipy only; no ML.
 
-## Что и когда (alpha routing, lead-ratified)
+## Which method
 
-This module's own discriminator only decides **key_matte vs dual_plate** for a
-flat-key source (UNCHANGED). The wider set of alpha tools
-routes as below (alpha bench 2026-07-07, lead-ratified). Pick the earliest row
-whose condition matches:
+The lead approved this table from a side-by-side test. Take the first row that fits:
 
 | Case | Method | Cost / venv | Notes |
 | --- | --- | --- | --- |
 | Hard edge on a flat key | `key_matte` (`../alpha_matte/`) | ~0.3s CPU, shared venv | Crisp opaque sprites; exact color. Also the DEFAULT for FLAT magenta. |
-| Glow / soft bloom on a key | **`corridorkey` FIRST** (`../corridorkey/`), `vitmatte` second | ~15s GPU / ~1-3s GPU | CorridorKey despills natively (lead's eye ruling on glow-wings); ViTMatte wins raw alpha but leaves more residual tint. |
+| Glow / soft bloom on a key | **`corridorkey` FIRST** (`../corridorkey/`), `vitmatte` second | ~15s GPU / ~1-3s GPU | The lead preferred CorridorKey by eye: it removes the key tint. ViTMatte has the better raw alpha but leaves more tint. |
 | Thin detail (spider-web / mesh / fur / hair) on a key | `vitmatte` + despill (`../vitmatte_matte/`) | ~1-3s GPU, OWN venv | ~2x more accurate than CorridorKey on strand-level structure. Green/magenta key. |
 | Arbitrary / unknown background, NO key | `birefnet` (`../birefnet_cutout/`) | ~10-30s CPU, shared venv | MIT; weak on flat line-art (SOD training distribution is photographic). |
 | Translucent uniform interior (ghost / glass) | **dual-plate ONLY** (`../alpha_dualplate/`) | 2 generations at the GENERATION stage | Fractional alpha is unrecoverable from one plate — needs a white+black pair; this CHANGES the art (re-generation), not a post cut. |
 
-Verdicts: alpha bench 2026-07-07, lead-ratified. Evidence: YandexDisk
-`gamedev/ai_studio/alpha_bench_2026-07-07`. `corridorkey`/`vitmatte`/`birefnet`
-are separate commands — this router never yields them; it only emits `key_matte` or `dual_plate`.
+`corridorkey`, `vitmatte` and `birefnet` are separate commands: the router itself only
+answers `key_matte` or `dual_plate`.
 
 ## Entry
 

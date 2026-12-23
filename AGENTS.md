@@ -44,11 +44,10 @@ other sessions by hand: `ai_studio/runtime_automation/README.md#a-session-of-you
 
 `node tools/game.mjs test --only <ctest-name>` runs one test while you edit.
 
-Fast local feedback is a priority. Use incremental builds, local preview and
-the smallest relevant test selection while editing. Run owner checks when the
-change is ready; reserve complete Studio and release proof for their CI/release
-boundaries. Do not repeat whole-Studio, all-tier or packaging checks after each
-game edit. Preview output is not freshness, capture or release evidence.
+While editing, run the smallest relevant test; run the owner's checks when the
+change is ready. Whole-Studio, all-tier and packaging checks belong to CI and
+release, not to every game edit. Preview output is not freshness, capture or
+release evidence.
 
 `studio.mjs verify` runs queue per machine and may wait minutes for another
 session, so start it in the background. Pass several domains to one run
@@ -65,7 +64,7 @@ belong in the owning `ai_studio/` module; do not add new root-level compatibilit
 paths.
 
 Mechanical gates and the advisory boundary are summarized in
-`ai_studio/core_harness/workflow/README.md#enforcement-boundary`.
+`ai_studio/core_harness/README.md#enforcement-boundary`.
 
 ## Agent Roles
 
@@ -85,11 +84,13 @@ while scope remains in this repository.
 Review budget follows risk: mechanical documentation, moves, and obvious edits
 need no independent reviewer; normal logic gets one; security, concurrency, and
 release work gets two independent reviewers. Repeat review only after a
-high-risk finding or contract change.
+high-risk finding or contract change. A review packet is adversarial: assume the
+change is wrong and look for bugs, regressions and missing checks. Reviewers get
+the files and the evidence, never each other's conclusions.
+
+Never poll agent lists or status; wait for the completion notice.
 
 ## Current Game
-
-Current game context lives under `games/<game-id>/`.
 
 When the task is about a specific game, use the game id the user names or the task
 makes clear; otherwise ask. Do not store game lore,
@@ -128,6 +129,15 @@ heads; source working-tree changes are intentionally not transferred.
   substitutes or custom 2D HUD shaders. A new game starts from the closest
   existing one (`games/README.md`).
 - Game/world/UI logic is Y-up; convert Y-down input/platform data only at boundaries.
+
+### Saves
+
+- Change `state/*.schema.json`, never the generated C: the build regenerates it.
+- Write a migration only for a game with real players
+  (`games/README.md#games-with-real-players`); for the others reset old saves.
+- Change what a player owns only through the module's functions, never in the
+  saved state. Contract: `features/game-state/references/contract.md`; items:
+  `features/items-core/README.md`.
 
 ### Performance
 
@@ -298,14 +308,10 @@ the knowledge belongs in `games/<game-id>/design/knowledge/` or the owning
 
 ## Context Routing
 
-- Workflow and commands: `ai_studio/README.md`.
-- Task/status state: `ai_studio/taskboard/README.md` and the taskboard.
-- AI Studio architecture: `ai_studio/README.md`, `ai_studio/tree.json`, and
+- `studio.mjs verify` and the map of Studio modules: `ai_studio/README.md`.
+- Taskboard commands and rules: `ai_studio/taskboard/README.md`.
+- Who owns a folder: `ai_studio/tree.json`; its rules:
   `ai_studio/architecture_map/README.md`.
-- Templates, games, and features: `templates/README.md`, `games/README.md`,
-  and `features/README.md`.
-- Shared reusable game-development knowledge: `ai_studio/game_design/knowledge_base/README.md`.
-- Game-specific design knowledge and GDDs:
-  `games/<game-id>/design/README.md`.
-- Detailed engine, workflow, validation, subagent, asset, and release procedures:
-  load the matching `ai_studio/` module, doc, or skill only when the task needs it.
+- Creating, deriving or freezing a game: `games/README.md`; the blank starter:
+  `templates/README.md`; shared modules: `features/README.md`.
+- Reusable game-design knowledge: `ai_studio/game_design/knowledge_base/README.md`.

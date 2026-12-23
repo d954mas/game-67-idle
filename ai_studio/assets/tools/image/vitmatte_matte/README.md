@@ -1,29 +1,13 @@
 # image/vitmatte_matte — ViTMatte alpha matting on a flat-key plate (path 4)
 
-Niche (lead-ratified, alpha-methods-portfolio bench 2026-07-07): **тонкое** --
-spider-web / mesh / fur / hair-strand detail on a flat-key plate, where
-`alpha_matte`'s bounded key-distance band and CorridorKey's screen-unmix both
-under-resolve strand-level structure (alpha ~2x more accurate than
-CorridorKey there). **Second priority on glow/soft-bloom** on a flat key:
-CorridorKey is first there (native despill, only spill-tested method); ViTMatte
-still wins the raw alpha error on glow, but after despill CorridorKey's result
-carries less residual background tint -- the lead's own eye ruling on the
-glow-wings comparison, so route glow to CorridorKey first and to this tool
-only as the fallback / when CorridorKey's stack (own CUDA venv, CC-BY-NC-SA-4.0
-asset carve-out) isn't available.
-
-Not for: opaque art / flat-key holes (`../alpha_matte/` is cheaper and
-deterministic there), translucent uniform partial alpha like ghost/glass
-(mathematically unrecoverable from one plate -- `../alpha_dualplate/`), or an
-arbitrary/unknown real background with no flat plate at all (`../birefnet_cutout/`
-is the reviewed path there; MIT, weak on line-art/soft-glow). This tool's own
-`build_mask_seeded_trimap` busy-bg fallback is unsolved in the bench (GT-trimap
-ceiling only 7.39 aMAE) -- treat it as a last resort, not a production path.
+For thin detail on a flat-key plate: spider web, mesh, fur, hair strands. Its alpha
+there is about twice as accurate as CorridorKey's. On glow and soft bloom it comes
+second: its raw alpha is better, but CorridorKey leaves less background tint. Every
+other case: `../route/README.md`.
 
 ## Auto-trimap
 
-Works from a flat chroma plate with ZERO manual annotation, using the SAME
-protocol the canvas conveyor already keys against (MAGENTA / GREEN): chroma
+Works from a flat magenta or green plate without manual annotation, by chroma
 distance to the known key colour. Distance below `T1=70` -> sure background;
 distance above `T2=150` (then eroded) -> sure foreground; the remaining band,
 dilated 7px -> unknown (fed to the model as the trimap's grey region). `T1`/
@@ -97,15 +81,16 @@ first run, not at setup time.
   ```
   .venv/Scripts/python.exe -m unittest ai_studio.assets.tools.image.vitmatte_matte.matte_math_test
   ```
-- `vitmatte_smoke.py` -- LIVE, this tool's own venv, real GPU + real model
-  download:
+- `vitmatte_smoke.py`: runs the real model on the GPU, by hand, in this tool's own
+  environment. Its plate in `tmp/alpha_bench/` is not in the repository; put it there
+  first.
   ```
   ai_studio/assets/tools/image/vitmatte_matte/.venv/Scripts/python.exe ai_studio/assets/tools/image/vitmatte_matte/vitmatte_smoke.py
   ```
 
 ## License
 
-**ALLOW-WITH-CONDITIONS** (recorded on the taskboard; re-verify before any
+**ALLOW-WITH-CONDITIONS** (re-verify before any
 change to the allowed checkpoint or a commercial ship decision):
 
 - Code: `hustvl/ViTMatte` is MIT licensed.
@@ -125,13 +110,12 @@ Conditions this tool enforces / assumes:
 - `vitmatte_matte.py` **allowlists** `hustvl/vitmatte-base-composition-1k` as
   the only permitted checkpoint; pointing it at any other model raises a loud
   license-scope error instead of silently running.
-- This is the **second-priority** engine (CorridorKey first on glow; see
-  Niche above) -- not the sole path, so exposure is bounded.
-- **Commercial use of OUTPUTS: RATIFIED by the lead (2026-07-07, T0335).**
+- This is the **second-priority** engine (CorridorKey first on glow) -- not the sole path, so exposure is bounded.
+- **Commercial use of OUTPUTS: approved by the lead.**
   Mattes cut from the studio's own art may ship in commercial games. Rationale:
   the lead never signed Adobe's dataset agreement (its noncommercial term binds
   the researchers who downloaded the dataset), the outputs contain no pixel of
   Adobe's images, and the weights themselves are never redistributed. The
-  ratification covers exactly this local, non-redistributing use — selling or
+  approval covers exactly this local, non-redistributing use — selling or
   hosting the MODEL (or a paid inference API on it) stays out of scope, and the
   LOCAL-ONLY / allowlist conditions above remain mandatory.

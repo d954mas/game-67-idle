@@ -9,13 +9,10 @@ belong in the caller module.
 ## Modules
 
 - `atomic_io.py` — atomic text/JSON/file/image writes (tmp file + `replace`).
-- `color.py` (T0254) — the one shared color primitive: `key_distance` (Chebyshev
-  color-distance-to-key, vectorized numpy), `parse_hex`/`format_hex` (`#rrggbb`),
-  `estimate_border_key` (mode-of-opaque-border key auto-detect), `split_alpha`/
-  `merge_alpha` (RGB-only processing that must leave alpha byte-identical).
-  Consolidated from >=5 independent copies across alpha_matte/bg_fix/regions/
-  route that had drifted (two different distance metrics, mode vs median border
-  estimation) -- import from here instead of re-deriving any of these.
+- `color.py` — the one shared colour primitive: `key_distance` (Chebyshev distance to
+  the key), `parse_hex`/`format_hex` (`#rrggbb`), `estimate_border_key` (the most common
+  opaque border colour), `split_alpha`/`merge_alpha` (RGB-only work that leaves alpha
+  byte-identical). Import it instead of writing another one.
 
 ## Tests
 

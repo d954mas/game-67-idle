@@ -1,6 +1,6 @@
 # Post-cutout asset quality gate
 
-`asset_quality_gate.py` is the deterministic T0317 gate for prepared RGBA
+`asset_quality_gate.py` is a deterministic check of prepared RGBA
 cutouts. It runs after matte/cutout work and before an asset is accepted or
 promoted. It emits one `PASS|FAIL` line and a machine-readable report. Failed
 evaluations also emit a small PNG crop around the problem area; passing assets
@@ -62,13 +62,6 @@ the evaluator input without inventing values:
 }
 ```
 
-The committed example values separate both the synthetic contract corpus and
-the archived VibeJam calibration corpus described by
-`fixtures/jam_corpus/manifest.json`. Tests load the exact assets from the closed
-`rb-dark-rpg-vibejam1-2026-07-05` ancestor tag instead of duplicating its
-project-internal binaries in the current tree. The manifest freezes provenance
-paths, source blob ids, SHA-256 values, and intended dimensions; tests verify
-both hashes before evaluation. The metric ratio limits remain identical to the
-committed example. The known green-spill failure is rejected for both
-`key_spill` and `edge_halo`, while the neighboring city-style-v2 accepted Black
-Sun prop remains clean. No formula or metric-limit relaxation was needed.
+The example values in `../../../style_lock/style_lock.example.json` separate the synthetic
+test images and the archived game art listed in `fixtures/jam_corpus/manifest.json`. The
+tests read that art from the git tag named in the manifest and check its hashes first.

@@ -38,8 +38,8 @@ class HueShiftImageTest(unittest.TestCase):
     """File/Image-level shim: the magenta<->green round trip the corridorkey op relies on."""
 
     def test_round_trip_magenta_bg_to_green_and_back_bounded_drift(self) -> None:
-        # A magenta-keyed sheet with a dark-ish subject blob (value-preserving hue rotation
-        # must keep dark colors dark — see research_corridorkey_magenta_2026-07-05.md).
+        # A magenta-keyed sheet with a dark-ish subject blob: the value-preserving hue rotation
+        # must keep dark colors dark.
         width, height = 40, 30
         original = Image.new("RGB", (width, height), (255, 0, 255))
         ImageDraw.Draw(original).rectangle([10, 8, 28, 20], fill=(30, 90, 160))

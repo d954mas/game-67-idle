@@ -1,113 +1,29 @@
-# src/features — конвенция фич в шаблоне
+# Copyable feature references
 
-Игра = набор фич. Здесь описано, как фича устроена ВНУТРИ этого шаблона/игры.
-Библиотечный контракт переиспользуемых фич — в корневом `features/README.md`
-(там же решающее правило модуль/фича-указатель/игровой код, §T0337).
+Two features here exist to be copied into a game and then owned by it:
 
-- `settings/` и `resource_panel/` — фичи-указатели: единственная копия живёт
-  здесь, без библиотечной копии в `features/` (секция «Features (reference
-  implementations live in the template)» корневого `features/README.md`).
-- `items/` — ТЕПЕРЬ игровой уголок, не полная фича: инвариантное ядро
-  (`items.h`, ownership, каталог-лукап, кодогенератор, read-only op-CLI)
-  уехало в корневой in-place модуль `features/items-core/` (потребляется по
-  `../../features/items-core/`, спеллинг include `features/items/items.h`
-  сохранён через include-path — см. `features/items-core/README.md`); здесь
-  остаётся ТОЛЬКО игровая сторона (закрытый список верб `reason_tags.h`
-  теперь в items-core) +
-  `items_bootstrap.c` (только `items_on_new_game` — посев). См.
-  `items/README.md` за HOW этой игры (content/lock/миграция-скелет).
-- `progression/` — ПАПКА УДАЛЕНА ЦЕЛИКОМ. У прогрессии нет игрового
-  C-уголка (нет посева, нет своих верб) — весь код уехал в корневой in-place
-  модуль `features/progression-core/` (см.
-  `features/progression-core/README.md`). Игровая сторона прогрессии — чистые
-  данные (`design/items/tracks.lua`, `state/progression.schema.json`) +
-  демо-композиция `src/ui/demo_hud.c`.
+- [settings](settings/README.md): the settings screen and its saved preferences.
+- [resource_panel](resource_panel/README.md): a counter and bar HUD widget.
 
-## Что такое фича
+Follow each `INSTALL.md`. A game's own copy may change freely; a fix that helps every
+game comes back here. [items](items/README.md) is the consumer's own side of
+`features/items-core`: grants, containers and the catalog build. Modules compiled in
+place, and how to choose between a module, a reference and game code:
+[features/README.md](../../../../../features/README.md).
 
-- Фича = папка `src/features/<id>/` с ОДНИМ публичным хедером `<id>.h`
-  (первая строка-комментарий `// feature-layer: L1|L2`); всё, что НЕ объявлено в
-  `<id>.h`, — `static`, поэтому компилятор физически не даёт залезть в чужие кишки.
-- Все экспортируемые символы с префиксом `<id>_`.
-- Тест «фича или шелл»: «если бы две таких сосуществовали в одной игре, каждая
-  захотела бы свою копию?» → фича. «Решает, какие фичи есть и в каком порядке,
-  или владеет глобальным неймспейсом (тема, кадр, id полей)?» → шелл (L0, живёт
-  вне `features/`).
+## How a copied feature is built
 
-## Слои (включать строго ВНИЗ)
-
-- **L0 шелл** — не фича: `main.c`-кондуктор и фазы `shell/`, `game_features.{c,h}`, `world.h`
-  (заморожен как handle-bag), `ui_runtime`, `theme`, render bootstrap, codegen,
-  persistence toolkit (`game_save` реестр/оркестрация + `game_storage` бэкенд +
-  JSON-хелперы + транзакционный swap + codegen-инструмент), build_packs-каркас,
-  DevAPI-обвязка.
-- **L1 foundation** — дают API, не знают экранов и фич выше (items, dialogue-
-  runtime). (`game-state` — библиотечный codegen/contract-пак, поставляющий
-  L0-toolkit, а не in-game L1-фича.)
-- **L2 surface** — вертикальные слайсы (settings, progression; journal — пример
-  вне шаблона), используют L1 и L0.
-- Кросс-фичевый include — ТОЛЬКО `features/<x>/<x>.h` слоя строго НИЖЕ.
-  L2→L2 запрещено: зависимую-от фичу опускаем в L1, боковое ребро не разрешаем.
-
-## Кадр: явный агрегатор, НЕ hook-таблица
-
-- `game_features.c` — 7 фазовых функций (`init/update/react/record/draw_world/
-  draw_ui/shutdown`), явные вызовы по ОДНОЙ строке на фичу. Никаких hook-таблиц,
-  реестров, шедулера, `__attribute__((constructor))`.
-- Порядок вызовов в `game_features_draw_ui()` = z-order (читается сверху вниз).
-- Новая фича = ОДНА добавленная строка в соответствующий фазовый список; правок
-  в середине файла нет (критерий бесконфликтности параллельных агентов).
-
-## Навигация: показ решает ИГРА
-
-- Фича экспортирует только API: `<id>_open()/<id>_close()/<id>_is_open()/
-  <id>_draw_ui()`. Фича НЕ регистрируется ни в каком наве/UI-композиции сама.
-- Форму и состав нава строит игра (композиционный слой) — код игры, не фичи.
-  bottom_nav как код НЕ строится (это «просто набор кнопок») — правило вместо кода.
-- Виджет-фичи получают entries/config ОТ игры (пример-принцип: resource_panel
-  (появится в И3) — entries с геттерами от игры).
-
-## Стейт
-
-- Транзиентный стейт — `static` внутри фичи + аксессоры. НОВЫХ полей в `World`
-  НЕ добавлять (handle-bag заморожен).
-- Персистентный стейт — сейв-фрагмент через реестр `GameSaveFragment`: своя
-  `<id>_state_t`, свои `to_json/from_json/reset` (генератор `--fragment <id>`
-  для крупных, руками над хелперами для мелких), версия+миграции ЛОКАЛЬНЫ фиче.
-  Идентичность фрагмента = имя JSON-ключа (числовых id-диапазонов нет).
-  Фрагмент регистрируется ОДНОЙ строкой в шелле (`shell/shell_boot.c`, ср. `register_saves()`
-  `game_save_register_fragment(&<id>_state_fragment)`) — это легальный include
-  ВНИЗ к L0-persistence-toolkit (напр. items → `game_save_register_fragment`).
-- Кросс-фичевый доступ к стейту — только через API владельца, не через чужой
-  под-объект.
-
-## Ассеты (декларативная модель)
-
-- Фичи НИКОГДА не пишут в паки. `build_packs.c` — 100% код игры.
-- Фича ДЕКЛАРИРУЕТ потребности арта: `art_needs {slot, kind, hint}` в
-  `feature.json` + рецепт в README. Код фичи берёт арт ТОЛЬКО как хендлы в
-  конфиге (`<id>_init/<id>_config`), с graceful-фолбэком без арта.
-- Рецепт подключения арта: скопировать пример/свои ассеты в `assets/` игры с
-  тегом `feature=<id>` → добавить строки в свой `build_packs.c` → передать
-  хендлы в `<id>_init/config`.
-- Example-ассеты фичи живут в библиотечной копии `features/<id>/assets/`
-  (с license + provenance).
-
-## Кастомизация (три ступени)
-
-1. Конфиг — без правок кода (рескин, entries, хендлы арта).
-2. Правка своей копии — под нужное поведение.
-3. Промоут обобщаемого улучшения в `features/` ДО закрытия игры.
-
-Copy-then-own: игры = fixtures, багфиксы НЕ текут назад автоматически;
-дисциплина одна — обобщаемое промоутить вверх.
-
-## Чек-лист новой фичи
-
-- [ ] папка `src/features/<id>/`, один публичный `<id>.h` (`// feature-layer: L1|L2`)
-- [ ] все экспортируемые символы `<id>_*`, остальное `static`
-- [ ] include только вниз по слоям
-- [ ] проводка = по строке на фичу в нужных фазах `game_features.c`
-- [ ] нав/показ — через `open/close/is_open`, саморегистрации нет
-- [ ] стейт: транзиент = static+аксессоры (не в World); персист = фрагмент
-- [ ] арт: `art_needs` в feature.json + хендлы-в-конфиге + graceful-фолбэк
+- One folder, one public header `<id>.h`; everything else is `static`, and every
+  exported symbol starts with `<id>_`.
+- The header's first line names the layer: `// feature-layer: L1` offers an API and
+  knows no screens; `L2` is a screen or widget. Include only a lower layer and the
+  shell, never another `L2` feature.
+- The game calls the feature from the phases in `game_features.c`, one line per
+  feature, with no registry or hook table. The order of calls in
+  `game_features_draw_ui` is the drawing order.
+- The game decides when a feature shows: the feature offers `open`, `close` and
+  `is_open` and never adds itself to navigation.
+- Saved state is the feature's own fragment, registered once in
+  `src/shell/shell_boot.c`. Another feature reads it through the owner's functions.
+- A feature never writes to a pack. It takes art as handles from the game, and works
+  without them.

@@ -9,4 +9,4 @@ The two roles are the same as Claude's in `.claude/agents/`; change them togethe
 For search and ordinary work use the built-in `explorer` and `worker`.
 
 When and how to delegate: `AGENTS.md`, "Agent Roles". What is enforced and what is
-advice: `ai_studio/core_harness/workflow/README.md#enforcement-boundary`.
+advice: `ai_studio/core_harness/README.md#enforcement-boundary`.

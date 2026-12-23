@@ -73,12 +73,16 @@ node ai_studio/assets/gallery/serve_gallery.mjs --gallery tmp/lib-gallery --lib 
 node ai_studio/assets/previews/render_library_previews.mjs --pack <pack>
 ```
 
-Promotion and reuse:
+Promotion and reuse; both are a dry run without `--apply`:
 
 ```powershell
-node ai_studio/assets/gallery/promote.mjs --manifest <review-manifest.json> --ids <ids> --source <source> --license <license>
+node ai_studio/assets/gallery/promote.mjs --manifest <review-manifest.json> --ids <ids> --source <source> --license <license> --origin <mine|ai|sourced>
 node ai_studio/assets/gallery/pull.mjs --ids <asset-ids> --to <game>/assets
 ```
+
+`pull.mjs` puts a publishable asset under the game's `packs/` and any other under
+`restricted/packs/`. Promote only when the license and provenance are clear:
+`../licenses/README.md` lists the metadata.
 
 ## Ownership
 

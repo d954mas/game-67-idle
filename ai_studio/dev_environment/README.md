@@ -35,7 +35,7 @@ explicit specialist environments, never fallback candidates.
 
 This module owns generated local IDE wiring, not game/template creation and not
 runtime automation. Its current public command regenerates VS Code tasks and
-launch configs from explicit public template and game registries:
+launch configs from the public template and game folders it finds:
 
 ```powershell
 node ai_studio/dev_environment/vscode_projects.mjs

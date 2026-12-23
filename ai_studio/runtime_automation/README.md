@@ -127,38 +127,31 @@ with running_game(exe=exe, cwd=game_root) as game:      # devapi_client.py; empt
 - Key names are upper case: `ESCAPE`, `ENTER`, `ARROW_LEFT`, `A`.
 - `input.click` and `input.move` are the mouse. A drag is `input.gesture`, a finger.
 - `time.wait` works while time runs; in manual mode step with `time.step`.
+- A window opened from an agent shell never comes to the front, and with vsync it
+  draws about six frames a second. Pass `extra_args=["--no-vsync"]`.
+- For the same picture twice, launch with `--time-manual`: taking manual time over
+  DevAPI is too late, because real frames have already run. Loading takes a varying
+  number of steps, so step on to one fixed total before the shot.
+- `with game.rendering_off():` makes `game.fast_forward(frames)` much faster. No UI
+  element exists while drawing is off; let a few drawn frames pass before a click or a
+  picture.
 
 ## Fast web preview
 
-Use web preview for browser-specific work; ordinary gameplay iteration should
-use the game's documented native path. Run web preview from the Studio root
-with a canonical catalog game ID:
+For a browser question only; ordinary work uses the PC build. From the Studio root:
 
 ```powershell
 node ai_studio/runtime_automation/preview_game.mjs --game <game-id> --preset wasm-devapi-debug
 ```
 
-Use `wasm-debug` when DevAPI is unnecessary. The adapter uses the game's exported
-build-plan API, preserving its own build steps and artifact layout. Catalog and
-physical-path checks run before importing the game builder. Unsupported builder
-APIs fail explicitly. Plans were checked across eleven catalog games and three
-local derivative checkouts; the CLI selects canonical catalog mounts.
+Use `wasm-debug` when DevAPI is not needed. In the template and the feature consumer
+`node tools/build_web.mjs --preset wasm-debug --preview` does the same from the game's
+folder. Keep the local server running and refresh after an incremental build.
 
-Preview skips the full source-tree fingerprints before and after compilation.
-It clears the compiled fingerprint, removes an older proof record before the
-build and writes `ai_studio.runtime_build.preview.v1` with `proof: "none"`.
-Only debug presets accept this mode. Release packaging rejects this record;
-native capture and formal release checks retain their source freshness checks.
-The next ordinary build restores proof generation in the same build directory.
-
-Keep the game's local server running and refresh after incremental builds.
-Run only tests for the changed contract while editing. Use ordinary builds and
-the owning module's checks at integration, capture or release boundaries; the
-complete Studio gate belongs at CI/acceptance boundaries. Preview build time
-still includes actual CMake/compiler work and varies with changed inputs.
-
-The current starter and shared feature consumer also accept
-`node tools/build_web.mjs --preset wasm-debug --preview` from their own roots.
+The preview uses the game's own build plan and skips the source fingerprints before
+and after compilation. It writes `ai_studio.runtime_build.preview.v1` with
+`proof: "none"`; release packaging rejects that record. Only debug presets accept
+this mode. The next ordinary build in the same folder makes the proof again.
 
 ## Video
 

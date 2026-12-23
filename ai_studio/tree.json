@@ -31,7 +31,7 @@
             "owner": "Template Lead",
             "description": "Reusable game starting points with each template mapped separately.",
             "entry": "templates/README.md",
-            "contract": "templates/TEMPLATE.md",
+            "contract": "templates/README.md",
             "verifyDomain": "template-release",
             "coverage": "direct-files",
             "children": [
@@ -581,23 +581,11 @@
         "kind": "module",
         "path": "ai_studio/core_harness",
         "owner": "Harness Lead",
-        "description": "Shared agent workflow, validation, profiling, and reusable harness utilities.",
+        "description": "Mechanical gates, agent surfaces, validation, profiling, and reusable harness utilities.",
         "entry": "ai_studio/core_harness/README.md",
         "verifyDomain": "harness",
         "coverage": "subtree",
         "children": [
-          {
-            "id": "workflow",
-            "title": "Workflow",
-            "kind": "module",
-            "path": "ai_studio/core_harness/workflow",
-            "owner": "Workflow Owner",
-            "description": "Enforcement labels, proof routes, and shared workflow policy.",
-            "entry": "ai_studio/core_harness/workflow/README.md",
-            "contract": "ai_studio/core_harness/workflow/README.md",
-            "verifyDomain": "harness",
-            "coverage": "subtree"
-          },
           {
             "id": "agent-surfaces",
             "title": "Agent surfaces",

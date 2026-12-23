@@ -1,4 +1,4 @@
-﻿# License System
+# License System
 
 The license system protects the public git repository from private, paid,
 unknown-license, or non-redistributable asset binaries, and keeps enough
@@ -6,58 +6,58 @@ metadata to generate credits/notices later.
 
 ## Decision Rule
 
-Every asset source uses the same publishability split:
+Accept an asset only when its license settles commercial use, modification,
+redistribution, attribution and publishing in a public repository. Being able to
+download a file is not permission to ship it.
 
-- publishable assets: binaries may live under `assets/source/`,
-  `assets/previews/`, or other committed asset folders when metadata proves
-  redistribution is allowed;
-- restricted assets: binaries must live under gitignored `assets/restricted/`;
-  only metadata, license notes, and reconstruction/source notes are committed.
+- **Publishable** (CC0, OFL and the other open licenses in `registry.mjs`): the
+  binary may be committed when its metadata proves redistribution is allowed.
+- **Restricted** (paid, private, unknown and, by default, custom): the binary stays
+  under a gitignored `assets/restricted/`. Only metadata, license notes and
+  reconstruction notes are committed. Build code uses the local path only when the
+  file exists, because a fresh checkout does not have it.
 
-Unknown and custom licenses are restricted by default. A custom license becomes
-publishable only with an explicit `publish: true`, `redistribution_allowed:
-true`, `commercial_use: true`, `modification_allowed: true`, and license
-evidence (`license_url` or `license_file`). Paid/private/non-redistributable
-licenses stay restricted even if a caller accidentally asks for publish.
-`license_url` is only for absolute HTTP(S) URLs. Repository-local evidence uses
-`license_file`; the integrity core confines that path to the repository and
-requires an existing tracked file or an explicit same-change `evidence_files`
-declaration in the tracked binary inventory.
+`AGENTS.md` ("Art and assets") holds the one exception, a private game's
+`assets/PURCHASED_EXPORTS.md`. That grant does not make the source pack
+redistributable, and it does not let a public-license tool promote it.
 
-Publishable licenses can still require attribution or notices. Missing
-attribution/notice metadata is release debt, not a development blocker:
+A custom license becomes publishable only with `publish: true`,
+`redistribution_allowed: true`, `commercial_use: true`, `modification_allowed: true`
+and license evidence (`license_url` or `license_file`). A paid, private or
+non-redistributable license stays restricted even when a caller asks to publish.
+`license_url` is an absolute HTTP(S) URL. Evidence inside the repository goes into
+`license_file`; the integrity core confines that path to the repository and requires
+a tracked file or an `evidence_files` entry in the tracked binary inventory.
 
-- CC-BY assets require `credit_text` or author/credit plus `source_page` before
-  release;
-- OFL/code-style licenses require a license notice before release, not an
-  in-game CC-BY credit;
-- CC0 assets do not require credit, but still keep provenance.
+Missing credit or notice data does not block development, but it blocks a release:
 
-Every manifested asset should preserve:
+- CC-BY needs `credit_text` or an author, plus `source_page`;
+- OFL and code-style licenses need the author or vendor plus the license URL or file,
+  for the third-party notices;
+- CC0 needs no credit, but keeps its provenance.
+
+Every manifested asset keeps:
 
 - `license`, `license_url` or `license_file`, and `license_kind`;
-- `publish`, `redistribution_allowed`, `commercial_use`, and
-  `modification_allowed`;
+- `publish`, `redistribution_allowed`, `commercial_use` and `modification_allowed`;
 - `attribution_required`, `notice_required`, and `credit_text` when needed;
-- `origin`, `source_page`, `author_vendor`, integrity, and source id.
+- `origin`, `source_page`, `author_vendor`, integrity and source id.
 
 ## Scope
 
-The guard checks every git-tracked binary blob in the repository, including
+The guard checks every git-tracked file whose extension is in `BINARY_EXTENSIONS`
+(`../manifests/integrity.mjs`), including
 game/template product assets, AI Studio fonts, generated outputs, and test
 fixtures. It also classifies gitlink boundaries without descending into them.
 It does not scan private libraries for compliance; it prevents restricted or
 unaccounted binaries from entering this public repo.
-
-This folder owns the policy and command surface.
 
 ## Files
 
 - `registry.mjs`: canonical license decision and validation registry.
 - `restricted.mjs`: shared helper surface for publishability, restricted-root
   routing, attribution/notice checks, and binary asset classification.
-- `restricted_assets_guard.mjs`: the single compatible CLI adapter over the
-  Pack Manifest integrity core.
+- `restricted_assets_guard.mjs`: the command over the Pack Manifest integrity core.
 
 ## Commands
 
@@ -76,3 +76,6 @@ small owner-specific report or `--json` for stable machine output. Scope is a
 validated repository-relative inventory/source path; escaping or unmatched
 scopes are setup errors with exit 2. Unknown or malformed CLI arguments also
 fail with exit 2 instead of being ignored.
+
+When it fails, resolve the license or ownership finding. Do not relabel a restricted
+file as public.

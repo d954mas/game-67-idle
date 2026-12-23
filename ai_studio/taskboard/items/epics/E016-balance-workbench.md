@@ -16,8 +16,8 @@ definitions, formulas, bounded level tables, requirements, and focused views in
 modular Lua, then produces a deterministic Workbench and compact typed runtime
 package.
 
-The complete reviewed Items concept with code examples is:
-`features/items-core/docs/items_lua_single_source_concept_2026-07-10.md`.
+The Items authoring contract with code examples is:
+`features/items-core/docs/items_typed_catalog_contract.md`.
 
 ## In scope
 

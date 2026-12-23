@@ -25,22 +25,12 @@ dashboard services unless a concrete repeated need exists, such as shared human
 review, comparable datasets/evals, production telemetry, OTLP integration, or a
 local JSONL workflow that cannot answer an important repeated question.
 
-## Transcript Cost
+## Transcript cost
 
-Every tool result is re-read on every later request, so output volume is a
-recurring charge, not a one-off. A host caps what the model sees, not what a
-command produces: in one measured week 59M Codex tokens were generated and cut
-before anyone read them.
-
-The bytes come from the shell, not from studio commands -- of 196 MB in that
-week, taskboard, `game.mjs`, devapi and the rest of the studio produced 21 MB
-together. Two habits carry the remainder:
-
-- Do not walk a tree by naming it. `rg --files tmp` lists 70k files even though
-  `tmp/` is ignored, because an explicit path overrides ignore rules. Search
-  with a glob and a limit, or list with `git ls-files <dir> | head -50`.
-- Build through `tools/game.mjs`, which keeps compiler chatter out of the
-  transcript. Raw `cmake --build` put 30 MB into it in that same week.
+The rules are in `AGENTS.md`, "Transcript Cost". What they rest on: in one measured
+week 59M Codex tokens were generated and cut before anyone read them, and of 196 MB
+of output the Studio's own commands produced 21 MB. Raw `cmake --build` alone put
+30 MB into it.
 
 Steps cost as well, because each one re-reads the conversation, some 140k tokens in
 the three largest Codex sessions of the week to 2026-12-22. There 738 of 2041 waits
@@ -120,23 +110,12 @@ Escalated approval-review time is reported as coordination time rather than as
 execution time for the command that was waiting for approval.
 The report names the noisiest single command as well as aggregate tool output,
 so broad reads can be replaced with scoped queries.
-Parallel `functions.exec` batches stay labeled as composite calls because their
-shared timing and output cannot be attributed honestly to one nested command.
 
 Show subagent transcript diagnostics:
 
 ```powershell
 node ai_studio/core_harness/profiling/status.mjs --agents
 ```
-
-Verify the single root Studio Python environment before Python-backed gates:
-
-```powershell
-node ai_studio/dev_environment/python_check.mjs
-```
-
-Create or repair that environment through `../../dev_environment/python_setup.mjs`;
-its README owns the required Python 3.12 bootstrap command.
 
 ## Files
 

@@ -1,9 +1,8 @@
-# Style lock
+# Art contract and style lock
 
-Style lock is the game-owned operational contract shared by asset generation
-and technical art checks. A game stores
-its accepted copy at `games/<game-id>/design/style_lock.json` and validates it
-with:
+Two files describe a game's look. `design/art/art_contract.json` is the broad taste
+brief used to judge screenshots. `design/style_lock.json` is the compact contract for
+generating and checking assets, and it points at the brief. Validate the lock with:
 
 ```powershell
 node ai_studio/assets/style_lock/validate.mjs games/<game-id>/design/style_lock.json
@@ -18,14 +17,27 @@ workspace at `games/<id>/design/style_lock.json` or
 `games/private/<id>/design/style_lock.json`, resolves links physically, and
 requires the exemplars and a regular `art_contract_ref` file inside that game's physical design directory.
 
-## Division of responsibility
+## The art contract
 
-`design/art/art_contract.json` remains the broad taste and screenshot-review
-brief: audience, fantasy, materials, camera, UI hierarchy, and yes/no
-references. `design/style_lock.json` is its compact operational twin. It links
-back through `art_contract_ref` and owns only repeatable prompt inputs, accepted
-owned exemplars, background preparation, asset dimensions, and calibrated
-technical-gate thresholds. Do not copy the whole art contract into the lock.
+It has no fixed schema: the validator checks only that the lock's `art_contract_ref`
+names an existing `art_contract.json` inside the game's `design/`. Write what a reviewer
+needs to answer "does this look right for this game?", which a generic readability check
+does not:
+
+- audience, player fantasy and platform;
+- shape language, materials, palette, and the scale of characters, rewards and controls;
+- UI hierarchy and typography, camera, and how the world separates from the background;
+- references that fit and references that do not, each with the reason;
+- what is forbidden, what looks cheap here and what looks expensive.
+
+Judge the art against screenshots and these references, and name the exact mismatch; a
+score alone proves nothing. When the result is unclear, ask the lead.
+
+## The style lock
+
+The lock owns only what must repeat exactly: prompt inputs, accepted owned exemplars,
+background preparation, asset dimensions and technical-gate thresholds. Do not copy the
+contract into it.
 
 `draft` is exploration state. `accepted` means the lead has chosen one shared
 direction for world/sprites and GUI. Pass the lock's `prompt_preamble` and its

@@ -79,6 +79,5 @@ definition returns.
 Verification:
 
 ```powershell
-cmake --build ai_studio/feature_testing/consumer/build/native-debug --target game test_items_fragment test_progression test_template_composition
-ctest --test-dir ai_studio/feature_testing/consumer/build/native-debug -R "items|progression|template_composition" --output-on-failure
+node ai_studio/feature_testing/consumer/tools/game.mjs test --only test_items_fragment --only test_progression --only test_template_composition
 ```

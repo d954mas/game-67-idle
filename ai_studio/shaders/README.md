@@ -68,20 +68,6 @@ trace. [PVRCarbon's Android recorder](https://docs.imgtec.com/tools-manuals/pvrc
 requires an eligible debug app or device configuration; a normal Chrome capture
 is not assumed to work.
 
-## Browser and device tools
-
-The next useful addition is an optional
-[ANGLE translator](https://chromium.googlesource.com/angle/angle/+/HEAD/doc/DevSetup.md)
-check for WebGL shader translation; it requires a separate ANGLE build.
-[Spector.js](https://github.com/BabylonJS/Spector.js) can capture WebGL calls,
-shader sources, and program logs in a real browser. It is the most direct next
-tool for the reported program-link failure. The
-[WebGL Conformance Test Suite](https://github.com/KhronosGroup/WebGL) provides
-broader browser compatibility checks and suits a slower release lane.
-[RenderDoc Android](https://github.com/baldurk/renderdoc/blob/v1.x/docs/how/how_android_capture.rst)
-requires a capturable Android application; it is a separate route for native
-GLES diagnosis. These tools do not emulate a retail PowerVR browser driver.
-
 ## Ownership and validation
 
 This module owns the writing rules, source preparation, offline compiler

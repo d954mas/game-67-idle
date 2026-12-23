@@ -25,8 +25,7 @@ unmapped. `self` maps only the exact path.
 
 Tests, fixtures, generated output, histories, migrations, research notes, and
 implementation helpers belong under their module's coverage. They are not map
-nodes. Settings and the resource panel remain visible product features owned by
-the default template; they do not need separate architecture leaves.
+nodes.
 
 ## Loading and validation
 
@@ -35,9 +34,9 @@ fails on missing or malformed data, absolute or escaping paths, and obsolete
 `parts` or `ref` references.
 
 `validate_map.mjs` compares the map with tracked Git paths. The Studio root and
-the `templates`, `features`, `games`, and `extensions` containers use
+the `templates`, `features` and `games` containers use
 `direct-files`, while their known child modules are mapped explicitly. A new
-top-level Studio module, template, feature pack, game, or extension therefore
+top-level Studio module, template, feature pack or game therefore
 fails strict validation until ownership is decided.
 
 Local private game mounts are excluded before paths enter the report. Untracked

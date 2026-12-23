@@ -1,9 +1,7 @@
 # image/birefnet_cutout — BiRefNet-general neural cutout (arbitrary background)
 
-Niche (bench 2026-07-07, `tmp/alpha_bench/final/metrics_table.md`): a READY
-IMAGE on an arbitrary/unknown background -- no chroma key, no aligned
-white/black plate pair, no trimap. Use this when there is no flat-key source
-and no dual-plate pair to route (`../route/`), only a single photo/render.
+For a ready image on an arbitrary or unknown background: no chroma key and no
+white/black plate pair. When either exists, `../route/README.md` names a better method.
 
 Thin wrapper over rembg's ONNX runtime bridge to the BiRefNet-general
 checkpoint. It does NOT despill or edge-decontaminate (rembg's own
@@ -12,19 +10,11 @@ full hygiene pipeline like `../alpha_matte/`.
 
 ## Explicit weaknesses (do not use this where these apply)
 
-- Soft glow / thin or fine detail: loses to CorridorKey (`../alpha_matte/`'s
-  keyer family) and ViTMatte on the bench's `glow_wings`/`fur_synthetic`
-  fixtures (birefnet aMAE 13.72/5.58 vs vitmatte_auto 1.26/0.63). If a flat-key
-  plate or plate pair is available, prefer those paths instead.
-- Flat monochrome line-art over a busy background: weak. The bench's
-  `char2_busy` fixture (line-art "Demon-orc", CC0, rasterized on a busy photo
-  background) scored birefnet alpha-MAE **9.92** vs isnet's 3.95 on the SAME
-  fixture -- BiRefNet's salient-object-detection training distribution is
-  photographic/rendered natural objects, not vector line art. This is a
-  documented domain nuance for routing, not a bug to chase here.
-- Its ONE clear win in the bench is exactly its niche: `busy_bg_scavenger`
-  (opaque art on a busy background, no line-art), where birefnet was best by
-  both alpha-MAE (0.62) and edge-MAE (5.8).
+- Soft glow and thin detail: loses to CorridorKey and ViTMatte (alpha error 13.72 and
+  5.58 against ViTMatte's 1.26 and 0.63 on the glow and fur test images).
+- Flat monochrome line art over a busy background: alpha error 9.92 against 3.95 for
+  isnet. The model learned from photographic objects, not vector art.
+- Its win is opaque art on a busy background: alpha error 0.62, edge error 5.8.
 
 ## Entry
 
@@ -46,7 +36,7 @@ rembg_version}`.
 
 ## License
 
-Recorded verdict (primary sources, lead-ratified 2026-07-07):
+Recorded verdict, approved by the lead:
 
 - `rembg` (the wrapper package this tool imports) -- **MIT**.
 - The `birefnet-general` session's code AND weights -- **MIT**:
@@ -70,7 +60,7 @@ unmodified by this wrapper -- see `rembg.sessions.base.BaseSession.u2net_home`).
 
 rembg, onnxruntime, Pillow (studio `.venv`; rembg pulls numpy/scipy/pooch/
 scikit-image/pymatting transitively -- only rembg + onnxruntime are pinned as
-top-level per this file's existing philosophy, see `../requirements.txt`).
+top-level in `ai_studio/python/requirements.direct.txt`).
 
 ## Tests
 
@@ -81,17 +71,10 @@ top-level per this file's existing philosophy, see `../requirements.txt`).
   `naive_cutout()` compositing against a stub `predict()`-only session.
   (`.venv/Scripts/python.exe -m unittest
   ai_studio.assets.tools.image.birefnet_cutout.birefnet_cutout_test`).
-- `birefnet_smoke.py` -- LIVE, runs the real model on two bench fixtures
-  (`tmp/alpha_bench/scav_magenta.png` flat-key plate,
-  `tmp/alpha_bench/fixtures/char2_busy.png` the busy-bg line-art fixture).
-  NOT part of `unittest` discovery (no `TestCase`, no `_test.py` suffix) --
-  downloads the model on first run. Run manually:
-  `.venv/Scripts/python.exe ai_studio/assets/tools/image/birefnet_cutout/birefnet_smoke.py`.
+- `birefnet_smoke.py`: runs the real model by hand. Its two images in
+  `tmp/alpha_bench/` are not in the repository; put them there first.
 
-## Bench timings
+## Timings
 
-CPU onnxruntime, native resolution, no resize: 7-9s/image on the T0265 bench
-fixtures (512x704 to ~1400x2000); ~1s/image for the HR variant (see
-`tmp/alpha_bench/final/metrics_table.md`, `timings_rembg.json`,
-`timings_birefnet_hr.json`). First run additionally pays the one-time ~930MB
-model download.
+7-9 s per image on the CPU at native resolution (512x704 to about 1400x2000). The
+first run also downloads the model, about 930 MB.

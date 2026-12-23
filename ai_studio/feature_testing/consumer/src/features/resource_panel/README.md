@@ -106,7 +106,7 @@ atlas and never fails to render for lack of art. `art_needs` in
 (`src/ui/demo_hud.c`) deliberately passes `icon=NULL` (И3 adds no new
 assets).
 
-## Demo idle-income + autosave churn (cross-note, see also `progression/README.md`)
+## Demo idle-income + autosave churn 
 
 The template's demo binding (`src/ui/demo_hud.c`) drives a small idle xp
 income (`DEMO_XP_PER_SEC`, default 8/s) into `items` purse so the hero bar
@@ -117,8 +117,7 @@ income marks the save dirty on every flush (autosave debounces at 2s,
 `cmake/GameCodegen.cmake` `GAME_SAVE_DEBOUNCE_MS`) — a template that visibly "keeps ticking"
 in the background is the INTENDED demo of an idle game, not a bug. A real
 game (or a lead who wants a silent template) can zero `DEMO_XP_PER_SEC` in
-`demo_hud.c`; the bar then sits static at `0/cost` and every acceptance gate
-in §8 still passes (they gate rendering correctness, never the exact number).
+`demo_hud.c`; the bar then sits static at `0/cost`.
 
 ## Customization (three steps)
 
@@ -138,4 +137,4 @@ in §8 still passes (they gate rendering correctness, never the exact number).
 `atlas-region`, per-resource). `build_packs.c` is never touched by this
 feature — art flows in only as `nt_atlas_region_ref_t` handles the game
 passes through `resource_panel_entry_t.icon` (declarative model, see the
-root `src/features/README.md` "Ассеты").
+[feature references](../README.md)).

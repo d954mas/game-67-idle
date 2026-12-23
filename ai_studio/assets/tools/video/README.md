@@ -1,9 +1,11 @@
-# Track B video-animation pipeline
+# Video-animation pipeline
+
+`generate`, `frames` and `run.mjs` need `videoGenRoot`, a local ComfyUI install outside
+the repository; without it only `matte` and `sheet` run.
 
 Turns **(art image + motion text) -> a game-ready spritesheet** by running the
 image through a local video generator, extracting frames, keying alpha, and
-packing a flipbook. This is the generative "Track B" complement to the
-procedural canvas track — it is for *animating* an existing sprite (flap, pulse,
+packing a flipbook. It is for *animating* an existing sprite (flap, pulse,
 bob), not for authoring.
 
 **Experimental + removable by design:** every stage lives in
@@ -52,9 +54,8 @@ node matte/matte.mjs     --run-dir <runDir> --tool corridorkey|key_matte
 
 ## Configuration
 
-Two studio-config keys (committed in `ai_studio/studio.config.json`,
-interpreted by this tool's `_lib.mjs` through the neutral Studio loader; the
-matching environment variable wins):
+Two machine-local keys in the gitignored `ai_studio/studio.config.local.json`; the
+matching environment variable wins:
 
 ```
 "videoGenRoot": "C:/projects/video_gen_experiment"

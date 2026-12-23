@@ -1,15 +1,13 @@
 # Items Workbench
 
-Studio surface for a registered template or game Items catalog. The current
-Workbench shows a compact master table plus bounded Snapshot
-detail, level/cost/provenance rows, selected-series charts, release state,
-diagnostics, dependencies, checked source locations, and built icon previews.
-Semantic preview/apply is delegated to the same T0366 CLI operations used by
-agents; the browser owns no Lua writer. The editor offers only fields whose
-Snapshot provenance matches the selected literal, curve, or override operation.
-Preview state is visibly ephemeral, Apply resubmits the reviewed patch with its
-expected source hash, and session Undo replays only the inverse patch returned
-by the CLI.
+Studio page for a registered template's or game's item catalog: a compact table, one
+item's detail (levels, costs, where each value is written), charts, release state,
+diagnostics and built icons.
+
+Editing goes through the same `items_cli.py` operations agents use; the page writes no
+Lua itself. It offers only fields whose recorded source matches the selected literal,
+curve or override. A preview changes nothing. Apply sends the reviewed patch with the
+source hash it expects, and Undo replays the inverse patch the CLI returned.
 
 ## Boundary
 
@@ -22,19 +20,12 @@ node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_
 node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_cli.py --project-root <game> schema
 ```
 
-`list` supplies compact master rows, `validate` supplies
-Snapshot/requirements/release-receipt diagnostics, and `schema` supplies the
-kinds each declaration space declares. The Workbench reads that declaration
-rather than collecting the kinds its rows happen to carry: a kind declared and
-not used yet is shown, unused, and its authored `label_key` is what labels it. A selected item invokes one
-bounded `detail` composition of inspect/schema/source/dependencies; one selected
-chart field invokes `chart` lazily. The Workbench adapts those
-results to HTTP without a second evaluator or browser-side Items model; it
-never reads `items.json`, the old field schema, or the legacy op-layer, and it
-does not invent a second schema for rendering.
+`list` fills the table, `validate` gives the snapshot, requirement and release-receipt
+diagnostics, and `schema` gives the item kinds with their `label_key`, used or not. A
+selected item makes one `detail` call; a selected chart field makes one `chart` call.
+The page never evaluates the catalog itself and defines no second schema.
 
-Concrete runtime containers are E019 state, not catalog definitions, so this
-surface does not display a catalog container table.
+Containers are saved state, not catalog definitions, so they are not shown.
 
 ## Files
 
@@ -43,8 +34,6 @@ surface does not display a catalog container table.
 - `api.mjs` exposes the focused HTTP routes.
 - `site/` renders the responsive master/detail view with bare ESM and no build
   step.
-- `tests/` covers the Lua route, private mount visibility, receipt status,
-  invalid-source degradation, icon pack parsing, and tool failures.
 
 ## HTTP
 
@@ -70,7 +59,7 @@ surface does not display a catalog container table.
   terminates the evaluator process tree before the API returns HTTP 504.
 
 A folder with no `items.lua.json` is a valid empty state. Invalid Lua or a
-Snapshot failure returns a top-level `content_error` with no JSON fallback.
+Snapshot failure returns a top-level `content_error`.
 Validation incompatibility remains visible through `validate.ok: false`; a
 tool/process failure is the only server error.
 
@@ -99,13 +88,8 @@ and crops every item icon from it into a fixed 34-by-34 backing canvas. Invalid,
 empty, or out-of-page crop rectangles are rejected before metadata reaches the
 browser, so atlas dimensions cannot amplify per-row canvas memory.
 
-The preferred long-term replacement is a native Studio adapter over the
-engine's public atlas reader; the current JS binary reader stays isolated in
-this module.
-
 ## Verify
 
 ```powershell
 node --test ai_studio/assets/items_viewer/tests/api.test.mjs ai_studio/assets/items_viewer/tests/icon_preview.test.mjs ai_studio/assets/items_viewer/tests/ops.test.mjs ai_studio/assets/items_viewer/tests/site_model.test.mjs
-node ai_studio/studio.mjs verify --changed
 ```

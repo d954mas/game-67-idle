@@ -30,7 +30,7 @@ function takeValue(argv, index, flag) {
 export function parseArgs(argv) {
   const out = {
     id: "", title: "", storageNamespace: "", template: "", from: "templates/template",
-    root: "", replace: false, visibility: "", requireVisibility: false,
+    root: "", replace: false, visibility: "",
     publicAlias: "", help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -48,8 +48,7 @@ export function parseArgs(argv) {
       else if (flag === "--root") out.root = value;
       else if (flag === "--visibility") out.visibility = value;
       else out.publicAlias = value;
-    } else if (flag === "--require-visibility") out.requireVisibility = true;
-    else if (flag === "--help" || flag === "-h") out.help = true;
+    } else if (flag === "--help" || flag === "-h") out.help = true;
     else throw new Error(`unknown argument: ${flag}`);
   }
   return out;
@@ -57,10 +56,9 @@ export function parseArgs(argv) {
 
 export function usageText() {
   return [
-    "usage: node games/new_game.mjs [--root <repo>] --id <game-id> [--title <title>] [--storage-namespace <id>] [--visibility public|private] [--template <template-id>|--from <path>] [--public-alias <safe-name>] [--require-visibility] [--replace]  (lowercase, kebab)",
+    "usage: node games/new_game.mjs [--root <repo>] --id <game-id> [--title <title>] --visibility public|private [--storage-namespace <id>] [--template <template-id>|--from <path>] [--public-alias <safe-name>] [--replace]  (lowercase, kebab)",
     "",
     "visibility: public registers the game in the parent Studio; private creates a nested private repo.",
-    "compatibility: omitting --visibility still creates a public/tracked game; human/Studio flows may require the choice.",
     "--from accepts a template or an existing private game; game derivatives require private visibility and copy tracked working-tree files only.",
     "--replace atomically replaces an existing destination and rolls it back on failure.",
   ].join("\n");
@@ -72,9 +70,8 @@ export function resolveVisibility(args) {
   }
   const value = args.visibility;
   if (args.publicAlias && value !== "private") throw new Error("--public-alias is only valid with private visibility");
-  if (value) return value;
-  if (args.requireVisibility) throw new Error("missing visibility choice: pass --visibility public or --visibility private");
-  return "public";
+  if (!value) throw new Error("missing visibility choice: pass --visibility public or --visibility private");
+  return value;
 }
 
 export function validateRequestedIdentity(args) {
