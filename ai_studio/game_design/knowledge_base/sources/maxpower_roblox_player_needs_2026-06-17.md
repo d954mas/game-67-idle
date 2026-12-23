@@ -70,8 +70,3 @@ engagement/mastery.
   not prove exact demographics or algorithmic discovery rules for specific
   games; treat those claims as hypotheses until backed by platform data or
   playtest evidence.
-
-## Candidate Knowledge Updates
-
-- `ai_studio/game_design/knowledge_base/knowledge/player_need_lanes.md` - reusable design model for
-  choosing and validating a primary player-need lane before GDD/fake-shot work.

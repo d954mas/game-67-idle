@@ -77,6 +77,12 @@ owns that fork. The module gets no switch for it.
 
 - A module never reaches into a game. The game passes data, art handles and
   callbacks.
+- Add a customization point only for a real consumer. When an API changes, move every
+  caller in the same change; there are no compatibility adapters.
+- When code is extracted from a game, private names and restricted assets never enter
+  `features/`, and the origin is recorded inside the game. The game's old copy goes only
+  after the module works in an isolated consumer (`games/new_game.mjs` makes one) and in
+  that game.
 - A module never includes a higher layer: `L0` infrastructure, `L1` foundation,
   `L2` composition.
 - Every module folder has `README.md`, `INSTALL.md` and `feature.json`, and a

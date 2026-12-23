@@ -19,7 +19,7 @@ model, or checking a texture. They are not a separate top-level asset group.
 - `lib/`: low-level shared Python helpers for asset tools.
 - `image/`: generation, background normalization, region detection, slicing, alpha
   extraction and the quality gate.
-- `video/`: image plus motion text to a spritesheet.
+- `video/`: frames to a spritesheet: background removal and packing.
 - `conversion/`: format conversion helpers such as OBJ/MTL to GLB.
 - `model/`: 3D-model preparation and provider integrations. The Meshy client
   under `model/meshy/` is dry-run-first, credit-gated, resumable, and writes

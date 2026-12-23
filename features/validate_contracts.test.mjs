@@ -16,10 +16,6 @@ const ROUTER = [
   "## Validation\nRun the owning tests.",
   "## Extension points\nExtend only through documented seams.",
 ].join("\n\n");
-const SKILL_ROUTERS = {
-  ".codex/skills/nt-game-feature/SKILL.md": ["features/README.md", "ai_studio/feature_testing/consumer/src/features/README.md", "README.md", "INSTALL.md", "feature.json"],
-};
-
 function write(root, rel, value) {
   const path = join(root, rel);
   mkdirSync(dirname(path), { recursive: true });
@@ -59,9 +55,6 @@ function fixture(t) {
     })),
     compatibility: "tested",
   });
-  for (const [path, references] of Object.entries(SKILL_ROUTERS)) {
-    write(root, path, `# Router\n\n${references.join("\n")}\n`);
-  }
   return root;
 }
 
@@ -256,10 +249,4 @@ test("template seed names no engine version: the gitlink pins the engine", (t) =
   assert.throws(() => validateFeatureContracts(root), /engine: unexpected fields/i);
   write(root, "templates/template/game-dependencies.json", { ...seed, schema: "ai_studio.game.dependencies.seed.v2" });
   assert.throws(() => validateFeatureContracts(root), /unsupported schema/i);
-});
-
-test("matching skills must route to every owning feature contract", (t) => {
-  const root = fixture(t);
-  write(root, ".codex/skills/nt-game-feature/SKILL.md", "# Router\n\nfeatures/README.md\n");
-  assert.throws(() => validateFeatureContracts(root), /nt-game-feature.*missing owning contract route/i);
 });

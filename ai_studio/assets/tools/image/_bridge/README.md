@@ -1,8 +1,4 @@
-# image/_bridge: shared image-tool code
-
-`bridge.mjs` holds what the Node side of the image tools shares: running Python,
-keeping files under `tmp/ai_studio/assets/<namespace>/` (`raster2d` by default), and
-small JSON, HTTP and image-size helpers.
+# image/_bridge: running Python from Node
 
 `runPython` sends the script to a long-lived worker (`worker.mjs`, `worker.py`), so
 Python and numpy, scipy and Pillow load once and later calls start at once. The

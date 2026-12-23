@@ -51,7 +51,9 @@ files that are not shipping assets:
 
 ## Games with real players
 
-None recorded yet; ask the lead before resetting saves.
+A game with real players has the line `Real players: yes` in its own `README.md`; the
+lead decides which. Its saves must survive every update. The saves of any other game may
+be reset.
 
 ## Frozen Games
 

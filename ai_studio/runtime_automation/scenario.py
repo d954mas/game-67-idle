@@ -260,6 +260,9 @@ def wait_for_first_screen(client: Any) -> None:
             if client.result("ui.tree").get("nodes"):
                 break
         except DevApiError as error:
+            # A game that draws its interface without the engine UI has no tree to wait for.
+            if "no UI context registered" in str(error):
+                break
             if "not rendered a frame yet" not in str(error):
                 raise
         if time.monotonic() > deadline:

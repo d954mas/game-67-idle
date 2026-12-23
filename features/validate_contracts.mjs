@@ -5,9 +5,6 @@ import { fileURLToPath } from "node:url";
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const ROUTER_SECTIONS = ["Purpose", "Public surface", "Validation", "Extension points"];
-const SKILL_ROUTES = {
-  ".codex/skills/nt-game-feature/SKILL.md": ["features/README.md", "ai_studio/feature_testing/consumer/src/features/README.md", "README.md", "INSTALL.md", "feature.json"],
-};
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 function readJson(root, rel) {
@@ -118,15 +115,6 @@ function validateSeed(root, rootContracts, template) {
   return seed;
 }
 
-function validateSkillRouters(root) {
-  for (const [rel, references] of Object.entries(SKILL_ROUTES)) {
-    const text = requireText(root, rel, `${rel} router`);
-    for (const reference of references) {
-      if (!text.includes(reference)) throw new Error(`${rel}: missing owning contract route ${reference}`);
-    }
-  }
-}
-
 function validateIndex(root, ids) {
   const text = requireText(root, "features/README.md", "feature index");
   for (const id of ids) {
@@ -151,7 +139,6 @@ export function validateFeatureContracts(root = DEFAULT_ROOT) {
       .map((id) => validateManifest(repoRoot, id, `${base}/${id}`));
   });
   for (const template of templates) validateSeed(repoRoot, rootContracts, template);
-  validateSkillRouters(repoRoot);
   return {
     rootFeatures: rootContracts.map(({ id }) => id),
     pointerFeatures: pointerContracts.map(({ id }) => id),

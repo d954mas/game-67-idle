@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Stage 3 of the video pipeline: RGB frames -> RGBA (alpha) frames.
+// RGB frames -> RGBA (alpha) frames.
 //
 // Two tools, chosen by the asset:
 //   --tool corridorkey  (DEFAULT) neural unmixer for glow/translucent/soft-edge
@@ -193,7 +193,7 @@ export async function runMatte({
 } = {}) {
   const resolvedFrames = framesDir ? resolve(framesDir) : runDir ? join(resolve(runDir), "frames") : null;
   if (!resolvedFrames || !existsSync(resolvedFrames)) {
-    throw new Error(`matte needs frames; expected ${resolvedFrames || "--frames/--run-dir"} (run the frames stage first)`);
+    throw new Error(`matte needs frames; expected ${resolvedFrames || "--frames/--run-dir"}`);
   }
   if (!countPngs(resolvedFrames)) throw new Error(`no .png frames in ${resolvedFrames}`);
   const matteDir = ensureDir(outDir ? resolve(outDir) : join(resolve(runDir), "matte"));

@@ -1,4 +1,4 @@
-# matte/ — stage 3: RGB frames -> RGBA (alpha)
+# matte: RGB frames to RGBA
 
 Two extractors, chosen by the asset.
 
@@ -7,9 +7,7 @@ Two extractors, chosen by the asset.
 
 ### `--tool corridorkey` (default) — glow / translucent / soft-edge
 Wraps the measured working invocation against its venv under
-`corridorKeyRoot` (studio config / env `CORRIDOR_KEY_ROOT`; the permanent
-install at `C:\projects\ai_studio_tools\CorridorKey`, outside the deletable
-video-gen experiment; commit `97e55a4`):
+`corridorKeyRoot` (Studio config or `CORRIDOR_KEY_ROOT`; commit `97e55a4`):
 1. `corridorkey_prep.py` (repo `.venv`) builds `Input/` (raw frames) + a coarse
    green-dominance `AlphaHint/` per frame into a fresh `ClipsForInference/<shot>`.
 2. `corridorkey_cli.py run-inference --backend torch --srgb --despill 0

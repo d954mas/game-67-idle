@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Stage 4 of the Track B pipeline: RGBA frames -> a flipbook spritesheet.
+"""RGBA frames -> a flipbook spritesheet.
 
-Runs in the REPO .venv (pure PIL) so this stage does NOT depend on the video
-experiment at all -- given a folder of RGBA frames it can pack a sheet on any
-machine with the studio venv. Packs frames into a near-square grid (one uniform
-frame box per cell, row-major) and writes <name>_sheet.png plus a
-<name>_sheet.json meta with the full source provenance chain.
+Runs in the repo .venv with Pillow only. Packs frames into a near-square grid (one
+uniform frame box per cell, row-major) and writes <name>_sheet.png plus a
+<name>_sheet.json meta with the source provenance.
 
 Deterministic column choice: columns = ceil(sqrt(count)) unless --columns is
 given. Trim is OFF by default -- a flipbook wants uniform frame boxes so every
@@ -132,20 +130,9 @@ def build_sheet(frames_dir, out_dir, name, fps=16, columns=None, trim=False, sou
 
 
 def _harvest_source(run_dir, frames_dir):
-    """Provenance chain from the sibling generate/ and matte/ stage outputs."""
-    gen = _read_json(os.path.join(run_dir, "generate", "params.json")) if run_dir else None
+    """Provenance from the sibling matte/ output."""
     matte = _read_json(os.path.join(run_dir, "matte", "report.json")) if run_dir else None
     source = {"frames_dir": frames_dir}
-    if gen:
-        source["generate"] = {
-            "profile": gen.get("profile"),
-            "seed": gen.get("seed"),
-            "motion_text": gen.get("motion_text"),
-            "positive_prompt": gen.get("positive_prompt"),
-            "workflow_file": gen.get("workflow_file"),
-            "models": gen.get("models"),
-            "video_file": gen.get("video_file"),
-        }
     if matte:
         source["matte"] = {
             "tool": matte.get("tool"),

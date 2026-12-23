@@ -45,6 +45,9 @@ Keep the raw image apart from prepared outputs, and record crop rectangles,
 pivots, trim and slice9 margins in a manifest so the outputs can be rebuilt by
 command. Tight gutters, key colour baked into the art or a shadow cut by the
 edge are faults of the source: regenerate it instead of repairing each slice.
+Generate an object without its cast shadow and add the shadow in the game: a baked one
+picks up the key colour. Before building the pack, check that no prepared PNG is fully
+transparent.
 
 ## Game-use rules
 
@@ -52,6 +55,8 @@ edge are faults of the source: regenerate it instead of repairing each slice.
   and changing content out of slots, panels and buttons.
 - A slice9 image needs a content safe area and a minimum size; check it in the
   smallest supported layout.
+- Ornaments, gems, plaques and locks go into overlays, never into the edges or the
+  centre that a slice9 stretches.
 - Code-drawn SVG or shapes never replace a raster-art request.
 - Open the result on a dark and a light background, then in the assembled game
   screen, before calling it ready.

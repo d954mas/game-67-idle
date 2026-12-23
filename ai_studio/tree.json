@@ -868,17 +868,6 @@
             "entry": "ai_studio/game_design/knowledge_base/README.md",
             "verifyDomain": "design",
             "coverage": "subtree"
-          },
-          {
-            "id": "design-gdd",
-            "title": "GDD guidance",
-            "kind": "module",
-            "path": "ai_studio/game_design/gdd",
-            "owner": "GDD Owner",
-            "description": "Reusable GDD workflow and document contracts.",
-            "entry": "ai_studio/game_design/gdd/core_workflow.md",
-            "verifyDomain": "design",
-            "coverage": "subtree"
           }
         ]
       },

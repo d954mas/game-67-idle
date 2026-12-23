@@ -133,9 +133,8 @@ regions bound through `ui_theme_init`. The feature is never edited.
 - Assets. The kit art is generated from the token sheets at build and is not
   tracked. The demo icons are the feature consumer's CC0 Kenney files, read in place.
   The backdrop (`assets/scene/world.png`, manifest `assets/packs/ui-lab-backdrop`)
-  is a downscaled copy of the bold browser example's preview-only generation,
-  whose prompt and provenance sit in `../bold/world.provenance.json`; it is
-  scene content for the lab, not a kit asset and not a shipping asset. The
+  is a downscaled preview-only generation; its prompt and provenance are in that
+  pack's `provenance.json`. It is scene content for the lab, not a kit asset and not a shipping asset. The
   font is the engine's Lilita One face (OFL) packed with ASCII, the full
   Russian alphabet including `ё`, and the arrow, times, bullet and dash glyphs.
 - No game. Wallet, upgrades, level and rewards are demo numbers that show what

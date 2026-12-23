@@ -77,11 +77,6 @@
         "ui-lab-backdrop"
       ],
       "scope": "features:ui-lab-backdrop"
-    },
-    {
-      "type": "records-json",
-      "path": "features/ui-kit/example/bold/assets.json",
-      "scope": "features:ui-kit-bold-example"
     }
   ],
   "entries": [
@@ -394,11 +389,6 @@
       "path": "features/ui-kit/example/native/assets/scene/world.png",
       "classification": "generated-procedural-output",
       "metadata_scope": "features:ui-lab-backdrop"
-    },
-    {
-      "path": "features/ui-kit/example/bold/world.png",
-      "classification": "generated-procedural-output",
-      "metadata_scope": "features:ui-kit-bold-example"
     }
   ],
   "boundaries": [

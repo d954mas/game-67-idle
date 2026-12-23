@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 
 import { STUDIO_CONFIG_SCHEMA } from "../../../config.mjs";
-import { corridorKeyDir, videoGenRoot } from "./_lib.mjs";
+import { corridorKeyDir } from "./_lib.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), "video-config-"));
@@ -20,10 +20,8 @@ function writeConfig(root, name, data) {
 
 function isolateEnv(t) {
   const saved = {
-    VIDEO_GEN_ROOT: process.env.VIDEO_GEN_ROOT,
     CORRIDOR_KEY_ROOT: process.env.CORRIDOR_KEY_ROOT,
   };
-  delete process.env.VIDEO_GEN_ROOT;
   delete process.env.CORRIDOR_KEY_ROOT;
   t.after(() => {
     for (const [key, value] of Object.entries(saved)) {
@@ -36,15 +34,12 @@ function isolateEnv(t) {
 test("Video tools own Studio config interpretation with env over local over committed values", (t) => {
   isolateEnv(t);
   const root = fixture(t);
-  writeConfig(root, "studio.config.json", { schema: STUDIO_CONFIG_SCHEMA, videoGenRoot: "tmp/video-main", corridorKeyRoot: "tmp/corridor-main" });
-  writeConfig(root, "studio.config.local.json", { videoGenRoot: "tmp/video-local", corridorKeyRoot: "tmp/corridor-local" });
+  writeConfig(root, "studio.config.json", { schema: STUDIO_CONFIG_SCHEMA, corridorKeyRoot: "tmp/corridor-main" });
+  writeConfig(root, "studio.config.local.json", { corridorKeyRoot: "tmp/corridor-local" });
 
-  assert.equal(videoGenRoot(root), resolve(root, "tmp/video-local"));
   assert.equal(corridorKeyDir(root), resolve(root, "tmp/corridor-local"));
 
-  process.env.VIDEO_GEN_ROOT = "C:/env/video";
   process.env.CORRIDOR_KEY_ROOT = "C:/env/corridor";
-  assert.equal(videoGenRoot(root), resolve("C:/env/video"));
   assert.equal(corridorKeyDir(root), resolve("C:/env/corridor"));
 
   const source = readFileSync(new URL("./_lib.mjs", import.meta.url), "utf8");
@@ -52,11 +47,10 @@ test("Video tools own Studio config interpretation with env over local over comm
   assert.doesNotMatch(source, /core_harness\/tool_lib\/studio_config/);
 });
 
-test("Video tools reject missing configured roots", (t) => {
+test("Video tools reject a missing CorridorKey root", (t) => {
   isolateEnv(t);
   const root = fixture(t);
   writeConfig(root, "studio.config.json", { schema: "ai_studio.studio_config.v1" });
 
-  assert.throws(() => videoGenRoot(root), /missing videoGenRoot/);
   assert.throws(() => corridorKeyDir(root), /missing corridorKeyRoot/);
 });

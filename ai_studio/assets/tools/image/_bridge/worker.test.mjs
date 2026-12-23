@@ -12,14 +12,14 @@ import { join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
-import { resolvePythonPath } from "./bridge.mjs";
+import { studioPythonPath } from "../../../../dev_environment/python.mjs";
 import { runPythonScript, shutdownImageWorkers, __workerForTest } from "./worker.mjs";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../../../../..", import.meta.url)));
 
 let PYTHON = "";
 try {
-  PYTHON = resolvePythonPath(REPO_ROOT);
+  PYTHON = studioPythonPath(REPO_ROOT);
 } catch {
   PYTHON = "";
 }

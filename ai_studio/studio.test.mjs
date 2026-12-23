@@ -139,7 +139,7 @@ test("feature docs and runtime paths stay in the same owner domain", () => {
   for (const path of ["ai_studio/feature_testing/README.md", "ai_studio/feature_testing/consumer/tests/test_game_events.c"]) {
     assert.deepEqual(selectChangedDomains([path]), ["features"]);
   }
-  assert.deepEqual(selectChangedDomains([".agents/skills/nt-game-feature/SKILL.md"]), ["harness"]);
+  assert.deepEqual(selectChangedDomains([".agents/skills/nt-game-ui-layout/SKILL.md"]), ["harness"]);
   for (const feature of ["audio-core", "game-events", "game-state", "items-core", "platform-sdk", "progression-core"]) {
     assert.deepEqual(selectChangedDomains([`features/${feature}/README.md`]), ["features"], feature);
     assert.deepEqual(selectChangedDomains([`features/${feature}/src/runtime.c`]), ["features"], feature);

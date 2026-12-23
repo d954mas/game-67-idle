@@ -15,8 +15,8 @@
   "redistribution_allowed": "true",
   "publish": "true",
   "readiness": "preview-only",
-  "source_page": "features/ui-kit/example/bold/world.provenance.json",
+  "source_page": "features/ui-kit/example/native/assets/packs/ui-lab-backdrop/provenance.json",
   "author_vendor": "AI Studio (text-only image generation)",
   "restricted": false,
-  "description": "Preview-only generated backdrop for the lab HUD scenes. Not approved as a shipping asset; the lab is an example, not a game. Downscaled copy of example/bold/world.png."
+  "description": "Preview-only generated backdrop for the lab HUD scenes. Not approved as a shipping asset; the lab is an example, not a game."
 }

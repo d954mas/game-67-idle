@@ -31,7 +31,8 @@ node ai_studio/taskboard/cli.mjs help
 ## Stores
 
 - Without `--game <id>` or `--store game:<id>` the command works on the Studio
-  store. Reads over all stores need `--include-private`; frozen games
+  store. Work on a private game never goes there. Reads over all stores need
+  `--include-private`; frozen games
   (`games/README.md#frozen-games`) also need `--include-frozen`. `validate` always
   covers the frozen ones.
 - Each store counts its own `P###`, `E###` and `T####`. A reference that crosses

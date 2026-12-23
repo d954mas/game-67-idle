@@ -85,7 +85,3 @@ lineup and replicates the formula across themes (marbles, sand, ...).
 
 "Casual Puzzles in 2026"; "Casual Games Report 2025." Worth pulling if we
 explicitly choose that direction.
-
-## Reusable rule promoted to knowledge
-
-See `ai_studio/game_design/knowledge_base/knowledge/hybrid_casual_patterns.md`.

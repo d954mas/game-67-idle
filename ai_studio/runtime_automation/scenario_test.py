@@ -83,6 +83,13 @@ class ScenarioTest(unittest.TestCase):
             wait_for_first_screen(game)
             self.assertEqual(game.stepped, scenario.START_SECONDS * scenario.STEP_HZ)
 
+    def test_a_game_without_the_engine_ui_starts_too(self):
+        game = FakeGame()
+        plain = game.result
+        game.result = lambda method, params=None: (_ for _ in ()).throw(DevApiError("ui: no UI context registered")) if method == "ui.tree" else plain(method, params)
+        wait_for_first_screen(game)
+        self.assertEqual(game.stepped, scenario.START_SECONDS * scenario.STEP_HZ)
+
     def test_click_waits_for_the_element(self):
         game = FakeGame(loading=20)
         Scenario(game, Path(".")).click("play")
