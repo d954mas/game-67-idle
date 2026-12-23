@@ -1,7 +1,7 @@
 // Warm Python worker manager. One long-lived Python process per interpreter
 // serves EVERY image-tool + canvas Python entrypoint over the line-delimited JSON
 // protocol in worker.py, so the ~165-278ms interpreter-startup + numpy/PIL import
-// floor is paid once at boot instead of on every detect/slice/render/export.
+// floor is paid once at boot instead of on every call.
 //
 // This is a pure transport swap under the bridge's runPython: the served scripts run
 // the same argv/argparse main they ran on the cold path, so tool parity is untouched.

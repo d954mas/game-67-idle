@@ -91,9 +91,6 @@ def soft_metrics(
 ) -> dict:
     """Per-source softness metrics used by the router (also handy standalone)."""
     if key is None:
-        # Border-key auto-detect is shared with bg_fix's mode-of-opaque-border
-        # convention (lib/color.estimate_border_key) so the two modules
-        # can't resolve different keys for the same sheet.
         key = estimate_border_key(image)
     rgb = np.asarray(image.convert("RGB"), dtype=np.float64)
     key_arr = np.asarray(key, dtype=np.float64)

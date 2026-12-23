@@ -10,9 +10,8 @@ belong in the caller module.
 
 - `atomic_io.py` — atomic text/JSON/file/image writes (tmp file + `replace`).
 - `color.py` — the one shared colour primitive: `key_distance` (Chebyshev distance to
-  the key), `parse_hex`/`format_hex` (`#rrggbb`), `estimate_border_key` (the most common
-  opaque border colour), `split_alpha`/`merge_alpha` (RGB-only work that leaves alpha
-  byte-identical). Import it instead of writing another one.
+  the key) and `estimate_border_key` (the most common opaque border colour). Import it
+  instead of writing another one.
 
 ## Tests
 
