@@ -46,8 +46,8 @@ function startServer(dir) {
 }
 
 // cloudflared names the address before it resolves, and a tunnel can register without its
-// name ever reaching DNS, so an address counts only once it has answered.
-async function waitUntilAnswers(url, { timeoutMs = 90000, pauseMs = 5000 } = {}) {
+// name reaching DNS for several minutes, so an address counts only once it has answered.
+async function waitUntilAnswers(url, { timeoutMs = 600000, pauseMs = 5000 } = {}) {
   const deadline = Date.now() + timeoutMs;
   let reason = "";
   while (Date.now() < deadline) {
@@ -82,6 +82,7 @@ export async function holdTunnel(dir) {
         const found = String(chunk).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
         if (!found || url) return;
         url = found[0];
+        console.error("waiting for the address to answer; Cloudflare may take several minutes");
         waitUntilAnswers(url).then((reason) => {
           if (reason) return failed(new Error(`the tunnel address does not answer: ${reason}`));
           answered = true;
