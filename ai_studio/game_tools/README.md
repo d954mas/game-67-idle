@@ -42,8 +42,6 @@ and both CMake trees get `-DGAME_REPO_ROOT` set to it.
   `assets/game.ntpack`. A custom runtime still supplies its own site and
   loader validator to the CLI; ZIP construction, manifest and publication stay
   in Studio.
-- `portal_evidence.mjs`: release evidence for a packaged artifact. Run it from
-  the game root.
 - `serve_web.mjs`: a loopback server for a built artifact. Run it from the game
   root, or through `node tools/game.mjs run`.
 - `tunnel.mjs`: a public link for a phone or another device. `node tools/game.mjs tunnel`

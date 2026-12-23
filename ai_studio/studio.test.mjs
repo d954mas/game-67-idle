@@ -159,8 +159,6 @@ test("full plan exposes owner domains and marks template release proof", () => {
 
 test("mixed changed paths collapse to stable owner domains", () => {
   const t0401Paths = [
-    "templates/template/tools/portal_evidence.mjs",
-    "templates/template/tools/portal_evidence.test.mjs",
     "games/new_game.test.mjs",
     "ai_studio/studio.mjs",
     "ai_studio/studio.test.mjs",
