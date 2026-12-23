@@ -37,7 +37,7 @@ extern "C" {
                                copy's render offset is giving a move back are offset steps,
                                counted apart (a slide by design)
        jump                    the drawn move less the owner's move over that interval, largest;
-                               a move past 2 m (the render offset's reach) is a snap, counted
+                               a move past 5 m (the render offset's reach) is a snap, counted
                                apart and not a jump
      Each is attributed to the guest on the path: the copy's endpoint, or the owner when the
      copy is on the host. A check of any of them on a guest with no copy measured fails: no

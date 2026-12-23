@@ -1,8 +1,8 @@
 # remote-image Install
 
-The template already compiles the pack (`REMOTE_IMAGE_SOURCES` in
-the consumer's `CMakeLists.txt`), calls `remote_image_ensure_stb` from `cmake/RemoteImage.cmake` and links `stb_image` and registers its
-test. A game wires it in three steps.
+The feature consumer shows the wiring: `REMOTE_IMAGE_SOURCES` in its
+`CMakeLists.txt`, `remote_image_ensure_stb` from `cmake/RemoteImage.cmake`, and the
+link to `stb_image`. A game does it in three steps.
 
 ## Install
 
@@ -60,16 +60,3 @@ Eviction only drops entries nobody asked about this frame. If a screen asks
 about more URLs than the capacity in one frame, the surplus stays `PENDING`
 forever and no fetch is wasted on it; give the table one screen plus
 headroom so that scrolling evicts what left the screen, not what is on it.
-
-## Verify
-
-- `cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_remote_image`
-- `ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R remote_image --output-on-failure`
-
-The visual proof that a real image reaches the screen is the first
-consumer's, with a real URL.
-
-## Uninstall
-
-Remove the init, update and shutdown calls and the draw-site switch. The
-pack has no save keys and no manifest.

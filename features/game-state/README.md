@@ -1,23 +1,23 @@
 # Game State Feature
 
-Reusable schema-first game-state feature pack.
-
-The generator and the byte-invariant persistence runtime are owned here and
-compiled in place by templates and games. Consumers own only their schemas,
-migrations, domain hooks, and composition.
-
 ## Purpose
 
-Use this feature when a game needs typed, persistent, DevAPI-visible state that
-agents can inspect and update safely.
+Typed, persistent, DevAPI-visible game state generated from a schema, with saves,
+migrations and cloud synchronization. The module owns the generator and the
+persistence runtime, compiled in place. A game owns its schemas, migrations,
+domain hooks and composition.
 
-The feature provides:
+`references/contract.md` holds the schema rules, the save envelope, the load and
+migration lifecycle, and the DevAPI state commands. `INSTALL.md` holds the wiring.
 
-- schema-first `GameState` generation;
-- stable persisted field paths and `reserved` tombstones;
-- generated C storage/serialization and hand-written registry DevAPI dispatch;
-- save/load envelope and migration guidance;
-- review rules for state changes, fixtures, and runtime proof.
+## Public surface
+
+Generated `GameState` files, fragment descriptors, the headers in `include/`, and
+the commands in `feature.json` are public. Generator internals are not.
+
+`game_save_new_game()` and `game_save_apply_pending_new_game()` return
+`{ state_changed, persisted }`. Rebind live state whenever `state_changed` is true,
+even when storage is unavailable.
 
 ## Readable save format
 
@@ -42,18 +42,21 @@ coins=1250
 tutorial_done=true
 ```
 
-Blank lines and lines beginning with `#` are ignored. Unknown fields are
-preserved by legacy import paths or ignored by tolerant fragment readers;
-duplicate known fields and malformed typed values are rejected. A well-formed
-number outside its schema range is pinned to the nearest bound instead: a save
-edited by hand, or grown past a cap, loads with that one field capped rather
-than being refused whole.
+Blank lines and lines beginning with `#` are ignored. Duplicate known fields and malformed typed
+values are rejected. A well-formed number outside its schema range is pinned to the nearest
+bound instead: a save edited by hand, or grown past a cap, loads with that one field capped
+rather than being refused whole. Header fields are not pinned.
+
+The full shell also loads JSON saves and runs migrations. A game built with
+`GAME_SAVE_TEXT_ONLY` reads and writes only NTGS, refuses JSON and has no
+migrations. Use it when every save a player can have is current NTGS, or change
+`GAME_STORAGE_APP_ID` with it so every player starts fresh.
 
 ## Active playtime
 
-The template and all current games count active playtime by default. Read it
-with `game_save_playtime_ms()`; it persists with the save, starts at zero for
-legacy saves, and resets on New Game. The game owns the activity gate through
+Read active playtime with `game_save_playtime_ms()`. It persists with the save,
+starts at zero for a save without it, and resets on New Game.
+The game owns the activity gate through
 `game_save_update_playtime(active)`; the shared counter reads monotonic time.
 Pauses, ads, and browser lifecycle suspension close the active interval.
 A custom shell calls the update once per frame and with false before its
@@ -64,106 +67,20 @@ JSON or NTGS document without publishing live state. It requires a registered
 staged document validator. Text-only builds return unsupported because they
 cannot stage-validate fragment input without mutation.
 
-## Contents
-
-```text
-features/game-state/
-  README.md
-  INSTALL.md
-  feature.json
-  include/
-    game_save.h
-    game_save_library.h
-    game_save_seal.h
-    game_save_text.h
-    game_save_text_json.h
-    game_state_doc.h
-    game_state_json.h
-    game_storage.h
-  src/
-    game_save.c
-    game_save_devapi.c
-    game_save_library.c
-    game_save_platform_native.c
-    game_save_platform_web.c
-    game_save_text.c
-    game_save_text_json.c
-    game_state_json.c
-    game_storage.c
-    game_storage_backend.h
-    game_storage_backend_native.c
-    game_storage_backend_web.c
-    game_storage_web.c
-  references/
-    contract.md
-  scripts/
-    generate_state.py
-    generate_state_test.py
-    run_tests.py
-    state_modules_test.py
-    state_codegen/
-  tests/
-    items_containers.schema.json
-  benchmarks/
-    benchmark_codegen.py
-    baseline.json
-    fixtures/multi_fragment.schema.json
-```
-
-## Integration Model
-
-There is no general feature installer. Consumers use this module in place:
-
-1. Compile the reusable runtime from `features/game-state/src/` and expose
-   `features/game-state/include/` without copying those files.
-2. Keep consumer-owned `state/*.schema.json`, `state/migrations/`, fragment
-   registration, domain hooks, and save configuration in the template/game.
-3. Generate each fragment's `<id>_state*` files from its local schema into the
-   build directory, or
-   into a checked-in generated folder if that project explicitly chooses to
-   version generated C.
-4. Define a unique `GAME_STORAGE_APP_ID` in every consumer.
-
-The default template consumes this module in place. New games inherit only its
-CMake wiring and keep using the same root runtime.
-
-For exact install, enable/disable, verification, and uninstall steps, read
-`features/game-state/INSTALL.md`.
-
-Default template integration uses:
-
-- schema sources: `ai_studio/feature_testing/consumer/state/{settings,items,progression,game_state}.schema.json`;
-- generated output: `ai_studio/feature_testing/consumer/build/<config>/generated/game-state/`;
-- migrations: `ai_studio/feature_testing/consumer/state/migrations/`;
-- always compiled (the `FEATURE_GAME_STATE` on/off flag was removed
-  2026-07-07 — a game without state is impossible);
-- DevAPI registrations from the hand-written
-  `features/game-state/src/game_save_devapi.c` registry
-  dispatch (`game_save_register_devapi(on_change, user)`) only when
-  `GAME_DEVAPI_ENABLED` is
-  also on;
-- semantic runtime commands and domain actions in the game or template source.
-
-For a game-specific variant, pass explicit paths:
-
-```powershell
-node ai_studio/dev_environment/python_run.mjs features/game-state/scripts/generate_state.py --schema games/<game-id>/state/game_state.schema.json --out-dir games/<game-id>/src/generated
-```
-
-Runtime state cannot be disabled (no build flag). To remove DevAPI commands
-from the build, configure `GAME_DEVAPI_ENABLED=OFF`.
-
 ## Save synchronization
 
 `game_save_cloud.h` is the optional shared runtime for the registered save.
 It owns cloud retries, the exact in-flight snapshot, durable adoption, and the
-last acknowledged base. The template's `systems/sys_cloud_save` only binds
+last acknowledged base. The consumer's `systems/sys_cloud_save` only binds
 the platform transport. Compile the shared source in place; do not copy it
 into each game.
 
+`game_save_cloud_flush` starts the first upload at once when the page is hidden.
+Nothing goes up before `game_save_cloud_start`.
+
 The game supplies its progress policy and controls startup, tick, and the
 safe point where a remote save may replace live state. The policy receives
-documents in their stored format -- NTGS text, or JSON from a legacy save -- so
+documents in their stored format -- NTGS text or JSON -- so
 it must not assume JSON. `game_save_text_json_parse` (`game_save_text_json.h`)
 reads either into the JSON document shape without registered fragments or
 `game_state_json.c`, so it also links into the text-only shell, whose
@@ -252,47 +169,32 @@ uses instance documents instead, which never touch the `game_save` singleton:
   (quarantined) by the caller, never overwritten.
 
 Sources: `src/game_state_doc.c` (with `game_save_text.c`, `game_state_json.c`,
-cJSON) and `src/game_save_seal.c` (standalone). The template builds and runs
+cJSON) and `src/game_save_seal.c` (standalone). The feature consumer builds and runs
 `tests/test_game_state_doc.c` over the fixture schemas in `tests/profile/`.
 
 ## Commands
 
-Generate from the template schema:
-
 ```powershell
-node ai_studio/dev_environment/python_run.mjs features/game-state/scripts/generate_state.py --schema ai_studio/feature_testing/consumer/state/game_state.schema.json
+node ai_studio/dev_environment/python_run.mjs features/game-state/scripts/generate_state.py --schema <game>/state/game_state.schema.json --out-dir <build-local-dir>
 ```
 
-Without `--out-dir`, the command writes to `build/generated/game-state` under
-the template or game that owns the required `--schema` path.
+Without `--out-dir` the output goes to `build/generated/game-state` of the project
+that owns the schema.
 
-Run generator tests:
+## Validation
 
 ```powershell
 node ai_studio/dev_environment/python_run.mjs features/game-state/scripts/run_tests.py
 ```
 
-The aggregate runner executes these focused suites:
-
-```powershell
-node ai_studio/dev_environment/python_run.mjs features/game-state/scripts/generate_state_test.py
-node ai_studio/dev_environment/python_run.mjs -m unittest features/game-state/scripts/state_modules_test.py
-node ai_studio/dev_environment/python_run.mjs -m unittest features/game-state/benchmarks/benchmark_codegen_test.py
-```
-
-Run the advisory local benchmark:
-
-```powershell
-node ai_studio/dev_environment/python_run.mjs features/game-state/benchmarks/benchmark_codegen.py
-```
+`benchmarks/README.md` describes the generator's local timing check.
 
 ## Boundaries
 
 - The schema is source of truth. Do not hand-edit generated `game_state.*`
   files.
-- Runtime feature code always compiles. DevAPI registration is gated by
-  `GAME_DEVAPI_ENABLED`; release builds must not compile or register those
-  commands.
+- State always compiles; there is no off switch. DevAPI dispatch compiles only with
+  `GAME_DEVAPI_ENABLED`, which release builds keep off.
 - `game_save.c` and `game_storage.c` are platform-neutral policy. Exactly one
   save/storage backend is selected by the consumer; Emscripten and DOM access
   stay in the web adapters.
@@ -305,145 +207,6 @@ node ai_studio/dev_environment/python_run.mjs features/game-state/benchmarks/ben
   They must not call domain actions.
 - Raw `game.state.*` writes are for debug/editor overrides, fixtures, and
   targeted tests. Bots and gameplay checks should prefer semantic actions.
-- Runtime proof collection belongs to `ai_studio/runtime_automation/`.
-- DevAPI dispatch is compiled from this module only when the consumer enables
-  `GAME_DEVAPI_ENABLED`; release builds must keep it disabled.
-
-## Feature-Pack Example Rules
-
-Use this folder as the minimum bar for future feature packs:
-
-- explain what the feature does and what it does not own;
-- list dependencies and copy points;
-- keep reusable scripts close to the feature;
-- keep references specific to the feature;
-- expose an agent-facing skill only as a thin router when discoverability helps.
-
-## Public surface
-
-Generated `GameState` files, fragment descriptors, and commands declared in
-`feature.json` are public. Generator internals are not.
-
-Version 4 makes New Game transitions explicit: `game_save_new_game()` and
-`game_save_apply_pending_new_game()` return `{ state_changed, persisted }`, so
-callers always rebind live state when persistence is temporarily unavailable.
-
-Version 3 changes the DevAPI change callback to
-`(change, fragment_id, user)`. `fragment_id` is set for `EDIT` and is `NULL`
-for full-state `REPLACE`, allowing the game session to reconcile only the
-affected domain.
-
-## Validation
-
-Run the `test` command from `feature.json`, then
-`node features/validate_contracts.mjs`.
-
-## Compatibility
-
-`feature.json.version` is exact SemVer. Patch preserves the public contract,
-minor adds backward-compatible surface, and major permits breaking changes.
-Consumers pin both this version and an exact repository revision.
-
-Version `4.2.0` zeroes the alignment gap a repeated section leaves before its record
-array. The gap ships inside the payload, so skipping it let two identical emits copy
-different bytes into the log. Generated sources change; regenerate. The schema
-validator also claims the names the emit body uses as locals and the descriptor
-tables it emits, so a field or event named like one of them is rejected instead of
-producing C that does not compile.
-
-Version `4.3.0` adds a nullable fragment snapshot writer. Generated fragments
-can serialize their payload into a caller-owned bounded buffer without cJSON;
-legacy JSON serialization remains the compatibility path for load, import,
-export, migrations, and DevAPI.
-
-Version `4.3.1` preserves the JavaScript storage imports when Emscripten links
-the runtime with full LTO. The public API is unchanged.
-
-Version `4.4.0` adds allocation-free readers and writers for the readable
-`NTGS 1` save format. Scalar-only generated fragments expose text callbacks;
-JSON remains available for legacy import, migrations, and DevAPI.
-
-Version `4.5.0` adds an opt-in `GAME_SAVE_TEXT_ONLY` release shell. It reads and
-writes NTGS directly, rejects legacy JSON, omits document/fragment migrations,
-and lets release LTO discard the JSON persistence path. Changing
-`GAME_STORAGE_APP_ID` at the same time intentionally starts every player with a
-fresh namespace. Enable it only when every reachable save is current NTGS or a
-save reset is approved.
-
-The hot lane is opt-in. Before `game_save_init`, a consumer supplies one static
-buffer with `game_save_set_hot_snapshot_buffer(buffer, sizeof buffer)` and an
-allocation-free whole-state validator with `game_save_set_live_validator()`.
-Every registered fragment must provide `write_text`; scalar generated fragments
-do so automatically. The buffer must remain valid for the game runtime. Storage
-writes are synchronous, so it is never published while the writer is still
-filling it. Without those hooks, or when transforms/orphans are present, the
-save shell uses its legacy JSON path rather than claiming an allocation-free
-tick.
-
-Version `4.8.0` adds instance fragments (`generate_state.py --instance`),
-instance documents with a pure migration (`game_state_doc.h`), the save seal
-(`game_save_seal.h`), and `game_save_sync_decide`. Generated singleton
-fragments and every existing API are unchanged. One behaviour is new: before a
-cloud adoption replaces a non-fresh local save that differs from the cloud one,
-the registered-save coordinator keeps it in a four-slot ring
-(`cloud_sync_displaced_0..3`), and adopts only once that copy is durable.
-
-Version `4.9.0` adds `game_save_text_json_parse` in the new
-`src/game_save_text_json.c`, so a game's save policy can read stored NTGS
-documents; add that source where the policy is compiled. A policy that tested
-for a leading `{` never saw an NTGS document as readable and always kept the
-local save. `game_save_cloud_config_t.boot_wait_sec` lets the first cloud read
-wait out an SDK's own startup deadline. Existing APIs are unchanged.
-
-Version `4.10.0` changes generated fragment readers: an int, u32, i64 or float
-field whose value parses but lies outside `min`..`max` is clamped through
-`game_save_text_record_i64_clamped` / `game_save_text_record_number_clamped`
-instead of failing the import. Header fields keep the strict readers.
-Regenerate state sources after the update.
-
-Version `4.11.0` adds `game_save_cloud_flush`: a page being hidden starts the
-first upload of unsent progress at once instead of waiting out the boot hold;
-later uploads still keep `min_write_interval_sec`, since every hide stamps new
-playtime. A hidden tab gets no frame to wait the hold out. Init
-registers it through the new `game_save_set_hide_listener`; nothing goes up
-before `game_save_cloud_start`.
-
-Version `4.12.0` keeps a pre-migration copy of the save. A load or import that
-migrates stores the stored bytes it started from beside the slot (native
-`<slot>.premigration`, web `<key>.premigration`), leaves `.bak` alone that
-session and marks the save dirty; recovery from a `.bak` that needed migrating
-keeps that `.bak`. A load in a later session that loads with nothing to migrate
-and no fragment reset refreshes `.bak` and then removes the copy. A load that
-resets a fragment while it migrates or while a droppable copy exists moves its
-bytes into at most two kept copies (`-kept`: the first incident, `-latest`: the
-most recent) that no load removes; if they cannot be written, a hold marker
-keeps the droppable copy from being removed instead, and saves go on. A
-save refused with `QuotaExceededError` removes the droppable, latest and kept
-copies in that order before giving up. `game_storage.h` adds
-`game_storage_premigration_t`, `game_storage_{write,read,remove}_premigration`,
-`game_storage_premigration_exists` and `game_storage_write_save`; a consumer
-that fakes `game_storage` must supply them. Rules: `references/contract.md`.
-
-Version `4.12.1` runs the conflict policy once more when the boot adoption of
-the account document is refused (the import or the local write failed). Before,
-the policy had already run while adoption was still possible, so the refused
-document sat as a conflict until the first local change.
-
-Version `4.14.0` adds `game_storage_write_document`, the save write without the
-quota fallback that removes pre-migration copies. The `GAME_SAVE_TEXT_ONLY` shell
-writes through it and no longer removes the droppable copy after a clean load:
-it never writes such copies, so a game moving to it from the full shell leaves the
-old shell's copies in place (change `GAME_STORAGE_APP_ID`, as `4.5.0` advises).
-The full shell is unchanged.
-
-Version `4.14.1` hands the web page-hide handlers to the page as function-table
-entries instead of exports, so a game that never calls
-`game_save_install_web_flush` links neither handler. Behaviour is unchanged.
-
-The save library (`game_save_library.{h,c}`) adds
-`game_storage_list`, `game_storage_remove` and `game_save_wall_ms`. Every storage
-backend implements `game_storage_backend_{list,remove}`; a test fake of the web
-adapter must also define `game_storage_web_keys`.
 
 ## Extension points
 

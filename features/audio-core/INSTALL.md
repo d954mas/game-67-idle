@@ -1,9 +1,5 @@
 # Audio Core Install
 
-This is an in-place module. Resolve `GAME_REPO_ROOT` once, then reference
-`${GAME_REPO_ROOT}/features/audio-core`; this is valid for templates, public
-games, and `games/private/<id>`. Record the exact `feature.json.version` validated.
-
 ## CMake wiring
 
 Define `AUDIO_CORE_DIR`, `AUDIO_CORE_INC`, `AUDIO_CORE_SRC`,
@@ -93,7 +89,7 @@ The feature-test consumer reference is `ai_studio/feature_testing/consumer/src/g
 
 ## Validation
 
-With the template build configured, run:
+With the feature consumer configured, run:
 
 ```powershell
 cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_audio_core `
@@ -103,14 +99,3 @@ ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify `
   --output-on-failure
 node --test features/audio-core/tests/test_audio_web_library.mjs
 ```
-
-For a compatibility claim, also build and test the consumer's real native and
-Emscripten targets. These commands validate the current checkout; the metadata
-contract does not certify unfinished T0393 work or untested platforms.
-
-## Uninstall
-
-Remove the module sources/include directory and web link option from CMake,
-remove the game catalog lifecycle calls, and remove only the game audio blobs
-that have no other consumer. No save migration is required because audio-core
-owns no persisted state.

@@ -1,8 +1,7 @@
 # leaderboard Install
 
-The template already compiles the pack (`LEADERBOARD_SOURCES` in
-the feature-test consumer's `CMakeLists.txt`) and registers its tests. A game wires it
-in four steps; none of them names a portal.
+The feature consumer (`ai_studio/feature_testing/consumer`, `LEADERBOARD_SOURCES`)
+shows the wiring. A game does it in four steps; none of them names a portal.
 
 ## Install
 
@@ -165,20 +164,12 @@ What the backend needs from the rest of the wiring:
   place estimation describe scores better than the player under that order;
   an ascending board counts smaller scores, rather than larger ones.
 
-Dev builds point `url` at a local mock such as the seeding game's
-`tools/lb_mock_server.mjs` (any server that speaks the same shape works):
-
-```
-node tools/lb_mock_server.mjs            # serves http://127.0.0.1:8787/leaderboards
-cmake -DLEADERBOARD_URL=http://127.0.0.1:8787/leaderboards ...
-```
-
-with the game's config header taking the URL from that define, and the mock's
-key matching `.key`.
+A development build points `url` at any local server that speaks this shape, with
+the same key.
 
 ## Portal Backend
 
-For a build whose target has a portal board (Yandex, CrazyGames, Playgama),
+For a build whose target has a portal board,
 hand `leaderboard_init` the portal backend and give each board its portal id:
 
 ```c
@@ -220,16 +211,3 @@ Before any call answers, the board must exist at the portal:
   correct answer.
 
 Poki, itch and local builds keep the HTTP backend (or the mock).
-
-## Verify
-
-```
-cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_leaderboard test_leaderboard_core test_leaderboard_http
-ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R leaderboard --output-on-failure
-```
-
-## Uninstall
-
-Remove `${LEADERBOARD_SOURCES}` and `${LEADERBOARD_INC}` from the game target,
-the two `game_add_c_test` calls, and the game's `leaderboard_*` calls. The
-host keys left in old saves are harmless.

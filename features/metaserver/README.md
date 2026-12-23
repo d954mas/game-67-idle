@@ -161,15 +161,6 @@ network, restores the dump into a second database and checks a truncated
 dump fails without printing rows; the core run skips it.
 `testdata/` is the room contract: the games' C tests read the same files.
 
-## Compatibility
-
-The wire (ticket byte 2, routes, status v3, perf v1) and the schema are shared
-by every game that lists the feature; a change ships to all of them on their
-next deploy. PATCH: fixes with no wire, schema or API change. MINOR: an added
-route, field or migration that older rooms and clients ignore. MAJOR: a changed
-wire, a removed or renamed export, or a migration that older code cannot run
-against; the games move together.
-
 ## Extension points
 
 - A game adds a route with plain `mux.HandleFunc` in its `mount`; a duplicate
@@ -177,3 +168,6 @@ against; the games move together.
 - A different entry policy is a game handler around the exported pieces once a
   game needs one; today `Enter` is the only policy.
 - A schema change is a new numbered migration next to `schema.sql`.
+- The ticket, the routes, the status and the schema are shared by every game that lists the
+  module. A change reaches all of them on their next deploy, so an incompatible one moves the
+  games together.

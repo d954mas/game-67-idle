@@ -4,11 +4,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-const ROUTER_SECTIONS = ["Purpose", "Public surface", "Validation", "Compatibility", "Extension points"];
+const ROUTER_SECTIONS = ["Purpose", "Public surface", "Validation", "Extension points"];
 const SKILL_ROUTES = {
   ".codex/skills/nt-game-feature/SKILL.md": ["features/README.md", "ai_studio/feature_testing/consumer/src/features/README.md", "README.md", "INSTALL.md", "feature.json"],
-  ".codex/skills/nt-game-state-management/SKILL.md": ["features/game-state/README.md", "features/game-state/INSTALL.md", "features/game-state/feature.json",
-    "features/items-core/README.md", "features/items-core/INSTALL.md", "features/items-core/feature.json"],
 };
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -52,9 +50,6 @@ function validateManifest(root, id, base) {
     const next = headings[headingIndex + 1];
     const body = readme.slice(heading.index + heading[0].length, next?.index ?? readme.length).trim();
     if (!body) throw new Error(`${label}: README router section '${section}' must not be empty`);
-    if (section === "Compatibility" && !["PATCH", "MINOR", "MAJOR"].every((token) => new RegExp(`\\b${token}\\b`, "i").test(body))) {
-      throw new Error(`${label}: README Compatibility must define PATCH, MINOR, and MAJOR rules`);
-    }
   }
   // Maturity and default composition are independent: the seed names actual consumers.
   const defaultStatus = base.startsWith("features/") ? "reusable" : "template-local";
@@ -132,10 +127,18 @@ function validateSkillRouters(root) {
   }
 }
 
+function validateIndex(root, ids) {
+  const text = requireText(root, "features/README.md", "feature index");
+  for (const id of ids) {
+    if (!text.includes(`](${id}/README.md)`)) throw new Error(`features/README.md: the module list does not link ${id}/README.md`);
+  }
+}
+
 export function validateFeatureContracts(root = DEFAULT_ROOT) {
   const repoRoot = resolve(root);
   const rootContracts = discoverFeatureDirectories(repoRoot, "features")
     .map((id) => validateManifest(repoRoot, id, `features/${id}`));
+  validateIndex(repoRoot, rootContracts.map(({ id }) => id));
   const templates = readdirSync(join(repoRoot, "templates"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && existsSync(join(repoRoot, "templates", entry.name, "game-dependencies.json")))
     .map((entry) => `templates/${entry.name}`);

@@ -40,7 +40,7 @@ expect moved table_a <= solo 0.03cm
 expect moved table_b <= solo 0.02cm
 expect moved table_c <= solo 0.11cm
 # Every mug hit its table: a travel past the rest hold's 3.4 mm is no rounding of a pose at rest.
-# (Under heavy loss a refused take can miss one: a missed effect, README "Contact claims".)
+# (Under heavy loss a refused take can miss one: a missed effect, README "Authority".)
 expect moved table_a >= 0.34cm
 expect moved table_b >= 0.34cm
 expect moved table_c >= 0.34cm

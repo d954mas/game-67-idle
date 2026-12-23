@@ -1,7 +1,15 @@
 # network-core
 
-WebSocket transport for authoritative game rooms, compiled in place by every
-consumer.
+## Purpose
+
+WebSocket transport for authoritative game rooms: the server, native and browser clients, a
+bounded codec and session limits, and nothing game-shaped above them.
+
+## Public surface
+
+`net_ws_server.h`, `net_ws_client.h`, `net_codec.h`, `net_repl.h` and the CMake targets
+`nt::network_core` and `nt::network_core_codec`. `src/net_queue.h` and the vendored libraries
+are private.
 
 ## What it does
 
@@ -100,6 +108,8 @@ consumer.
   on a few seconds past the hangup as a backstop, which also bounds a
   closing socket whose peer stops reading. A peer that pings without
   reading is closed as slow once the pongs pile past its send queue.
+  Behind a proxy keep `ping_idle_s` below its idle timeout: nginx cuts a
+  silent connection after 60 s by default, Cloudflare after about 100 s.
 - **What stays the application's call**, exposed as config or queries rather
   than decided here: the close code of an application close
   (`net_ws_server_close(..., code)`, 4007 or a game range such as 4100+),
@@ -118,10 +128,8 @@ in the game. The feature carries transport, limits and the packet framing.
 No permessage-deflate (never offered, zlib not linked), binary frames only,
 one preallocated scratch buffer per server, per-connection byte-bounded
 queues, and a drain that hands the socket one message at a time until it
-holds a tail. The event loop wakes for ready sockets only: libwebsockets,
-the transport before, walked every socket of the process on each wakeup in
-`poll()`, which cost it 28 % more CPU on a room's traffic and 12.7 % more
-of a room machine per player (the game's `room-ws-stack-2026-09-28.md`).
+holds a tail. The event loop wakes for ready sockets only; a loop that walks every
+socket on each wakeup cost 28 % more CPU on a room's traffic.
 `net_ws_server_service()` runs one bounded loop pass (`src/net_us_loop.c`)
 and repeats it while a zero-timeout pass still found something ready. A
 caller on a fixed tick may sleep to it and service with no wait, so a
@@ -129,8 +137,7 @@ busy server wakes once a tick instead of on every packet:
 `net_ws_server_receive_age()` still tells when each message came in, and
 `net_ws_server_needs_events()` says when it must not wait (a handshake,
 a connection before HELLO or closing, output the socket has not taken).
-On a 64-room machine this cut the rooms' CPU by a quarter (the game's
-`tick-only-reads-2026-10-01.md`). TLS is opt-in: built with `NETWORK_CORE_WITH_TLS`
+On a 64-room machine this cut the rooms' CPU by a quarter. TLS is opt-in: built with `NETWORK_CORE_WITH_TLS`
 (OpenSSL on the box) a server given PEM files speaks wss:// itself, which
 takes the proxy out of the game path: TLS 1.2 and 1.3 only, forward-secret
 AEAD suites, the full chain from the certificate file; built without, the
@@ -145,24 +152,6 @@ per thread): servicing one server runs the others' sockets too, and a
 server destroyed from inside a callback is freed after the pass. On Windows
 a pass waits at the system timer's resolution (about 15 ms) when idle; a
 ready socket still ends it at once.
-
-## Layout
-
-```text
-include/      public headers
-src/          net_codec.c, net_repl.c, net_ws_server_uws.cpp, net_us_loop.c (a bounded
-              uSockets pass), net_ws_client_curl.c, net_ws_client_web.c,
-              net_queue.h (internal ring)
-tests/        roundtrip.c (server + native client in one process),
-              idle_ping.c (raw-wire empty PING, PONG and idle disconnect),
-              repl.c (varint bounds, outbox acknowledgement and refusal),
-              curl.cmake (a bare consumer's libcurl from the engine's deps),
-              integration.test.mjs (builds a bare consumer, checks the
-              UPSTREAM.*.json records)
-vendor/uwebsockets/  uWebSockets v20.80.0 with uSockets, Apache-2.0;
-                     see UPSTREAM.uwebsockets.json
-vendor/libuv/        libuv v1.53.0, MIT, Windows only; see UPSTREAM.libuv.json
-```
 
 ## Origin
 
@@ -184,34 +173,11 @@ path, the patch, the reason and the upstream bytes and hash. The integrity
 test undoes each patch and checks it gives the upstream file back, so an
 unrecorded edit fails it.
 
-## Purpose
-
-Provide the reusable WebSocket transport, bounded codec and session limits an
-authoritative room and its native and browser clients share, and nothing
-game-shaped above them.
-
-## Public surface
-
-The headers and capabilities listed by `feature.json.provides` are public:
-`net_ws_server.h`, `net_ws_client.h`, `net_codec.h` and the two CMake
-targets. `src/net_queue.h` and the vendored library are private.
-
 ## Validation
 
 Run `node --test features/network-core/tests/integration.test.mjs` from the
-Studio root (it builds a bare consumer, runs `tests/roundtrip.c`,
-`tests/idle_ping.c` and `tests/repl.c` with UBSan on supported non-Windows compilers, and checks
-the `UPSTREAM.*.json` records against the vendored bytes), then
-`node features/validate_contracts.mjs`, then the consuming game's
-`node tools/game.mjs test`.
-
-## Compatibility
-
-`feature.json.version` is exact SemVer. PATCH preserves the public contract,
-MINOR adds backward-compatible surface (a new config field with a zero
-default, a new query), and MAJOR permits breaking changes (a changed callback
-signature, a changed close-code meaning, a bumped `NET_HELLO_MAGIC`).
-Consumers pin both this version and an exact repository revision.
+Studio root, then the consuming game's `node tools/game.mjs test`. The first command builds a
+bare consumer and checks the `UPSTREAM.*.json` records against the vendored bytes.
 
 ## Extension points
 

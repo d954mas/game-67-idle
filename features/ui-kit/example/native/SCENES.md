@@ -34,17 +34,6 @@ column that fits 390 units fits everywhere and nothing branches on
 orientation. The lab's scene list is hidden under the overlay scenes for the
 same reason a game has no scene list: the dialog gets the whole canvas.
 
-## What moved into the kit
-
-Composites the lab proved across scenes now live in `features/ui-kit`
-(`ui_kit.h`, version 1.5): `ui_kit_button`, `ui_kit_icon_button`, `ui_kit_icon`,
-`ui_kit_counter`, `ui_kit_meter_captioned`, `ui_kit_badge`, `ui_kit_sheet_*`,
-`ui_kit_toggle_row`, `ui_kit_checkbox_row`, `ui_kit_radio_row`,
-`ui_kit_slider_row`, and the `counter` and `on_world` label roles. The lab
-keeps only its own furniture (`lab_chrome.h`: swatch, section heading, flat
-ground) and the theme table (`lab_theme.c`), which is a recipe, not a widget:
-a game has one theme.
-
 ## Button roles
 
 A screen picks a role (`ui_kit_button_kind_t`), never a colour, and every
@@ -57,29 +46,11 @@ theme keeps the same reading:
 | `UI_KIT_BUTTON_AD` | blue (`info`) | a rewarded ad and nothing else: Poki reads a blue button as "watch an ad" | `hud/ad` (+240 with the play glyph), Реклама |
 | `UI_KIT_BUTTON_DANGER` | red (`danger`) | a destructive action, always behind a confirmation | Сбросить прогресс |
 
-`button_info` stays in the theme as an alias of `button_ad` for a game that
-already binds it; `UI_KIT_BUTTON_INFO` is gone.
-
 Stays opt-in and out of the template: the scenes, the demo state, the lab
 navigation, the scripted pointer and capture, the four theme folders, the
 backdrop.
 
 ## Findings
-
-Kit, fixed in 1.5:
-
-- A Clay rectangle with `cornerRadius` and `border` is drawn without
-  antialiasing, so its corners show steps at every scale; the button plate and
-  the thumb art do not. `ui_kit_plate_begin` and `ui_kit_disc_begin` are the tinted
-  containers for a socket, a swatch, a badge.
-- `progress` bound the 4x track and fill; the engine bakes progress borders at
-  source size like the slider, so the bar drew bloated. Now the `_sm` pair.
-- `amount` prints in the coin colour, which vanishes on a light tile; the
-  `counter` role prints a number in ink.
-- Text over the world had only the shadowed label; the `on_world` role is
-  white ink inside the theme's contour, one label, no floating child.
-- The kit ships no switch or checkbox art; the toggle, checkbox and radio
-  styles use the small fill pill and the thumb, so no new region is needed.
 
 Kit, open:
 
@@ -96,23 +67,7 @@ Kit, open:
   white masks, `ui_icons.h`); the lab packs it under `kit/` and binds it with
   `ui_theme_art_bind_icons`. The five coloured demo icons stay the template's.
 
-Engine, after the update to 37d7f117 (the lab builds and runs on it):
-
-- Floating zIndex is relative to the enclosing floating (#433) and the walker
-  paints by the baked band (#435): the corner close needs no z parameter any
-  more, and the two z-order findings below are to be re-tested against this
-  engine before they are filed.
-- Glyph outlines (the `on_world` role) need `NT_FONT_EMBOLDEN_ENABLED=ON`;
-  the lab's CMake sets it. A game using the role sets it too.
-- `nt_atlas_opts_t.compress` is `nt_basisu_encode_opts_t` by value (`{0}` =
-  raw); `nt_material_step` is gone. The template's `build_packs.c` and
-  `main.c` still carry both and need the same two edits.
-- `nt_ui_radial` declared as a floating child of a button drew a plain quad
-  in the lab; the engine's showcase draws its radials in the main tree. The
-  round close uses the thumb art; the radial material stays bound in
-  `ui_theme_art_t.radial` for cooldown wedges, to be tried in-tree.
-
-Engine (candidate issues, found on 623116f0, re-test on the current engine):
+Engine, seen on an older revision; test again before relying on it:
 
 - An engine slider inside a scroll container inside any floating root with a
   zIndex above zero (an engine modal at its z-band, or a plain floating panel

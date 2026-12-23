@@ -33,4 +33,4 @@ Copyable references: `ai_studio/feature_testing/consumer/src/features/README.md`
 Run the module's own checks and `node ai_studio/game_tools/live_games.mjs`, and
 update the version and the games' dependency records.
 
-State, saves, migrations and items: `nt-game-state-management`.
+State, saves, migrations and items: `AGENTS.md` ("Saves").

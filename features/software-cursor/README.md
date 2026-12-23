@@ -34,9 +34,8 @@ space at the renderer boundary. Motion follows with a bounded first-order
 response, so an injected pointer cannot visually teleport between targets.
 
 Enabling a cursor invokes the optional native-mode callback with `hidden=true`;
-disabling or shutting down restores it. The engine-side portable implementation
-is tracked by neotolis-engine issue 335. Until that API lands, captures may pass
-no callback when their recorder already excludes the OS cursor.
+disabling or shutting down restores it. A capture whose recorder already excludes the
+OS cursor needs no callback.
 
 No heap allocation occurs in init, update, intent changes, or presentation.
 
@@ -44,14 +43,7 @@ No heap allocation occurs in init, update, intent changes, or presentation.
 
 `tests/test_software_cursor.c` covers native-mode coordination, initial pointer
 snap, bounded follow, press feedback, both sample themes, and complete game
-visual replacement. `features/validate_contracts.mjs` validates this router and
-manifest. Sample file hashes are locked in `example/assets/provenance.json`.
-
-## Compatibility
-
-PATCH changes preserve structs, enum values, visual ids, and behavior. MINOR
-changes may append intents, fields with safe defaults, or sample themes. MAJOR
-changes may reorder public enums, alter coordinate space, or remove callbacks.
+visual replacement. Sample file hashes are locked in `example/assets/provenance.json`.
 
 ## Extension points
 

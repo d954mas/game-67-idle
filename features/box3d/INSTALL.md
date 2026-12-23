@@ -10,11 +10,8 @@
    Call `box3d_enable(test_target)` for every physics test executable too.
    Do not add another vendor copy or set `PROJECT_VERSION` in the game.
 
-2. Add to the consuming game's `dependencies.json` features array:
-
-   ```json
-   {"id":"box3d","source":"features/box3d","version":"0.1.0","compatibility":"portable native/WASM Box3D profile; consumer tests required"}
-   ```
+2. Record the module and the version from its `feature.json` in the game's
+   `dependencies.json`.
 
 3. Keep the upstream include and API spelling:
    `#include "box3d/box3d.h"`. Create/destroy worlds explicitly, step them with
@@ -26,10 +23,6 @@
    Run `node --test features/box3d/tests/integration.test.mjs` from Studio,
    then `node tools/game.mjs test --all` and the game's web build/browser smoke.
    Release proof uses `node tools/game.mjs verify --target poki` as usual.
-
-To disable/uninstall, remove game physics calls, the CMake include/helper calls
-and the dependency row. No save migration or asset cleanup is installed by this
-module. Do not remove the shared feature while another game consumes it.
 
 For HTML/WASM shells, the game can read `THIRD_PARTY_NOTICES.txt` with CMake
 `file(READ ... GAME_BOX3D_NOTICES)` and retain `@GAME_BOX3D_NOTICES@` inside an

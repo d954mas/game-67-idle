@@ -17,10 +17,6 @@ Include `features/character_controls/character_controls.h`. Supply finite coordi
 
 The standalone CTest exercises simultaneous input, camera rotation, diagonal limits, sensitivity scaling, split movement reports, UI exclusion, crossing touch regions, release-frame displacement and cleanup. See [installation](INSTALL.md).
 
-## Compatibility
-
-PATCH preserves the public types and coordinate conventions. MINOR adds compatible operations. MAJOR changes signatures, units, ownership behavior or type layout.
-
 ## Extension points
 
 Games choose the stick region and radius, exclude their own UI contacts at press time, and assign game-specific action bits before combining input sources.

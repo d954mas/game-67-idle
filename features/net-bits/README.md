@@ -153,7 +153,8 @@ it. Some values: 4 bits 24.9°, 8 bits 1.1°, 9 bits about 0.55°, 12 bits
 
 `layout.hash` is FNV-1a 64 (basis `0xcbf29ce484222325`, prime
 `0x100000001b3`) over one byte naming the wire rules of this document
-(currently `1`), then 22 bytes per line, in table order:
+(currently `1`), then 22 bytes per line, in table order. A change of an encoding, a rounding
+or a refusal raises that byte, so peers on different rules refuse each other:
 
 | Bytes | Content |
 |---|---|
@@ -245,33 +246,10 @@ each of them.
 
 ## Validation
 
-`test_net_bits` covers the known answers, the bit order, stream round trips at random widths,
-refused values that do not fit, writers out of room (guard bytes around every
-buffer), a writer restored from a copy, `reader_done`, `net_bits_width`, int
-round trips and codes past max, the half-step error over nine ranges (tiny and
-huge steps, negative mins, spans that are not a multiple of the step) and
-their edges, grid points as fixed points, codes past the grid, malformed
-ranges, the rotation bound over uniform, axis-aligned and corner rotations at
-every width, scaled, zero and NaN inputs, the spare code, seeded garbage
-through every reader and every truncation of a valid packet.
-`test_net_bits_record` covers a record with every kind, `layout.bits` against
-the bits written, writer refusals, the members kept by a failed read, every
-truncation, garbage records, the hash (same for reordered structs, different
-for any change on the wire, equal to FNV-1a over the canonical form),
-`hash_mix` order and malformed tables. Readers get exact-size heap copies, so
-ASan sees any read past the end. Both carry the CTest label `core`, and
-`node features/validate_contracts.mjs` checks this contract.
-
-## Compatibility
-
-`feature.json.version` is exact SemVer. A PATCH fixes behaviour to match this
-contract without changing a byte on the wire or a hash. A MINOR adds calls or
-field kinds whose existing tables keep their bytes and hashes. A MAJOR changes
-the wire: the bit order, an encoding or rounding rule, a refusal, the
-quaternion grid, the canonical hash form, or the `net_bits_field_t` layout.
-A MAJOR that changes how values are encoded also raises the wire rules byte,
-so every table hash changes with it and peers on different rules refuse each
-other in the handshake.
+```powershell
+cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_net_bits test_net_bits_record
+ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "^test_net_bits" --output-on-failure
+```
 
 ## Extension points
 

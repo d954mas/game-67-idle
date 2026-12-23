@@ -36,11 +36,3 @@ game's `dependencies.json`.
    `net_bits_reader_done`. Members of a record that failed are not to be used.
 5. A relay forwards the values it decoded once; it never re-encodes a value it
    decoded from its own re-encoding.
-
-## Verify
-
-```powershell
-cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_net_bits test_net_bits_record
-ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "^test_net_bits" --output-on-failure
-node features/validate_contracts.mjs
-```

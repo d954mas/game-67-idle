@@ -1,44 +1,18 @@
 # localization
 
-In-place module (see `features/README.md` — same `.c` across games, data-only
-customization). Precedent: `features/progression-core`, `features/items-core`.
-One copy of the source lives here; each consuming game compiles it against ITS
-OWN generated table.
+## Purpose
 
-## What it is
+Every player-visible string of a game is data in `content/loc/strings.json`.
+`scripts/loc.py` compiles it into typed C accessors with plurals, number formats of
+each language and a fallback chain that never paints a raw key.
 
-Every player-visible string in a game declared as DATA in
-`content/loc/strings.json`, compiled by `scripts/loc.py` into typed C
-accessors (`loc_strings.gen.{h,c}`) plus a machine-readable key index
-(`loc_keys.gen.json`) for tools that need to name a key without re-implementing
-the mangling. `loc_strings.gen.txt` keeps keys and authored forms greppable
-without making translated copy rebuild C headers.
+The module knows nothing about any game or key vocabulary. It depends on the engine
+only.
 
-The module is universal: it knows nothing about any game, any surface, or any
-key vocabulary. Everything game-specific is data.
+## Public surface
 
-## Contents
-
-```text
-features/localization/
-  include/features/localization/loc.h   public API + the codegen ABI
-  src/
-    loc.c                    lookup, fallback chain, CLDR plurals, grouping, arena formatting
-  scripts/
-    loc.py                   strings.json -> C, key index, charset, and grep text outputs
-    loc_test.py              generator contract tests
-  schema/strings.schema.json the data contract
-  feature.json
-  README.md   (this file)
-  INSTALL.md
-```
-
-## Layer
-
-L1 — depends on the engine only (`nt_memory` for per-frame allocation,
-`nt_log` for the fallback warning). It never includes a game's `src/`, which is
-what keeps digit grouping in the language block instead of routing through some
-game's number formatter.
+`loc.h`, `loc_font_packs.h`, the generated outputs listed in `feature.json.outputs`
+and the generator commands in `feature.json`.
 
 ## The data
 
@@ -86,8 +60,7 @@ groups from five digits with a space and separates with a comma, English groups
 from four with a comma and separates with a dot. A game-side number formatter
 cannot be both.
 
-`decimal_separator` is optional and defaults to `"."`, so a corpus written
-before it existed renders exactly as it did. It may not equal
+`decimal_separator` is optional and defaults to `"."`. It may not equal
 `group_separator` — `1,234` would have two readings — and may not contain a
 digit. Both are checked at generate time.
 
@@ -193,13 +166,9 @@ collision.
 
 Zero-argument keys return a pointer into the static table — no copy, no length
 limit, so a long description never allocates. Formatted strings come from the
-engine's per-frame arena (`nt_mem_scratch_alloc`, sized exactly), valid until
-the next reset. Copy it if it must outlive the frame.
-
-That makes the arena reset placement load-bearing: it MUST run at the top of
-the frame, before anything allocates. `nt_mem_scratch.h` states the contract;
-a reset that happens later in the same frame frees pointers already handed to
-`nt_ui`.
+engine's per-frame arena (`g_nt_mem_scratch`, sized exactly), valid until
+the next reset. Copy it if it must outlive the frame. The arena is reset at the top of
+the frame, before anything allocates (`INSTALL.md`).
 
 ## Contracts are asserts, holes are data
 
@@ -310,51 +279,15 @@ build idempotent.
 
 ## Adding a language
 
-Three places, not one:
-
-1. `strings.json` — the `languages` block plus the translations.
-2. The game's `state/settings.schema.json` `language` enum.
-3. `node tools/state_lock.mjs --update` to re-seal.
-
-Plus the font atlas: the packed charset must cover the new script.
-
-## Purpose
-
-Provide the reusable data-owned string table: every player-visible string
-declared in `content/loc/strings.json` and compiled to typed C accessors with
-CLDR plurals, language-owned number typography, and a fallback chain that never
-paints a raw key on screen.
-
-## Public surface
-
-`include/features/localization/loc.h`, the generated outputs listed in
-`feature.json.outputs`, and the generator commands in `feature.json` are public.
-`src/loc.c` internals are not, and neither is any game's key vocabulary or its
-`content/loc/strings.json`.
+1. `strings.json`: the `languages` block and the translations.
+2. The `language` enum in the game's `state/settings.schema.json`.
+3. A font that has the script's glyphs. `loc.py fonts` names what is missing.
 
 ## Validation
 
-Run the ctest targets named in `feature.json.registers.ctest_targets`
-(`test_loc_e2e`, `loc_generator_test`), then
-`node features/validate_contracts.mjs`.
-
-## Compatibility
-
-`feature.json.version` is exact SemVer. Patch preserves the public contract,
-minor adds backward-compatible surface, and major permits breaking changes.
-Consumers pin both this version and an exact repository revision.
-Version `2.0.0` fills fonts from pack entry bytes, as the engine now does:
-`loc_font_packs_desc_t` names the face's pack (`face_pack`) and the common
-face as a pack and an entry name (`common_pack`, `common_face`) instead of an
-`nt_resource_t`; the common pack's bytes must still be resident when the face
-lands.
-Version `1.8.0` adds `loc_wrap`.
-Version `1.3.0` keeps translated copy in `loc_strings.gen.txt` instead of API
-header comments. C signatures and key indices stay unchanged; grep tools should
-use the text companion to avoid recompilation on copy edits.
-Version `1.1.0` replaced six hand-rolled plural rules with the reference table's
-24 partitions over 172 locales; a corpus in a language whose rule moved
-(`az fa hu ka tr`) must re-declare its forms.
+```powershell
+ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "test_loc|loc_generator" --output-on-failure
+```
 
 ## Extension points
 
@@ -379,4 +312,3 @@ because the common face keeps the endonyms so a language list can name a languag
 outlines the engine stores and given the common face's metrics, which sources of one `nt_font` must share.
 Japanese and Simplified Chinese draw a few codepoints differently; the first source named wins, which is
 readable in both. It writes `provenance.json` beside the face.
-

@@ -44,7 +44,7 @@ extern "C" {
      more. The host applies its own bodies' at once; a guest sends an impact claim under the
      body's contact number, once per (agent, number, target), and the host applies it when the
      seam's gate says OK, the gap is within the reach and the speed within the approach it saw
-     (README "Contact claims").
+     (README "Authority").
    - Break: the host removes the body and spawns its contents and debris with its random draws;
      guests get one remove and one spawn record per body, with ids, poses and velocities.
    - A knocked mannequin carries the knocked flag; a broken body never comes back. */

@@ -7,7 +7,10 @@ add_subdirectory("${GAME_REPO_ROOT}/features/character-controls" "${CMAKE_BINARY
 target_link_libraries(game PRIVATE character_controls)
 ```
 
-Record `features/character-controls` version `1.0.0` in the consumer's dependency manifest. Include `features/character_controls/character_controls.h` in input adapters. Keep a zero-initialized `character_touch_t` per controlled viewport. Feed touch contacts in logical screen units and supply separate device gains to the look function.
+Record the module in the game's `dependencies.json`. Include
+`features/character_controls/character_controls.h` in input adapters. Keep a zero-initialized
+`character_touch_t` per controlled viewport. Feed touch contacts in logical screen units and
+supply separate device gains to the look function.
 
 Run the standalone consumer from the Studio root.
 

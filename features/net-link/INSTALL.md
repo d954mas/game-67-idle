@@ -37,11 +37,3 @@ into the transport's test; the header also builds as C++. Fill a
 pass, and it gives the settle and fail times. It also says how many guest links
 it holds at once (cases that need two are ignored at one) and may give a cut
 hook with its timeout (the cut cases are ignored without one).
-
-## Verify
-
-```powershell
-cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_net_link_sim test_net_link_capture
-ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "^test_net_link" --output-on-failure
-node features/validate_contracts.mjs
-```

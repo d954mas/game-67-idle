@@ -35,8 +35,7 @@
     "testing": "LEADERBOARD_TESTING exposes leaderboard_reset_for_tests and the test clock"
   },
   "manuals": {
-    "install": "features/leaderboard/INSTALL.md",
-    "contract": "features/leaderboard/SPEC.md"
+    "install": "features/leaderboard/INSTALL.md"
   },
   "registers": {
     "note": "Describes the template's existing in-place wiring.",

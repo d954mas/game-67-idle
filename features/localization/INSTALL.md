@@ -1,11 +1,5 @@
 # Localization Install
 
-In-place module (precedent `features/game-state`, `features/items-core`,
-`features/progression-core`) — no copy step. A consuming template/game
-references this module's source and scripts from its own `CMakeLists.txt` via
-`${GAME_REPO_ROOT}/features/localization`, which works for templates, public
-games, and `games/private/<id>`.
-
 ## Dependencies
 
 The engine only: `nt_memory` (formatted strings), `nt_log` (the fallback
@@ -95,13 +89,13 @@ coverage and names the font and the codepoint it lacks.
 
 ## Startup
 
-Bind the table once, before any accessor runs and after
-`nt_mem_scratch_init()`:
+Bind the table once, before any accessor runs and after the scratch arena has its
+memory:
 
 ```c
 #include "loc_strings.gen.h"
 
-nt_mem_scratch_init(...);
+nt_arena_init(&g_nt_mem_scratch, s_scratch_mem, sizeof s_scratch_mem);
 loc_init();
 ```
 
@@ -115,7 +109,7 @@ MUST be the first thing the frame does:
 
 ```c
 static void frame(void) {
-    nt_mem_scratch_reset();   // BEFORE anything allocates
+    nt_arena_reset(&g_nt_mem_scratch);   // BEFORE anything allocates
     ...
 }
 ```
@@ -125,7 +119,7 @@ frame frees pointers already handed to `nt_ui` (which copies the text it is
 given, but only at the moment of the call).
 
 Arena exhaustion is `NT_ASSERT`, which traps in release — size with headroom
-and watch `nt_mem_scratch_high_water_mark()`. A worst frame of ~120 formatted
+and watch `g_nt_mem_scratch.high_water`. A worst frame of ~120 formatted
 strings at ≤200 B is ~24 KB, against a typical 512 KB budget.
 
 ## Text widgets
@@ -181,5 +175,4 @@ Once a frame call `loc_font_packs_step()`, then bind `loc_font_packs_font()` whe
 
 Cut the common face with `font_charset.py --split-cjk`, make the pack's face with `gen_cjk_fonts.py`, and put
 it in a pack the game loads for every player right after its first. A browser in one of those languages can
-preload that pack. Clay wraps only at spaces: long CJK lines need the engine's rich text.
-
+preload that pack. Text without spaces needs `loc_wrap` (`README.md`).

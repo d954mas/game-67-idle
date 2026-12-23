@@ -151,16 +151,3 @@ transcoder and mesh codec, or the engine's stubs as the example does:
 add_executable(game_stand_view EXCLUDE_FROM_ALL stand_view_main.c)
 target_link_libraries(game_stand_view PRIVATE body_sync_view game_render nt_basisu_transcoder nt_meshwire)
 ```
-
-## Verify
-
-```powershell
-node ai_studio/feature_testing/run.mjs
-ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "body_sync" --output-on-failure
-node features/validate_contracts.mjs
-```
-
-## Uninstall
-
-Remove the `add_subdirectory` of `features/body-sync` and the link to
-`body_sync`; nothing else is installed.

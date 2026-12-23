@@ -31,21 +31,6 @@ Create the bank directory once and keep it in git:
 mkdir games/<game-id>/tests/goldens
 ```
 
-## Use
-
-```c
-#include "features/test_goldens/test_goldens.h"
-
-const uint64_t digest = world_layout_digest(&world);
-TEST_ASSERT_EQUAL_UINT64(test_golden_u64("planet_layout", "world_digest", digest), digest);
-```
-
-```js
-import { golden } from "../../features/test-goldens/lib/test_goldens.mjs";
-
-assert.equal(golden("web_budget", "wasm_bytes", bytes), bytes);
-```
-
 ## Record
 
 After an intended design change:
@@ -57,14 +42,3 @@ git diff tests/goldens
 
 Review the diff like any other change: a golden that moved without a reason in
 the same commit is a regression that recorded itself.
-
-## Verify
-
-```powershell
-ctest --test-dir games/<game-id>/build/native-debug -R test_test_goldens --output-on-failure
-```
-
-## Uninstall
-
-Drop the sources from the test targets, delete `tests/goldens/`, and put the
-values back into the tests or replace them with invariants.

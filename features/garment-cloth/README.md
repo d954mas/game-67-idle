@@ -15,7 +15,7 @@ one Y-up coordinate space measured in meters.
 |---|---|
 | Render model contract | `_CLOTH_PIECE` (float, integer values) labels the render vertices that follow each piece; 0 or no attribute is not cloth. A piece's seam is its unlabelled side, which is skinned. Skin weights reference the body's joints. Everything else the cloth needs is authored in the outfit's script and built into its sidecar `<outfit>.cloth.glb`. |
 | `garment/garment.h`, `garment_blob.encode`, `decode` | Single runtime header (`garment_cloth` target) and Blob v6 (64-byte `GarmentBlobHeader` + 132-byte `GarmentBlobPiece`, zero-alloc `garment_view(bytes, size, &GarmentView)`). Vertices are stored in canonical `[kinematic | free]` order (`inv_area[:kinematic_count] == 0`), stretch edges in `[WARP | WEFT | DIAG]` slices (8-byte `ClothStretchEdge`), interior bend hinges in `[WARP | OTHER]` slices (16-byte `ClothBendHinge` with prebaked `rest_geom`), backstops in curvature form `(d, k)` (`k < 0` off, `k == 0` plane, `k = 1/R` sphere), and rest-frame inverse quaternions in 20-byte `ClothRestBasis`. The writer validates every value the solver trusts; `garment_view` and `decode` verify bounds, alignment, version and invariants. |
-| `garment_actor_update`, `garment_actor_clear` | Steps a wearer's `GarmentActor` against a `GarmentSet` view and `nt_skeleton_t`: pose, world, dt, explicit `reset`, world convexes, `render`, `measure`, and `corrective_weight` (one weight in `[0, 1]` per corrective from `garment_set_corrective(set, name)`, summing to at most 1 within `GARMENT_WEIGHT_SUM_TOLERANCE`, `garment_corrective_weights_valid`; `NULL` is all 0). Joints are interpolated by local slerp + FK per substep; body shapes and convexes are precomputed once per substep across all pieces. `garment_actor_piece` and `garment_actor_backstop` inspect per-piece state and effective backstops for tools. |
+| `garment_actor_update`, `garment_actor_clear` | Steps a wearer's `GarmentActor` against a `GarmentSet` view and `nt_skeletal_skeleton_t`: pose, world, dt, explicit `reset`, world convexes, `render`, `measure`, and `corrective_weight` (one weight in `[0, 1]` per corrective from `garment_set_corrective(set, name)`, summing to at most 1 within `GARMENT_WEIGHT_SUM_TOLERANCE`, `garment_corrective_weights_valid`; `NULL` is all 0). Joints are interpolated by local slerp + FK per substep; body shapes and convexes are precomputed once per substep across all pieces. `garment_actor_piece` and `garment_actor_backstop` inspect per-piece state and effective backstops for tools. |
 | `cloth_reset`, `cloth_step`, `cloth_measure` | Direct low-level surface solver taking runtime max distance and backstop arrays (`NULL` uses the mesh's). Reset places cloth on its reference with zero velocity, pushing free vertices out of shapes along `-b` and convexes through their nearest face. Each substep integrates gravity, 3D frame linear/Euler/centrifugal/Coriolis inertia and normal air drag, then solves unilateral tension-field XPBD stretch, Grinspun Discrete Shells bend (`rest_geom`), fused max-distance/tether/rationalized-backstop projection, and discrete round-cone/convex collision with Coulomb friction. |
 | `cloth_vertex_quats_eval` | Smooth per-vertex orthonormal transfer (`det(R) == 1`) from rest to posed surface using prebaked `ClothRestBasis` (`q = q_curr * q0_inv`), with minimal normal rotation fallback on degenerate folds. |
 | `garment/debug.h` (`garment_cloth_debug`) | Optional debug-only target for weight, max-distance, tether, reference, backstop, shape and skeleton line overlays (`garment_actor_debug_lines`, `cloth_debug_*`). Not linked into release game binaries. |
@@ -57,19 +57,16 @@ Run the feature owner suite from the Studio root:
 node ai_studio/feature_testing/run.mjs
 ```
 
-This builds `garment_cloth`, `garment_cloth_debug`, `garment_geom` and `garment_host`, and runs all C17 runtime tests
-(`test_garment_cloth`, `test_garment_actor`, `test_garment_asset`, `test_garment_render`, `test_garment_host`) and
-Python pipeline tests (`test_asset`, `test_cook`, `test_authoring`, `test_host`, `test_verify`, `test_geom`).
+It builds the runtime, the debug target and the host tools, and runs the C and Python tests.
 
 Contact is discrete, as in NvCloth: a vertex leaves a shape by the nearest exit, and reference constraints decide where
 the cloth belongs. Self-contact and inter-garment contact are outside the feature.
 
-## Compatibility
+## Limits
 
-Version `9.1.0` (Blob v6) supports up to 512 proxy vertices and 1536 unique edges per piece, 64 spheres and 64 cones per
-outfit, 16 correctives per outfit and convexes of up to 48 planes. A PATCH preserves public inputs and corrects
-implementation defects. A MINOR adds compatible input options or metrics. A MAJOR changes coordinate, ownership,
-material or data-layout contracts; recook every outfit and rebuild all linked targets on upgrade.
+A piece holds at most 512 proxy vertices and 1536 unique edges. An outfit holds at most 64 spheres,
+64 cones and 16 correctives, and a convex 48 planes. A new Blob version needs every outfit cooked
+again and all linked targets rebuilt.
 
 ## Extension points
 

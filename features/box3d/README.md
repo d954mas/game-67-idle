@@ -23,24 +23,16 @@ smoke in CTest (core). The same test accepts `CC=clang-cl` after loading the
 MSVC developer environment; it does not require a C++ language or compiler. It requires CMake, Ninja and a C17 compiler (`CC` override).
 `UPSTREAM.json` records exact selected source bytes and the original revision;
 `THIRD_PARTY_NOTICES.txt` carries all four MIT notices for redistribution.
-A private consumer game provides the native 30-level and real-browser proof.
 
-## Compatibility
+## Profile
 
-Feature version 0.1.0 wraps Box3D 0.1.0 at the revision in `UPSTREAM.json`.
-The supported profile is static C17, float coordinates, SIMD disabled,
-profiling and optional heavy validation disabled. No network fetch occurs. Native targets propagate `Threads::Threads`;
-WASM stays on the existing non-pthread profile. C-only MSVC hosts use their C
-compiler identity for upstream's legacy CXX-based warning selection.
-PATCH fixes wiring/docs without changing public API or solver behavior.
-MINOR adds compatible supported capability. MAJOR changes public integration,
-ABI, or established physics behavior. Every upstream update requires a reviewed
-revision/hash update and consumer physics evidence, regardless of version label.
-No cross-platform bitwise determinism is promised.
+`UPSTREAM.json` pins the Box3D revision. The build is static C17 with float coordinates; SIMD,
+profiling and heavy validation are off. Native targets link `Threads::Threads`, WASM has no
+threads. The build fetches nothing. Bitwise determinism across platforms is not promised. An
+update of the revision needs new hashes and a physics check in a consuming game.
 
 ## Extension points
 
 Configure worlds and shapes with upstream structs in the game. Keep gameplay
 rules and rendering there. Add a shared adapter only when a concrete consumer
 needs invariant integration code; do not mirror the entire upstream API.
-Installation and removal are documented in [INSTALL.md](INSTALL.md).

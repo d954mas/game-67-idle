@@ -42,23 +42,20 @@ game_save_init();
 ```
 
 The buffer must outlive the runtime. A synchronous storage write consumes it
-only after the complete snapshot has been produced. Consumers that do not
-configure a buffer retain the legacy JSON autosave path.
+only after the complete snapshot has been produced. Without the buffer the
+autosave serializes through JSON.
 
 The live validator must check every registered fragment without allocation,
 and every fragment must provide `write_text`; scalar generated fragments do so
-automatically. Registered transforms or retained orphan fragments deliberately
-select the legacy JSON path because the bounded writer cannot reproduce those
-compatibility transforms byte-for-byte.
+automatically. Registered transforms or retained orphan fragments select the
+JSON path, because the bounded writer cannot reproduce them byte for byte.
 
 Scalar-only generated fragments also expose `write_text` and `from_text`.
 These callbacks use the editable `NTGS 1` format and allocate no heap memory.
 Fragments with containers keep the callbacks null until their text mapping is
 defined explicitly.
 
-The default template deliberately uses `GAME_STORAGE_MAX_BYTES + 1U`: its
-reference schema accepts every storage-valid Items state. A production game
-should instead set a measured, fixture-proven bound for its own schema.
+Set a measured bound for the game's own schema, proven by a fixture.
 
 Select exactly one save platform adapter. Web storage adds its isolated
 localStorage adapter:
@@ -132,19 +129,15 @@ deterministic and owned by the consumer.
 
 ## Active playtime
 
-The template and current games already count playtime. No extra feature
-registration is needed. Read `game_save_playtime_ms()` when comparing saves
-or displaying statistics. Legacy saves start at zero; New Game resets it.
-
-In a custom shell, call `game_save_update_playtime(active)` each frame with
-the game's gameplay gate, and false before the final native flush. The shared
-counter uses monotonic time; do not pass simulation dt. Browser lifecycle
-handling already closes the interval before its flush.
+The template shell already counts playtime. In a custom shell, call
+`game_save_update_playtime(active)` each frame with the game's gameplay gate, and false before
+the final native flush. The shared counter uses monotonic time; do not pass simulation dt.
+Browser lifecycle handling already closes the interval before its flush.
 
 ## Optional remote save synchronization
 
-The template already compiles `game_save_sync.c` and `game_save_cloud.c`
-from this feature and binds the SDK transport in `systems/sys_cloud_save.c`.
+Compile `game_save_sync.c` and `game_save_cloud.c`. The feature consumer shows
+the binding to the SDK transport in `src/systems/sys_cloud_save.c`.
 The game supplies `game_save_policy_decide` and
 `game_save_policy_same_features`; replace their progression rules with the
 game's own definition of completed content. `game_configure_save()` installs
@@ -170,7 +163,7 @@ The game loop stays explicit:
 6. Call `game_save_cloud_shutdown()` when the runtime actually exits.
 
 The common runtime preserves the cloud `{saved_at, doc}` envelope and local
-`cloud_sync_base` metadata in the game's storage namespace. Missing legacy
+`cloud_sync_base` metadata in the game's storage namespace. Missing
 base metadata preserves unequal branches until the game policy or player
 chooses. Device wall clocks never decide which branch wins.
 
@@ -178,17 +171,3 @@ For a custom save shell, use `game_save_sync.h` directly: supply base/local
 documents and remote read results, report the actual write acknowledgment,
 and persist the resulting base. The smaller coordinator has no SDK, storage,
 schema, or game-loop dependency.
-
-## Verify
-
-```powershell
-node ai_studio/dev_environment/python_run.mjs features/game-state/scripts/run_tests.py
-cmake --build <consumer-build> --target game test_game_save
-ctest --test-dir <consumer-build> --output-on-failure
-node features/validate_contracts.mjs
-```
-
-## Remove
-
-Remove the module sources/include path, generated fragment commands, fragment
-registrations, and `cjson` link. Runtime state has no soft enable/disable flag.

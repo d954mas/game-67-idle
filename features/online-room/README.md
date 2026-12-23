@@ -45,16 +45,7 @@ with that game's sizes.
 
 ```sh
 ctest --test-dir games/<game-id>/build/<preset> -L core -R ^online_room_ --output-on-failure
-node features/validate_contracts.mjs
 ```
-
-## Compatibility
-
-PATCH changes preserve exported names, include spelling, the ticket layout,
-kinds and routes, and store semantics. MINOR may add an independent API or a
-field with a safe default. MAJOR may rename or remove a symbol, or change the
-wire, a route or a store verdict; it ships together with `features/metaserver`
-and every live game (`node ai_studio/game_tools/live_games.mjs`).
 
 ## Extension points
 

@@ -27,19 +27,10 @@ This pack is that game-side bookkeeping, written once.
 L0: C over public engine APIs (`nt_gfx`, `nt_material`, `nt_resource`,
 `material/nt_program_ref.h`). No save or platform dependency.
 
-## Adopters
-
-The live games build it from this checkout. Frozen games keep their own copies.
-
 ## Validation
 
 `test_shader_programs` (CTest label `core`) in the feature consumer, with
-link-time fakes of the engine calls, and `node features/validate_contracts.mjs`.
-
-## Compatibility
-
-`feature.json.version` is exact SemVer. PATCH changes internals; MINOR adds API;
-MAJOR renames or removes a function or changes the call order.
+link-time fakes of the engine calls.
 
 ## Extension points
 

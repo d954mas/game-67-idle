@@ -46,11 +46,3 @@ target_link_libraries(game PRIVATE coop_net)
    seat should open again.
 6. Shut down: `coop_session_destroy`, then `net_link_destroy`. The close
    lingers, so the other side reads `HOST_LEFT` or `LEFT`.
-
-## Verify
-
-```powershell
-cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_coop_wire test_coop_session test_coop_traffic test_coop_hostile
-ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "^test_coop" --output-on-failure
-node features/validate_contracts.mjs
-```

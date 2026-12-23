@@ -26,27 +26,11 @@ draw `software_cursor_presentation()` after every other UI layer.
 The renderer maps the opaque `visual` id to a packed region. The sample ids are
 declared in `software_cursor_samples.h`; a custom theme may use any non-zero ids.
 
-When the engine exposes `nt_window_set_cursor_mode`, pass a callback that maps
-`hidden=true` to `NT_CURSOR_HIDDEN` and `false` to `NT_CURSOR_NATIVE`.
+Pass a native-mode callback that calls `nt_window_set_cursor(NT_CURSOR_HIDDEN)` for
+`hidden=true` and `nt_window_set_cursor(NT_CURSOR_SYSTEM_ARROW)` for `false`.
 
 ## Sample art
 
 Copy only the theme the game uses from `example/assets/` into its asset tree,
 record the existing provenance in the game's asset manifest, and add named atlas
 regions in the game-owned pack builder. The feature never edits a game pack.
-
-## Verify
-
-Build and run the focused consumer target:
-
-```powershell
-cmake --build games/<game-id>/build/<preset> --target test_software_cursor
-ctest --test-dir games/<game-id>/build/<preset> -R test_software_cursor --output-on-failure
-```
-
-## Uninstall
-
-Restore the native cursor, remove lifecycle/update/draw calls, remove the two
-module sources and include path, then delete any copied sample art and atlas
-regions that have no other consumer.
-

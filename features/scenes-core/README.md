@@ -1,9 +1,5 @@
 # Scenes Core
 
-Status: production-ready for bounded game-shell routing in the default
-template; reuse evidence additionally requires the selected private consumer's
-own host-lifecycle suite.
-
 ## Purpose
 
 `scenes-core` is a reusable in-place L1 route manager for singleton
@@ -12,9 +8,9 @@ presentation policy, update/input eligibility, and deterministic operation
 status. Games own their scene catalog, state, resources, entities, UI, typed
 route endpoints, and debug/capture behavior.
 
-The normative design is
-[`SCENE-MANAGER-SPEC.md`](SCENE-MANAGER-SPEC.md); the gated delivery sequence is
-[`IMPLEMENTATION-PLAN.md`](IMPLEMENTATION-PLAN.md).
+[`SCENE-MANAGER-SPEC.md`](SCENE-MANAGER-SPEC.md) holds the behaviour: the order of
+callbacks, history, input and shutdown. [`INSTALL.md`](INSTALL.md) holds the frame
+order of the host.
 
 ## Public surface
 
@@ -37,28 +33,7 @@ ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "^te
 node --test features/scenes-core/tests/test_scaffold_scene.mjs
 node --test features/scenes-core/tests/test_scene_devapi_schema.mjs
 node --test features/scenes-core/tests/test_consumer_scene_contracts.mjs
-node features/validate_contracts.mjs
-node --test features/validate_contracts.test.mjs
 ```
-
-## Compatibility
-
-Before `1.0.0`, the reviewed specification is the compatibility boundary.
-
-The fixed caller-owned storage overlay supports Clang/GCC through `may_alias`
-and MSVC's C aliasing model. Unknown compiler families fail at compile time
-rather than silently relying on unsupported effective-type behavior.
-
-- PATCH clarifies docs/tests or fixes behavior without changing the public
-  contract.
-- MINOR adds backward-compatible capability after a reviewed real use case.
-- MAJOR may change signatures, state-machine behavior, storage limits, or
-  lifecycle semantics and requires renewed consumer migration.
-
-Version `0.3.0` is the reviewed runtime line and remains pre-1.0. It closes
-the lifecycle-dispatch reentrancy hole, adds an explicit adapter-level
-`NOT_TOP` result, and promotes callback-order and consumer wiring checks into
-the required suite.
 
 ## Extension points
 
@@ -70,9 +45,6 @@ Preload is also a residency commitment: a scene that reaches READY before its
 first presentation remains READY until it is shown and later hidden or the
 manager shuts down. There is no background eviction sweep, so consumers must
 budget heavy preloads explicitly.
-
-Multiple runtime instances, navigation queues, resource-pack policy, raw-input
-bubbling, state serialization, and capture protocols remain outside V1.
 
 ## Agent scaffold
 

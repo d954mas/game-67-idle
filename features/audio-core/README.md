@@ -17,6 +17,8 @@ clip/voice handles, playback and stop queries, live per-voice gain and pitch,
 MUSIC/SFX buses, mix controls, pause/enable state, and browser
 user-gesture unlock. Its fixed limits are 64 clips and 32 voices.
 Backend types, file paths, codecs, and JavaScript handles stay private.
+`audio_set_mix` and `audio_voice_set_gain` may be called every frame: a repeated value
+does not reach the backend.
 
 ## Native development capture
 
@@ -181,7 +183,7 @@ does:
 Why this web path, measured on a game's music tracks (32 kHz mono MP3,
 48 kHz context):
 
-- `decodeAudioData` of the whole track, the path before streaming, decodes off
+- `decodeAudioData` of the whole track decodes off
   the main thread but keeps 16.4 MB of PCM per 90 s track.
 - The chosen path, in -O3 wasm with three beds of which one is audible and
   two parked, costs 0.008 ms per 60 Hz frame on average and 0.31 ms at most
@@ -207,10 +209,8 @@ Why this web path, measured on a game's music tracks (32 kHz mono MP3,
 
 ## Validation
 
-Run the focused native, resource, web-library, and template-catalog checks in
-`INSTALL.md`, then build and test the consumer's real native and Emscripten
-targets. Source presence or the version string alone is not compatibility
-evidence.
+Run the checks in `INSTALL.md`, then build and test the consumer's real native and
+Emscripten targets.
 
 The real-browser proof uses an opt-in Release artifact so ordinary release
 exports stay unchanged:
@@ -227,57 +227,8 @@ than installed in the workspace. The smoke fails on decode errors, missing
 gesture unlock, missing SFX/music source transitions, lifecycle failures, or
 any console, page, or request error.
 
-## Compatibility
-
-A consumer records the exact version it validated. `feature.json.version` is mandatory SemVer:
-
-- PATCH: compatible fixes, tests, or documentation;
-- MINOR: backward-compatible additions to the public contract;
-- MAJOR: breaking public API, metadata, or observable behavior changes.
-
-The native adapter is pinned to miniaudio 0.11.25. The web adapter uses
-WebAudio. Vendored version, license, source, and integrity hashes are recorded
-in `vendor/miniaudio/README.md`.
-
 ## Extension points
 
 Add game-specific catalogs, assets, settings, and lifecycle wiring in the game,
 not in this module. A backend may be replaced behind `src/audio_backend.h`
-without changing the public header. If a game needs incompatible playback
-semantics, copy the module into that game and own the fork; do not add a
-speculative shared switch.
-
-See `INSTALL.md` for wiring, validation, and removal.
-
-## Version history
-
-- `1.6.0`: optional native microphone (`AUDIO_CORE_MIC_ENABLED`,
-  `features/audio/mic.h`): default or listed input device, mono int16 48 kHz
-  lock-free ring, read/skip/queued, RMS and peak meter, dropped count, status
-  codes for no device, refusal, loss and failure; an open generation; no automatic default-device
-  routing, so only the game thread tears the device down;
-  `examples/mic_check` for a real device by hand. Builds without the flag are unchanged.
-- `1.5.0`: optional native push-PCM feeds (`AUDIO_CORE_FEED_ENABLED`,
-  `features/audio/feed.h`): fixed slots created at init, start threshold and
-  deadline, latency cap keeping the newest frames, gain and pan ramps,
-  underrun count. Builds without the flag are unchanged.
-
-- `1.4.0`: `audio_capture_begin_lockstep` and `audio_capture_render` capture a
-  take on a game clock: the device stops and the main thread mixes the frames
-  each step covers. Realtime capture and playback are unchanged.
-- `1.3.0`: optional native development PCM capture after mix gains, with a
-  bounded SPSC queue, pause silence, stable tail drain and overflow reporting.
-  Disabled production/web builds retain their previous playback path.
-- `1.2.2`: `audio_set_mix` and `audio_voice_set_gain` skip the backend when
-  the clamped value repeats the one it already has, so a game may set them
-  every frame; the web bridge writes its bus nodes directly again.
-- `1.2.1`: the web bridge writes a bus `AudioParam.value` only when it
-  differs from the value it last wrote to that node, so an unchanged mix no
-  longer costs a write every call.
-- `1.2.0`: `audio_clip_stream` plays long tracks without decoding them whole
-  (native: decoded on the audio thread; web: chunks scheduled from a wasm
-  MP3 decoder). Native pooled voices now honour `audio_voice_set_pitch`; they
-  were created with miniaudio's pitch stage disabled, so the call did nothing.
-  Each play starts at pitch 1. Destroying a clip stops its voices.
-- `1.1.1`: a phone's first tap unlocks the sound.
-- `1.1.0`: live gain and pitch per voice.
+without changing the public header.

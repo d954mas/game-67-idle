@@ -133,42 +133,20 @@ Simulator rules a test may rely on, and a game must not:
 
 ## Validation
 
-`test_net_link_sim` runs the contract suite twice on the simulator (clean, and
-40 ms delay with 25 ms jitter), then the simulator cases: lane independence,
-`NO_DELAY` dropping what the rate would hold past 200 ms (and not what a lower
-priority lane holds),
-exactly-once reliable delivery under 30% loss with jitter, duplicates, reorder
-and a cut, loss share within a band, one seed one trace, flush, delay bounds
-for copies and held packets, jitter spread, rate and priority for both kinds,
-back-pressure, messages that overtake the accept, a close that lingers past
-destroy, cuts and timeouts, stats and handles, and the fake network on top of a
-path's own conditions.
-`test_net_link_capture` checks the capture against a recorded session and
-refuses cut and garbage files. `test_net_link_wire_format` guards the capture
-file's layout: a file with payloads and one without, each holding records with
-every field at its legal maximum (the reader's largest record, 16 MiB) and with
-distinct middle values, every pair of direction and reliability and a size past
-16 bits. The reader reads both files back, and an FNV-1a 64 digest of the bytes
-and the fields read is kept in `tests/goldens/wire_format.golden` under
-`net_link_capture_v<NET_LINK_CAPTURE_VERSION>`. A layout change under the same
-version fails and names the constant to bump; after the bump, re-record with
-`GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop the old key. All three carry the CTest label `core` in the
-feature consumer, and `node features/validate_contracts.mjs` checks this
-contract.
+```powershell
+cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_net_link_sim test_net_link_capture
+ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "^test_net_link" --output-on-failure
+```
+
+`test_net_link_wire_format` guards the capture file's layout by a digest. After a layout change
+raise `NET_LINK_CAPTURE_VERSION`, re-record with
+`GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R wire_format` and drop the old key.
 
 ## Fuzzing
 
-The capture reader is the one parser of foreign bytes here: a capture holds
-another machine's traffic. `tests/fuzz/fuzz_capture` feeds it whole files under
-libFuzzer, ASan and UBSan (float division by zero included,
-`-fno-sanitize-recover=all`) and writes every record it reads again through the
-capture writer; the copy must read back the same records, every field and
-payload byte, the time exactly below 1e9 s (1e15 us: a time read back and
-written again keeps its microsecond there) and within 2^-50 of itself past it.
-It is a CMake project of its own for clang on Linux (WSL works), which no
-consumer adds and which refuses a `CMAKE_BUILD_TYPE` (it would define `NDEBUG`);
-`FUZZ_SEED_DIR` makes it write seed captures and exit. Its files go to `/dev/shm`
-or `FUZZ_WORK_DIR`.
+The capture reader is the one parser of foreign bytes here. `tests/fuzz/fuzz_capture` is a CMake
+project of its own for clang on Linux (WSL works). It refuses a `CMAKE_BUILD_TYPE`, which would
+drop the asserts. With `FUZZ_SEED_DIR` set it writes seed captures and exits.
 
 ```sh
 cmake -S features/net-link/tests/fuzz -B ~/g67-fuzz/net-link -G Ninja -DCMAKE_C_COMPILER=clang
@@ -177,15 +155,6 @@ mkdir -p corpus/fuzz_capture
 FUZZ_SEED_DIR=corpus/fuzz_capture ~/g67-fuzz/net-link/fuzz_capture
 ~/g67-fuzz/net-link/fuzz_capture -max_total_time=600 -rss_limit_mb=2048 corpus/fuzz_capture
 ```
-
-## Compatibility
-
-`feature.json.version` is exact SemVer. A PATCH fixes behaviour to match this
-contract without changing it. A MINOR adds calls, event fields at the end,
-simulator conditions or capture flags with a backward-compatible default. A
-MAJOR changes a call, the ops table, the event layout, the meaning of a
-reason or result code, or the capture format version. The capture reader
-reads version 1 only.
 
 ## Extension points
 

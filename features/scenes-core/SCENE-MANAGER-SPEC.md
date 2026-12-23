@@ -1,20 +1,12 @@
-# Universal Scene Manager Specification
+# Scene manager specification
 
-Status: FINAL IMPLEMENTED CONTRACT, VERIFIED 2026-07-25
-
-Target engine: Neotolis `0.1.0`, revision
-`ffab834c72d1c50b5a5a2ea628521bddab252ccc`
-
-Behavioral reference: `game-dig-ore-3D`, revision
-`447903883f4ed7a22e25c53cf286b6ee05ef76d0`
-
-This is the implemented contract for the reusable `scenes-core` feature.
+This is the contract behind `scene_manager.h`: what the calls mean, in which
+order callbacks run, and what asserts. The header holds the signatures, types and
+limits.
 
 ## 1. Purpose and ownership
 
 Every game owns its scene catalog, root scene, content, and composition.
-Replacing the template root is normal.
-
 `scenes-core` owns:
 
 - stable scene ids and catalog validation;
@@ -43,20 +35,15 @@ Neotolis continues to own resources, graphics, input, app lifecycle, and
 `nt_ui`/Clay. The manager is not an engine scene graph, renderer, resource
 manager, input-event router, or serialization system.
 
+Deliberately unsupported until a game needs it: several runtime instances of one
+scene, additive world composition, reference-counted assets, recoverable load
+failure, a saved navigation history, input bubbling, and more than one visible
+modal.
+
 ## 2. Memory, catalog, and identity
 
-V1 allocates no heap memory.
-
-```c
-enum {
-    SCENE_MANAGER_MAX_SCENES = 64,
-    SCENE_MANAGER_MAX_HISTORY = 128,
-    SCENE_ROUTE_ARGS_INLINE_CAPACITY = 64
-};
-```
-
-`scene_manager_t` is a caller-owned object containing its fixed storage. Scene
-descriptors, callback tables, ids, and scene instances are game-owned and must
+The manager allocates no heap memory. `scene_manager_t` is a caller-owned object containing its fixed storage.
+Scene descriptors, callback tables, ids, and scene instances are game-owned and must
 outlive the manager.
 
 Each id maps to exactly one scene object:
@@ -79,43 +66,10 @@ catalog[inventory] = one scene object
 Duplicate ids, more than 64 scenes, an invalid descriptor, or a modal root
 assert. The catalog is immutable after initialization.
 
-Core mutations assert on unknown ids. Safe discovery has no side effects:
-
-```c
-bool scene_manager_has_scene(
-    const scene_manager_t *manager,
-    const char *scene_id);
-
-const scene_descriptor_t *scene_manager_find_scene(
-    const scene_manager_t *manager,
-    const char *scene_id); /* NULL when absent */
-```
+Core mutations assert on unknown ids. `scene_manager_has_scene` and
+`scene_manager_find_scene` are the safe queries.
 
 ### 2.1 Descriptor
-
-```c
-typedef enum scene_kind {
-    SCENE_KIND_SCREEN,
-    SCENE_KIND_MODAL
-} scene_kind_t;
-
-typedef enum scene_modal_update_policy {
-    SCENE_MODAL_PAUSE_BELOW,
-    SCENE_MODAL_CONTINUE_BELOW
-} scene_modal_update_policy_t;
-
-typedef struct scene_descriptor {
-    const char *id;
-    scene_kind_t kind;
-    bool keep_loaded;
-    bool debug_only;
-    scene_modal_update_policy_t modal_update_policy; /* modal only */
-    uint8_t route_args_size;                         /* 0..64 */
-    void *instance;
-    const scene_api_t *api;
-    const scene_transition_api_t *transitions;       /* optional */
-} scene_descriptor_t;
-```
 
 `keep_loaded=false` means that a scene which becomes hidden through navigation
 is unloaded after the new presentation is established. `keep_loaded=true`
@@ -128,14 +82,7 @@ The modal update-policy default is `SCENE_MODAL_PAUSE_BELOW`.
 
 ## 3. Immutable route arguments
 
-Every history occurrence owns a copy of its route arguments:
-
-```c
-typedef struct scene_route_args_view {
-    const void *data;
-    uint8_t size;
-} scene_route_args_view_t;
-```
+Every history occurrence owns a copy of its route arguments.
 
 Rules:
 
@@ -193,34 +140,6 @@ still LOADING.
 
 ### 4.2 Callbacks
 
-```c
-typedef enum scene_load_result {
-    SCENE_LOAD_PENDING,
-    SCENE_LOAD_READY
-} scene_load_result_t;
-
-typedef enum scene_ui_mode {
-    SCENE_UI_INTERACTIVE,
-    SCENE_UI_PASSIVE
-} scene_ui_mode_t;
-
-typedef struct scene_api {
-    void (*load_begin)(void *scene);
-    scene_load_result_t (*load_step)(void *scene);
-    void (*unload)(void *scene);
-
-    void (*on_show)(void *scene, scene_route_args_view_t args);
-    void (*on_hide)(void *scene);
-    void (*on_pause)(void *scene);  /* optional */
-    void (*on_resume)(void *scene); /* optional */
-    void (*on_update)(void *scene, float dt); /* optional */
-    void (*on_ui)(
-        void *scene,
-        void *ui_context,
-        scene_ui_mode_t mode); /* optional */
-} scene_api_t;
-```
-
 The scene knows what it needs:
 
 - `load_begin` starts resource requests and runtime construction;
@@ -231,7 +150,7 @@ The scene knows what it needs:
 - `unload` must also safely clean a partially LOADING scene during shutdown.
 
 Known resource/runtime failure is logged and asserted by the scene. The manager
-asserts illegal lifecycle transitions and a per-scene load deadline. V1 counts
+asserts illegal lifecycle transitions and a per-scene load deadline. It counts
 manager steps rather than wall time: the defaults are
 `SCENE_MANAGER_LOAD_DEADLINE_STEPS=36000` and
 `SCENE_MANAGER_TRANSITION_DEADLINE_STEPS=3600`; build configuration may
@@ -254,20 +173,7 @@ Every LOADING scene is progressed once per `scene_manager_step`, in deterministi
 catalog order. Several scenes may be LOADING: background preload is independent
 of the one navigation operation.
 
-Preload only schedules early loading:
-
-```c
-typedef enum scene_preload_result {
-    SCENE_PRELOAD_SCHEDULED,
-    SCENE_PRELOAD_ALREADY_SCHEDULED,
-    SCENE_PRELOAD_ALREADY_LOADING,
-    SCENE_PRELOAD_ALREADY_READY
-} scene_preload_result_t;
-
-scene_preload_result_t scene_manager_preload(
-    scene_manager_t *manager,
-    const char *scene_id);
-```
+Preload only schedules early loading.
 
 For UNLOADED, the manager sets one per-scene request bit; `load_begin` runs at
 the next manager step. LOADING/READY are no-op results. Preload creates no
@@ -376,12 +282,6 @@ is shown.
 
 ### 6.1 Update
 
-The host calls:
-
-```c
-void scene_manager_update(scene_manager_t *manager, float dt);
-```
-
 Eligible visible scenes update bottom-to-top. Hidden scenes never update.
 Visible scenes continue updating through target loading and enter/exit
 transitions.
@@ -391,16 +291,9 @@ suffix uses `SCENE_MODAL_CONTINUE_BELOW`. Any PAUSE modal wins.
 
 ### 6.2 Input
 
-There is no V1 `on_input`, consumed flag, bubbling, or pass-through system.
-
-```c
-bool scene_manager_can_process_input(
-    const scene_manager_t *manager,
-    const scene_descriptor_t *scene);
-
-bool scene_manager_input_gated(
-    const scene_manager_t *manager);
-```
+There is no `on_input` callback, consumed flag, bubbling, or pass-through system.
+A game asks `scene_manager_can_process_input(scene)` and
+`scene_manager_input_gated()`.
 
 Only the established focused top returns true. The ordinary screen under a
 modal always returns false, even if it keeps updating.
@@ -414,15 +307,8 @@ the manager owns or gates Escape.
 
 ### 6.3 Immediate UI
 
-The host owns `ui_runtime_begin/end`. Between them:
-
-```c
-void scene_manager_build_ui(
-    scene_manager_t *manager,
-    void *ui_context);
-```
-
-Visible scene builders run bottom-to-top:
+The host owns the UI frame and calls `scene_manager_build_ui` inside it. Visible
+scene builders run bottom-to-top:
 
 - stable top: INTERACTIVE;
 - ordinary screen below a modal: PASSIVE;
@@ -455,28 +341,7 @@ presentation query; it is not a portable scene callback.
 
 ## 7. Transitions
 
-Transitions are optional:
-
-```c
-typedef enum scene_transition_direction {
-    SCENE_TRANSITION_ENTER,
-    SCENE_TRANSITION_EXIT
-} scene_transition_direction_t;
-
-typedef enum scene_transition_result {
-    SCENE_TRANSITION_PENDING,
-    SCENE_TRANSITION_DONE
-} scene_transition_result_t;
-
-typedef struct scene_transition_api {
-    void (*begin)(
-        void *scene,
-        scene_transition_direction_t direction);
-    scene_transition_result_t (*step)(void *scene, float dt);
-} scene_transition_api_t;
-```
-
-`dt` comes from manual/game time supplied to `scene_manager_step`; deadline
+Transitions are optional. `dt` comes from manual/game time supplied to `scene_manager_step`; deadline
 accounting itself uses monotonic manager step indices, so paused/manual time
 cannot leave a transition permanently pending.
 
@@ -488,14 +353,7 @@ sequential decorative transitions.
 ## 8. Navigation commands and operation status
 
 All state-changing navigation APIs validate and copy one intent. The intent
-activates only at the next manager step:
-
-```c
-void scene_manager_step(
-    scene_manager_t *manager,
-    uint64_t frame_index,
-    float dt);
-```
+activates only at the next `scene_manager_step`.
 
 There is one pending-or-active navigation command and no queue. A second command
 returns BUSY and identifies the blocking operation id.
@@ -582,13 +440,6 @@ arguments. It may show the host loading surface.
 
 ### 9.4 Back
 
-```c
-scene_result_t scene_manager_back(
-    scene_manager_t *manager,
-    size_t count,
-    scene_operation_id_t *operation_id);
-```
-
 `count > 0`. It removes exactly that many entries atomically and never presents
 intermediate entries. Removing the root returns ROOT_PROTECTED. An unloaded
 destination loads before old focused exit.
@@ -599,13 +450,7 @@ destination loads before old focused exit.
 previous occurrence. It removes everything above it atomically. Missing target
 below asserts.
 
-```c
-bool scene_manager_can_back_to(
-    const scene_manager_t *manager,
-    const char *scene_id);
-```
-
-The safe query returns false for unknown/absent-below ids. There is no
+`scene_manager_can_back_to` returns false for unknown and absent-below ids. There is no
 ALREADY_TOP result for Back to id.
 
 ### 9.6 Close modals
@@ -620,33 +465,12 @@ unload/load lifecycle. It may show the host loading surface.
 
 ## 10. Resources and packs
 
-The manager knows nothing about `.ntpack` files.
+The manager knows nothing about `.ntpack` files. A scene uses the host's shared
+pack, or mounts and unmounts its own (`INSTALL.md#resources-of-a-scene`).
 
-Typical scene:
-
-- requests resources from the host's already-mounted shared pack;
-- destroys its runtime on unload;
-- cannot individually evict shared textures/models because Neotolis exposes no
-  per-resource release/refcount API.
-
-Optional heavy level/screen:
-
-- mounts a dedicated pack in `load_begin`;
-- unmounts it synchronously in `unload`.
-
-A pack contains and registers all resources built into it. Separate packs are
-the available unit when independent pack residency is required; one pack per
-scene is not the default.
-
-Core has no resource-step serial or unload deadline. It never calls
-`load_begin` in the same `scene_manager_step` after unloading that singleton.
-The Neotolis host order guarantees `nt_resource_step` before the next manager
-step, which supplies the real post-unmount publication barrier for reload.
-
-During shutdown, the host unloads scenes and then executes the required
-`nt_resource_step` before `nt_resource_shutdown`.
-
-Selective activation/unload inside one pack remains a separate engine issue.
+The manager never calls `load_begin` in the same `scene_manager_step` that
+unloaded that scene. The host runs `nt_resource_step` before the next manager
+step, so an unmounted pack is gone before a reload mounts it again.
 
 ## 11. Assertions and shutdown
 
@@ -668,9 +492,7 @@ The core deliberately does not pull formatting/logging into the runtime. A
 consumer that needs scene id, operation id, or phase telemetry records it before
 invoking the core operation or supplies its own debug assertion integration.
 
-Production has no assertion recovery, rollback, retry, or error-scene system.
-There is no assertion recovery mechanism. Debug/assert-enabled builds fail
-loudly at the call site.
+There is no recovery, rollback, retry, or error scene in any build.
 
 Shutdown is the only operation allowed to abandon pending/active work. It does
 not wait for navigation or transitions to finish. It:
@@ -724,117 +546,3 @@ no operation id. Agents poll scene residency.
 Capture scenes use the same lifecycle, but capture parameters, actions,
 readiness, semantic hashes, and endpoint schemas remain game/runtime-automation
 extensions rather than `scenes-core` types.
-
-## 13. Scene scaffold
-
-The V1 generator creates:
-
-- scene `.h/.c` with lifecycle/callback stubs;
-- descriptor and game-owned catalog registration;
-- optional `debug_only` source/catalog composition.
-
-It does not create a pack or dedicated-pack flag. Dedicated resource ownership
-is a manual advanced recipe. The generated scene is intentionally
-parameterless; route-argument types, typed DevAPI endpoints, and scene-specific
-tests are explicit game-owned follow-up work.
-
-Generator mutation is dry-run/checkable, validates the expected catalog/CMake
-anchors and existing state before writing, and rolls back every destination on
-a handled write/rename failure.
-
-## 14. Acceptance
-
-The required suites prove:
-
-1. fixed-capacity, heap-free catalog/history and singleton identity;
-2. 0..64-byte route args, NULL rules, memcpy-only typed use, and callback
-   lifetime;
-3. repeated/identical parameterized entries restore historical args without a
-   second runtime, including `[A(args1), B, A(args2)] -> back(2)`;
-4. background preload schedules once, never occupies navigation, attaches to
-   Show, creates no hold, and is not immediately swept;
-5. each LOADING scene steps once per manager step in catalog order;
-6. old/new presentation diff for screen↔screen, screen↔modal, stacked modal,
-   same-singleton reactivation, atomic Back, and close-all;
-7. exact callback/commit ordering and query observations;
-8. pause/resume edges derive only from staying update eligibility;
-9. any PAUSE modal stops ordinary update; all CONTINUE allows it;
-10. accepted pending navigation immediately disables raw input and makes all UI
-    passive;
-11. the host gate prevents source/global UI click-through during target load,
-    enter, and exit;
-12. hidden `keep_loaded` entities do not render;
-13. target loads before teardown except same-id replace/reload;
-14. same-id replace/reload yield a manager step after unload before remount/load;
-15. screen and modal Reload force recreated lifecycle, dispatch nothing during
-    the loading gap, and preserve history arguments;
-16. only focused leaving/reactivated/recreated and
-    entering/reactivated/recreated transitions run;
-17. mutation from lifecycle/transition callbacks asserts; update/UI gets the one
-    pending command;
-18. pending/active/last-completed operation status and BUSY blocker are
-    deterministic;
-19. shared-pack unload destroys runtime without claiming asset eviction;
-20. optional dedicated-pack reload observes the host resource step boundary;
-21. shutdown from every operation phase plus LOADING preload, hidden retained,
-    and visible scenes unloads each singleton exactly once;
-22. strict generic DevAPI params and parameterized-route rejection happen
-    before mutation;
-23. debug source/catalog/endpoint/assets are structurally absent from release;
-24. generator dry-run/check/idempotency and disposable scene E2E pass;
-25. native/web template and a second consumer pass navigation/shutdown smoke
-    tests.
-
-Evidence ownership is explicit:
-
-- `test_scene_manager_catalog`: item 1 catalog/capacity behavior;
-- `test_scene_manager_navigation`: items 2-4, 6, 13-14, and 18;
-- `test_scene_manager_ordering`: items 6-7 and 16, including callback-time
-  history observations and skipped intermediate transitions;
-- `test_scene_manager_presentation`: items 8-10 and 15, including mixed modal
-  policies and modal reload arguments;
-- `test_scene_manager_lifecycle` and `test_scene_manager_deadlines`: items 4-5,
-  19-21, deadlines, and shutdown phases;
-- `test_scene_manager_reentrancy`: item 17 and every forbidden lifecycle,
-  transition, update, and UI recursion boundary;
-- `test_scene_manager_devapi` plus `test_scene_devapi_schema.mjs`: items 18 and
-  22;
-- `test_consumer_scene_contracts.mjs`: allocation-free core, raw-input/render
-  gates, pointer-gate ordering, debug composition, resource-step barriers, and
-  public template ownership for items 1, 10-12, 19-20, and 23;
-- `test_scaffold_scene.mjs`: item 24, including generated-code compilation and
-  transactional rollback;
-- `test_scene_manager_web_smoke`: the public template half of item 25. The
-  selected real second consumer owns and runs its host-lifecycle suite in its
-  private repository; concrete private identity and paths never enter this
-  public contract.
-
-Every public acceptance requirement has an owning automated check. Item 25 is
-complete only when the selected private consumer's host-lifecycle suite also
-passes; the public repository does not claim or duplicate that private result.
-
-## 15. Locked decisions
-
-1. singleton scene per id; repeated history occurrences are valid;
-2. immutable inline route arguments up to 64 bytes; no snapshots;
-3. scene lifecycle is `load_begin/load_step/unload`;
-4. READY includes mandatory resources and first valid runtime;
-5. reload is ordinary lifecycle with scene-owned state reset;
-6. history operations use old/new presentation diff;
-7. preload is an independent no-hold background hint;
-8. hidden scenes unload by default; `keep_loaded` retains dormant runtime;
-9. manager has no pack knowledge; dedicated packs are optional;
-10. only top modal is visible;
-11. modal PAUSE/CONTINUE controls lower-screen update; any PAUSE wins;
-12. no generic input event/consume/bubble system;
-13. immediate UI has interactive/passive scene modes plus a real host gate;
-14. no draw callback; presentation membership belongs to scene/render systems;
-15. all navigation commands activate at the next step;
-16. one pending/active navigation command; no queue;
-17. `back(count)` and nearest previous `back_to(id)` are required;
-18. same-id Replace is a full lifecycle with new args;
-19. modal results and capture semantics remain game-owned;
-20. unknown core ids and lifecycle failures assert loudly;
-21. fixed caller-owned V1 storage; no heap;
-22. scaffold creates parameterless code/catalog/build wiring, never a pack by
-    default.

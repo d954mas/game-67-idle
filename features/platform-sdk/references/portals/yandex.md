@@ -1,7 +1,7 @@
 ---
 type: Reference Lesson
 title: Yandex Games Release Guidelines (research packet)
-description: Yandex Games publishing requirements with the portal's current numbering, the SDK lifecycle contract, the draft form's documented limits, moderation blockers, and a mapping onto this repo's platform-sdk wrapper contract.
+description: Yandex Games publishing requirements with the portal's current numbering, the SDK lifecycle contract, the draft form's documented limits, and moderation blockers.
 tags: [game-knowledge, yandex, web-release, sdk, qa, moderation]
 status: research
 sources_checked: 2026-09-07
@@ -365,62 +365,6 @@ or `rank === userRank`. A `not found` error is `unsupported`, an auth error
 `needs_login`, anything else `failed`. **[unverified]** the error texts: they
 are matched by substring (`not found`/`404`, `auth`/`unauthori`/`login`) and
 were not reproduced against the live SDK.
-
-## 2. Mapping onto this repo's wrapper contract
-
-The adapter object our facade expects is exactly: `destroy`,
-`gameLoadingProgress`, `gameLoadingFinished`, `gameReady`, `gameplayStart`,
-`gameplayStop`, `getLocale`, `getPlayer`, `hideBanner`, `loadData`, `login`,
-`measure`, `ready`, `saveData`, `showBanner`, `showInterstitial`,
-`showRewarded`
-(`features/platform-sdk/references/contract.md`,
-`features/platform-sdk/web/adapters/yandex.js:234-252`).
-
-| Adapter method | Yandex implementation | Source |
-| --- | --- | --- |
-| `ready()` | load `/sdk.js` (absolute SDK URL only for a custom domain), `await YaGames.init()`, and read `environment.i18n.lang` inside the same chain | S6, S11 |
-| `gameLoadingProgress(p)` | no-op — no progress API exists | S7, **[docs silent]** |
-| `gameLoadingFinished()` | `ysdk.features.LoadingAPI?.ready()`, once, when the player can actually start | S7, req. 1.19.2 |
-| `gameReady()` | no-op — `LoadingAPI.ready()` is the only handoff | S7 |
-| `gameplayStart()` | `ysdk.features.GameplayAPI?.start()` | S7, req. 1.19.3 |
-| `gameplayStop()` | `ysdk.features.GameplayAPI?.stop()` | S7, req. 1.19.3 |
-| pause / resume listeners | `ysdk.on('game_api_pause', cb)` and `ysdk.on('game_api_resume', cb)`, forwarded to the C facade, which stops gameplay, dispatches pause listeners and restores gameplay on resume only if it was active | S8, req. 1.19.4 |
-| `showInterstitial(placement)` | `adv.showFullscreenAdv({onOpen,onClose,onError})`; `{shown:true}` on `onClose(true)`, `{shown:false, reason:"skipped"}` on `onClose(false)`, `{shown:false, reason:"failed"}` on `onError` | S9 |
-| `showRewarded(placement)` | `adv.showRewardedVideo(...)`; latch the reward in `onRewarded` only, settle on `onClose` | S9, req. 4.5 |
-| `showBanner()` | `adv.showBannerAdv()`; `shown = stickyAdvIsShowing`, else `reason` = `ADV_IS_NOT_CONNECTED` / `UNKNOWN` | S9 |
-| `hideBanner()` | `adv.hideBannerAdv()` | S9 |
-| `loadData(key)` | `player.getData([key])` | S10 |
-| `saveData(key, value)` | `player.setData({[key]: value})`, ≤200 KB per player, ≤100 writes / 5 min | S10 |
-| `getLocale()` | `ysdk.environment.i18n.lang`, read during init, cached | S11, req. 2.14 |
-| `measure()` | no-op — no SDK event sink | S6-S11, **[docs silent]** |
-| `getPlayer()` | the cached `player` object: `isAuthorized()`, and for an authorized player `getName()` and `getPhoto('medium')`; anonymous publishes empty strings | S10 |
-| `login()` | `ysdk.auth.openAuthDialog()`, then drop the cached player and re-read `getPlayer()`; a rejected dialog is `declined`, an authorized player answers `accepted` without a dialog | S10, req. 1.2.1 |
-| `destroy()` | cancel pending ad promises | repo |
-
-`placement` from our contract has no Yandex counterpart: neither
-`showFullscreenAdv` nor `showRewardedVideo` takes an argument (S9). Keep the
-placement in our own event payload only.
-
-Notes for the implementer:
-
-- Ad callbacks are not promises and can silently never fire; keep the
-  `adOperation(start, failedResult)` timeout wrapper so a portal that never calls
-  back still settles.
-- `onClose(false)` on a fullscreen ad is the documented outcome of "too frequent
-  calls" (S9). Reporting it as an error skews our own analytics — it belongs in
-  the same bucket as a throttle, not a failure.
-- `saveData` must not be called per mutation. 100 writes per 5 minutes (S10) is
-  one write every 3 seconds sustained; the debounce lives in game-state, not in
-  the adapter.
-- Binding window `blur` / `focus` to pause/resume is stricter than requirement
-  1.3 asks for (see §3.6) and is safe, but it does not satisfy 1.19.4 — that
-  requirement is about `ysdk.on()`/`ysdk.off()` (S1, S8).
-- `publish-targets/yandex.json` should encode the two archive rules moderation
-  actually checks (`index.html` at the archive root, no spaces or Cyrillic in
-  file and folder names — req. 1.22) and the 100 MB uncompressed ceiling
-  (req. 1.21, S14).
-
----
 
 ## 3. Hard technical requirements
 

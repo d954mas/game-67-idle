@@ -1,7 +1,7 @@
 ---
 type: Reference Lesson
 title: CrazyGames Release Guidelines (research packet)
-description: CrazyGames publishing requirements, SDK v3 contract, QA gates and rejection risks, checked against primary sources, mapped onto this repo's platform-sdk wrapper contract.
+description: CrazyGames publishing requirements, SDK v3 contract, QA gates and rejection risks, checked against primary sources.
 tags: [game-knowledge, crazygames, web-release, sdk, qa]
 status: research
 sources_checked: 2026-09-07
@@ -325,60 +325,6 @@ Adapter mapping (`web/adapters/crazygames.js`): the key arrives as
 write-only, and only with a key and a live `user.submitScore`; `submitScore`
 encrypts exactly as the sample does and answers `ok` on resolve, `failed` on
 any throw; `fetchEntries` and `showLeaderboard` answer `unsupported`.
-
----
-
-## 2. Mapping onto this repo's wrapper contract
-
-Adapter file to add: `features/platform-sdk/web/adapters/crazygames.js`,
-exporting `createCrazygamesPlatformAdapter({ host })` and the
-`createPlatformSdkAdapter` alias, matching `yandex.js` / `playgama.js`.
-
-The adapter object our facade expects (read off `yandex.js` lines 207-226 and
-`playgama.js` lines 193-214) is exactly: `destroy`, `gameLoadingProgress`,
-`gameLoadingFinished`, `gameReady`, `gameplayStart`, `gameplayStop`,
-`getLocale`, `hideBanner`, `loadData`, `measure`, `ready`, `saveData`,
-`showBanner`, `showInterstitial`, `showRewarded`.
-
-| Adapter method | CrazyGames implementation | Source |
-| --- | --- | --- |
-| `ready()` | inject `https://sdk.crazygames.com/crazygames-sdk-v3.js`, `await window.CrazyGames.SDK.init()`, treat `environment === "disabled"` as not ready | S2 |
-| `gameLoadingProgress(p)` | no-op; call `game.loadingStart()` once at adapter init instead | S3 |
-| `gameLoadingFinished()` | `game.loadingStop()` | S3 |
-| `gameReady()` | no-op — no `game_ready` equivalent | S3, **[docs silent]** |
-| `gameplayStart()` | `game.gameplayStart()` | S3 |
-| `gameplayStop()` | `game.gameplayStop()` | S3 |
-| `showInterstitial(placement)` | `ad.requestAd("midgame", {adStarted, adFinished, adError})`; resolve `{supported:true, shown:true}` on `adFinished` after `adStarted`, `{shown:false, reason:<error.code>}` on `adError` | S4 |
-| `showRewarded(placement)` | `ad.requestAd("rewarded", …)`; `rewarded:true` only on `adFinished`; never on `adError` | S4, S13 |
-| `showBanner()` | `banner.requestResponsiveBanner(containerId)` **only if** the web shell owns a visible DOM container; otherwise `{supported:false, shown:false, reason:"unsupported"}` | S5 |
-| `hideBanner()` | `banner.clearAllBanners()` (or `clearBanner(id)`) | S5 |
-| `loadData(key)` | `data.getItem(key)` (sync string), `JSON.parse` guarded | S6 |
-| `saveData(key, value)` | `data.setItem(key, JSON.stringify(value))`, 1 MB budget | S6 |
-| `getLocale()` | `user.systemInfo.locale`, fallback `navigator.language` | S7 |
-| `measure()` | no-op — no portal event API | S8, **[docs silent]** |
-| `destroy()` | cancel pending ad promises like `playgama.js` does | repo |
-
-Notes for the implementer:
-
-- `placement` from our contract has no CrazyGames counterpart: `requestAd` takes
-  only `"midgame"` / `"rewarded"` (S4). Keep the placement in our own event
-  payload only.
-- CrazyGames' ad callbacks are not promises. Wrap them in the same
-  `adOperation(start, failedResult)` timeout helper the Yandex and Playgama
-  adapters use, so a portal that never calls back still settles.
-- On `environment === "disabled"` every call throws (S2). Every SDK touch in
-  the adapter must be inside `try/catch`, and `ready()` must return false rather
-  than letting the throw escape. **[inference]** For a target build this is a
-  boot failure by our contract's rule (`PLATFORM_SDK_BOOT_FAILED`), which is
-  correct: a crazygames-target artifact served from a non-CrazyGames host is
-  misconfigured.
-- `data` is synchronous; our `loadData`/`saveData` are async. Wrapping a
-  synchronous call in an async function is fine, but do not assume a write has
-  reached the cloud on return — debounce is 1 s and can stretch to 30 s (S6).
-- A `publish-targets/crazygames.json` manifest is needed with
-  `sdk_url: "https://sdk.crazygames.com/crazygames-sdk-v3.js"` and
-  `forbidden_markers` covering the Poki/Yandex/Playgama SDK URLs, matching the
-  shape of `publish-targets/playgama.json`.
 
 ---
 

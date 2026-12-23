@@ -1,7 +1,5 @@
 # Limb IK
 
-Status: opt-in, header-only L1 foundation feature.
-
 ## Purpose
 
 `limb-ik` solves one planar two-link chain from a root, target, upper length,
@@ -37,17 +35,6 @@ cmake -S features/limb-ik -B build/limb-ik
 cmake --build build/limb-ik --target test_limb_ik
 ctest --test-dir build/limb-ik -C Debug -L core --output-on-failure
 ```
-
-## Compatibility
-
-Before `1.0.0`, this header is the public contract.
-
-- PATCH fixes behavior or documentation while preserving types, signatures,
-  coordinate convention, validation, and output-write semantics.
-- MINOR adds backward-compatible helpers or types after a real consumer needs
-  them.
-- MAJOR may change type layout, function signatures, coordinate convention, or
-  solve behavior.
 
 ## Extension points
 

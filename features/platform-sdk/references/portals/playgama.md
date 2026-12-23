@@ -1,8 +1,8 @@
 ---
 type: Reference Lesson
 title: Playgama Release Guidelines (research packet)
-description: Playgama Bridge SDK contract, bridge config, submission requirements, moderation blockers, and an audit of our unproven playgama adapter against the live v2 documentation and the shipped bridge source.
-tags: [game-knowledge, playgama, playgama-bridge, web-release, sdk, qa, audit]
+description: Playgama Bridge SDK contract, bridge config, submission requirements, moderation blockers.
+tags: [game-knowledge, playgama, playgama-bridge, web-release, sdk, qa]
 status: research
 sources_checked: 2026-09-07
 ---
@@ -14,8 +14,9 @@ the `playgama/bridge` GitHub repository, and the two live bridge bundles served
 from `bridge.playgama.com`, read 2026-09-07. Where a statement is my inference
 rather than Playgama's text or code, it is marked **[inference]**.
 
-Nobody has shipped a Playgama build from this repository yet, so section 6 is an
-audit of unproven code, not a report of observed failures.
+Nobody has shipped a Playgama build from this repository yet. The adapter does not
+read `bridge.platform.isExternalLinksAllowed` (S15): links follow the static policy
+in `targets.json`.
 
 Source index:
 
@@ -657,155 +658,6 @@ Rejection reasons, verbatim from the self-check (S3):
 
 Note that four of the thirteen are SDK-integration defects and two more are the
 pause/audio contract — the same six required steps from §1.4.
-
----
-
-## 6. Audit: our adapter and config vs. the live documentation
-
-Files audited:
-
-- `C:\projects\game-67-idle\features\platform-sdk\web\adapters\playgama.js`
-- `C:\projects\game-67-idle\features\platform-sdk\web\portal\playgama-bridge-config.json`
-- `C:\projects\game-67-idle\features\platform-sdk\publish-targets\playgama.json`
-- `C:\projects\game-67-idle\features\platform-sdk\references\contract.md`
-
-### D1 — blocker — wrong platform message: `level_pause`
-
-`playgama.js:120` sends `bridge.platform.sendMessage("level_pause")`. No such id
-exists; the documented id is `level_paused` (S15), and neither live bundle
-contains the string `level_pause` (S24, S25). Bridge accepts it as a *custom*
-message, so it fails silently and is never relayed to Poki, Yandex or
-CrazyGames. `contract.md:351` states the same wrong name and is the origin of the
-defect.
-
-### D2 — blocker — none of the required pause/audio wiring exists
-
-`playgama.js:79-95` (`initBridge`) subscribes to nothing. The adapter never reads
-`bridge.platform.isAudioEnabled` at start and never registers
-`PAUSE_STATE_CHANGED` / `AUDIO_STATE_CHANGED` handlers. That is required step 4
-(S14), a named rejection reason (S3: "Sound in the game does not pause when an ad
-is played or when the screen is minimized"), and a mandatory ad rule (S5, item 8).
-`contract.md:352-354` already promises this forwarding to the C facade; the
-adapter does not implement it.
-
-### D3 — major — legacy loader URL, and an adapter written against a mixture of v1 and v2
-
-`playgama.js:1` and `publish-targets/playgama.json:46` pin
-`https://bridge.playgama.com/v1/stable/playgama-bridge.js`, and `contract.md:345`
-repeats it. v1 is documented as obsolete (S11–S21); stable v2 is
-`https://bridge.playgama.com/v2/stable/playgama-bridge.js` and serves 2.1.0
-(S12, S24). The v1 URL still resolves, so this fails as silent staleness rather
-than a load error.
-
-### D4 — major — storage call uses the v1 three-argument signature
-
-`playgama.js:173`: `bridge.storage.get(key, undefined, false)`. In v2 the second
-argument is `tryParseJson`, not a storage type, and there is no third argument
-(S21). The migration page warns about exactly this call shape. Under v2,
-`undefined` falls back to `tryParseJson = true`, so the SDK returns an already
-parsed value and `playgama.js:176` then calls `JSON.parse` on an object, throws,
-and returns the object through the catch — it happens to survive, by accident.
-`playgama.js:184` (`storage.set`) is correct for both majors.
-
-### D5 — major — loading progress is dropped, so Playgama's loading screen hides early
-
-`playgama.js:198`: `gameLoadingProgress() {}`. Bridge v2 exposes
-`bridge.setGameLoadingProgress(percent)` (S21) and drives its own logo overlay
-from it; with no call, the fallback `setProgress(100, true)` fires 700 ms after
-init and removes the overlay while our wasm and ntpacks are still loading (S30).
-Either forward progress or set `disableLoadingLogo: true` in the config — the
-current state does neither. `playgama.js:199` (`gameLoadingFinished`) is a
-legitimate no-op given `gameReady()` sends `game_ready`.
-
-### D6 — major — the submitted config is a placeholder with an invented schema
-
-`playgama-bridge-config.json:1-5` contains `schema`,
-`replace_before_submission` and `note` — none are Bridge fields (S27). Bridge
-will fetch and parse it successfully and then find no `advertisement` block, so:
-`minimumDelayBetweenInterstitial` silently defaults to 60 s (S17, S28), no
-placement mapping exists for any platform, `disableLoadingLogo` is unset (see
-D5), `device.supportedOrientations` is unset so the built-in rotate overlay never
-appears (S20), and `leaderboards` is empty so any `setScore` uses an unmapped id
-(S19). `publish-targets/playgama.json:13,21` requires the file to be present but
-cannot check that it is real. The file must be authored through the config editor
-(S31) before any submission.
-
-### D7 — moderate — rewarded settle logic can strand a granted reward
-
-`playgama.js:150-161`. The reward is latched on `rewarded` and the promise
-settles on `closed`, which matches the core's own terminal-state model (S24,
-S25) and the "reward only on `rewarded`" rule (S17) — correct in the normal case.
-Two gaps: if a platform adapter's last emitted state is `rewarded` with no
-`closed`, the promise waits the full `AD_TIMEOUT_MS` of 120 s
-(`playgama.js:2`) and then resolves as `failed` with the reward discarded,
-because the timeout path (`playgama.js:24`) ignores the latched flag. And the
-`failed`-after-`rewarded` branch (`playgama.js:158-160`) returns
-`shown: false, rewarded: true`, which the contract's event table
-(`contract.md:243`) does not describe. Both are cheap to fix: have the cancel
-path resolve with the latched reward.
-
-### D8 — moderate — interstitial `failed` is reported as an error, but is the normal throttle result
-
-`playgama.js:133` maps `failed` to `{ shown: false, reason: "failed" }`. Per
-S28, `failed` is what the controller emits when the 60-second minimum delay has
-not elapsed, when `initialInterstitialDelay` since `game_ready` has not elapsed,
-or when interstitials are disabled in config — ordinary throttling, not a
-failure. Our analytics and any retry logic will read it as breakage.
-
-### D9 — moderate — banner is hardcoded unsupported
-
-`playgama.js:204` (`hideBanner`) and `playgama.js:209-211` (`showBanner`) are
-stubs returning `unsupported`. Bridge supports banners on Playgama
-(`isBannerSupported`, `showBanner(position, placement)`, `hideBanner()`,
-`BANNER_STATE_CHANGED` — S17). Banner is "highly recommended" rather than
-required (S14), so this is a monetization gap, not a moderation blocker — but the
-stub is a lie about the platform rather than about our game, and S5 permits
-sticky banners as the one allowed additional ad block.
-
-### D10 — minor — unsupported ads report `reason: "not_ready"`
-
-`playgama.js:126` and `playgama.js:145` return `reason: "not_ready"` when
-`isInterstitialSupported` / `isRewardedSupported` is false. `contract.md:199-200`
-specifies `reason: "unsupported"` for unsupported operations. A permanently
-unsupported format and a not-yet-initialized SDK are currently indistinguishable
-to the caller.
-
-### D11 — minor — capabilities Bridge exposes and we never surface
-
-`platform_sdk_external_links_allowed()` (`contract.md:52`, `contract.md:97-100`)
-has an exact Bridge counterpart, `bridge.platform.isExternalLinksAllowed`, plus
-`isExternalCallsSupported` (S15, new in v2 per S21); the adapter exposes neither,
-so a Playgama build has to fall back to a hardcoded target policy. Leaderboards
-(S19) are also absent from the adapter although this studio's games ship them, and
-`bridge.device.orientation` / `supportedOrientations` (S20) is the documented
-route to the rotate-device requirement in S4.
-
-### D12 — minor — publish target metadata is thin against the real rules
-
-`publish-targets/playgama.json:36` (`zip_layout`) describes our file list but
-does not encode the two rules moderation actually checks: `index.html` at the
-archive **root** and Latin-only file and folder names (S4, item 10), nor the
-300 MB ceiling (S2). `metadata.orientation: "game-owned"` (line 41) is
-inconsistent with S4, which requires the supported orientation to be declared in
-the draft and handled with a rotate placeholder.
-
-### What is already correct
-
-`bridge.initialize()` with await (`playgama.js:86`) matches S12.
-`bridge.platform.sendMessage("game_ready")` (`playgama.js:105`) is required step
-5 and is the message the ad controller uses to start its initial-delay clock
-(S14, S28). The `EVENT_NAME` lookup with literal fallbacks
-(`playgama.js:75-77, 130, 150`) resolves to exactly the values in S29.
-`bridge.advertisement.on/off` exist (S27 `EventBus`). First gameplay start as
-`level_started` and resume as `level_resumed` (`playgama.js:112`) match S15.
-`measure() {}` as a no-op (`playgama.js:206`) is right for a platform where
-third-party analytics is a rejection reason (S3, S4).
-
-### Fix order
-
-D1, D2 first — they are the two defects that fail moderation on their own. Then
-D3+D4+D5 as one v2 migration. Then D6, which cannot be finished without the
-console (placement ids and the orientation decision). D7–D12 after that.
 
 ---
 

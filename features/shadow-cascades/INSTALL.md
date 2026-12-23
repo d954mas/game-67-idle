@@ -24,13 +24,3 @@ target_link_libraries(game PRIVATE nt_math)
 3. To cull, build `frustum_t` planes with `frustum_from_view_proj` and
    `frustum_from_light_view_proj`; for casters, add a `shadow_volume_t` from
    `shadow_volume_from_camera_slice`.
-
-## Verify
-
-```powershell
-node features/validate_contracts.mjs
-```
-
-## Uninstall
-
-Remove the source and include path, and the calls above.

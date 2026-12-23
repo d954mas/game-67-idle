@@ -17,15 +17,16 @@ Include `cmake/Navigation.cmake`, then call `navigation_enable(target [PUBLIC|PR
 
 ## Validation
 
-Run `node --test features/navigation/tests/integration.test.mjs` and `node features/validate_contracts.mjs` from the Studio root. `tests/test_navigation.c` verifies 37-degree tangential wall sliding after contact, unreachable-island pruning, multi-floor bridge and ramp corner filtering, multi-tile seams, adjacent touching vs overlapping gates, strict closed-gate boundaries, corridor invalidation on gate close, node-pool exhaustion, and SHA-256 vendor integrity.
+Run `node --test features/navigation/tests/integration.test.mjs` from the Studio root.
+`tests/test_navigation.c` verifies 37-degree tangential wall sliding after contact,
+unreachable-island pruning, multi-floor bridge and ramp corner filtering, multi-tile seams,
+adjacent touching vs overlapping gates, strict closed-gate boundaries, corridor invalidation on
+gate close, node-pool exhaustion, and SHA-256 vendor integrity.
 
-## Compatibility
+## Baked files
 
-Feature version `0.1.0` wraps Recast & Detour at the pinned commit in `UPSTREAM.json` (Zlib license) on 32-bit `dtPolyRef` (`NAV2` v2). Built `.nav` artifacts are regenerated with the baker whenever the format changes.
-
-- **PATCH** fixes bugs or build wiring without changing C11 signatures or `.nav` layout.
-- **MINOR** adds backwards-compatible C11 operations or bake inputs.
-- **MAJOR** changes C11 signatures, gate mask semantics, or `.nav` binary layout.
+`UPSTREAM.json` pins the Recast and Detour revision (Zlib licence). Bake every `.nav` file again when
+the format changes.
 
 ## Extension points
 

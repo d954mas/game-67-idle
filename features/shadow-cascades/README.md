@@ -29,15 +29,7 @@ L0: pure C over `<math.h>` and the engine's `nt_math` (cglm). No GPU or save dep
 
 ## Validation
 
-`test_csm` and `test_frustum` (CTest label `core`) in the feature consumer, and
-`node features/validate_contracts.mjs`.
-
-## Compatibility
-
-`feature.json.version` is exact SemVer. PATCH changes internals without
-changing results beyond tolerance; MINOR adds API or config fields with a
-backward-compatible default; MAJOR renames or removes a function or field, or
-changes the cascade layout.
+`test_csm` and `test_frustum` (CTest label `core`) in the feature consumer.
 
 ## Extension points
 

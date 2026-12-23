@@ -25,7 +25,7 @@ or the game's choice to enter gameplay.
 Async backends capture `platform_sdk_active_interstitial_request_id()` or
 `platform_sdk_active_rewarded_request_id()` when dispatching. Their completion
 uses the matching `platform_sdk_backend_complete_*_request(id, result)`.
-The legacy completion functions are valid only during a synchronous backend
+The completion functions without an id are valid only during a synchronous backend
 call. A result from an older operation cannot settle a newer request or grant
 another reward.
 
@@ -67,6 +67,23 @@ over its deferred WASM/abort fallback. SDK invocation has no receipt acknowledge
 raw records remain stored and may replay on every launch. Only the web record has
 a 24-hour lifetime; the engine record remains until overwritten or explicitly
 cleared. A successful invocation must not write a persistent sent marker.
+
+The reporter keeps one record each for the current engine crash, the current web
+failure, the previous engine crash and the previous web failure, and sends them in
+that order. The first record of a kind wins. An outgoing report is at most 12,000
+bytes and keeps its head and the newest tail. While the portal's error sink is not
+ready, the reporter asks for it ten times, a second apart, then writes to the
+console.
+
+Every current report carries the memory at that moment: `wasm_bytes`, `device_gb`,
+`js_used_bytes` and `js_limit_bytes`. An unknown value is `-` or `null`, never
+zero. An engine report has it as one `memory:` line. A replayed record does not
+get one, because this launch's memory says nothing about that crash.
+
+A growth of WebAssembly memory is a separate non-fatal report, `memory.grow`, with
+the sizes, the time since start and the stage. Only the first four are sent. The
+stage follows the SDK lifecycle (`loading`, `loaded`, `gameplay`, `paused`). A game
+may name its own with `window.__platformDiagnostics.stage("<name>")`.
 
 ## Storage contract
 
@@ -112,20 +129,20 @@ changed its feature state after the decision, the replacement is cancelled.
 The game policy is also evaluated again so a playtime tie-break cannot apply
 a decision whose winner has changed.
 
-The shared game-state runtime validates through the game's registered save
-validator before replacing its local slot and persists the shared base locally.
-The game calls adoption at its safe point and rebinds its own runtime consumers. Legacy installations without a shared base
-preserve divergent local and cloud documents as a conflict instead of using
-device clocks to overwrite either branch.
+The shared game-state runtime validates through the game's registered save validator before
+replacing its local slot and persists the shared base locally. The game calls adoption at its
+safe point and rebinds its own runtime consumers. Installations without a shared base preserve
+divergent local and cloud documents as a conflict instead of using device clocks to overwrite
+either branch.
 
 A game-owned policy gets the first opportunity to resolve a conflict using
 its own progression semantics. A clear winner is selected automatically;
 unsupported, equal, or contradictory progress falls back to the Settings
 choice. The SDK does not interpret currency balances, wall clocks, or content
-completion. The template compares hero level and tutorial completion. At equal
+completion. The feature consumer compares hero level and tutorial completion. At equal
 milestones, two positive recorded playtimes can break the tie; contradictory
 milestones still require a choice. Both documents must pass the staged whole-save
-validator before an automatic decision. Legacy missing playtime is unknown for
+validator before an automatic decision. A missing playtime is unknown for
 this tie-break, even though the counter itself loads it as zero.
 
 Keeping this device pins the
@@ -139,19 +156,6 @@ Portal stores do not expose a universal compare-and-swap operation. Reading
 before writing detects observed divergence but is not an atomic multi-device
 transaction; SDK caches and simultaneous writes can still limit detection.
 Games requiring that guarantee need a backend with conditional revisions.
-
-## Migration from SDK 1.x
-
-SDK 2.0 changes the internal JavaScript storage return contract and separates
-transport from save synchronization. Custom adapters must return the explicit
-outcomes above; returning `null` or swallowing write failures is insufficient.
-Compile `platform_sdk_storage.c` alongside `platform_sdk_cloud.c`. Native
-consumers inject the storage backend separately from the main SDK backend.
-
-Game consumers that used the old template cloud mirroring should adopt the
-optional `game_save_sync` coordinator and the updated `sys_cloud_save` wrapper.
-The existing cloud envelope remains readable. A custom async ad backend must
-capture the operation id and migrate to the request-correlated completion API.
 
 ## Build identity
 

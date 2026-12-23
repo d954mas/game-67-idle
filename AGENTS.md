@@ -138,6 +138,8 @@ heads; source working-tree changes are intentionally not transferred.
 - Change what a player owns only through the module's functions, never in the
   saved state. Contract: `features/game-state/references/contract.md`; items:
   `features/items-core/README.md`.
+- Before removing or renaming an item real players own, write the migration for
+  their saves.
 
 ### Performance
 

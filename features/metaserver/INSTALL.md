@@ -34,6 +34,3 @@ Local stand: `docker compose -f features/metaserver/compose.yaml up -d --wait`,
 then `go run . migrate` and `go run .` in the game's `metaserver/` with a
 `ticket.key` (`openssl rand -hex 32`). A stand initialised with another owner
 needs `docker compose down -v` first; that drops its data.
-
-Uninstall: delete the game's `metaserver/`, its deploy pieces and the
-`dependencies.json` entry.

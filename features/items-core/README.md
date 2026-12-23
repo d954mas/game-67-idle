@@ -2,8 +2,8 @@
 
 Reusable in-place L1 module for item definitions and ownership. A consuming
 game compiles the sources from this directory against its generated save
-fragment and owns only authoring modules, reason tags, seed logic, migrations,
-and release history.
+fragment and owns only authoring modules, seed logic, migrations, and release
+history.
 
 ## Purpose
 
@@ -41,16 +41,16 @@ both spaces is two unrelated kinds. A kind carries `id` and an optional
 `label_key`; the Snapshot's `kinds` section holds both, per space, and is part of
 the content hash.
 
-A track declares `id` (the key of its save record, so only its charset is
-checked -- renaming one forgets every player's earned levels), `kind`, `mode`,
-and `levels`. Row 1 is the un-upgraded state and carries the track's zero
-contribution; the levels it can reach are the rows above it. Exactly one advance
-is representable per mode: `manual`/`auto` carry `cost_to_reach` (a price in
-items), `threshold` carries `xp_to_reach` (the track's own accumulator). Naming
-the other one fails at authoring time. A row may also `grant` items on being
-reached, written with the same quantity primitive a price is; an `auto` track
-that grants back at least what a level charged of the same resource is rejected,
-because that shape never stops buying.
+A track declares `id` (the key of its save record, so only its charset is checked -- renaming
+one forgets every player's earned levels), `kind`, `mode`, and `levels`. Row 1 is the
+un-upgraded state and carries the track's zero contribution; the levels it can reach are the
+rows above it. The release receipt keeps every shipped track id: a removed or renamed one fails
+`validate` until it is moved to `reserved`, and a reserved id cannot come back. Exactly one
+advance is representable per mode: `manual`/`auto` carry `cost_to_reach` (a price in items),
+`threshold` carries `xp_to_reach` (the track's own accumulator). Naming the other one fails at
+authoring time. A row may also `grant` items on being reached, written with the same quantity
+primitive a price is; an `auto` track that grants back at least what a level charged of the same
+resource is rejected, because that shape never stops buying.
 
 The Snapshot grows a `tracks` section beside `items`, part of the content hash.
 The generated C item catalog ignores it, and ignores any field with no
@@ -124,7 +124,8 @@ scripts/items_xxh64.py               neutral hash primitive for catalog tools
 
 `feature.json.outputs` lists the Snapshot family; `feature.json.catalog_outputs`
 lists the generated C catalog that `items_api.c` implements the base API over.
-See `docs/items_typed_catalog_contract.md`.
+`docs/items_typed_catalog_contract.md` holds the authoring forms and the generated
+C surface.
 
 ## Public surface
 
@@ -150,6 +151,10 @@ The ownership API is:
 per-container cap. Currency caps are also enforced by ownership. Mutations
 require a game-owned `verb:subject` reason and emit typed `items.txn`, `items.payment`, or
 `items.move` events.
+
+A payment looks only in the containers the caller names, all persistent: in the
+order they are listed, and inside one container by ascending slot. There is no
+hidden global search.
 
 Both payment entries plan the whole cost against a scope of up to
 `ITEMS_PAYMENT_SCOPE_MAX` containers and then commit once, so a shortfall on any
@@ -193,11 +198,13 @@ sets paid false and all payment fields to zero.
 and entry identity, exact from/target levels, and payment summary. Targets must
 be exactly next-level and fit the persisted entry-level bound before payment.
 
-Games create concrete inventory, wallet, equipment, merchant, and chest
-containers. Capacity is a finite slot range; built-in serializable policy is
-fixed at create time. Persistent containers and entries live in generated
-nested state pools, while separately bounded ephemeral pools never enter a
-save. The reusable core has no global backpack, purse, or hidden payment scope.
+Games create concrete inventory, wallet, equipment, merchant, and chest containers. Capacity is
+a finite slot range; built-in serializable policy is fixed at create time. Persistent containers
+and entries live in generated nested state pools, while separately bounded ephemeral pools never
+enter a save. A whole move keeps the entry's ID, a split makes a new one, and a merge keeps the
+destination's. A persistent entry cannot move into an ephemeral container. A container cannot
+shrink below its highest occupied slot. The reusable core has no global backpack, purse, or
+hidden payment scope.
 
 What one copy of an item rolled -- a rarity, its lines -- is instance data in
 the entry itself. The consumer declares those fields in its own `ItemEntry`
@@ -273,94 +280,9 @@ node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_
 node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_c_catalog_test.py
 cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_items_api test_items_fragment
 ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "items|progression|feature_consumer_composition" --output-on-failure
-node features/validate_contracts.mjs
 ```
 
-See [INSTALL.md](INSTALL.md) for consuming-game wiring and
-[`benchmarks/README.md`](benchmarks/README.md) for the measured pipeline cost.
-
-## Compatibility
-
-The feature manifest uses exact SemVer. PATCH releases preserve behavior and
-wire/API contracts, MINOR releases add backward-compatible surface, and MAJOR
-releases may remove or change public commands, APIs, or catalog contracts.
-Consumers pin both the version and repository revision.
-
-9.0.0 moves per-instance data into the entry: `items_entry_instance` exposes the
-record for the fields a consumer's `ItemEntry` declares, so a game no longer
-keeps a side table keyed by entry id. Items-core no longer names `durability`:
-`items_entry_view_t` loses it, and a consumer that still wants it declares it
-as its own instance field (it then starts at zero, not one).
-
-8.1.0 adds `studio.export(name, value)`: plain, checked data carried into an
-`exports` Snapshot section and the content hash, for catalogs a game types
-itself. A catalog that exports nothing keeps its Snapshot bytes and hash.
-
-5.1.0 lets a track row `grant` items on being reached, written with the same
-quantity primitive a price is, and accepts a dot-separated track id: a track id
-is the key of its save record, and renaming one forgets earned levels. An `auto`
-track that grants back at least what a level charged of the same resource is
-rejected -- that shape never stops buying.
-
-5.0.0 renames the authoring manifest schema to `studio.lua.sandbox.v1` and adds
-the `studio.tracks` declaration space, the `tracks` Snapshot section, and
-`field.f64` fractional columns. Every consumer edits the `schema` line of its
-own `items.lua.json`; every Snapshot content hash moves, because `tracks` joined
-the hashed authoring payload. The item C catalog, `items.snapshot.v1`, and the
-runtime ABI are unchanged.
-
-4.2.0 gives `items.payment` the composition it never carried: `cost[]` records
-naming each charged resource, its amount, and what the whole scope held before.
-`ITEMS_PAYMENT_MAX_REQUIREMENTS` now bounds a baked catalog cost too, not only an
-author-built list, so every payment can be audited whole; a longer price is
-rejected with `ITEMS_RESULT_INVALID_ARGUMENT` instead of silently under-reported.
-
-4.1.0 adds `items_can_pay_stacks`, the non-committing answer to the same
-question `items_try_pay_stacks` answers.
-
-4.0.0 removes `ITEMS_RESULT_AUDIT_UNAVAILABLE` along with the audit-capacity
-pre-checks behind it; mutations commit and emit.
-
-3.1.0 adds `items_try_pay_stacks`, an atomic multi-item payment whose
-requirements are authored outside the baked catalog.
-
-3.0.0 makes the generated C catalog the production runtime data path. The typed
-header a consumer includes is `items_catalog.gen.h`, catalog identity and
-currency queries answer without a bind step, and the `api_proof*` commands are
-replaced by `c_catalog*`.
-
-Version `7.0.0` makes a kind a declaration instead of a spelling. `items.kind`
-and `tracks.kind` declare one -- once per space, with an `id` and an optional
-`label_key` -- and return the handle every `kind =` and every `required_for`
-entry must be given. A string in either place is refused, so a misspelled kind is
-a nil handle at the line that wrote it and cannot become a second kind, and an id
-declared in both spaces is two unrelated kinds. The Snapshot gains a `kinds`
-section (per space, part of the content hash) and a field's spaces are kept apart
-on the wire as `required_for_items` and `required_for_tracks`; the item catalog,
-the progression generator, and `items_cli schema` each read only what is theirs.
-Existing authoring declares its kinds and passes handles; nothing else moves.
-
-Version `6.1.0` closes three authoring holes the review found: negative zero is
-refused (it equals zero in every range check and in the diff, but bakes a
-different byte and a different hash), `levels.values` demands one kind per
-column the way `levels.linear` already did, and a requirement check may capture
-`studio.math` -- with raw arithmetic banned repo-wide it could otherwise compute
-nothing, and was told it had captured a mutable upvalue. A fractional field bound
-to an item kind now fails with a message that names the field and the kind.
-
-Version `6.0.0` puts track ids under the lock ratchet: the release receipt gains
-`track_ids: {active, reserved}` beside `field_ids`, and the baseline schema_version
-moves to 5. A track id is the key of its save record, so dropping or renaming one
-forgets every player's levels for it; that now fails `validate` until the id is
-moved to `reserved` on purpose, and a reserved id cannot come back. Existing locks
-must be resealed (`items_cli seal-receipt`).
-
-Version `5.2.0` teaches `diff_snapshots` about tracks. A price edit moves
-`content_hash`, and the diff -- which walked items and requirements only -- used to
-report no changes for it. Diff entries for tracks carry a `track` key beside the
-existing `item` and `requirement` ones. The self-paying gate for `auto` tracks also
-treats an absent price as zero, so a free level granting the same resource is
-refused where it used to pass.
+[`benchmarks/README.md`](benchmarks/README.md) measures the pipeline.
 
 ## Extension points
 

@@ -1,59 +1,26 @@
 # platform-sdk Install
 
-This feature is installed in-place by a consumer. It is not copied into the
-blank starter's source tree; CMake references `${GAME_REPO_ROOT}/features/platform-sdk`
-the same way it references `items-core` and `progression-core`.
+CMake references `${GAME_REPO_ROOT}/features/platform-sdk` in place. The blank
+template wires the web bootstrap and crash reports. The C facade, ad points, cloud
+saves and the debug panel are the game's to add; the feature consumer
+(`ai_studio/feature_testing/consumer`) shows all of them.
 
-## Build a consumer
+## Build
 
-The template already wires the SDK, save synchronization, and active playtime.
-Run from the consumer or game directory:
+From the game directory:
 
 ```powershell
-node tools/build_web.mjs --preset wasm-release --target poki
+node tools/build_web.mjs --preset wasm-release --target <target>
 ```
 
-Web builds default to a checkout-local Emscripten cache:
+Targets, manifests and build folders: `references/publish-targets.md`. The build
+uses an Emscripten cache inside the game's `build/emscripten-cache`, so a stale or
+locked global cache cannot hang a release link. `EM_CACHE` or
+`GAME_EMSCRIPTEN_CACHE_DIR` overrides it.
 
-```text
-<consumer>/build/emscripten-cache
-```
-
-The template CMake also prefixes Emscripten compile/link rules with that cache
-when `EM_CACHE` is not already set. This keeps release web links independent
-from a stale or locked global emsdk cache.
-
-`local` keeps the historic output directory:
-
-```text
-<consumer>/build/wasm-release/bin
-```
-
-Portal targets use target-specific directories:
-
-```text
-<consumer>/build/wasm-release-itch/bin
-<consumer>/build/wasm-release-poki/bin
-<consumer>/build/wasm-release-yandex/bin
-<consumer>/build/wasm-release-playgama/bin
-```
-
-The CMake web step copies:
-
-```text
-platform-sdk.js          # internal web backend bootstrap for C bridge
-platform-sdk-adapter.js   # selected adapter only
-```
-
-The release packer verifies those canonical staged bytes and the generated
-bundle's source/output hashes, embeds the selected minified bundle before the
-Emscripten loader in `game.js`, and omits the two standalone module files from
-the final upload ZIP. Release builds also minify generated HTML, inline CSS,
-and inline JavaScript with `html-minifier-terser` from Emscripten. Debug builds
-stay readable.
-
-The debug/test panel is C UI in the game/template binary. It is not copied as a
-web JavaScript file.
+The CMake web step copies `platform-sdk.js` and the selected adapter as
+`platform-sdk-adapter.js`. The release packer checks their hashes, embeds the
+minified bundle in `game.js`, and leaves both files out of the ZIP.
 
 ## Integrate a custom shell
 
@@ -75,35 +42,19 @@ progress comparison and runtime loading:
    `features/platform-sdk/src/platform_sdk_web.c`; it installs the selected
    JavaScript backend behind the C facade. Also compile `src/platform_sdk_storage.c`
    and `src/platform_sdk_cloud.c` for the C-owned storage transport and its web
-   backend. `platform_sdk_install_web_backend()` installs both backends.
+   backend. `platform_sdk_install_web_backend()` installs everything. A smaller
+   build installs only the parts it calls (`platform_sdk_web.h`). No
+   `_platform_sdk_*` name belongs in `EXPORTED_FUNCTIONS`.
    A client linked with `--closure 1` also calls
    `platform_sdk_closure_externs(<target>)` from `cmake/PlatformSdk.cmake`,
    which hands Closure the names the web bridge shares with the platform
    bundle.
 
-3. Configure target platform through the CMake cache variable:
+3. Set the target with the CMake cache variable `GAME_PUBLISH_TARGET`. CMake takes
+   the adapter from `publish-targets/targets.json`.
 
-   ```text
-   GAME_PUBLISH_TARGET=local|itch|poki|yandex|playgama|crazygames|wavedash|pikabu|gamepush
-   ```
-
-   CMake computes the SDK adapter from the target:
-
-   ```text
-   local    -> mock
-   itch     -> mock
-   poki     -> poki
-   yandex   -> yandex
-   playgama -> playgama
-   crazygames -> crazygames
-   wavedash -> wavedash
-   pikabu   -> pikabu
-   gamepush -> gamepush
-   ```
-
-4. Make the target selection a build-time define/config value so only the
-   selected SDK adapter is imported, compiled, copied, or linked. A release
-   build must not ship unused portal SDK URLs.
+4. Import, compile and copy only the selected adapter. A release build must not
+   ship URLs of other portal SDKs.
 
 5. Route game code through the wrapper only. Game code must not call platform
    globals directly.
@@ -155,99 +106,42 @@ progress comparison and runtime loading:
     `GAME_PLATFORM_SDK_DEBUG_UI=1` only in non-release builds; release builds
     must keep that define off.
 
-## Web diagnostics (3.0)
+## Web crash reports
 
-SDK 3.0 moves the reporter out of individual games. Existing copied shells and
-packagers must be migrated; changing a dependency version alone is insufficient.
-Keep engine crash fixes installed and verified before removing a game's fallback.
-
-For Web targets, include `cmake/PlatformSdk.cmake` and call
-`platform_sdk_crash(target)` before configuring the HTML. It links `nt_crash`,
-derives `GAME_CRASH_STORAGE_KEY` from `game.json` (or `template.json`), and reads
-the shared source into `PLATFORM_SDK_DIAGNOSTICS_JS`: a Release build reads its
-minified copy, `web/release/runtime-diagnostics.min.js`, which packaging checks
-against the hash record. Set
-`GAME_CRASH_STORAGE_PREFIX` before this call only to retain an existing storage
-namespace. The same prefix must reach the C definition and HTML installation.
+Include `cmake/PlatformSdk.cmake` and call `platform_sdk_crash(target)` before
+configuring the HTML. It links `nt_crash`, derives `GAME_CRASH_STORAGE_KEY` from
+`game.json` (or `template.json`) and reads the reporter into
+`PLATFORM_SDK_DIAGNOSTICS_JS`; a Release build reads the minified copy. Set
+`GAME_CRASH_STORAGE_PREFIX` before the call only to keep an existing storage
+namespace. The same prefix must reach the C definition and the HTML.
 
 Call `nt_crash_init(GAME_CRASH_STORAGE_KEY, GAME_RUNTIME_BUILD_FINGERPRINT)` once,
-after engine initialization and before window/graphics. Set non-secret context
-through `nt_crash_set_context()` at state changes. No previous-record C buffer or
-replay bridge is needed; shared JS reads the documented storage key directly.
+after engine initialization and before window and graphics. Set non-secret context
+with `nt_crash_set_context()` when the state changes.
 
-Embed the source in the starter's `platform-diagnostics` script block after the
-frozen platform config and before SDK/runtime loading. Install it with the game
-runtime URL and generated prefix. The returned `report(kind, error)` operation
-handles explicit loader failures; `intentionalLoss()` suppresses the existing
-deliberate WebGL loss probe. Keep fatal overlay handling in the shell, including
-its pre-init `Module.onAbort` handler. Catch loader I/O failures separately from
-the runtime success callback. Local SDK module failure is fatal; a blocked remote
-portal SDK keeps the adapter's playable fallback.
+Embed the source in the `platform-diagnostics` script block, after the frozen
+platform config and before the SDK and the runtime load. Install it with the
+runtime URL and the prefix. The shell reports its own loader failures through
+`report(kind, error)`, and `intentionalLoss()` hides a deliberate WebGL loss. The
+shell keeps the fatal overlay and its `Module.onAbort` handler. It catches loader
+I/O failures separately from the runtime's success callback. A failed local SDK
+module is fatal; a blocked portal SDK keeps the adapter's fallback.
 
-The shared source must remain a single source dependency; do not copy an editable
-reporter into each game. The packager checks the executable inline source and
-installation arguments, while CMake source dependencies regenerate the shell.
-If a game keeps a CMake `GAME_CRASH_STORAGE_PREFIX` override or uses a runtime
-file other than `game.js`, its package wrapper passes the same
-`crashStoragePrefix` and `runtimeScript` values to `validateWebArtifact`,
-`packageWebArtifact`, and standalone `verifyWebPackage`. The package call
-forwards them to the reopened-ZIP check, so a stale generated reporter fails.
-Keep low-level legacy HTTP portal instrumentation until its separate retirement
-or replacement decision; it is not all duplicate crash reporting.
+Do not copy the reporter into a game: the packager compares the inline source and
+its arguments with this module. A game with its own prefix, or a runtime file other
+than `game.js`, passes the same `crashStoragePrefix` and `runtimeScript` to
+`validateWebArtifact`, `packageWebArtifact` and `verifyWebPackage`.
 
 ## Verify
 
-Current validation:
-
-```powershell
-node --test features/platform-sdk/tests/platform_sdk.test.mjs
-node ai_studio/taskboard/cli.mjs validate --json
-node ai_studio/architecture_map/validate_map.mjs
-```
-
-The C facade tests live in the consuming template or game and run in its build
-directory; the node test above also drives the Yandex login path against a
-stubbed SDK:
+The module's own checks are in `README.md`. The C facade tests run in the
+consumer's build:
 
 ```powershell
 cmake --build <build-dir> --target test_platform_sdk test_platform_sdk_events
 ctest --test-dir <build-dir> -R platform_sdk --output-on-failure
+node features/platform-sdk/scripts/artifact_tools.mjs inspect --target <target> --artifact <game>/build/wasm-release-<target>/bin
 ```
 
-After any change under `web/adapters/`, `web/platform-sdk.js` or
-`web/runtime-diagnostics.js`, regenerate the release bundles, or the pinned hashes in `web/release/manifest.json` stop
-describing what ships:
-
-```powershell
-node features/platform-sdk/scripts/generate_release_bundles.mjs
-```
-
-Player identity is exercised from the template debug panel (`Sign in` button
-and the name label): on `local` the mock signs in a fake player, on `yandex`
-the portal dialog opens, everywhere else the request answers `unsupported`.
-
-Artifact inspection:
-
-```powershell
-node features/platform-sdk/scripts/artifact_tools.mjs inspect --target itch --artifact <consumer>/build/wasm-release-itch/bin
-node features/platform-sdk/scripts/artifact_tools.mjs inspect --target poki --artifact <consumer>/build/wasm-release-poki/bin
-```
-
-Scorecard fixture:
-
-```powershell
-node features/platform-sdk/scripts/scorecard.mjs --input features/platform-sdk/tests/fixtures/scorecard-sample.ndjson --pretty
-```
-
-Still required before real portal submission:
-
-- one real-SDK smoke per portal;
-- portal-side inspector/debug panel check;
-- account-owned metadata review.
-
-## Uninstall
-
-Remove `platform_sdk.c` from target sources, remove `PLATFORM_SDK_*` compile
-definitions, remove the web asset staging block, remove target config from
-`web/index.html.in`, and remove platform-sdk tests from the consuming template
-or game.
+Before a portal submission: one run with the real SDK, the portal's inspector or
+debug panel, and a review of the metadata the account owns.

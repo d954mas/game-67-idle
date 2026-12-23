@@ -17,8 +17,7 @@
     "game-events",
     "game-state",
     "a game-local items.lua.json manifest plus allowlisted Lua modules",
-    "consumer or game C runtime compiling the generated items catalog + generated items save fragment (features/game-state)",
-    "the consuming game's own src/features/items/reason_tags.h (closed reason-verb list, resolved via the game's include path)"
+    "consumer or game C runtime compiling the generated items catalog + generated items save fragment (features/game-state)"
   ],
   "commands": {
     "list": "node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_cli.py --project-root <game-root> list",
@@ -44,8 +43,7 @@
   },
   "manuals": {
     "install": "features/items-core/INSTALL.md",
-    "typed_catalog_contract": "features/items-core/docs/items_typed_catalog_contract.md",
-    "lua_authoring_contract": "features/items-core/docs/items_lua_single_source_concept_2026-07-10.md"
+    "typed_catalog_contract": "features/items-core/docs/items_typed_catalog_contract.md"
   },
   "outputs": [
     "items.lua.evaluation.v1 JSON",

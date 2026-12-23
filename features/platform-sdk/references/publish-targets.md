@@ -1,31 +1,11 @@
 # Publish Target Manifest Contract
 
-`publish-targets/targets.json` is the canonical mapping consumed by both CMake
-and JavaScript tooling. Publish targets are defined separately from SDK adapters:
+`publish-targets/targets.json` maps targets to adapters for CMake and the
+JavaScript tools. `publish-targets/<target>.json` is the manifest of one portal.
+`local` is a development target and has none.
 
-| Target | SDK adapter | Build dir |
-| --- | --- | --- |
-| `local` | `mock` | `build/wasm-release/bin` |
-| `itch` | `mock` | `build/wasm-release-itch/bin` |
-| `poki` | `poki` | `build/wasm-release-poki/bin` |
-| `yandex` | `yandex` | `build/wasm-release-yandex/bin` |
-| `playgama` | `playgama` | `build/wasm-release-playgama/bin` |
-| `crazygames` | `crazygames` | `build/wasm-release-crazygames/bin` |
-| `wavedash` | `wavedash` | `build/wasm-release-wavedash/bin` |
-| `pikabu` | `pikabu` | `build/wasm-release-pikabu/bin` |
-| `gamepush` | `gamepush` | `build/wasm-release-gamepush/bin` |
-
-`local` is a development target, not a portal manifest. The portal manifest
-files live in `features/platform-sdk/publish-targets/`:
-
-- `itch.json`
-- `poki.json`
-- `yandex.json`
-- `playgama.json`
-- `crazygames.json`
-- `wavedash.json`
-- `pikabu.json`
-- `gamepush.json`
+Builds go to `build/wasm-release/bin` for `local` and to
+`build/wasm-release-<target>/bin` for a portal.
 
 Each manifest declares:
 
@@ -47,15 +27,10 @@ Each manifest declares:
 
 ## Build
 
-Use the template web builder and target-specific output directory:
+From the game directory:
 
 ```powershell
-node tools/build_web.mjs --preset wasm-release --target itch
-node tools/build_web.mjs --preset wasm-release --target poki
-node tools/build_web.mjs --preset wasm-release --target yandex
-node tools/build_web.mjs --preset wasm-release --target playgama
-node tools/build_web.mjs --preset wasm-release --target crazygames
-node tools/build_web.mjs --preset wasm-release --target wavedash
+node tools/build_web.mjs --preset wasm-release --target <target>
 ```
 
 The script passes `-DGAME_PUBLISH_TARGET=<target>` plus a mechanically generated
@@ -79,8 +54,7 @@ byte-identical.
 Run the manifest's validation command against the built `bin` directory:
 
 ```powershell
-node features/platform-sdk/scripts/artifact_tools.mjs inspect --target itch --artifact templates/template/build/wasm-release-itch/bin
-node features/platform-sdk/scripts/artifact_tools.mjs inspect --target poki --artifact templates/template/build/wasm-release-poki/bin
+node features/platform-sdk/scripts/artifact_tools.mjs inspect --target <target> --artifact <game>/build/wasm-release-<target>/bin
 ```
 
 Inspection accepts either the staged build layout or the manifest-declared

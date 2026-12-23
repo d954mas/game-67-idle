@@ -12,7 +12,7 @@ A holder of the key can mint any ticket; rooms and the metaserver are trusted al
 store keeps the room's document opaque and checks no seal or MAC: the room is the authority over
 the document's content.
 
-## Ticket version 2
+## Ticket
 
 34 bytes, little-endian:
 
@@ -26,15 +26,10 @@ mac = first 16 bytes of HMAC-SHA256(key, the 18 bytes before it)
 | `0x54` player | the account key: the player id, never 0 | metaserver, `/api/enter` | the client's HELLO to the room |
 | `0x52` room | the room's incarnation: this process's start time in ms, never 0, below 2^63 | the room itself, fresh per call | `Authorization: Bearer <hex of the 34 bytes>` on every room call |
 
-A room bearer's `expires_at` must be at most now + 300 s by the room's clock (the old room's
-`ROOM_TICKET_LIFE`). The metaserver refuses with 401 a bearer that expires more than 330 s ahead of
-its own clock (300 s plus 30 s for a room clock running ahead), on both versions, so a leaked bearer
-is worth minutes at most. A room further ahead than that seats nobody anyway, because every player
-ticket already looks expired to it.
-
-Version 1 (33 bytes, no version byte, first byte is the kind) is the old room's. The lengths differ
-and the first byte of a version 2 ticket is `0x02`, which no version 1 kind takes, so each room
-refuses the other's ticket before the mac.
+A room bearer's `expires_at` is at most now + 300 s by the room's clock. The metaserver refuses
+with 401 a bearer that expires more than 330 s ahead of its own clock (300 s plus 30 s for a room
+clock running ahead), so a leaked bearer is worth minutes at most. A room further ahead than that
+seats nobody anyway, because every player ticket already looks expired to it.
 
 Test vector (key `000102…1f`, player, subject `0x0102030405060708`, room 7, expires 1700000030):
 `02540807060504030201070000001ef1536528d7b8b8d3fa973c90b19ce275f8c85c`.
@@ -59,27 +54,23 @@ empty, which is safe because the metaserver issues tickets only for rooms that r
 | 401 | `{"error":"unknown_session"}` | the metaserver no longer knows the secret: new guest or log in; the client keeps the old record aside until the new guest has entered |
 | 401 | `{"error":"session"}`, or any other body | no bearer, or not a secret (a proxy, a broken deploy): keep the session and retry |
 | 429 | `{"error"}` | back off, retry |
-| 503 | `{"error"}` | no room of this generation has a seat, or the database is slow: retry with backoff |
+| 503 | `{"error"}` | no room has a seat, or the database is slow: retry with backoff |
 
-Only rooms that reported with a version 2 room ticket are candidates; `/api/enter` sends the old
-client only to version 1 rooms. Placement is the old rule: the room whose last status lists the
-account (in `accounts`, full or not), then the room it left within 70 s, then company under
-`META_ROOM_COMFORT_PERCENT`.
+Placement: the room whose last status lists the account (in `accounts`, full or not), then the room
+it left within 70 s, then company under `META_ROOM_COMFORT_PERCENT`.
 
 ## Status (room → metaserver)
 
-`POST /rooms/status` with a version 2 room bearer and the status body version 3
-(`features/metaserver/testdata/room_status_v3.json`) — unchanged from the old room. The bearer's version is
-recorded, and one life (room id + incarnation) is one version: a status of the same life with the
-other version is refused with 409. `accounts` must list every seat that holds an account, including
-seats in grace, because entry routes a returning or second login by it.
+`POST /rooms/status` with the room bearer and the status body version 3
+(`features/metaserver/testdata/room_status_v3.json`). `accounts` must list every seat that holds an
+account, including seats in grace, because entry routes a returning or second login by it.
 
-A version 2 room also lists, after its seats, every account whose profile it still holds unsaved: a
-seat whose profile has not come yet, an occupant leaving, a last save still out. A player whose grace
-ran out while its last save is out is routed back to the room that holds it, never to a room that
-would load the state from before. Its list is bounded at three times `capacity` (the seats, and the
-room's last saves at twice its seats, `ONLINE_ROOM_PARTING_MAX`); a version 1 room's list stays
-bounded at `capacity`. A capacity of a few dozen seats keeps its body well under the 4096-byte cap.
+The room also lists, after its seats, every account whose profile it still holds unsaved: a seat
+whose profile has not come yet, an occupant leaving, a last save still out. A player whose grace
+ran out while its last save is out is routed back to the room that holds it, never to a room
+that would load the state from before. Its list is bounded at three times `capacity` (the seats,
+and the room's last saves at twice its seats, `ONLINE_ROOM_PARTING_MAX`). A capacity of a few
+dozen seats keeps its body well under the 4096-byte cap.
 
 ## Seats: supersede and resume
 
@@ -98,8 +89,7 @@ are resolved inside one room by the account key in the ticket:
 
 ## Profile store (room → metaserver)
 
-Both calls carry the version 2 room bearer; `{account}` is the account key in decimal. Version 1
-bearers get 401 here, and version 2 bearers get 401 on the old routes. Bodies are binary.
+Both calls carry the room bearer; `{account}` is the account key in decimal. Bodies are binary.
 
 ### Load
 
@@ -111,7 +101,7 @@ unless it is refused: no refused load moves ownership.
 | 200 | `rev u64 LE \| document` | seat the player. `rev` 0 comes with no document (a first visit); any other rev always comes with its non-empty document (a table CHECK enforces it) |
 | 413 | text | the stored document is over the current `META_PROFILE_MAX_BYTES` (the limit was lowered): refuse the join, alert. Nothing is claimed |
 | 400 | text | bug: `{account}` not a positive integer |
-| 401 | text | wrong key, expired or wrong-version bearer, clock off: fatal for the room build |
+| 401 | text | wrong key, expired or malformed bearer, clock off: fatal for the room build |
 | 404 | text | no such account: refuse the join |
 | 409 | text | this life is older than the newest the registry knows for this room id (its status), or than the owning life of this room: this process is stale, refuse the join. It cannot reclaim the profile by way of another room either |
 | 500, timeout | text | refuse the join (the client enters again); do not seat without a load |
@@ -175,7 +165,7 @@ idempotency above already covers.
 
 The room sends one such call per tick that has saves: the period's changed seats (every 30 s
 in the shipped games), a purchase, the last saves of seats let go, a drain's saves and the
-retries heard that tick. The single-save route stays for rooms built before it.
+retries heard that tick.
 
 The room must not load an account while its own save for that account is in flight (a seat freed
 after grace with its last save pending, then the same account back): the pending save would move the
@@ -196,6 +186,6 @@ rev under the new seat, whose first save would then get 412.
 ## Not here yet
 
 - The client's solo cloud sync and its credential: this store serves rooms only.
-- The heartbeat probe walks a version 2 room only as far as its socket layer: `/api/enter`, the
+- The heartbeat probe walks a room only as far as its socket layer: `/api/enter`, the
   `wss://` port and certificate, and a HELLO with its ticket and protocol version 0, refused with
-  4002 (`features/metaserver/probe.go`). It walks the old rooms whole while only they report.
+  4002 (`features/metaserver/probe.go`).

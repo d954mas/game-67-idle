@@ -1,8 +1,6 @@
 # Game Events Install
 
-The default template consumes this feature in-place from
-`${GAME_REPO_ROOT}/features/game-events`.
-New games copied from the template inherit that wiring.
+The feature consumer (`ai_studio/feature_testing/consumer`) shows this wiring.
 
 ## Install
 
@@ -44,7 +42,7 @@ if(GAME_ANALYTICS_ENABLED)
 endif()
 ```
 
-The template conductor initializes the event spine at boot, before feature
+The conductor initializes the event spine at boot, before feature
 initialization:
 
 ```c
@@ -91,25 +89,3 @@ game_analytics_register_descs(game_ev_descs, game_ev_desc_count);
 `platform-sdk` is a consumer of this L0 feature. It registers
 `platform_sdk_ev_descs` from `features/platform_sdk/platform_sdk_events.h`; the
 event spine does not include `platform_sdk.h`.
-
-## Verify
-
-Configure and run the focused native tests:
-
-```powershell
-cmake -S ai_studio/feature_testing/consumer -B ai_studio/feature_testing/consumer/build/feature-verify -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_game_events test_game_events_typed test_game_event_render test_game_events_log_mirror test_game_analytics test_platform_sdk_events
-ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "test_game_events|test_game_events_typed|test_game_event_render|test_game_events_log_mirror|test_game_analytics|test_platform_sdk_events" --output-on-failure
-```
-
-Run full taskboard validation before closing taskboard work:
-
-```powershell
-node ai_studio\taskboard\cli.mjs validate --json
-```
-
-## Uninstall
-
-Remove the `${GAME_EVENTS_SRC}` target sources, `${GAME_EVENTS_INC}` include
-paths, `FEATURE_GAME_EVENTS=1`, conductor lifecycle calls, descriptor
-registration calls, and any producers that still emit through `game_event_emit`.

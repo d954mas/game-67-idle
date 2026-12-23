@@ -25,15 +25,3 @@ target_include_directories(game PRIVATE "${GRAPHICS_QUALITY_DIR}/include")
 3. Each frame (or when the setting changes), size the world target with
    `graphics_world_scale(settings_graphics_quality(), device.mobile)` and skip
    the shadow pass and its lookup while `settings_shadows()` is false.
-
-## Verify
-
-```powershell
-node ai_studio/feature_testing/consumer/tools/game.mjs test
-node features/validate_contracts.mjs
-```
-
-## Uninstall
-
-Remove the source and include path, and the calls above. Persisted fields go
-through the owning game's normal state-migration policy.

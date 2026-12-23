@@ -5,7 +5,7 @@
   "title": "UI Kit",
   "status": "reusable",
   "kind": "presentation",
-  "summary": "The studio interface system: opt-in viewport-relative sizing, compatible legacy CSS sizing, token-driven slice9 art, theme and widgets.",
+  "summary": "The studio interface system: viewport-relative sizing, token-driven slice9 art, theme and widgets.",
   "copy_model": "in-place",
   "layer": "L1",
   "owners": [

@@ -47,10 +47,8 @@ That writes ten PNGs: `panel`, `button`, `tile`, `header`, `slider_track`,
 `slider_fill`, `slider_track_sm`, `slider_fill_sm`, `slider_thumb`,
 `icon_play`. Record them in
 the consumer's asset pack manifest with licence, provenance, origin and a
-`sha256` per file, and re-run this after any token change. The legacy default sheet
-uses working supersample 16 and BOX area downsampling; export scale and slice9
-geometry are independent of this offline quality setting. `art.resample` can
-explicitly select another Pillow resampling filter.
+`sha256` per file, and re-run this after any token change. `art.resample` in the sheet selects
+another Pillow filter than BOX.
 
 The glyph set is not generated: `features/ui-kit/assets/icons/<name>.png` are
 white masks (CC0, provenance in `assets/icons/README.md`) the pack builder
@@ -104,9 +102,6 @@ text materials need that blend state too. Applying straight-alpha blending to
 these outputs multiplies coverage twice and darkens edges and faded states.
 Shaders that output straight alpha need their corresponding straight blend;
 this is a contract check, not a global replacement of every alpha material.
-Legacy engine descriptors can use `NT_BLEND_MODE_ALPHA` for premultiplied
-blending already. Inspect the pinned renderer factors before translating enum
-calls to the current blend-state helpers.
 
 ## 5. Open a frame
 
@@ -162,16 +157,7 @@ the device's reported values. For native layout evidence, set
 Run `node --test templates/template/tools/webgl2_shell.test.mjs` from the Studio
 root to check the bridge's ordering, units and live updates.
 
-Pick `ref_short` from the hand: at that reference the `hit` token has to stay 44
-CSS pixels on a 390-pixel phone, which is what `test_ui_scale` checks. Nothing
-else enters the size — a window of a given size draws the same interface on a
-phone and on a monitor, so resizing a desktop window is a faithful preview of a
-phone.
-
-`ui_metrics()` reports `portrait` and `in_hand`, and neither changes a size. Use
-them for arrangement: stack a row, move a control under the thumb, replace a
-hover-only affordance with a visible button, leave a little more room around
-something a finger has to hit. `UI_KIT_IN_HAND=1` forces the touch answer on a
+`UI_KIT_IN_HAND=1` forces the touch answer on a
 development machine. A dialog's dropdown needs a content-width override; the
 UI Lab `settings` scene shows it. A window scrolls only where the lead allowed it
 and the game's window list says so
@@ -234,29 +220,3 @@ void loc_kit_label(nt_ui_context_t *ctx, LocStr text, const nt_ui_label_style_t 
     ui_kit_label(ctx, text_of(text), style);
 }
 ```
-
-## Verify
-
-```
-ctest --test-dir <consumer build dir> -R test_ui_scale --output-on-failure
-node --test features/ui-kit/tests/tokens_parity.test.mjs features/ui-kit/tests/icons_manifest.test.mjs
-```
-
-Then shoot the consumer's own layout evidence at phone sizes — a canvas rule is
-proven by frames, not by asserts:
-
-```
-node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/responsive_viewports.py --exe <exe> --out tmp/ui
-```
-
-## Repaint
-
-Copy `tokens/studio_b.json` or `tokens/studio_default.json`, edit it, pass the matching `ui_tokens_t` to
-`ui_theme_init`, and regenerate with `--tokens <your sheet>`. See README
-"Extension points".
-
-## Uninstall
-
-Drop the kit's sources and the include directory from the consumer's CMake,
-delete its `theme.c` binding, and remove the ten PNGs and their manifest rows.
-Nothing else in the feature reaches into a consumer.

@@ -32,8 +32,7 @@
     "testing": "REMOTE_IMAGE_TESTING drops the engine backend from the link so the table builds against a canned one"
   },
   "manuals": {
-    "install": "features/remote-image/INSTALL.md",
-    "contract": "features/leaderboard/SPEC.md#10-avatar-cache--featuresremote-image"
+    "install": "features/remote-image/INSTALL.md"
   },
   "registers": {
     "note": "Describes the template's existing in-place wiring.",

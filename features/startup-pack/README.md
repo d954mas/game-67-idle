@@ -12,10 +12,6 @@ Load a required game pack with a bounded wait for stalled web requests.
 
 Build the blank template for the web. Hold the pack request and check the loading screen, fail ten requests and click Reload, then allow the tenth attempt on the fresh page to succeed.
 
-## Compatibility
-
-PATCH preserves observable behavior. MINOR adds compatible API. MAJOR changes the retry contract or mount ownership.
-
 ## Extension points
 
 The game supplies the pack ID, priority, path, resource activation and first playable frame. Its web shell owns the error message and Reload button.

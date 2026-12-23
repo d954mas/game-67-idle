@@ -14,19 +14,20 @@ const ROUTER = [
   "## Purpose\nOwn the reusable purpose.",
   "## Public surface\nExpose the documented API.",
   "## Validation\nRun the owning tests.",
-  "## Compatibility\nPATCH preserves compatibility; MINOR adds compatible surface; MAJOR permits breaking changes.",
   "## Extension points\nExtend only through documented seams.",
 ].join("\n\n");
 const SKILL_ROUTERS = {
   ".codex/skills/nt-game-feature/SKILL.md": ["features/README.md", "ai_studio/feature_testing/consumer/src/features/README.md", "README.md", "INSTALL.md", "feature.json"],
-  ".codex/skills/nt-game-state-management/SKILL.md": ["features/game-state/README.md", "features/game-state/INSTALL.md", "features/game-state/feature.json",
-    "features/items-core/README.md", "features/items-core/INSTALL.md", "features/items-core/feature.json"],
 };
 
 function write(root, rel, value) {
   const path = join(root, rel);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, typeof value === "string" ? value : `${JSON.stringify(value, null, 2)}\n`, "utf8");
+}
+
+function writeIndex(root, ids) {
+  write(root, "features/README.md", `# Features\n\n${ids.map((id) => `- [${id}](${id}/README.md)`).join("\n")}\n`);
 }
 
 function fixture(t) {
@@ -40,6 +41,7 @@ function fixture(t) {
     write(root, `features/${id}/README.md`, `# ${id}\n\n${ROUTER}\n`);
     write(root, `features/${id}/INSTALL.md`, `# Install ${id}\n`);
   }
+  writeIndex(root, ROOT_FEATURES);
   for (const id of POINTER_FEATURES) {
     const base = `templates/template/src/features/${id}`;
     write(root, `${base}/feature.json`, {
@@ -85,13 +87,16 @@ test("feature contracts reject non-exact SemVer and incomplete owning routers", 
   assert.throws(() => validateFeatureContracts(root), /game-state.*Public surface/i);
 });
 
-test("feature contract router sections require substantive bodies and explicit SemVer rules", (t) => {
+test("feature contract router sections require substantive bodies", (t) => {
   const root = fixture(t);
   write(root, "features/game-state/README.md", `# Game State\n\n${ROUTER.replace("Expose the documented API.", "")}\n`);
   assert.throws(() => validateFeatureContracts(root), /game-state.*Public surface.*must not be empty/i);
+});
 
-  write(root, "features/game-state/README.md", `# Game State\n\n${ROUTER.replace("PATCH preserves compatibility; MINOR adds compatible surface; MAJOR permits breaking changes.", "Versioned contract.")}\n`);
-  assert.throws(() => validateFeatureContracts(root), /game-state.*Compatibility.*PATCH.*MINOR.*MAJOR/i);
+test("the features index links every module", (t) => {
+  const root = fixture(t);
+  writeIndex(root, ROOT_FEATURES.filter((id) => id !== "audio-core"));
+  assert.throws(() => validateFeatureContracts(root), /features\/README\.md.*audio-core/i);
 });
 
 test("template dependency seed versions must match owning feature metadata", (t) => {
@@ -116,6 +121,7 @@ test("inventory discovers new manifests instead of silently relying on a fixed l
   });
   write(root, "features/new-core/README.md", `# new-core\n\n${ROUTER}\n`);
   write(root, "features/new-core/INSTALL.md", "# Install\n");
+  writeIndex(root, [...ROOT_FEATURES, "new-core"]);
   assert.ok(validateFeatureContracts(root).rootFeatures.includes("new-core"));
 });
 
@@ -130,6 +136,7 @@ test("specified-only features stay out of runtime dependency seeds", (t) => {
   });
   write(root, "features/planned-core/README.md", `# planned-core\n\n${ROUTER}\n`);
   write(root, "features/planned-core/INSTALL.md", "# Install\n");
+  writeIndex(root, [...ROOT_FEATURES, "planned-core"]);
 
   const result = validateFeatureContracts(root);
   assert.ok(result.rootFeatures.includes("planned-core"));
@@ -146,6 +153,7 @@ test("opt-in features stay out of runtime dependency seeds", (t) => {
   });
   write(root, "features/cursor-core/README.md", `# cursor-core\n\n${ROUTER}\n`);
   write(root, "features/cursor-core/INSTALL.md", "# Install\n");
+  writeIndex(root, [...ROOT_FEATURES, "cursor-core"]);
 
   const result = validateFeatureContracts(root);
   assert.ok(result.rootFeatures.includes("cursor-core"));
@@ -162,6 +170,7 @@ test("a template can explicitly select an opt-in runtime feature", (t) => {
   });
   write(root, "features/cursor-core/README.md", `# cursor-core\n\n${ROUTER}\n`);
   write(root, "features/cursor-core/INSTALL.md", "# Install\n");
+  writeIndex(root, [...ROOT_FEATURES, "cursor-core"]);
   write(root, "templates/template/game-dependencies.json", {
     schema: "ai_studio.game.dependencies.seed.v3",
     engine: { source: "external/neotolis-engine", compatibility: "tested" },
@@ -251,6 +260,6 @@ test("template seed names no engine version: the gitlink pins the engine", (t) =
 
 test("matching skills must route to every owning feature contract", (t) => {
   const root = fixture(t);
-  write(root, ".codex/skills/nt-game-state-management/SKILL.md", "# State router\n\nfeatures/game-state/README.md\n");
-  assert.throws(() => validateFeatureContracts(root), /nt-game-state-management.*INSTALL\.md/i);
+  write(root, ".codex/skills/nt-game-feature/SKILL.md", "# Router\n\nfeatures/README.md\n");
+  assert.throws(() => validateFeatureContracts(root), /nt-game-feature.*missing owning contract route/i);
 });

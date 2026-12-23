@@ -114,15 +114,3 @@ compatible storage/level/field history atomically:
 ```powershell
 node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_cli.py --project-root <game-root> seal-receipt
 ```
-
-## Verify
-
-```powershell
-node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_cli_test.py
-node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_c_catalog_test.py
-cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_items_api test_items_fragment
-ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "items|progression|feature_consumer_composition" --output-on-failure
-```
-
-To remove the module, remove this CMake wiring and the game-owned Items files.
-There is no compatibility flag or fallback catalog path.

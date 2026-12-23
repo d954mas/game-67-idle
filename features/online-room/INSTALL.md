@@ -29,8 +29,3 @@ online_room_add_tests()
 ```
 
 The tests run as `online_room_*`, tier `core`.
-
-## Uninstall
-
-Remove the link, the transport sources, the test include and the
-`add_subdirectory`, and the folder from the room image's context.

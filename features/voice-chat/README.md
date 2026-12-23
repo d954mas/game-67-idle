@@ -63,56 +63,17 @@ Behaviour:
 
 ## Validation
 
-- `test_voice_chat` (`core`): wire read-back and refusals, garbage counted and
-  never played, sequences that never rewind, wrap, and reset on re-add, the gate's
-  pre-roll, hysteresis and hangover, no mic-test packet as pre-roll, queued
-  capture dropped at a mic-test edge or a mode change, silence without packets
-  ending `transmitting` and the level, the push-to-talk tail (a tap before its first packet, a late tail, a stuck one) and
-  its drop on OFF and mic test, mute and block keeping the sequence, the hint dropped on every exit, the hub's stamp on a copy and no
-  echo, the hub's own voice to every guest, mute while relaying, block and its
-  re-query, mic test playback, no audio device, bad configs, falloff invariants;
-  the microphone source on an injected device (push-to-talk opens it only while
-  held and sends the tail; a missing or lost device reads unavailable and is
-  found again; a refused one is never reopened; record never reopens a failed
-  one before its retry; a chosen device is looked for itself; a device closed
-  under a recording backend reads unavailable; a backlog and a stopped tail keep
-  the newest 200 ms; speech queued before an overflow is dropped; no audio from
-  another backend's tail); then the backend contract on the local backend's looped clip and on
-  its microphone source.
-- `test_voice_chat_sim` (`core`): a host and three guests seated by coop-net on
-  `net_link_sim`, voice on the extra lane as a game wires it, audio built with 32
-  feeds and mixed in lockstep. Over loss, duplicates, reorder and a cut path, each
-  speaker's speech plays in order, no feed holds more than its cap, and one seed
-  gives one trace; a 50 ms push-to-talk tap plays out by the start deadline; paint
-  bursts and per-tick state beside three speakers on a 48 KB/s path hold no more
-  state than paint alone.
-- `test_voice_wire_format` (`core`): the layout's digest, a golden keyed by
-  `VOICE_WIRE_VERSION` (`tests/goldens/wire_format.golden`); re-record with
-  `GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R voice_wire_format`.
-- `tests/voice_backend_contract.{h,c}`: the cases every backend passes, written
-  against `voice_backend.h` alone; a real platform runs them in real time.
+```powershell
+ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R voice --output-on-failure
+```
 
-Run them with the consumer build: `ctest --test-dir
-ai_studio/feature_testing/consumer/build/feature-verify -R voice`.
+`tests/voice_backend_contract.{h,c}` holds the cases every backend passes; a real platform
+runs them in real time. A change of the packet layout raises `VOICE_WIRE_VERSION` and
+re-records the golden with
+`GAME_UPDATE_GOLDENS=1 ctest --test-dir <build tree> -R voice_wire_format`.
 
-A link that cannot carry the voice beside the game's own traffic holds state:
-on the stand's path, state is held at 36 KB/s with voice and not without it.
-Size a room's path for about 10 KB/s more per guest downlink for two relayed
-Steam-sized speakers.
-
-## Compatibility
-
-A consumer records the exact version it validated. `feature.json.version` is
-mandatory SemVer:
-
-- PATCH: compatible fixes, tests, or documentation;
-- MINOR: backward-compatible additions to the public contract;
-- MAJOR: breaking public API, wire, seam or observable behaviour changes.
-
-The wire carries its own version; a change to the layout bumps
-`VOICE_WIRE_VERSION` and the golden. Needs audio-core 1.6.0 feeds and microphone, and coop-net
-0.9.0 extra lanes and net-link 0.5.0 `NET_LINK_SEND_NO_DELAY` when voice rides a
-coop session. Native only: no web backend and no web feeds.
+A link that cannot carry the voice beside the game's own traffic holds the state back. Size a
+room's path for about 10 KB/s more per guest downlink for two relayed Steam-sized speakers.
 
 ## Extension points
 
@@ -126,24 +87,3 @@ coop session. Native only: no web backend and no web feeds.
   its own curve), settings, UI and copy.
 
 See `INSTALL.md` for wiring.
-
-## Version history
-
-- `0.2.1`: silence that brings no packets (Steam) runs out the gate's hangover
-  and empties the level, so `transmitting` and the mic-test meter fall back; a
-  mic-test edge or a mode change drops queued capture, the pre-roll, the gate and
-  the push-to-talk tail; the Steam backend tries a `NO_MIC` microphone again
-  every 2 s instead of keeping it until restart, and the session re-reads the
-  status after capture so a failed retry never shows `READY`.
-- `0.2.0`: the local backend records the real microphone (`VOICE_LOCAL_MIC`,
-  `mic_device`) through audio-core 1.6.0 `mic.h`: the device runs only while
-  recording, speech older than 200 ms is dropped (the stopped tail too, and
-  everything queued before a ring overflow), a backend never hands out audio it
-  did not record, a missing or lost device reads `NO_MIC` and is looked for
-  again every 2 s of the backend's clock (a chosen device must be listed
-  itself) while record does not reopen it, a refused one stays `NO_MIC` until
-  the backend is reopened.
-  `voice_chat_attach` turns on `AUDIO_CORE_MIC_ENABLED`; MANUAL
-  `voice_backend_local_advance` now moves the clock for every source.
-- `0.1.0`: session core, wire, backend seam and contract, local and Steam
-  backends, falloff helper.

@@ -4,16 +4,8 @@
 
 coop-net's way into a session (`coop_lobby.h`) on a Steam lobby
 (`steam_lobby.h`): one optional binding a game adds in a few calls instead of
-writing the event-to-flow mapping itself. It is the Steam half of what
-Unreal's online subsystem does with a session and its connect string: the
-lobby carries the card, the binding resolves where to dial.
-
-**Layer.** `L2`: it composes `features/steam-platform` (`L0`) and
-`features/coop-net` (`L1`), so it lives above both, in a feature of its own.
-Inside steam-platform it would make an `L0` include `L1`; inside coop-net it
-would name a platform in a transport-neutral session. A game without Steam
-lobbies never adds it, and another lobby service writes its own binding
-against `coop_lobby.h` the same way.
+writing the event-to-flow mapping itself. The lobby carries the card; the binding
+resolves where to dial. A game without Steam lobbies does not add it.
 
 The binding makes every lobby call the flow asks for (create, write the card,
 set the join presence, enter, leave), feeds Steam's answers and events back,
@@ -125,45 +117,14 @@ taken as one into the own account's lobby and forgotten too.
 
 ## Validation
 
-- `test_steam_coop_lobby` (`core`, no Steam, with and without the SDK): a
-  service double feeds Steam's events. A host's create, card, presence,
-  `HOSTING` and `LOBBY_LOST`; each Steam call refused at once (create, card,
-  enter, guest link) ending with its reason; `FULL`, `GONE` and `DENIED`
-  answers ending a guest with theirs; a card naming an address reading
-  `FORMAT`, only the card key read, the owner dialed over P2P, 127.0.0.1 only
-  with `dial_local_port` and an own-account lobby, a friend's lobby over P2P
-  with the flag, the card still checked, an own lobby refused without it; the flag's parser on one loopback port and every refusal; a
-  redial handing out one `DIAL` after the wait and final past the grace; an
-  invite during a run handed over and not followed; two coop sessions on
-  net-link's simulator where `KICKED`, an owner change and a member's leave
-  reach both sides of a seated run and close nothing, the host's lobby ends
-  and reopens while the run goes on, the held seat alone admits the guest and
-  nobody else, and the run ends by its session; the host leaving its lobby
-  mid-run and the seated guest leaving it too while both play on; an unseated
-  guest ending on each event; a late card read on `DATA`, a missing one
-  `NO_CARD`, a refused value `FORMAT`; one-account windows over a double that
-  keeps Steam's one-lobby state: the second window forgets, never leaves, then
-  joins the host's next lobby and retries after a timed-out enter; configs out
-  of range; the event queue keeping the newest.
-- `steam_coop_lobby_live` (SDK, `slow`, Spacewar 480, exit 77 without a
-  client): the host's lobby and card, a guest of the same process from a
-  `+connect_lobby` string to the room over an admitted P2P self-dial; a
-  `KICKED` fed raw at the seated run ends the host's lobby and neither the
-  guest's flow nor either session; the seat held with no lobby, a stranger
-  refused with 1015 once it is freed; another build, a later protocol, a
-  malformed and a control-byte card refused before any dial; and two windows,
-  the second launched with `--dial-local` and `+connect_lobby`, reaching the
-  room over 127.0.0.1, and the host keeping its lobby after the second quits. `steam_coop_lobby_live_no_client` and `_required` run its
-  no-client path.
-- Not yet run: a second account (invites, another member's leave and an owner
-  change from Steam itself, P2P between machines): T0044.
+```powershell
+cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_steam_coop_lobby
+ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "^test_steam_coop_lobby$" --output-on-failure
+cmake -E env STEAM_PLATFORM_REQUIRE_CLIENT=1 ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify-steam -R "steam_coop_lobby" -L "core|slow" --output-on-failure
+```
 
-## Compatibility
-
-`feature.json.version` is exact SemVer. A PATCH fixes behaviour to match this
-contract. A MINOR adds calls, events at the end or config fields whose zero
-keeps the old behaviour. A MAJOR changes a call, an event's meaning or the
-rules above.
+The first test needs no Steam. The live one runs the whole flow on one account, two windows included.
+Invites, another member's leave and P2P between machines need a second account.
 
 ## Extension points
 

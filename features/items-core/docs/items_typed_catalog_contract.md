@@ -63,16 +63,60 @@ A core-only catalog has no game fields, so its generated header has no `weapon`
 or `attack` symbol. That is the proof an optional game schema cannot leak into
 Items core.
 
+## Authoring items
+
+Items live in the Lua modules that `items.lua.json` lists. Each item is declared
+once:
+
+```lua
+local items = require("studio.items")
+local levels = require("studio.levels")
+local kinds = require("game.kinds")
+local gold = items.ref("game.gold")
+
+items.define({
+  id = "game.iron_sword",
+  created = "2026-07-10",
+  name = "Iron Sword",
+  icon = "icons/iron_sword",
+  kind = kinds.weapon,
+  tags = { "melee" },
+  stack = 1,
+  equip = { slot = "weapon" },
+  acquire = { cost = items.cost(gold, 100) },
+  levels = levels.table({
+    [1] = { attack = 10 },
+    [2] = { attack = 15, cost_to_reach = items.cost(gold, 100) },
+    [3] = { attack = 20, cost_to_reach = items.free() },
+  }),
+})
+```
+
+`stack` chooses the storage: `0` has no limit, `1` is a unique instance, more
+than `1` is the most one stack holds. Only an item with `stack = 1` can have
+levels. A currency is an item with a `currency` block. Several resources in one
+price are `items.costs({ items.cost(gold, 5), items.cost(wood, 1) })`.
+
+The ways to write levels:
+
+- `levels.single(row)`: one row.
+- `levels.table(rows)`: literal rows with contiguous keys from 1. The largest key
+  is the maximum level.
+- `levels.generate({ max_level, <column> = function(level, math) ... end })`: one
+  formula per column. A formula computes through its `math` argument and
+  captures only immutable Studio handles.
+- `levels.columns({ max_level, <column> = ... })`: every column is
+  `levels.linear({ start, step })` or `levels.values({ [level] = value })`.
+
+`generate` and `columns` also take `overrides = { [level] = { column = value } }`.
+
+A requirement is a check beside the data: `requirements.define` declares it with
+a severity, and `requirements.waive` records an exception.
+
 ## Normalized level and cost semantics
 
-Every definition declares orthogonal `tags` and one authored mode. Definitions
-without levels use `none`; levelled definitions use exactly one of:
-
-- `levels.single` produces one literal row;
-- `levels.table` produces literal rows;
-- `levels.generate` records generated provenance;
-- `levels.columns` records column provenance per value, and an override replaces
-  only the selected normalized value while preserving override provenance.
+Every definition declares orthogonal `tags` and one authored mode. The Snapshot
+records which one produced each value, and marks an overridden value as such.
 
 Row N describes target level N, so the transition 1 -> 2 is stored on row 2.
 Level 1 cannot carry `cost_to_reach`; every later row must state one. Every

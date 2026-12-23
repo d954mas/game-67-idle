@@ -4,39 +4,18 @@
 
 Capability facade over one leaderboard backend. A game asks what a board can
 do, renders what the data carries and hides what the portal cannot serve; it
-never branches on a portal name. `SPEC.md` is the contract this pack is
-measured against.
+never branches on a portal name.
+
+The portal's own board is used wherever one exists, because portals discourage or
+forbid requests to a developer's own server. The HTTP backend serves the portals
+that have no board. The module knows nothing about the metric or the cosmetics: a
+racing game declares an ascending lap-time board and writes no portal code.
 
 ## Public surface
 
 `include/features/leaderboard/leaderboard.h` exposes the facade, capabilities,
-views, host persistence seam, and backend interface. Games submit scores and
-request views without selecting behavior by portal name. See `INSTALL.md`.
-
-## Layer
-
-L1, in-place. Depends on the engine's `nt_base64` and `cJSON`; the portal
-backend depends on `features/platform-sdk`.
-
-## Contents
-
-- `include/features/leaderboard/leaderboard.h` — types, constants, the
-  game-facing API, `leaderboard_ui_state`, the backend vtable and the
-  completion entry points, the `extra` codec.
-- `include/features/leaderboard/leaderboard_internal.h` — the pure core
-  shared by backends: UTC-day math, payload encoding, response parsing, place
-  re-estimation.
-- `src/leaderboard.c` — the facade: capability answers, refusal latches,
-  per-(board, scope) coalescing, host keys.
-- `src/leaderboard_core.c`, `src/leaderboard_extra.c` — the pure core and the
-  `k=v;` codec.
-- `src/leaderboard_mock.c` — deterministic in-process backend for tests and
-  local development.
-- `src/leaderboard_http.c`, `src/leaderboard_portal.c` — the two shipped
-  backends (see their sections below).
-- `tests/` — core tier, pure, no network and no GPU.
-- `example/` — a lap-time consumer with an ascending board, generated manifest,
-  caller-owned save/backend wiring, explicit screen refresh and a C test.
+views, host persistence seam, and backend interface.
+`leaderboard_ui_state` is the one thing a screen has to obey.
 
 ## What It Owns
 
@@ -147,14 +126,14 @@ JavaScript: every portal call lives in `features/platform-sdk`.
   portal stored it; a payload or URL that does not fit the row is dropped
   whole.
 
-What each portal serves (from `features/platform-sdk/references/contract.md`):
-Yandex reads anonymously and writes behind a login, quotas enforced in the
-adapter; CrazyGames is write-only with an encrypted score and draws the board
-itself; Playgama decides at run time through `bridge.leaderboards.type`;
-Wavedash reads and writes without a login and is the one portal that creates
-a board over its API, ranked high-to-low unless the console already holds it;
-Poki, itch and local mock have no portal board (the local mock serves canned
-rows).
+What a portal can do is in `lib/leaderboards.mjs` (`PORTAL_ABILITY`); the calls and
+limits are in `features/platform-sdk/references/portals/`. Poki, itch and `local`
+have no portal board.
+
+Two vendor facts are open. CrazyGames may give boards by invitation only; the
+submit code costs nothing until then. Yandex does not state a size limit for
+`extraData`, so the payload stays within `LEADERBOARD_EXTRA_MAX`, and the adapter
+drops it before it drops a score.
 
 ## Avatars
 
@@ -164,22 +143,13 @@ own fallback avatar. This feature does not own avatar art or a renderer.
 
 ## Validation
 
-The template links this reusable facade in place. Source tests and the lap-time
-consumer exercise local contracts; they do not establish successful calls
-against live portal SDKs.
-Console setup, vendor authentication, avatar CORS and visual acceptance still
-require the portal draft runs described in `SPEC.md`.
+```powershell
+ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R leaderboard --output-on-failure
+node --test features/leaderboard/tests/leaderboards.test.mjs
+```
 
-## Commands
-
-- `ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R leaderboard --output-on-failure`
-- `node --test features/leaderboard/tests/leaderboards.test.mjs` — the manifest validator and generator
-
-## Compatibility
-
-PATCH fixes preserve public signatures and manifest meaning. MINOR additions
-preserve existing consumers. MAJOR changes alter public contracts, persisted
-host keys, or manifest semantics incompatibly and require consumer migration.
+These tests use local doubles. Console setup, portal login, avatar downloads and
+the look of the screen need a run of the portal draft.
 
 ## Extension points
 
@@ -187,8 +157,3 @@ Games supply board manifests, the host persistence callbacks, and presentation.
 New services implement the existing backend interface; game-specific ranking
 and reward rules remain in the consumer. The lap-time example demonstrates the
 integration without a game-specific dependency in the shared module.
-
-## References
-
-- `SPEC.md` — the approved design.
-- `INSTALL.md` — wiring a game.

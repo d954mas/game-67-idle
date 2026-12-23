@@ -7,7 +7,7 @@
 
 /* Capability facade over one leaderboard backend. The game asks what a board
  * can do and renders what the data carries; nothing here names a portal or a
- * game concept. SPEC.md next to this pack is the contract this header follows. */
+ * game concept. */
 
 #define LEADERBOARD_MAX_BOARDS 4
 #define LEADERBOARD_TOP_MAX 20 /* the portal ceiling; the screen draws fewer */

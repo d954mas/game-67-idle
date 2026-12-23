@@ -11,8 +11,8 @@ target_sources(game PRIVATE "${SHADER_PROGRAMS_DIR}/src/shader_programs.c")
 target_include_directories(game PRIVATE "${SHADER_PROGRAMS_DIR}/include")
 ```
 
-Add `{"id": "shader-programs", "source": "features/shader-programs", "version": "0.1.0"}`
-to the game's `dependencies.json`.
+Record the module and the version from its `feature.json` in the game's
+`dependencies.json`.
 
 ## Compose
 
@@ -23,13 +23,3 @@ to the game's `dependencies.json`.
 3. On context restore: `nt_resource_invalidate(NT_ASSET_SHADER_CODE)`, then
    `shader_programs_restore_gpu()`, and draw nothing that frame.
 4. Before `nt_gfx_shutdown`, call `shader_programs_shutdown()`.
-
-## Verify
-
-```powershell
-node features/validate_contracts.mjs
-```
-
-## Uninstall
-
-Remove the source and include path, the calls above and the dependency entry.

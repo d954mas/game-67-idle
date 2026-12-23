@@ -66,14 +66,6 @@ insertion that leaves neighbouring keys untouched; it runs as the
 `test_test_goldens` CTest in the template and in any game that registers it.
 `lib/test_goldens.test.mjs` covers the same contract for the Node half plus the
 one-line rule and the unrecorded-key message.
-`features/validate_contracts.mjs` validates this router and manifest.
-
-## Compatibility
-
-PATCH changes preserve the bank format, the helper signatures, and the two
-environment variables. MINOR changes may add helpers for further value types or
-accept additional bank locations. MAJOR changes may alter the bank format or the
-meaning of an unrecorded key, which invalidates recorded banks.
 
 ## Extension points
 

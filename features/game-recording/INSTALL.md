@@ -1,6 +1,6 @@
 # Install
 
-Requires audio-core 1.3.0, an initialized native audio backend and engine recorder
+Requires audio-core, an initialized native audio backend and engine recorder
 support. Use the current engine APIs; do not copy recorder implementation code.
 
 1. Before adding the engine, set `NT_DEVAPI_GROUP_RECORDER=ON` only when
@@ -31,6 +31,3 @@ support. Use the current engine APIs; do not copy recorder implementation code.
 To register the focused native test in a consumer that defines `game_add_c_test`,
 include `cmake/GameRecordingTests.cmake` and call `game_recording_add_tests()`.
 Run its `test_game_recording` target through the shared game test runner.
-
-To uninstall, remove the host calls/include, CMake helper invocation, added
-buffer reserve and dependency record. No assets or saved state are owned here.

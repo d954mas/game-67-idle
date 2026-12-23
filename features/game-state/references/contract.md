@@ -78,14 +78,13 @@ One save contains every registered fragment:
 ```
 
 Register all fragments before `game_save_init()`. Serialization and aggregate
-DevAPI output follow registration order; the template registers `settings`,
-`items`, `progression`, then `game` last. The shell injects each fragment's
+DevAPI output follow registration order. The shell injects each fragment's
 `v`; fragment
 `to_json()` output omits it. Unknown feature keys are retained as orphans and
 round-tripped after registered fragments. `playtime_ms` is a nonnegative signed
 64-bit active-play counter in milliseconds. JSON writes it as a decimal string
-for exactness; NTGS writes it as an integer. Legacy envelopes without the key
-load it as zero. It never accrues wall-clock or offline time.
+for exactness; NTGS writes it as an integer. An envelope without the key
+loads it as zero. It never accrues wall-clock or offline time.
 
 ## Storage And Load Lifecycle
 
@@ -182,14 +181,13 @@ game.state.load
 game.state.reset
 ```
 
-State paths start with a fragment id. `get` with an empty path aggregates
-registered fragments in order and includes `orphans` only when present.
-`patch` is atomic within each fragment group; failure in one fragment does not
-roll back or modify another. `save` and `load` use the fixed autosave slot and
-accept no `key` or `doc` parameter. `reset` applies new-game semantics.
-`game.state.schema` returns each normalized schema with ordered `fields` arrays;
-the compatibility alias `document` equals `fragment`. Handler error codes are
-limited to `bad_params` and `internal`; detail belongs in the error message.
+State paths start with a fragment id. `get` with an empty path aggregates registered fragments
+in order and includes `orphans` only when present. `patch` is atomic within each fragment group;
+failure in one fragment does not roll back or modify another. `save` and `load` use the fixed
+autosave slot and accept no `key` or `doc` parameter. `reset` applies new-game semantics.
+`game.state.schema` returns each normalized schema with ordered `fields` arrays; `document`
+equals `fragment`. Handler error codes are limited to `bad_params` and `internal`; detail
+belongs in the error message.
 
 The optional change callback is registered with
 `game_save_register_devapi(callback, user)` and receives

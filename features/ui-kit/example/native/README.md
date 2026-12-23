@@ -1,6 +1,6 @@
 # UI Lab (native)
 
-A standalone Neotolis Engine consumer of the studio UI kit: seven scenes, five
+A standalone Neotolis Engine consumer of the studio UI kit: eight scenes, five
 themes, the real renderer. It is where the kit's components and themes are
 tried before a game takes them, and it is the example a game copies from,
 one screen at a time. It is not a game and not a second UI runtime.
@@ -33,15 +33,15 @@ the engine, the pack builder, the pack and the executable, and writes compiler
 output to `build/native-debug/build.log`. The executable is
 `build/native-debug/bin/ui_lab.exe` with `assets/ui_lab.ntpack` beside it.
 
-Keys in the window: `1`–`6` open a scene, `T` cycles the theme, `Esc` closes a
+Keys in the window: `1`–`7` open the first seven scenes, `T` cycles the theme, `Esc` closes a
 sheet or returns to the HUD. The scene list at the top is lab chrome: it hides
 under the overlay scenes so a dialog gets the whole canvas, as in a game.
 
 The executable takes the same options as `run` plus a capture mode:
 
 ```text
---scene hud|upgrade|result|settings|components|themes
---theme b|forest|ember|night
+--scene hud|upgrade|result|settings|components|themes|looks|ads
+--theme b|forest|ember|night|shape
 --size WxH          window size in pixels
 --frames N          quit after N drawn frames (or capture on frame N)
 --shot file.ppm     write the framebuffer on the capture frame and quit
@@ -56,7 +56,7 @@ viewport conversion, so a tap proves the real hit-test.
 ## Evidence
 
 ```powershell
-node features/ui-kit/example/native/tools/lab.mjs shots          # seven scenes x desktop/phone
+node features/ui-kit/example/native/tools/lab.mjs shots          # every scene x desktop/phone
 node features/ui-kit/example/native/tools/lab.mjs shot upgrade-buy --scene upgrade --size 390x844 --tap 278,289
 ```
 
@@ -83,7 +83,7 @@ src/build_packs.c     the pack: shaders, font, one UI atlas (4 themes x 9
 themes/*.json         lab-owned token sheets (forest, ember, night); Studio B is
                       the kit's own tokens/studio_b.json
 assets/ui/<theme>/    generated kit art per theme; not tracked, `tools/lab.mjs build` draws it
-(icons)               the five CC0 Kenney icons come from the feature-test consumer's assets/icons
+(icons)               the five CC0 Kenney icons come from the feature consumer's assets/icons
 assets/packs/         provenance: license, origin, sha256 per file
 tests/                node tests (theme sheet <-> C tokens parity)
 ```
@@ -131,7 +131,7 @@ regions bound through `ui_theme_init`. The feature is never edited.
   not modified. What the lab found that belongs to the engine or the kit is in
   `SCENES.md` under findings.
 - Assets. The kit art is generated from the token sheets at build and is not
-  tracked. The icons are the template's CC0 Kenney files, read in place.
+  tracked. The demo icons are the feature consumer's CC0 Kenney files, read in place.
   The backdrop (`assets/scene/world.png`, manifest `assets/packs/ui-lab-backdrop`)
   is a downscaled copy of the bold browser example's preview-only generation,
   whose prompt and provenance sit in `../bold/world.provenance.json`; it is

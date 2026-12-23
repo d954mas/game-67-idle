@@ -29,21 +29,9 @@ module is the policy both read.
 - `graphics_shadows_default(quality)` — shadows start on at High only.
 - `graphics_quality_name` / `graphics_quality_parse` — `"high"`, `"low"`.
 
-## Layer
-
-L0: pure C plus one `EM_JS` page read and, on the web only, the engine's `nt_gfx_device_info()`. No UI or save dependency; the
-game applies the scale and the shadows to its own renderer.
-
 ## Validation
 
-`test_graphics_quality` (CTest label `core`) in the feature consumer, and
-`node features/validate_contracts.mjs`.
-
-## Compatibility
-
-`feature.json.version` is exact SemVer. PATCH changes the guess tables or the
-scale numbers without changing the surface; MINOR adds API or a step; MAJOR
-renames or removes a step or a function, or changes a persisted name.
+`test_graphics_quality` (CTest label `core`) in the feature consumer.
 
 ## Extension points
 

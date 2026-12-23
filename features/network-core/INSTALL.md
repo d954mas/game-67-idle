@@ -14,11 +14,8 @@
    (a wire-contract library shared by client and room). On web the target
    adds `-lwebsocket.js` to the link automatically.
 
-2. Add to the consuming game's `dependencies.json` features array:
-
-   ```json
-   {"id":"network-core","source":"features/network-core","version":"0.9.0","compatibility":"..."}
-   ```
+2. Record the module and the version from its `feature.json` in the game's
+   `dependencies.json`.
 
 3. Write the game's messages on top of the codec. Message type `0` is HELLO
    and belongs to the feature; game types start at `NET_MSG_APP_FIRST`. Give
@@ -40,10 +37,6 @@
    ```
 
    then the game's own `node tools/game.mjs test` and web build.
-
-Uninstall: remove the `add_subdirectory`, the link lines, the dependency row
-and the game's message code. Nothing else is installed. Do not remove the
-shared feature while another game consumes it.
 
 Distributed binaries must carry `vendor/uwebsockets/LICENSE` and
 `vendor/uwebsockets/uSockets/LICENSE` (Apache-2.0), and on Windows

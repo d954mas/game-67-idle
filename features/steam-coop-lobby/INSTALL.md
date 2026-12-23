@@ -36,16 +36,3 @@ publicly. Record its source and version from `feature.json` in the game's
 5. On `ENDED` a guest destroys its session and link if it has them. On
    `LOBBY_LOST` a host keeps its run and may host again.
 6. Teardown: the host link, then the binding, then `steam_platform_stop`.
-
-## Verify
-
-```powershell
-cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_steam_coop_lobby
-ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify -R "^test_steam_coop_lobby$" --output-on-failure
-cmake -E env STEAM_PLATFORM_REQUIRE_CLIENT=1 ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify-steam -R "steam_coop_lobby" -L "core|slow" --output-on-failure
-node features/validate_contracts.mjs
-```
-
-## Uninstall
-
-Remove the `add_subdirectory` and the link, and its line in `dependencies.json`.

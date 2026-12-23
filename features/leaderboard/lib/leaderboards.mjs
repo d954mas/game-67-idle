@@ -4,7 +4,7 @@
 
 export const PUBLISH_TARGETS = ["local", "itch", "poki", "yandex", "playgama", "crazygames", "wavedash", "pikabu", "gamepush"];
 
-/* What each target's portal can actually serve, from SPEC.md section 2. A
+/* What each target's portal can actually serve. A
    portal board never resets, so no portal can hold a day scope; the http
    backend is the only source that can. */
 export const PORTAL_ABILITY = {

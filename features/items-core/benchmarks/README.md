@@ -14,20 +14,7 @@ not modify game or template authoring sources. The profile is a Windows
 measurement, including native process-tree RSS; cross-platform CI verifies
 behavior and builds but is not presented as a second performance profile.
 
-The production/agent-loop analysis, before/after evidence, and backend decision
-are recorded in [`items_pipeline_2026-07-16.md`](items_pipeline_2026-07-16.md).
+Most of a command's time is the start of a fresh evaluator process. That process
+is the isolation, so a persistent evaluator or a cache is not worth its state.
 The current CLI consumer measurement is
 [`results/windows-cli-2026-10-18.json`](results/windows-cli-2026-10-18.json).
-
-## Retired: the runtime-format comparison
-
-`results/windows-2026-07-15.json` and `results/linux-2026-07-16.json` are the
-recorded runs of a comparison between two runtime formats — a validated binary
-blob bound at startup, and compiled C arrays. Both exposed the same typed API
-over semantically equal fixtures.
-
-The blob was the provisional default there because it was smaller as authored
-data and a value edit relinked nothing. That default is gone: the C catalog is
-the only runtime path, so the second candidate, its runner, and its fixture no
-longer exist. The results stay as the record of why the choice was open, not as
-something reproducible.

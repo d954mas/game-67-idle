@@ -13,7 +13,7 @@ It introduces no game assets, scene or portal JavaScript.
 
 ## Wiring into a template-derived game
 
-The template already compiles the leaderboard sources. Add this module and
+The game compiles the leaderboard sources (`../INSTALL.md`). Add this module and
 generate its board table after the game executable has been created:
 
 ```cmake
@@ -66,8 +66,7 @@ game's responsibility.
 
 ## Consumer test
 
-The template already registers `test_leaderboard_example` as a core test.
-For an older consumer, after its `GameTests.cmake` include, add:
+After the `GameTests.cmake` include, add:
 
 ```cmake
 if(NOT EMSCRIPTEN)

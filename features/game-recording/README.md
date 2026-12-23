@@ -7,9 +7,8 @@ native DevAPI builds only. It records the presented framebuffer and the actual
 48 kHz stereo mix after bus/master gain. Muting or pausing produces silence;
 paused voices do not advance. There is no microphone or desktop audio capture.
 
-The implementation originated as a game-host integration and is compiled in
-place. Game fixtures, input, camera, settings, assets and storage remain owned
-by each game. No engine sources are changed. See [INSTALL.md](INSTALL.md).
+Game fixtures, input, camera, settings, assets and storage remain owned
+by each game.
 
 ## Public surface
 
@@ -54,13 +53,6 @@ Production builds do not compile the capture queue or recorder host source.
 fake engine/audio devices and real command parsing. The audio-core native tests
 exercise PCM, muting, pause, wraparound and overflow. A real native game take is
 also required: unit tests cannot certify encoder/device output or gameplay feel.
-
-## Compatibility
-
-The exact SemVer in `feature.json` follows these rules: PATCH fixes preserve
-command/API contracts, MINOR adds compatible capabilities, and MAJOR changes
-or removes existing APIs or their meaning. Windows native DevAPI is the only
-supported AV platform; release/web builds use disabled inline host calls.
 
 ## Extension points
 

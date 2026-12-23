@@ -31,9 +31,7 @@
   ],
   "manuals": {
     "install": "features/scenes-core/INSTALL.md",
-    "specification": "features/scenes-core/SCENE-MANAGER-SPEC.md",
-    "implementation_plan": "features/scenes-core/IMPLEMENTATION-PLAN.md",
-    "review": "features/scenes-core/PLAN-REVIEW.md"
+    "specification": "features/scenes-core/SCENE-MANAGER-SPEC.md"
   },
   "registers": {
     "target_sources": [

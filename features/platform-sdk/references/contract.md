@@ -1,114 +1,14 @@
 # Platform SDK Wrapper Contract
 
-This contract defines one game-facing wrapper over several platform SDK
-adapters.
-
-The wrapper has two separate axes:
-
-- **target platform**: where the build runs or is published;
-- **platform SDK**: which SDK adapter is active for that target.
-
-`mock` is a platform SDK adapter. It is not a target. `local` and `itch` are
-targets that use the `mock` SDK adapter.
-
-## Target And SDK Matrix
-
-| Target | Platform SDK | Notes |
-| --- | --- | --- |
-| `local` | `mock` | Local development and automation; no network required. |
-| `itch` | `mock` | itch.io has no mandatory game SDK; SDK calls become production-safe no-ops. |
-| `poki` | `poki` | Direct Poki SDK adapter. |
-| `yandex` | `yandex` | Direct Yandex Games SDK adapter. |
-| `playgama` | `playgama` | Direct Playgama Bridge adapter. |
-| `crazygames` | `crazygames` | Direct CrazyGames SDK adapter. |
-| `wavedash` | `wavedash` | Direct Wavedash adapter. The host page injects the SDK. |
-| `pikabu` | `pikabu` | Direct Pikabu Games adapter. The SDK loads from the portal origin and answers only there. |
-| `gamepush` | `gamepush` | GamePush publisher SDK. One build is re-served to many host platforms. |
-
-The authoritative mapping and static policy are in `publish-targets/targets.json`.
-See [architecture.md](architecture.md) for operation ownership, storage outcomes,
-save reconciliation, and compilation-profile verification.
+What the calls in `features/platform_sdk/platform_sdk.h` mean, and what every
+adapter must keep. Targets and their adapters are listed in
+`publish-targets/targets.json`.
 
 ## Game-Facing API
-
-The authoritative game-facing API is C. Game code should call only
-`features/platform_sdk/platform_sdk.h`; it must not call `window.PokiSDK`,
-`YaGames`, `bridge`, or platform globals directly.
 
 JavaScript is a selected web backend only. It loads/calls the chosen portal SDK
 adapter and returns SDK outcomes; it does not own gameplay guards, first-input
 state, event emission, reward policy, or pause/resume dedupe.
-
-```c
-typedef enum platform_target_t {
-  PLATFORM_TARGET_LOCAL,
-  PLATFORM_TARGET_ITCH,
-  PLATFORM_TARGET_POKI,
-  PLATFORM_TARGET_YANDEX,
-  PLATFORM_TARGET_PLAYGAMA,
-  PLATFORM_TARGET_CRAZYGAMES,
-  PLATFORM_TARGET_WAVEDASH,
-  PLATFORM_TARGET_PIKABU,
-  PLATFORM_TARGET_GAMEPUSH
-} platform_target_t;
-
-typedef enum platform_sdk_t {
-  PLATFORM_SDK_MOCK,
-  PLATFORM_SDK_POKI,
-  PLATFORM_SDK_YANDEX,
-  PLATFORM_SDK_PLAYGAMA,
-  PLATFORM_SDK_CRAZYGAMES,
-  PLATFORM_SDK_WAVEDASH,
-  PLATFORM_SDK_PIKABU,
-  PLATFORM_SDK_GAMEPUSH
-} platform_sdk_t;
-
-platform_target_t platform_sdk_target(void);
-platform_sdk_t platform_sdk_current(void);
-bool platform_sdk_external_links_allowed(void);
-bool platform_sdk_ads_supported(void);
-bool platform_sdk_rewarded_supported(void);
-bool platform_sdk_storage_supported(void);
-bool platform_sdk_auth_supported(void);
-
-/* Player identity. No logout exists: the only transition is anonymous ->
-   authorized, announced through the auth.changed event. */
-bool platform_sdk_authorized(void);
-bool platform_sdk_login_pending(void);
-platform_sdk_result_t platform_sdk_login(void);   /* player gesture only */
-const char *platform_sdk_player_name(void);       /* "" until the portal supplies one */
-const char *platform_sdk_player_avatar_url(void); /* "" until the portal supplies one */
-
-platform_sdk_result_t platform_sdk_init(void);
-platform_sdk_boot_status_t platform_sdk_status(void);
-platform_sdk_result_t platform_sdk_game_loading_progress(float progress01);
-platform_sdk_result_t platform_sdk_game_loading_finished(void);
-platform_sdk_result_t platform_sdk_game_ready(void);
-
-void platform_sdk_mark_input(void);
-bool platform_sdk_has_input(void);
-bool platform_sdk_has_gameplay_started(void);
-bool platform_sdk_gameplay_active(void);
-platform_sdk_gameplay_start_result_t platform_sdk_gameplay_start(void);
-platform_sdk_gameplay_stop_result_t platform_sdk_gameplay_stop(void);
-
-platform_sdk_listener_id_t platform_sdk_on_pause(
-  platform_sdk_lifecycle_callback_t callback,
-  void *userdata);
-platform_sdk_listener_id_t platform_sdk_on_resume(
-  platform_sdk_lifecycle_callback_t callback,
-  void *userdata);
-void platform_sdk_remove_listener(platform_sdk_listener_id_t listener_id);
-
-platform_sdk_result_t platform_sdk_show_interstitial(
-  const char *placement,
-  platform_sdk_ad_callback_t callback,
-  void *userdata);
-platform_sdk_result_t platform_sdk_show_rewarded(
-  const char *placement,
-  platform_sdk_rewarded_callback_t callback,
-  void *userdata);
-```
 
 Async C callbacks use the standard `callback + userdata` shape. `userdata` is
 opaque caller-owned context, not a platform account/player user.
@@ -193,15 +93,6 @@ portal call is a C entry point here, an `EM_JS` bridge function, an adapter
 method, and a completion. A board is named by the id its portal console
 knows; nothing in this pack knows what the score measures.
 
-```c
-platform_sdk_leaderboard_caps_t platform_sdk_leaderboard_caps(const char *board_id);
-platform_sdk_result_t platform_sdk_leaderboard_submit(const char *board_id, int32_t scope,
-                                                      uint32_t value, const char *extra);
-platform_sdk_result_t platform_sdk_leaderboard_fetch(const char *board_id, int32_t scope);
-platform_sdk_result_t platform_sdk_leaderboard_open(const char *board_id);
-void platform_sdk_leaderboard_set_listener(const platform_sdk_leaderboard_listener_t *listener);
-```
-
 - Capabilities (`can_read`, `can_write`, `needs_login`, `native_popup`) are
   answered live and never cached by the facade: a Playgama host decides its
   board type at run time, and a Yandex write depends on a login the player may
@@ -249,52 +140,19 @@ rejects instead and must not invoke a fallback C completion.
 
 ## Build Inclusion Rule
 
-Only the selected SDK adapter may be included in a release build.
+Only the selected SDK adapter may be in a release build. A build that ships every
+adapter and picks one at run time also ships unused SDK URLs, policy code and
+portal branches.
 
-Required build inputs:
-
-```text
-target platform: local | itch | poki | yandex | playgama | crazygames | wavedash | pikabu | gamepush
-platform SDK:    mock  | mock | poki | yandex | playgama | crazygames | wavedash | pikabu | gamepush
-```
-
-The target manifest computes the SDK adapter from the target. The game build
-must not import or link every adapter and decide at runtime, because that ships
-unused SDK URLs, policy code, and portal branches.
-
-The template CMake entry is `GAME_PUBLISH_TARGET`; `tools/build_web.mjs` passes
-it through and writes target-specific build directories:
-
-```powershell
-node tools/build_web.mjs --preset wasm-release --target poki
-```
-
-`local` uses `build/wasm-release/bin`; portal targets use
-`build/wasm-release-<target>/bin`.
-
-For Emscripten builds, the template uses a checkout-local cache by default:
-`build/emscripten-cache`. A caller may override it with `EM_CACHE` or
-`GAME_EMSCRIPTEN_CACHE_DIR`, but release verification should not depend on the
-global emsdk cache because interrupted links can leave portal builds waiting on
-global symbol-list locks.
-
-Implementation rules:
-
-- Keep platform target and platform SDK in one compile-time config module or
-  build define.
-- The C wrapper facade may be common, but only the selected adapter is imported,
-  compiled, or linked.
-- Adapter modules must have no side effects at import time. SDK script loading
-  happens only after the selected adapter is constructed.
-- Mock test helpers are included only in `local`, `itch`, debug, or test builds.
-- Template debug UI is C/Clay UI in the consuming template/game, controlled by
-  `GAME_PLATFORM_SDK_DEBUG_UI`, and is off in `Release` by default. It must not
-  be staged as a web JavaScript artifact.
-- Release validation must grep or inspect the built artifact for forbidden SDK
-  URLs. Example: an `itch` build must not contain Poki, Yandex, or Playgama SDK
-  URLs.
-- Runtime identity still exists, but it reports the build-selected target/SDK;
-  it is not the mechanism that keeps unused adapters out of the bundle.
+- The target is chosen at build time (`GAME_PUBLISH_TARGET`). The adapter follows
+  from it.
+- The runtime identity only reports the build's choice.
+- An adapter has no side effects at import. It loads the portal script when it is
+  constructed.
+- Mock helpers go only into `local`, `itch`, debug and test builds.
+- The debug panel is C UI under `GAME_PLATFORM_SDK_DEBUG_UI`. It is off in
+  Release and is never staged as web JavaScript.
+- Artifact inspection fails when a build contains markers of another adapter.
 
 ## Required Semantics
 
@@ -562,23 +420,6 @@ Mapped in full in `portals/crazygames.md`; the leaderboard half:
   from the `leaderboards` block of `playgama-bridge-config.json`, which the
   game authors. On `playgama.com` itself the type is currently
   `not_available`.
-
-## First Implementation Slices
-
-1. Add mock SDK fixture and wrapper facade.
-2. Add target-to-SDK mapping tests: local->mock, itch->mock, poki->poki,
-   yandex->yandex, playgama->playgama.
-3. Add fake injected SDK tests for Poki, Yandex, and Playgama adapters.
-4. Add publish target manifests for `itch`, `poki`, `yandex`, and `playgama`.
-5. Add scorecard CLI over local NDJSON/export fixtures.
-
-## Current Commands
-
-```powershell
-node --test features/platform-sdk/tests/platform_sdk.test.mjs
-node features/platform-sdk/scripts/scorecard.mjs --input features/platform-sdk/tests/fixtures/scorecard-sample.ndjson --pretty
-node features/platform-sdk/scripts/artifact_tools.mjs inspect --target poki --artifact templates/template/build/wasm-release-poki/bin
-```
 
 ## Sources
 
