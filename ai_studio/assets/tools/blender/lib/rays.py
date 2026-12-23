@@ -1,8 +1,48 @@
-"""Vectorised ray/triangle intersection (Moller-Trumbore) for checks that run without Blender's BVH."""
+"""Ray/triangle intersection for checks that run without Blender's BVH.
+
+The rays run in rays.c, built with the Studio's C compiler on first use."""
+import ctypes
+import functools
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
 import numpy as np
 
-# Rays x triangles per numpy block: bounds peak memory to ~200 MB of float64 temporaries.
-BLOCK = 2_000_000
+SOURCE = Path(__file__).with_name("rays.c")
+BUILD = Path(__file__).resolve().parents[5] / "build" / "rays"
+
+
+@functools.cache
+def _library():
+    # Named by its source, so a rebuild never replaces a library another process has loaded.
+    digest = hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:16]
+    path = BUILD / digest / ("rays.dll" if sys.platform == "win32" else "rays.so")
+    if not path.is_file():
+        compiler = os.environ.get("CC") or shutil.which("clang") or shutil.which("cc")
+        if not compiler:
+            raise RuntimeError("the ray checks need a C compiler: install clang or set CC")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fresh = path.with_name(f"{os.getpid()}-{path.name}")
+        # Contraction would change the last bits of a distance between machines.
+        flags = ["-std=c11", "-O2", "-ffp-contract=off", "-shared", *([] if sys.platform == "win32" else ["-fPIC", "-lm"])]
+        built = subprocess.run([compiler, str(SOURCE), *flags, "-o", str(fresh)], capture_output=True, text=True, errors="replace")
+        if built.returncode:
+            raise RuntimeError(f"{SOURCE.name} did not build with {compiler}:\n{built.stderr}")
+        try:
+            fresh.replace(path)
+        except PermissionError:
+            if not path.is_file():
+                raise
+    library = ctypes.CDLL(str(path))
+    count, real, array = ctypes.c_int, ctypes.c_double, ctypes.c_void_p
+    for function in (library.rays_first_hit, library.rays_crossings):
+        function.restype = ctypes.c_bool
+        function.argtypes = [array, count, array, count, array, count, real, real, array]
+    return library
 
 
 def triangles(points, faces):
@@ -11,43 +51,27 @@ def triangles(points, faces):
     return points[faces[:, 0]], points[faces[:, 1]], points[faces[:, 2]]
 
 
-def _hits(origins, directions, tris, epsilon=1e-12):
-    """(rays, triangles) matrix of hit distances t, NaN where the ray's line misses."""
-    a, b, c = tris
-    e1, e2 = b - a, c - a
-    d = directions[:, None, :] if directions.ndim == 2 else directions[None, None, :]
-    p = np.cross(d, e2[None])
-    det = (p * e1[None]).sum(-1)
-    ok = np.abs(det) > epsilon
-    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
-    s = origins[:, None, :] - a[None]
-    u = (s * p).sum(-1) * inv
-    q = np.cross(s, e1[None])
-    v = (q * d).sum(-1) * inv
-    t = (q * e2[None]).sum(-1) * inv
-    inside = ok & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
-    return np.where(inside, t, np.nan)
-
-
-def _blocks(origins, directions, tris):
-    size = max(1, BLOCK // max(1, len(tris[0])))
-    for start in range(0, len(origins), size):
-        block = slice(start, start + size)
-        yield block, _hits(origins[block], directions[block] if directions.ndim == 2 else directions, tris)
+def _cast(function, origins, directions, tris, low, high, out):
+    origins = np.ascontiguousarray(origins, np.float64).reshape(-1, 3)
+    directions = np.ascontiguousarray(directions, np.float64)
+    if directions.shape not in ((3,), origins.shape):
+        raise ValueError(f"directions {directions.shape} fit neither one shared direction nor {len(origins)} rays")
+    corners = np.ascontiguousarray(np.stack(tris, axis=1), np.float64)
+    if not getattr(_library(), function)(origins.ctypes.data, len(origins), directions.ctypes.data,
+                                         3 if directions.ndim == 2 else 0, corners.ctypes.data, len(corners),
+                                         low, high, out.ctypes.data):
+        raise MemoryError(function)
+    return out
 
 
 def first_hit(origins, directions, tris, t_min=0.0, t_max=np.inf):
     """Nearest hit distance per ray within [t_min, t_max]; inf where nothing is hit.
     `directions` is one shared (3,) direction or one per ray; distances are in its units."""
     origins = np.asarray(origins, float).reshape(-1, 3)
-    directions = np.asarray(directions, float)
     out = np.full(len(origins), np.inf)
     if not len(origins) or not len(tris[0]):
         return out
-    for block, t in _blocks(origins, directions, tris):
-        t = np.where(np.isnan(t) | (t < t_min) | (t > t_max), np.inf, t)
-        out[block] = np.min(t, axis=1)
-    return out
+    return _cast("rays_first_hit", origins, directions, tris, t_min, t_max, out)
 
 
 def crossings(origins, directions, tris, t_min=0.0, tolerance=1e-9):
@@ -55,18 +79,10 @@ def crossings(origins, directions, tris, t_min=0.0, tolerance=1e-9):
     Hits at the same distance count once: a ray through an edge or vertex shared by several
     triangles of one surface crosses that surface once."""
     origins = np.asarray(origins, float).reshape(-1, 3)
-    directions = np.asarray(directions, float)
     out = np.zeros(len(origins), np.int64)
     if not len(origins) or not len(tris[0]):
         return out
-    for block, t in _blocks(origins, directions, tris):
-        t = np.sort(np.where(np.isnan(t) | (t <= t_min), np.inf, t), axis=1)
-        finite = np.isfinite(t)
-        with np.errstate(invalid="ignore"):
-            gap = np.diff(t, axis=1, prepend=-np.inf)
-        new = finite & (gap > tolerance * np.maximum(1.0, np.abs(t)))
-        out[block] = new.sum(axis=1)
-    return out
+    return _cast("rays_crossings", origins, directions, tris, t_min, tolerance, out)
 
 
 def zbuffer(uv, depth, xs, ys, pairs=4_000_000):

@@ -141,6 +141,20 @@ class Rays(unittest.TestCase):
         # Straight up from the centre passes through the top face's diagonal: one crossing, inside.
         self.assertEqual(rays.crossings([[0.5, 0.5, 0.5]], [0, 1.0, 0], tris)[0], 1)
 
+    def test_tree_finds_what_testing_every_triangle_finds(self):
+        rng = np.random.default_rng(7)
+        corners = rng.uniform(-1, 1, (300, 1, 3)) + rng.uniform(-0.3, 0.3, (300, 3, 3))
+        tris = tuple(corners[:, k] for k in range(3))
+        origins = rng.uniform(-1, 1, (200, 3))
+        single = [tuple(corner[k:k + 1] for corner in tris) for k in range(300)]
+        for directions in (np.array([0.0, -1.0, 0.0]), rng.normal(size=(200, 3))):
+            each = np.array([rays.first_hit(origins, directions, tri) for tri in single])
+            self.assertTrue(np.isfinite(each).any())
+            np.testing.assert_array_equal(rays.first_hit(origins, directions, tris), each.min(axis=0))
+            np.testing.assert_array_equal(rays.crossings(origins, directions, tris), np.isfinite(each).sum(axis=0))
+            np.testing.assert_array_equal(rays.first_hit(origins, directions, tris, 0.2, 0.6),
+                                          np.where((each >= 0.2) & (each <= 0.6), each, np.inf).min(axis=0))
+
     def test_receiver_beside_the_part_is_no_gap(self):
         report = contact_check.check(scene(Slab=SLAB, Crate=((3, 0, 3), (3.4, 0.4, 3.4))), contract=PAIR)
         self.assertIsNone(report["metrics"]["contacts"][0]["signed_gap"])
