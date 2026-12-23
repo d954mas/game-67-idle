@@ -131,6 +131,7 @@ heads; source working-tree changes are intentionally not transferred.
 
 ### Performance
 
+- Before speeding a game up, measure: `ai_studio/runtime_automation/performance.md`.
 - DPR is never a performance lever: no agent lowers or caps device pixel ratio or
   the canvas resolution to meet a performance target, or proposes it as a fallback.
   Performance is met by removing rendering work; if that is not enough, report it

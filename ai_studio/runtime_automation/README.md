@@ -109,7 +109,7 @@ without the file gets one line saying so.
 
 ## A session of your own
 
-For a measurement, two copies of the game at once or a browser. Anything else, a one-off
+For a measurement ([how to measure](performance.md)), two copies of the game at once or a browser. Anything else, a one-off
 probe included, is a scenario file: `node tools/game.mjs scenario tmp/probe.py`.
 
 ```python
@@ -127,17 +127,6 @@ with running_game(exe=exe, cwd=game_root) as game:      # devapi_client.py; empt
 - Key names are upper case: `ESCAPE`, `ENTER`, `ARROW_LEFT`, `A`.
 - `input.click` and `input.move` are the mouse. A drag is `input.gesture`, a finger.
 - `time.wait` works while time runs; in manual mode step with `time.step`.
-
-### GPU measurements
-
-- `perf.stats` gives the whole frame (`gpu_ms`). It says nothing about one pass: for that
-  the game times its passes and has a command of its own.
-- Prove a new pass timer: skip only the draws inside it, and its time must fall to almost
-  zero while the frame still does other work.
-- Compare on one GPU with the same scene, camera and window; run A-B, then B-A, and give
-  the spread. A repeated sample number is an old result, not a new one.
-- `gfx.record`, `gfx.frames` and `gfx.read` list the real GL calls and upload sizes of a
-  frame. Uploaded bytes are not memory bandwidth.
 
 ## Fast web preview
 
@@ -299,9 +288,6 @@ with chrome_profile("shots") as profile:
 
 `dispose` / `remove_profile` stop Chrome and wait for the exit before deleting:
 Windows refuses to delete files a live process holds, and `kill()` does not wait.
-
-Browser GPU-process profiling (trace, sampler, stack folding):
-[`browser_gpu_profiling.md`](browser_gpu_profiling.md).
 
 ## Local mock web proof
 
