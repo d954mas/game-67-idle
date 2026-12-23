@@ -1,6 +1,7 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -59,6 +60,9 @@ test("pull --apply copies non-model files into the target pack", () => {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].asset_id, "test__icon__cc0-1-0");
     assert.equal(rows[0].resource, "files/test__icon__cc0-1-0/icon.png");
+    assert.equal(rows[0].bytes, 23);
+    assert.equal(rows[0].sha256, createHash("sha256").update("png-bytes-for-pull-test").digest("hex"));
+    assert.match(rows[0].provenance, /test__icon__cc0-1-0/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -73,6 +77,23 @@ test("pull --apply fails loudly when the library file is missing", () => {
     assert.match(result.stderr, /library file missing for test__icon__cc0-1-0/);
     assert.ok(!existsSync(join(root, "gameassets", "packs", "library-pulls", "assets.jsonl")),
       "no manifest row may be written for a missing file");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a model that needs files beside it is refused, in a dry run too", () => {
+  const root = mkdtempSync(join(tmpdir(), "pull-e2e-gltf-"));
+  try {
+    const library = makeLibrary(root);
+    const pack = join(library, "packs", "test-pack");
+    writeFileSync(join(pack, "files", "crate.gltf"), JSON.stringify({ buffers: [{ uri: "crate.bin" }], images: [{ uri: "data:image/png;base64,AA==" }] }));
+    writeFileSync(join(pack, "assets.jsonl"), JSON.stringify({
+      asset_id: "test__icon__cc0-1-0", title: "Crate", kind: "model", resource: "files/crate.gltf", license: "CC0-1.0", license_kind: "cc0", origin: "sourced",
+    }) + "\n");
+    const result = runPull(root, library);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /needs files beside it \(crate\.bin\)/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

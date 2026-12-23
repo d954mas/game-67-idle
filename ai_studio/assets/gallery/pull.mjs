@@ -10,7 +10,8 @@
 // templates/template/assets or games/<game>/assets), NOT the repo root.
 //   node ai_studio/assets/gallery/pull.mjs --ids kenney__desk__cc0-1-0 --to games/mygame/assets --apply
 import { readFile, writeFile, mkdir, cp } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { scanPackManifestSource } from "../manifests/ops.mjs";
 import { decideLicense, isPublishable } from "../licenses/ops.mjs";
@@ -83,6 +84,15 @@ async function ensurePack(packDir, restricted) {
   }
 }
 
+// Pull copies one file, so a model that keeps its buffers or textures beside it would arrive broken.
+function neighbourFiles(path) {
+  if (!/\.(gltf|glb)$/i.test(path) || !statSync(path).isFile()) return [];
+  const data = readFileSync(path);
+  const binary = data.toString("latin1", 0, 4) === "glTF";
+  const gltf = JSON.parse(binary ? data.toString("utf8", 20, 20 + data.readUInt32LE(12)) : data.toString("utf8"));
+  return [...(gltf.buffers || []), ...(gltf.images || [])].map((part) => part.uri).filter((uri) => uri && !uri.startsWith("data:"));
+}
+
 function localRecord(record, resource, preview, ts) {
   const decision = decideLicense(record);
   return {
@@ -94,6 +104,7 @@ function localRecord(record, resource, preview, ts) {
     origin: record.origin || "sourced",
     source_id: record.source_id || record.asset_id,
     source_page: record.source_page || "",
+    provenance: record.provenance || `Studio asset library: ${record.asset_id}`,
     author_vendor: record.author_vendor || record.author || "",
     license: record.license || "",
     license_url: record.license_url || decision.licenseUrl || "",
@@ -145,6 +156,10 @@ async function main() {
     const exists = existsSync(filesDst);
     console.log(`  ${r.asset_id}  (${r.kind})${publish ? "" : " [RESTRICTED]"}${exists ? " [exists]" : ""}${srcMissing ? " [MISSING SOURCE]" : ""} -> ${relPosix(to, filesDst)}`);
     if (exists && !a.overwrite) throw new Error(`already in game (pass --overwrite): ${r.asset_id}`);
+    const neighbours = srcMissing ? [] : neighbourFiles(srcFile);
+    if (neighbours.length) {
+      throw new Error(`${r.asset_id} needs files beside it (${neighbours.join(", ")}): make one self-contained GLB from ${srcFile} first`);
+    }
     if (!a.apply) continue;
     if (srcMissing) {
       throw new Error(`library file missing for ${r.asset_id}: ${srcFile || "(no resource recorded)"}`);
@@ -159,6 +174,10 @@ async function main() {
     }
     const existing = await readJsonl(assetsPath);
     const next = localRecord(r, resource, preview, ts);
+    if (statSync(filesDst).isFile()) {
+      const data = await readFile(filesDst);
+      Object.assign(next, { sha256: createHash("sha256").update(data).digest("hex"), bytes: data.length });
+    }
     const filtered = existing.filter((record) => record.asset_id !== next.asset_id);
     await writeJsonl(assetsPath, [...filtered, next]);
     written.push(r.asset_id);

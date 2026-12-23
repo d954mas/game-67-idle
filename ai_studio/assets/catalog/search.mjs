@@ -8,11 +8,14 @@ import { canonicalKind } from "./kinds.mjs";
 import { queryIndexedAssets } from "./query.mjs";
 import { defaultLibrarySourceRoot } from "../sources/ops.mjs";
 
+const USAGE = `usage: node ai_studio/assets/catalog/search.mjs "<words>" [--kind model|texture|material|audio|font|ui] [--license <ids>] [--tags <tags>]
+  [--pack <id>] [--limit 24] [--offset 0] [--sort relevance|name|origin|random] [--refresh] [--json] [--game <id> [--include-private] | --source-path <dir>]`;
+
 function parseCsv(value = "") {
   return String(value || "").split(",").map((item) => item.trim()).filter(Boolean);
 }
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const args = {
     sourceId: "",
     type: "library",
@@ -29,6 +32,10 @@ function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    if (!arg.startsWith("-")) {
+      args.query = `${args.query} ${arg}`.trim();
+      continue;
+    }
     if (arg === "--json") {
       args.json = true;
       continue;
@@ -61,7 +68,7 @@ function parseArgs(argv) {
     else if (arg === "--limit") args.limit = Number.parseInt(next, 10) || 24;
     else if (arg === "--offset") args.offset = Number.parseInt(next, 10) || 0;
     else if (arg === "--sort") args.sort = next;
-    else throw new Error(`unknown option: ${arg}`);
+    else throw new Error(`unknown option: ${arg}\n${USAGE}`);
   }
   return args;
 }
@@ -135,6 +142,10 @@ function printText(result) {
 }
 
 export async function main(argv = process.argv.slice(2), root = process.cwd()) {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(USAGE);
+    return;
+  }
   const options = parseArgs(argv);
   const result = await searchAssets(root, options);
   if (options.json) console.log(JSON.stringify(result, null, 2));

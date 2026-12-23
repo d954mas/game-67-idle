@@ -304,6 +304,14 @@ and no images, textures or external URIs.
 - The grip pivot is a number the caller supplies; nothing infers it from
   geometry.
 
+## Pack a GLB into a game
+
+- The stream layout must match the mesh shader. A working example:
+  `ai_studio/feature_testing/consumer/src/build_packs.c`.
+- Each primitive of a GLB needs its own mesh and material, so look inside a file with
+  several of them first.
+- A model with colour only takes a neutral white texture and the material colour.
+
 ## Validation
 
 ```powershell

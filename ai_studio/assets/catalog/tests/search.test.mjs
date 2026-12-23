@@ -6,6 +6,12 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { canonicalKind } from "../kinds.mjs";
 import { searchAssets } from "../ops.mjs";
+import { parseArgs } from "../search.mjs";
+
+test("bare words are the query, and an unknown option prints the usage", () => {
+  assert.equal(parseArgs(["wooden", "barrel", "--kind", "model"]).query, "wooden barrel");
+  assert.throws(() => parseArgs(["--name", "barrel"]), /unknown option: --name\nusage:/);
+});
 
 function writeJson(path, value) {
   mkdirSync(dirname(path), { recursive: true });
