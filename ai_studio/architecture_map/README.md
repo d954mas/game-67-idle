@@ -25,7 +25,9 @@ node ai_studio/architecture_map/validate_map.mjs --hygiene
 
 `--strict` compares the map with the files in the Git index, so stage new and deleted files
 first. It fails on an unmapped or doubly mapped path, a locator that points nowhere, and
-an unknown field, coverage or verification domain. The Studio root, `templates`,
+a missing required field, a retired field, an unknown coverage or verification domain. A
+`description` is required, at most 240 characters, and states the module's purpose: no
+commands, routes, test or UI details. The Studio root, `templates`,
 `features` and `games` use `direct-files`: a new module, template, feature or game fails
 until someone decides who owns it. `--hygiene` lists untracked files.
 

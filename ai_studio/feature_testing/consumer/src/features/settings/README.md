@@ -10,9 +10,11 @@ music and SFX volume, interface language, graphics.
 `settings.h` holds the contract. The preferences are saved in the game's own state
 fragment, `state/settings.schema.json`.
 
-- **Language** is an index into `SettingsStateLanguage`; the schema fixes the order. Call
-  `settings_apply_language()` once the save has loaded: until then every text shows the
-  corpus fallback.
+- **Startup order**, once the save has loaded: `settings_adopt_platform_language()`,
+  `settings_apply_language()`, `settings_adopt_device_graphics()`. Until then every text
+  shows the corpus fallback. Both `adopt` calls keep what the player picked. Call the
+  first on every launch: Yandex requirement 2.14 expects the game to ask the SDK.
+- **Language** is an index into `SettingsStateLanguage`; the schema fixes the order.
 - **Layout.** The panel fits the safe area, its body scrolls and the Close row stays
   reachable. Wide screens put volume rows on one line.
 - **Portal account.** Where `platform_sdk_auth_supported()`, a row shows the player's name
@@ -36,6 +38,4 @@ Build the consumer's settings and save tests and run
 
 ## Extension points
 
-Add the game's own settings to the copied fragment and screen. The module has no OS
-language probe: a game that wants one detects the language and calls
-`settings_set_language()`.
+Add the game's own settings to the copied fragment and screen.

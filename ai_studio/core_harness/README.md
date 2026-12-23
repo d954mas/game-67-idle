@@ -6,7 +6,7 @@ What the agent hosts need around the repository rules in `AGENTS.md`.
   Codex and Claude, and [how to write a skill](agent_surfaces/skill_authoring.md).
 - [profiling](profiling/README.md): what agent sessions spend their time on.
 - `validation/`: `doc_reference_check.mjs` finds Markdown that names files that no longer
-  exist; run it after moving or renaming a document. `verify_queue.mjs` keeps
+  exist, but only in `AGENTS.md`, `CLAUDE.md`, `ai_studio/README.md` and this folder. `verify_queue.mjs` keeps
   `studio.mjs verify` to one run at a time per machine.
 - [tool_lib](tool_lib/README.md): small helpers shared by Studio tools.
 

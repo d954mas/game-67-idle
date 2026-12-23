@@ -20,11 +20,13 @@ A game that already has `features/ui-kit` widgets for this does not need it.
 
 The panel reads each getter once per frame and compares it with the last value, so many
 small changes in one frame look like one. The shown number eases to the new value; the
-first frame and a jump over a quarter of the maximum snap to it. A change tints the value
-green or red and scales it through a render transform, which never moves the neighbours.
+first frame and a jump over a quarter of the maximum (for a counter, of its value but at
+least of 1000) snap to it. A change tints the value or the bar's fill green or red; a
+counter also scales through a render transform, which never moves the neighbours.
 
 `resource_panel_anchor` gives an approximate position of an entry drawn this frame. For
-the exact one, query `Clay_GetElementData` by the Clay id `resource_panel/<entry.id>`.
+the exact one, query `Clay_GetElementData` by the Clay id: `resource_panel/<entry.id>` for
+a counter, `resource_panel/<entry.id>/bar` for a bar.
 
 `src/ui/demo_hud.c` is the example. Its `DEMO_XP_PER_SEC` income is there to show the
 count-up, and it keeps the save dirty; a real game drops it.
