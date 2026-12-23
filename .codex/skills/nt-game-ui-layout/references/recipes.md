@@ -12,8 +12,8 @@ game's widget file.
 - A pointer resting on a control after a keyboard or gamepad action does not
   take focus back until it moves.
 - Hit box equals the visual. Check with `ui.tree` geometry, not by eye.
-- Prove with `ui_monkey.py --game <id>` (tab clicked twice, window over a
-  half-built HUD, first touch after keyboard play).
+- Prove in a scenario: click a tab twice, open the window while the HUD is still
+  appearing, use the pointer right after the keyboard.
 
 ## Transient messages
 
