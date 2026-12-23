@@ -19,10 +19,10 @@ game, and keep the window list current.
    `features/ui-kit/example/native/src/scenes/scene_*.c`, mapped in
    `example/native/SCENES.md`. Sizing and safe area: `features/ui-kit/INSTALL.md`.
 3. The game's own widget file; in sibling games look for `ui_widgets.h`, `widgets.h`
-   or `hud_style.h` under `games/private/*/src/` (Git and plain `rg` skip that folder).
+   or `hud_style.h`, or search `ui_kit_panel_begin_styled`, under `games/private/*/src/`
+   (Git and plain `rg` skip that folder).
 
-Copy from a UI Lab scene or a sibling game before writing a new widget. A
-widget a second game would use unchanged belongs in ui-kit; propose the move.
+A widget a second game would use unchanged belongs in ui-kit; propose the move.
 If the game's current UI bypasses `nt_ui`/ui-kit (sprite- or shape-drawn
 windows), do not extend that code: report it to the lead.
 
@@ -68,18 +68,17 @@ How-to for each: [`references/recipes.md`](references/recipes.md).
 
 ## Verify
 
-1. Play a scenario that opens the window and takes a picture; add one if none does.
-   For a list or grid also picture it empty and full. If it buys, saves or deletes,
-   `assert` in the scenario that Back changed nothing and a double press acted once.
-   Rules and commands: `AGENTS.md`, "Fast Iteration".
-2. Read the `window list:` lines the run ends with and fix what they name. Keep
-   `design/ui_window_contracts.json` complete, and create it if the game has none:
-   `ai_studio/runtime_automation/README.md#the-window-list`.
-3. Open the picture. No script judges overlap, readability or crowding.
-
-A window made for more than one size or orientation, and any change to the root
-layout, HUD shell, scaling or safe area, also needs `responsive_viewports.py` with
-`--scenario <file.py>:<function>` that reaches the changed screen (without it you get
-the first screen): `ai_studio/runtime_automation/README.md#responsive-viewport-evidence`.
-If the game does not accept `--window-size`, all pictures come out one size: report the
-sizes as unverified.
+1. Name the window's root element `<name>/window`, confirmations too, and add it to
+   `design/ui_window_contracts.json` (create the file if the game has none):
+   `ai_studio/runtime_automation/README.md#the-window-list`. A window with another
+   name goes unnoticed by every check below.
+2. Play a scenario that opens the window and takes a picture; add one if none does, and
+   add a DevAPI command if nothing reaches that state. For a list or grid also picture it
+   empty and full. If it buys, saves or deletes, `assert` in the scenario that Back
+   changed nothing and a double press acted once. Rules and commands: `AGENTS.md`,
+   "Fast Iteration".
+3. Play it at the sizes the game supports, the smallest and the largest included:
+   `node tools/game.mjs scenario <name> --size 1280x720,1920x1080`. After a change to the
+   root layout, HUD shell, scaling or safe area, play `--all` this way.
+4. Open the pictures: no script judges overlap, readability or crowding. Finish with
+   `--all` and fix what its `window list:` lines name.

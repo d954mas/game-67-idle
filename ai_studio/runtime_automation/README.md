@@ -78,6 +78,8 @@ steps. A name that starts with `_` is a helper module, not a scenario, and
 - Prove each arrival with `wait_for` or an `assert`; a click that did nothing
   otherwise ends in a good picture of the wrong screen.
 - Loops with random content repeat only if the game seeds them.
+- `--size 1280x720,1920x1080` plays the scenario once at each window size; the sheet
+  then shows one screen per row. A game that ignores `--window-size` fails the run.
 - Two copies of the game, a browser, or a performance measurement stay scripts of their
   own over `devapi_client.py`; the authored video catalog is described below.
 
@@ -281,6 +283,9 @@ marker-disable-to-audio-gate delay so A/V timing remains inspectable.
 
 ## Responsive viewport evidence
 
+To see a game's screens at several sizes, play its scenarios with `--size` (above).
+This tool is for portal releases: it also checks reserved zones.
+
 `responsive_viewports.py` captures viewport evidence for any live game: one
 launch per viewport (`--window-size`), an engine screenshot, `ui.tree` bounds,
 a contact sheet and `summary.json`.
@@ -299,7 +304,7 @@ node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/respo
   `capture_game.py` reads. A game whose CLI rejects `--fresh-state` or
   `--disable-autosave` (the PLW clients, which also need `--solo`) declares
   that in its catalog; there is no per-game code here. It launches in the game
-  root and writes to `<game root>/build/quality/responsive/`.
+  root with empty saves and writes to `<game root>/build/quality/responsive/`.
 - `--exe` overrides the executable; `--cwd` the launch directory (default: the
   game root, else the current directory). `--fresh-state/--no-fresh-state`,
   `--autosave/--no-autosave` and repeatable `--launch-arg=--no-vsync` override
@@ -316,7 +321,8 @@ node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/respo
 - `--scenario MODULE:FUNCTION` or `PATH.py:FUNCTION` runs
   `prepare(game, viewport)` after warmup and before capture, to reach a menu or
   game moment. Relative paths and modules also resolve against the game root,
-  so hooks stay in the game (`--scenario devapi/scenarios.py:open_shop`).
+  so hooks stay in the game (`--scenario tools/proof/hooks.py:open_shop`). A file from
+  `devapi/scenarios/` does not fit here: its `run(game)` has another interface.
 - `--audit` adds the pixel-health audit (off by default: quiet valid UI can fail
   its generic thresholds).
 

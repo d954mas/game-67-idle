@@ -137,6 +137,14 @@ class ScenarioTest(unittest.TestCase):
     def test_a_game_without_a_window_list_is_left_alone(self):
         self.assertIsNone(load_windows(Path("no/such/list.json")))
 
+    def test_a_picture_of_another_size_fails(self):
+        game = Scenario(mock.Mock(), Path("."), size="640x360")
+        game.client.capture_framebuffer.return_value = "shot.png"
+        with mock.patch("scenario.frame_is_flat", return_value=False), mock.patch("scenario.frame_size", return_value="1280x720"):
+            with self.assertRaisesRegex(DevApiError, "1280x720, not 640x360"):
+                game.shot("shop")
+        self.assertEqual(scenario.parse_sizes("640x360,1920x1080"), ["640x360", "1920x1080"])
+
     def test_a_scenario_needs_run(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "empty.py"

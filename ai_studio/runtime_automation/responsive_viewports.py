@@ -458,6 +458,7 @@ def main(argv: list[str] | None = None) -> int:
                 window_size=viewport.window_size,
                 extra_args=list(plan.extra_args),
                 startup_timeout=args.startup_timeout,
+                empty_saves=True,
             )
 
         prepare = load_prepare(args.scenario, search_roots=[plan.game_root] if plan.game_root else [])

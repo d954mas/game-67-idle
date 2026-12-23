@@ -819,12 +819,16 @@ async function devapiExecutable(gameDir, build, dependencies) {
   return exe;
 }
 
-const SCENARIO_USAGE = "usage: node tools/game.mjs scenario [<name>... | <file.py>... | --all] [--no-build]";
+const SCENARIO_USAGE = "usage: node tools/game.mjs scenario [<name>... | <file.py>... | --all] [--size WxH[,WxH...]] [--no-build]";
 
 // Without names it lists the game's scenarios; with them it plays each in a fresh game.
 export function scenarioPlan(gameDir, argv) {
   const dir = join(gameDir, "devapi", "scenarios");
   const known = existsSync(dir) ? readdirSync(dir).filter((name) => /^[a-z0-9]\w*\.py$/.test(name)).map((name) => name.slice(0, -3)).sort() : [];
+  const sizeAt = argv.indexOf("--size");
+  const size = sizeAt < 0 ? null : argv[sizeAt + 1];
+  if (sizeAt >= 0 && !/^\d+x\d+(,\d+x\d+)*$/.test(size ?? "")) throw new Error(SCENARIO_USAGE);
+  if (sizeAt >= 0) argv = argv.toSpliced(sizeAt, 2);
   const unknownOption = argv.find((arg) => arg.startsWith("--") && !["--all", "--no-build"].includes(arg));
   if (unknownOption) throw new Error(`unknown option: ${unknownOption}\n${SCENARIO_USAGE}`);
   const names = argv.includes("--all") ? known : argv.filter((arg) => !arg.startsWith("--"));
@@ -832,7 +836,7 @@ export function scenarioPlan(gameDir, argv) {
   const files = names.map((name) => name.endsWith(".py") ? resolve(gameDir, name) : join(dir, `${name}.py`));
   const missing = files.findIndex((file) => !existsSync(file));
   if (missing >= 0) throw new Error(`no scenario ${names[missing]}; there are: ${known.join(", ") || "none"}`);
-  return { all: argv.includes("--all"), known, build: !argv.includes("--no-build"), files };
+  return { all: argv.includes("--all"), known, build: !argv.includes("--no-build"), size, files };
 }
 
 async function playScenarios(gameDir, argv, dependencies) {
@@ -843,7 +847,7 @@ async function playScenarios(gameDir, argv, dependencies) {
   }
   const exe = await devapiExecutable(gameDir, plan.build, dependencies);
   const { studioPythonPath } = await import("../dev_environment/python.mjs");
-  run(studioPythonPath(resolve(TOOLS_DIR, "..", "..")), [join(TOOLS_DIR, "..", "runtime_automation", "scenario.py"), "--exe", exe, "--out", join(gameDir, "build", "scenarios"), "--windows", join(gameDir, "design", "ui_window_contracts.json"), ...(plan.all ? ["--all"] : []), ...plan.files], gameDir, "game scenario");
+  run(studioPythonPath(resolve(TOOLS_DIR, "..", "..")), [join(TOOLS_DIR, "..", "runtime_automation", "scenario.py"), "--exe", exe, "--out", join(gameDir, "build", "scenarios"), "--windows", join(gameDir, "design", "ui_window_contracts.json"), ...(plan.all ? ["--all"] : []), ...(plan.size ? ["--size", plan.size] : []), ...plan.files], gameDir, "game scenario");
 }
 
 // commands: the game's own extra commands, { name: async (argv, { gameDir }) => message }.

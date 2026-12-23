@@ -279,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         env = {args.in_hand_env: "1"} if args.in_hand_env and viewport.in_hand else None
         return running_game(exe=str(plan.exe), cwd=str(plan.cwd), fresh_state=plan.fresh_state, autosave_enabled=plan.autosave_enabled,
                             window_size=viewport.window_size, extra_args=list(plan.extra_args), env_overrides=env,
-                            startup_timeout=args.startup_timeout)
+                            startup_timeout=args.startup_timeout, empty_saves=True)
 
     jobs: list[tuple[Viewport, str, Any, int, list[dict[str, Any]] | None]] = []
     if args.replay:

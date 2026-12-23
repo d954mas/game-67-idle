@@ -6,8 +6,8 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import re
 import sys
-import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -61,6 +61,20 @@ def ui_lines(tree: dict[str, Any]) -> list[str]:
         off = "" if node.get("enabled", True) else " disabled"
         lines.append(f"  [{place}]{off} {name}{f' {text!r}' if text else ''}")
     return lines
+
+
+def parse_sizes(text: str) -> list[str]:
+    sizes = text.split(",")
+    if not all(re.fullmatch(r"[1-9]\d{1,4}x[1-9]\d{1,4}", size) for size in sizes):
+        raise argparse.ArgumentTypeError("expected WIDTHxHEIGHT[,WIDTHxHEIGHT...]")
+    return sizes
+
+
+def frame_size(path: str) -> str:
+    from PIL import Image
+
+    with Image.open(path) as image:
+        return f"{image.width}x{image.height}"
 
 
 def frame_is_flat(path: str) -> bool:
@@ -126,9 +140,10 @@ def advance(client: Any, count: int) -> None:
 class Scenario:
     """What a scenario's `run(game)` drives. Time stands still between its calls, so a slow PC changes nothing."""
 
-    def __init__(self, client: Any, out: Path, windows: dict[str, Any] | None = None):
+    def __init__(self, client: Any, out: Path, windows: dict[str, Any] | None = None, size: str | None = None):
         self.client = client
         self.out = out
+        self.size = size
         self.shots: list[Path] = []
         self.recording = False
         self.windows = windows
@@ -185,6 +200,8 @@ class Scenario:
         path = Path(self.client.capture_framebuffer(output=str(self.out / f"{name}.png")))
         if frame_is_flat(str(path)):
             raise DevApiError(f"shot {name!r} is one flat color: {path}")
+        if self.size and frame_size(str(path)) != self.size:
+            raise DevApiError(f"the picture is {frame_size(str(path))}, not {self.size}: the game ignores --window-size, or the screen is too small")
         self.shots.append(path)
         if self.windows is not None:
             seen, notes = check_windows(self.do("ui.tree"), self.windows)
@@ -264,27 +281,22 @@ def load_windows(path: Path | None) -> dict[str, Any] | None:
     return {window["id"]: window for window in json.loads(path.read_text(encoding="utf-8"))["windows"]}
 
 
-def play(path: Path, exe: Path, out: Path, windows: dict[str, Any] | None = None) -> Scenario:
+def play(path: Path, exe: Path, out: Path, windows: dict[str, Any] | None = None, size: str | None = None) -> Scenario:
     module = load(path)
     out.mkdir(parents=True, exist_ok=True)
     for old in [*out.glob("*.png"), *out.glob("*.mp4")]:
         old.unlink()
-    # Every game keeps its saves under these roots: an empty one gives a fresh
-    # game each time and leaves the player's saves alone.
-    with tempfile.TemporaryDirectory(prefix="game-scenario-", ignore_cleanup_errors=True) as profile:
-        roots = {name: profile for name in ("LOCALAPPDATA", "APPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME")}
-        with running_game(exe=str(exe), cwd=str(exe.parent), fresh_state=False, autosave_enabled=True,
-                          extra_args=list(getattr(module, "ARGS", [])), env_overrides=roots,
-                          startup_timeout=LOAD_TIMEOUT) as client:
-            # The player's mouse and keyboard must not steer the run.
-            client.result("input.set_player_enabled", {"enabled": False})
-            wait_for_first_screen(client)
-            game = Scenario(client, out, windows)
-            module.run(game)
-            # Nothing in the throwaway profile is worth an orderly shutdown.
-            client.process.kill()
-            client.process.wait()
-            return game
+    with running_game(exe=str(exe), cwd=str(exe.parent), fresh_state=False, autosave_enabled=True, empty_saves=True,
+                      window_size=size, extra_args=list(getattr(module, "ARGS", [])), startup_timeout=LOAD_TIMEOUT) as client:
+        # The player's mouse and keyboard must not steer the run.
+        client.result("input.set_player_enabled", {"enabled": False})
+        wait_for_first_screen(client)
+        game = Scenario(client, out, windows, size)
+        module.run(game)
+        # Nothing in the throwaway saves is worth an orderly shutdown.
+        client.process.kill()
+        client.process.wait()
+        return game
 
 
 def contact_sheet(shots: list[Path], out: Path, columns: int = 3, width: int = 640) -> Path:
@@ -301,7 +313,7 @@ def contact_sheet(shots: list[Path], out: Path, columns: int = 3, width: int = 6
     draw = ImageDraw.Draw(sheet)
     for index, (path, tile) in enumerate(zip(shots, tiles)):
         x, y = index % columns * width, index // columns * row
-        draw.text((x + 4, y + 3), f"{path.parent.name}/{path.stem}", fill="white")
+        draw.text((x + 4, y + 3), path.relative_to(out.parent).with_suffix("").as_posix(), fill="white")
         sheet.paste(tile, (x, y + label))
     sheet.save(out)
     return out
@@ -313,6 +325,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--windows", type=Path, help="the game's window list, compared with every shot")
     parser.add_argument("--all", action="store_true", help="these are all the scenarios: name the listed windows none of them showed")
+    parser.add_argument("--size", type=parse_sizes, default=[None], help="play each scenario at every one of these window sizes: WxH[,WxH...]")
     parser.add_argument("scenarios", type=Path, nargs="+")
     args = parser.parse_args(argv)
     out = args.out.resolve()
@@ -322,20 +335,27 @@ def main(argv: list[str] | None = None) -> int:
     shots: list[Path] = []
     failed = 0
     for path in args.scenarios:
-        started = time.monotonic()
-        try:
-            game = play(path, args.exe, out / path.stem, windows)
-        # A broken script must not hide how the other scenarios went.
-        except Exception as error:
-            failed += 1
-            print(f"FAIL {path.stem}: {type(error).__name__}: {error}")
-            continue
-        shots += game.shots
-        windows_seen |= game.windows_seen
-        window_notes = {**game.window_notes, **window_notes}
-        print(f"ok   {path.stem}: {len(game.shots)} shots in {time.monotonic() - started:.1f}s, {out / path.stem}")
+        by_size: list[list[Path]] = []
+        for size in args.size:
+            started = time.monotonic()
+            target = out / path.stem / size if size else out / path.stem
+            label = f"{path.stem} {size}" if size else path.stem
+            try:
+                game = play(path, args.exe, target, windows, size)
+            # A broken script must not hide how the other scenarios went.
+            except Exception as error:
+                failed += 1
+                print(f"FAIL {label}: {type(error).__name__}: {error}")
+                continue
+            by_size.append(game.shots)
+            windows_seen |= game.windows_seen
+            for note, where in game.window_notes.items():
+                window_notes.setdefault(note, f"{path.stem}/{where}" if size else where)
+            print(f"ok   {label}: {len(game.shots)} shots in {time.monotonic() - started:.1f}s, {target}")
+        # One screen at every size makes a row of the sheet.
+        shots += [shot for row in zip(*by_size) for shot in row]
     if len(shots) > 1:
-        print(f"sheet: {contact_sheet(shots, out / 'sheet.png')}")
+        print(f"sheet: {contact_sheet(shots, out / 'sheet.png', len(args.size) if len(args.size) > 1 else 3)}")
     # Advice, not a gate: a window can be new work that the list has yet to catch up with.
     if args.windows and windows is None:
         print(f"window list: none, so no window was compared ({args.windows})")

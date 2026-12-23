@@ -809,12 +809,15 @@ test("scenario finds the game's scripts, takes a loose file and rejects the rest
   const game = mkdtempSync(join(tmpdir(), "game-scenarios-"));
   try {
     const dir = join(game, "devapi", "scenarios");
-    assert.deepEqual(scenarioPlan(game, []), { all: false, known: [], build: true, files: [] });
+    assert.deepEqual(scenarioPlan(game, []), { all: false, known: [], build: true, size: null, files: [] });
     mkdirSync(dir, { recursive: true });
     for (const name of ["title.py", "fight.py", "_start.py"]) writeFileSync(join(dir, name), "");
     writeFileSync(join(game, "probe.py"), "");
     assert.deepEqual(scenarioPlan(game, ["--all"]).files, [join(dir, "fight.py"), join(dir, "title.py")]);
-    assert.deepEqual(scenarioPlan(game, ["title", "--no-build"]), { all: false, known: ["fight", "title"], build: false, files: [join(dir, "title.py")] });
+    assert.deepEqual(scenarioPlan(game, ["title", "--no-build"]), { all: false, known: ["fight", "title"], build: false, size: null, files: [join(dir, "title.py")] });
+    const sized = scenarioPlan(game, ["--size", "640x360,1920x1080", "title"]);
+    assert.deepEqual([sized.size, sized.files], ["640x360,1920x1080", [join(dir, "title.py")]]);
+    assert.throws(() => scenarioPlan(game, ["title", "--size"]), /^Error: usage:/);
     assert.deepEqual(scenarioPlan(game, ["probe.py"]).files, [join(game, "probe.py")]);
     assert.throws(() => scenarioPlan(game, ["shop"]), /no scenario shop; there are: fight, title/);
     assert.throws(() => scenarioPlan(game, ["--release"]), /unknown option/);

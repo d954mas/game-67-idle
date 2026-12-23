@@ -11,6 +11,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -512,7 +513,10 @@ def running_game(
     extra_args: list[str] | None = None,
     env_overrides: dict[str, str] | None = None,
     startup_timeout: float = 8.0,
+    empty_saves: bool | None = None,
 ):
+    """`empty_saves` keeps the player's own saves out of the run; by default it follows `fresh_state`,
+    whose flag a game may not know and then silently opens those saves."""
     if not math.isfinite(startup_timeout) or startup_timeout <= 0:
         raise ValueError("startup_timeout must be finite and positive")
     # No explicit port: pick a fresh ephemeral port (see resolve_launch_port) so
@@ -523,6 +527,7 @@ def running_game(
     client = None
     launch_log_path = None
     launch_log = None
+    profile = None
     if reuse_existing:
         client = connect_existing(port=port, timeout=0.5)
     else:
@@ -548,6 +553,10 @@ def running_game(
         launch_log.write("cwd: " + cwd + "\n\n")
         launch_log.flush()
         env = dict(os.environ)
+        if fresh_state if empty_saves is None else empty_saves:
+            # Every game keeps its saves under one of these roots.
+            profile = tempfile.TemporaryDirectory(prefix="game-saves-", ignore_cleanup_errors=True)
+            env.update({name: profile.name for name in ("LOCALAPPDATA", "APPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME")})
         if env_overrides:
             env.update(env_overrides)
         proc = subprocess.Popen(args, cwd=cwd, env=env, stdout=launch_log, stderr=subprocess.STDOUT)
@@ -596,3 +605,5 @@ def running_game(
             stop_game_process(proc)
         if launch_log is not None:
             launch_log.close()
+        if profile is not None:
+            profile.cleanup()

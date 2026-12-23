@@ -243,6 +243,29 @@ class LaunchPortResolutionTest(unittest.TestCase):
             self.assertEqual(child_env["GAME_STORAGE_ROOT"], os.path.join(directory, "storage"))
             self.assertEqual(os.environ.get("GAME_STORAGE_ROOT"), original_storage_root)
 
+    def test_a_fresh_run_never_opens_the_players_saves(self):
+        def launched_env(**options):
+            with tempfile.TemporaryDirectory() as directory:
+                exe = os.path.join(directory, "game.exe")
+                open(exe, "wb").close()
+                with mock.patch("devapi_client.connect_existing", side_effect=[None, mock.Mock()]), \
+                     mock.patch("devapi_client.make_launch_log_path", return_value=os.path.join(directory, "launch.log")), \
+                     mock.patch("devapi_client.subprocess.Popen", return_value=mock.Mock(pid=123)) as popen, \
+                     mock.patch("devapi_client.stop_game_process"):
+                    with running_game(port=19001, exe=exe, cwd=directory, **options):
+                        saves = popen.call_args.kwargs["env"].get("LOCALAPPDATA")
+                        existed = bool(saves) and os.path.isdir(saves)
+                return saves, existed, bool(saves) and os.path.isdir(saves)
+
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": "the-players"}):
+            for options in ({}, {"fresh_state": False, "empty_saves": True}):
+                saves, existed, left = launched_env(**options)
+                self.assertNotEqual(saves, "the-players")
+                self.assertTrue(existed)
+                self.assertFalse(left)
+            self.assertEqual(launched_env(fresh_state=False)[0], "the-players")
+            self.assertEqual(launched_env(env_overrides={"LOCALAPPDATA": "chosen"})[0], "chosen")
+
     def test_pick_free_port_returns_a_bindable_port(self):
         port = pick_free_port()
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
