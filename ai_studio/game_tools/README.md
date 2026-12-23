@@ -104,8 +104,9 @@ The shim passes, beside `gameDir` and `commands`, only what the game owns:
   game that keeps verification local and ships no CI workflow.
 - `testTiers`: CTest tiers beyond `core|slow|taste` (PLW's `net`).
 - `nativeTest`: usually `runNativeTests(gameDir, options, { settle })`, where
-  `settle(runStep, env)` configures `build/native-debug` the game's way, and
-  `gameTarget` names a playable CMake target other than `game`.
+  `settle(runStep, env)` configures `build/native-debug` the game's way.
+- `gameTarget`: a playable CMake target other than `game`; `native`, `scenario` and
+  the tests build it.
 - A game with its own web layout: `build`, `artifactDir`, `validateArtifact`,
   `package`, `smoke` and `portalArtifact: { args, replacesFeatureInspect? }`.
   portal-check runs the feature's `artifact_tools inspect` and then the game's

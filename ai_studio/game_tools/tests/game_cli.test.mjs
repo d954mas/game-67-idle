@@ -770,13 +770,16 @@ test("native builds the PC game in the tree its variant owns", async () => {
   assert.equal(plan.buildDir, join("game", "build", "devapi-debug"));
   assert.ok(plan.steps[0].includes("-DGAME_DEVAPI_ENABLED=ON"));
   assert.equal(nativeBuildPlan("game", {}, true).steps.length, 1);
+  const client = nativeBuildPlan("game", { devapi: true, gameTarget: "client" }, true);
+  assert.equal(client.steps[0].at(-1), "client");
+  assert.match(client.exe, /devapi-debug.bin.client/);
   const checked = [];
-  const run = (argv) => executeGameCommand(parseGameArgs(argv), { gameDir: "game", nativeBuild: (_dir, options) => nativeBuildPlan("game", options).buildDir },
+  const run = (argv) => executeGameCommand(parseGameArgs(argv), { gameDir: "game", nativeBuild: () => {} },
     { releaseBuild: (dir) => checked.push(dir) });
   assert.match((await run(["native"])).message, /native-debug/);
   assert.deepEqual(checked, []);
   await run(["native", "--release"]);
-  assert.deepEqual(checked, [join("game", "build", "native-release")]);
+  assert.deepEqual(checked, [join(resolve("game"), "build", "native-release")]);
 });
 
 test("the test summary names only tests long enough to set the pace", () => {

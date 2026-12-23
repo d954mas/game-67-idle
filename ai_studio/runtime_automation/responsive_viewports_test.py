@@ -129,37 +129,36 @@ class LaunchResolutionTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.game = self.root / "games" / "demo"
-        (self.game / "capture").mkdir(parents=True)
+        (self.game / "devapi").mkdir(parents=True)
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def write_catalog(self, value):
-        (self.game / "capture" / "catalog.json").write_text(json.dumps(value), encoding="utf-8")
+    def write_launch(self, value):
+        (self.game / "devapi" / "launch.json").write_text(json.dumps(value), encoding="utf-8")
 
     def resolve(self, argv):
         return rv.resolve_launch(parse(argv), resolve_game=lambda _id: self.game, invocation_dir=self.root)
 
-    def test_game_takes_executable_and_launch_flags_from_capture_catalog(self):
-        self.write_catalog({
-            "version": 1,
-            "executable": "build/native-devapi/bin/client.exe",
-            "launch": {"fresh_state": False, "autosave_enabled": True, "args": ["--solo"]},
+    def test_game_takes_executable_and_launch_flags_from_the_launch_file(self):
+        self.write_launch({
+            "executable": "build/devapi-debug/bin/client.exe",
+            "fresh_state": False, "autosave_enabled": True, "args": ["--solo"],
         })
         plan = self.resolve(["--game", "demo", "--launch-arg=--no-vsync"])
-        self.assertEqual(plan.exe, (self.game / "build/native-devapi/bin/client.exe").resolve())
+        self.assertEqual(plan.exe, (self.game / "build/devapi-debug/bin/client.exe").resolve())
         self.assertEqual(plan.cwd, self.game.resolve())
         self.assertEqual((plan.fresh_state, plan.autosave_enabled), (False, True))
         self.assertEqual(plan.extra_args, ("--solo", "--no-vsync"))
         self.assertEqual(plan.out, (self.game / rv.OUT_SUBDIR).resolve())
 
-    def test_game_without_catalog_uses_canonical_devapi_build_and_fresh_state(self):
+    def test_game_without_a_launch_file_uses_canonical_devapi_build_and_fresh_state(self):
         plan = self.resolve(["--game", "demo"])
         self.assertEqual(plan.exe.parent, (self.game / "build" / "devapi-debug" / "bin").resolve())
         self.assertEqual((plan.fresh_state, plan.autosave_enabled, plan.extra_args), (True, False, ()))
 
-    def test_cli_overrides_catalog(self):
-        self.write_catalog({"version": 1, "launch": {"fresh_state": False, "autosave_enabled": True}})
+    def test_cli_overrides_the_launch_file(self):
+        self.write_launch({"fresh_state": False, "autosave_enabled": True})
         plan = self.resolve(["--game", "demo", "--exe", "other.exe", "--cwd", "work", "--fresh-state", "--no-autosave", "--out", "ev"])
         self.assertEqual(plan.exe, (self.root / "other.exe").resolve())
         self.assertEqual(plan.cwd, (self.root / "work").resolve())
@@ -176,10 +175,11 @@ class LaunchResolutionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             rv.resolve_launch(parse([]), invocation_dir=self.root)
 
-    def test_malformed_catalog_launch_is_rejected(self):
-        self.write_catalog({"version": 1, "launch": {"fresh_state": "no"}})
-        with self.assertRaises(ValueError):
-            self.resolve(["--game", "demo"])
+    def test_malformed_launch_file_is_rejected(self):
+        for value in ({"fresh_state": "no"}, {"args": "--solo"}, {"exe": "game.exe"}):
+            self.write_launch(value)
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.resolve(["--game", "demo"])
 
     def test_resolve_game_root_matches_id_or_alias_uniquely(self):
         mounts = [{"gameId": "demo", "root": "games/demo", "aliases": ["old-demo"]}, {"gameId": "other", "root": "games/other"}]
@@ -189,7 +189,6 @@ class LaunchResolutionTest(unittest.TestCase):
             rv.resolve_game_root("missing", self.root, list_mounts)
 
     def test_scenario_path_resolves_against_game_root(self):
-        (self.game / "devapi").mkdir()
         (self.game / "devapi" / "hooks.py").write_text("def prepare(game, viewport):\n    return 'ok'\n", encoding="utf-8")
         prepare = rv.load_prepare("devapi/hooks.py:prepare", search_roots=[self.game])
         self.assertEqual(prepare(None, None), "ok")

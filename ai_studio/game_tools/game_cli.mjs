@@ -488,17 +488,19 @@ export function runNativeReleaseTests(gameDir, options = {}) {
 
 // The PC build for everyday work. The plain debug tree is the one `test` uses, so
 // a configured tree is only built: Ninja reconfigures it when its inputs change.
-export function nativeBuildPlan(gameDir, { devapi = false, release = false } = {}, configured = false) {
+// gameTarget: the game's playable CMake target, when it is not named "game".
+export function nativeBuildPlan(gameDir, { devapi = false, release = false, gameTarget = "game" } = {}, configured = false) {
   const variant = release ? (devapi ? "native-devapi-release" : "native-release") : devapi ? "devapi-debug" : "native-debug";
   const buildDir = join(gameDir, "build", variant);
   return {
     buildDir,
+    exe: join(buildDir, "bin", process.platform === "win32" ? `${gameTarget}.exe` : gameTarget),
     steps: [
       ...(configured ? [] : [
         ["cmake", "-S", gameDir, "-B", buildDir, "-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++",
           `-DCMAKE_BUILD_TYPE=${release ? "Release" : "Debug"}`, ...(devapi ? ["-DGAME_DEVAPI_ENABLED=ON"] : [])],
       ]),
-      ["cmake", "--build", buildDir, "--target", "game"],
+      ["cmake", "--build", buildDir, "--target", gameTarget],
     ],
   };
 }
@@ -510,7 +512,6 @@ function buildNative(gameDir, options) {
     if (args[0] === "--build") settleDebugOptimization(buildDir, (flags) => run("cmake", flags, gameDir, "native build flags"));
     run(command, args, gameDir, "native build");
   }
-  return buildDir;
 }
 
 const releasePreset = (assertText) => assertText ? "wasm-release-asserts" : "wasm-release";
@@ -752,9 +753,11 @@ export async function executeGameCommand(args, dependencies = {}, gates = {}) {
     return { message: `built ${releasePreset(args.assertText)}-${args.target}` };
   }
   if (args.command === "native") {
-    const buildDir = (dependencies.nativeBuild || buildNative)(gameDir, { devapi: args.devapi, release: args.release });
+    const options = { devapi: args.devapi, release: args.release, gameTarget: dependencies.gameTarget };
+    const { buildDir, exe } = nativeBuildPlan(gameDir, options);
+    (dependencies.nativeBuild || buildNative)(gameDir, options);
     if (args.release) releaseBuild(buildDir);
-    return { message: `built ${join(buildDir, "bin", process.platform === "win32" ? "game.exe" : "game")}` };
+    return { message: `built ${exe}` };
   }
   if (args.command === "run") {
     run(process.execPath, [join(TOOLS_DIR, "serve_web.mjs"), "--preset", releasePreset(args.assertText), "--target", args.target], gameDir, "game server");
@@ -811,11 +814,12 @@ export async function executeGameCommand(args, dependencies = {}, gates = {}) {
 }
 
 async function devapiExecutable(gameDir, build, dependencies) {
-  const exe = join(nativeBuildPlan(gameDir, { devapi: true }).buildDir, "bin", process.platform === "win32" ? "game.exe" : "game");
+  const options = { devapi: true, gameTarget: dependencies.gameTarget };
+  const { exe } = nativeBuildPlan(gameDir, options);
   if (!build) return exe;
   const native = dependencies.commands?.native;
   if (native) return String(await native(["--devapi"], { gameDir })).replace(/^built /, "").trim();
-  buildNative(gameDir, { devapi: true });
+  buildNative(gameDir, options);
   return exe;
 }
 

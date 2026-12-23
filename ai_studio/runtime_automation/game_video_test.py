@@ -8,9 +8,9 @@ import unittest
 from unittest.mock import patch
 
 try:
-    from . import native_record_media as media
+    from . import game_video as media
 except ImportError:
-    import native_record_media as media
+    import game_video as media
 
 _audio_stats, _video_stats = media._audio_stats, media._video_stats
 
@@ -55,7 +55,7 @@ class MediaContractTests(unittest.TestCase):
     def validate(self, **kwargs):
         with patch.object(media.subprocess, "run", return_value=SimpleNamespace(stdout=json.dumps(self.info))), \
              patch.object(media, "_decode", side_effect=[self.frames, self.sound]):
-            return media.validate_native_media(self.path, width=640, height=360, fps=60,
+            return media.validate_media(self.path, width=640, height=360, fps=60,
                                                receipt={"frames": 60, "audio_frames": 48000}, **kwargs)
 
     def test_accepts_aac_padding_with_real_decoded_frames(self):
@@ -98,6 +98,50 @@ class MediaContractTests(unittest.TestCase):
         self.info["streams"][1]["start_time"] = ".25"
         with self.assertRaisesRegex(RuntimeError, "timestamps are misaligned"):
             self.validate()
+
+
+RECEIPT = {"frames": 60, "audio_frames": 48000, "max_drift_ms": 2.0, "tail_delta_ms": 0.0, "valid": True}
+
+
+class FakeRecorder:
+    def __init__(self, receipt=RECEIPT, width=640):
+        self.receipt, self.width, self.calls = receipt, width, []
+
+    def result(self, method, params=None):
+        self.calls.append(method)
+        return {"view": {"fb_width": self.width, "fb_height": 360}, "game.record.stop": self.receipt}.get(method, {})
+
+
+class RecordTests(unittest.TestCase):
+    def test_receipt_rejects_drift_silence_and_an_invalid_take(self):
+        self.assertEqual(media.validate_receipt(RECEIPT, fps=60), RECEIPT)
+        for change in ({"max_drift_ms": 101}, {"audio_frames": 0}, {"frames": 0}, {"valid": False},
+                       {"tail_delta_ms": 5}, {"max_drift_ms": float("nan")}):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                media.validate_receipt({**RECEIPT, **change}, fps=60)
+        with self.assertRaisesRegex(RuntimeError, "missing: valid"):
+            media.validate_receipt({k: v for k, v in RECEIPT.items() if k != "valid"}, fps=60)
+
+    def test_a_take_is_checked_at_the_window_size(self):
+        game = FakeRecorder()
+        with patch.object(media, "validate_media", return_value={"ok": 1}) as check:
+            with media.record(game, Path("take.mp4"), fps=60, expect_motion=True) as take:
+                self.assertNotIn("media", take)
+        self.assertEqual(take["media"], {"ok": 1})
+        self.assertEqual({k: check.call_args.kwargs[k] for k in ("width", "height", "expect_motion")},
+                         {"width": 640, "height": 360, "expect_motion": True})
+
+    def test_a_failed_block_stops_the_recorder_and_keeps_its_own_error(self):
+        game = FakeRecorder(receipt=None)
+        with self.assertRaisesRegex(ValueError, "script"), media.record(game, Path("take.mp4")):
+            raise ValueError("script")
+        self.assertEqual(game.calls[-1], "game.record.stop")
+
+    def test_a_minimized_window_is_refused_before_recording(self):
+        game = FakeRecorder(width=0)
+        with self.assertRaisesRegex(RuntimeError, "minimized"), media.record(game, Path("take.mp4")):
+            pass
+        self.assertNotIn("game.record.start", game.calls)
 
 
 if __name__ == "__main__":

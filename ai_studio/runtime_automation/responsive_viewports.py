@@ -7,8 +7,8 @@ leaves against a portal's reserved zones (--portal), and writes review-ready
 evidence.
 
 `--game <id>` resolves the game through the workspace catalog and takes the
-executable and launch flags from the game's capture/catalog.json, the same
-contract capture_game.py reads; `--exe` (+ `--cwd`) runs any other build.
+executable and launch flags from the game's devapi/launch.json; `--exe`
+(+ `--cwd`) runs any other build.
 """
 
 from __future__ import annotations
@@ -32,12 +32,12 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from devapi_client import DevApiError, running_game  # noqa: E402
-from native_capture_preflight import canonical_native_executable  # noqa: E402
 from png_io import COLOR_TYPE_RGB, bytes_per_pixel, read_png, write_png_rgb  # noqa: E402
 import portal_zones  # noqa: E402
 
 
 OUT_SUBDIR = Path("build") / "quality" / "responsive"
+DEFAULT_EXECUTABLE = Path("build") / "devapi-debug" / "bin" / ("game.exe" if os.name == "nt" else "game")
 
 
 @dataclass(frozen=True)
@@ -134,27 +134,24 @@ def resolve_game_root(
     return (studio_root / matches[0]["root"]).resolve()
 
 
-def read_launch_catalog(game_root: Path) -> dict[str, Any]:
-    """The executable/launch part of capture/catalog.json; {} when the game has none."""
-    path = game_root / "capture" / "catalog.json"
+def read_launch_file(game_root: Path) -> dict[str, Any]:
+    """`devapi/launch.json`, for a game that does not start as `game --fresh-state --disable-autosave`; {} without one."""
+    path = game_root / "devapi" / "launch.json"
     if not path.is_file():
         return {}
-    catalog = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(catalog, dict):
-        raise ValueError(f"{path}: catalog must be an object")
-    executable = catalog.get("executable")
+    launch = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(launch, dict) or set(launch) - {"executable", "fresh_state", "autosave_enabled", "args"}:
+        raise ValueError(f"{path}: only executable, fresh_state, autosave_enabled and args are allowed")
+    executable = launch.get("executable")
     if executable is not None and (not isinstance(executable, str) or not executable):
         raise ValueError(f"{path}: executable must be a non-empty string")
-    launch = catalog.get("launch", {})
-    if not isinstance(launch, dict) or set(launch) - {"fresh_state", "autosave_enabled", "args"}:
-        raise ValueError(f"{path}: launch must contain only fresh_state, autosave_enabled, and args")
     for key in ("fresh_state", "autosave_enabled"):
         if key in launch and not isinstance(launch[key], bool):
-            raise ValueError(f"{path}: launch {key} must be a boolean")
-    if "args" in launch and (not isinstance(launch["args"], list)
-                             or any(not isinstance(arg, str) or not arg for arg in launch["args"])):
-        raise ValueError(f"{path}: launch args must be a list of non-empty strings")
-    return {"executable": executable, "launch": launch}
+            raise ValueError(f"{path}: {key} must be a boolean")
+    args = launch.get("args", [])
+    if not isinstance(args, list) or any(not isinstance(arg, str) or not arg for arg in args):
+        raise ValueError(f"{path}: args must be a list of non-empty strings")
+    return launch
 
 
 def resolve_launch(
@@ -165,14 +162,12 @@ def resolve_launch(
 ) -> LaunchPlan:
     here = (invocation_dir or Path.cwd()).resolve()
     game_root = resolve_game(args.game) if args.game else None
-    catalog = read_launch_catalog(game_root) if game_root else {}
-    launch = catalog.get("launch", {})
+    launch = read_launch_file(game_root) if game_root else {}
 
     if args.exe is not None:
         exe = args.exe if args.exe.is_absolute() else here / args.exe
     elif game_root is not None:
-        relative = catalog.get("executable")
-        exe = game_root / relative if relative else canonical_native_executable(game_root)
+        exe = game_root / launch.get("executable", DEFAULT_EXECUTABLE)
     else:
         raise ValueError("pass --game <id> or --exe <path>")
 
@@ -404,14 +399,14 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="Pass launch flags that start with a dash as --launch-arg=--no-vsync.",
     )
     target = parser.add_argument_group("game")
-    target.add_argument("--game", help="Game id from the workspace catalog; reads executable and launch from its capture/catalog.json.")
-    target.add_argument("--exe", type=Path, help="Native DevAPI executable; overrides the catalog executable.")
+    target.add_argument("--game", help="Game id from the workspace catalog; reads its devapi/launch.json.")
+    target.add_argument("--exe", type=Path, help="Native DevAPI executable; overrides the launch file.")
     target.add_argument("--cwd", type=Path, help="Launch directory (default: the game root, else the current directory).")
-    target.add_argument("--launch-arg", action="append", default=[], help="Extra game argument appended after the catalog's launch args; may be repeated.")
+    target.add_argument("--launch-arg", action="append", default=[], help="Extra game argument appended after the launch file's args; may be repeated.")
     target.add_argument("--fresh-state", action=argparse.BooleanOptionalAction, default=None,
-                        help="Append --fresh-state (default: catalog launch.fresh_state, else on). Off for games whose CLI rejects it.")
+                        help="Append --fresh-state (default: launch file, else on). Off for games whose CLI rejects it.")
     target.add_argument("--autosave", action=argparse.BooleanOptionalAction, default=None,
-                        help="Leave autosave on; off appends --disable-autosave (default: catalog launch.autosave_enabled, else off).")
+                        help="Leave autosave on; off appends --disable-autosave (default: launch file, else off).")
     target.add_argument("--port", type=int, help="DevAPI TCP port (default: a free port per launch).")
     target.add_argument("--startup-timeout", type=float, default=8.0, help="Seconds to wait for each native launch (default: 8).")
     parser.add_argument("--out", type=Path, help=f"Evidence directory (default: <game root>/{OUT_SUBDIR.as_posix()}).")

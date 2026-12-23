@@ -77,7 +77,7 @@ steps. A name that starts with `_` is a helper module, not a scenario, and
 - `--size 1280x720,1920x1080` plays the scenario once at each window size; the sheet
   then shows one screen per row. A game that ignores `--window-size` fails the run.
 - Two copies of the game, a browser, or a performance measurement stay scripts of their
-  own over `devapi_client.py`; the authored video catalog is described below.
+  own over `devapi_client.py`.
 
 ### The window list
 
@@ -139,90 +139,26 @@ still includes actual CMake/compiler work and varies with changed inputs.
 The current starter and shared feature consumer also accept
 `node tools/build_web.mjs --preset wasm-debug --preview` from their own roots.
 
-## Gameplay recording
+## Video
 
-Run one command from a game root:
+The game records itself: `features/game-recording` writes an MP4 of the engine's frames
+with the game's real sound mix. `game_video.py` is the only wrapper over it.
 
-```powershell
-.\capture.cmd live
-.\capture.cmd shot intro
-```
+- In a scenario: `with game.video("name"):`.
+- In a script of your own, once the game runs in real time:
 
-`live` opens a normal controllable game and writes one MP4. `shot` launches a
-fresh unsaved game, then applies the catalog setup and event schedule. REC
-playback is realtime at 1×. Both print the final `tmp/captures/<take-id>/edit.mp4`
-path. The recorder is the running game's `game.record.start`/`game.record.stop`
-DevAPI pair; stop returns video/audio cadence and A/V drift evidence in
-`capture.json`. The catalog owns the initial fixture and event schedule;
-realtime execution and the MP4 are not frame-exact or byte-identical between takes. There is no
-montage, retiming, x4 mode, or preroll in the result.
+  ```python
+  game_video.unlock_sound(game)
+  with game_video.record(game, out / "fight.mp4", fps=60, expect_motion=True) as take:
+      ...  # play
+  print(take["media"])
+  ```
 
-Relative `--out` paths belong to the selected game, independent of the Studio
-runner's working directory. A take directory containing `edit.mp4` or
-`capture.json` is refused; choose a new directory so a failed retry cannot
-pair an old success receipt with newly overwritten video.
-
-Before recording, the helper sends a player-gated ordinary `input.key` event
-and waits three game frames so runtime audio can unlock. The default gesture is
-`W` held for two frames; a catalog default or shot may supply an `audio_unlock`
-action with `method` and `params`. Unlock runs before the shot fixture, and
-player input stays gated through the whole scenario. Authored shots
-remain realtime: setup or warmup `time.step` actions become host-wallclock waits,
-and an explicit `time.set_mode` to `manual` fails with a migration diagnostic.
-
-### What a recording proves
-
-`capture` first rebuilds the game's native target (`build/devapi-debug`, target `game`)
-and refuses a missing or foreign CMake cache, so an old executable is never recorded. A
-game with another client target names it in the catalog's `executable` as
-`build/<dir>/bin/<target>`; `--executable` follows the same rule. The path must stay in
-the game's `build/` and pass through no link.
-
-The receipt `nativeBuild` in `capture.json` holds the source fingerprint and the
-executable's hash. Sources, executable and cache are compared again after the
-recording; an edit during it invalidates the take, so record again once the edit
-settles. Full build logs are in the take's `.preflight/`. The receipt says nothing about
-a web build, a portal package or a release.
-
-Each game owns `capture/catalog.json`:
-
-```json
-{
-  "version": 1,
-  "executable": "build/devapi-debug/bin/game.exe",
-  "defaults": {"size": "1920x1080", "fps": 30, "ticks_per_frame": 2},
-  "live": {"seconds": 15},
-  "shots": {
-    "intro": {
-      "seconds": 3,
-      "warmup_ticks": 2,
-      "setup": [{"method": "game.scene.stage_intro"}],
-      "events": [{"frame": 30, "method": "input.key", "params": {"key": "W"}}]
-    }
-  }
-}
-```
-
-`fps` is the MP4 frame rate; `ticks_per_frame` selects the simulation rate
-in Hz: `fps * ticks_per_frame` before REC. It is not an exact tick count for
-each encoded frame. During REC the game runs normally;
-`events` are scheduled at their output-frame wall times and `frame` is an
-output-frame index. `setup` and `warmup_ticks` run before REC. A shot can
-override `preset`, `size`, `fps`, `ticks_per_frame`, `audio_unlock`,
-`expect_motion`, `expect_audio`, or `max_freeze_seconds` from defaults.
-Activity expectations default to false so intentional still/muted takes remain
-possible. Set them true for a combat or sound demonstration: motion requires at
-least 80% distinct decoded frames, and expected sound must have meaningful peak
-and RMS levels. An explicit `max_freeze_seconds` bounds the longest identical
-frame run. Every take reports those measurements regardless of expectations.
-Its `seconds * fps` must be a whole number.
-
-The window must be visible and not minimized: a zero-size framebuffer fails the take.
-
-`capture_game.py` checks the recorder's receipt, then decodes the whole file
-(`native_record_media.py`): H.264/AAC, size and rate, 48 kHz stereo, frame and sample
-counts, timestamps and the catalog's activity expectations. The duration may differ from
-the request by up to 100 ms plus one frame; the real one is recorded.
+After the block the whole file is decoded and checked: H.264/AAC, window size and rate,
+48 kHz stereo, frame and sample counts, timestamps and sound drift. `expect_motion` wants
+at least 80% distinct frames, `expect_audio` an audible level, `max_freeze_seconds` limits
+the longest run of identical frames. Needs `ffmpeg` and a window that is not minimized.
+Two takes are never identical: a recording runs in real time.
 
 ## Responsive viewport evidence
 
@@ -239,19 +175,20 @@ node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/respo
 node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/responsive_viewports.py --exe <path/to/game.exe> --cwd <launch dir>
 ```
 
-- `--game <id>` resolves the game through the workspace catalog
-  (`ai_studio/workspace/games.mjs list --include-private`) and launches what
-  its `capture/catalog.json` names: `executable` (default
-  `build/devapi-debug/bin/game.exe`) and `launch.fresh_state`,
-  `launch.autosave_enabled`, `launch.args` -- the same block
-  `capture_game.py` reads. A game whose CLI rejects `--fresh-state` or
-  `--disable-autosave` (the PLW clients, which also need `--solo`) declares
-  that in its catalog; there is no per-game code here. It launches in the game
-  root with empty saves and writes to `<game root>/build/quality/responsive/`.
+- `--game <id>` finds the game through the workspace catalog and runs
+  `build/devapi-debug/bin/game` with `--fresh-state --disable-autosave`, in the game
+  root, with empty saves. A game that starts otherwise says so in `devapi/launch.json`:
+
+  ```json
+  {"executable": "build/devapi-debug/bin/plw_client.exe", "autosave_enabled": true, "args": ["--solo"]}
+  ```
+
+  All keys are optional; `fresh_state` is the fourth. Results go to
+  `<game root>/build/quality/responsive/`.
 - `--exe` overrides the executable; `--cwd` the launch directory (default: the
   game root, else the current directory). `--fresh-state/--no-fresh-state`,
   `--autosave/--no-autosave` and repeatable `--launch-arg=--no-vsync` override
-  or extend the catalog launch block. `--port` pins the DevAPI port (default: a
+  or extend the launch file. `--port` pins the DevAPI port (default: a
   free port per launch).
 - `--viewport NAME=WxH` (repeatable) replaces the default 4:3, 16:9 and
   19.5:9 landscape/portrait matrix; `--landscape-only` filters it.
@@ -287,7 +224,7 @@ node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/ui_mo
 
 - One launch per viewport x scenario x seed; default viewports are a phone in
   portrait and landscape (`:hand`, which sets `--in-hand-env` to 1) and a
-  1280x720 desktop. Launch flags come from `capture/catalog.json` as in the
+  1280x720 desktop. Launch flags come from `devapi/launch.json` as in the
   responsive sweep.
 - A run is a chain of episodes: each opens the next modal scene of a seeded
   round (`game.scene.list`) or returns to the bare screen, then presses visible
@@ -389,19 +326,6 @@ re-enables it on exit, even if the body raises:
 with game.player_gated():
     game.click_ui("settings/gear")
     game.wait_frames(2)
-```
-
-## Build input hashing
-
-`ai_studio/game_tools/lib/runtime_build.mjs` (or an older game's copied
-`tools/lib/runtime_build.mjs`) selects inputs and creates build records. Integrated games use `runtime_hash_tree.cjs` for synchronous streaming
-hashing; standalone copies keep their game-owned implementation. Native capture
-validates source proof through `native_capture_fingerprint.mjs`. Fingerprinting
-uses the installed Node.js runtime and must not launch an ad-hoc fingerprint
-executable.
-
-```powershell
-node --test ai_studio/game_tools/tests/runtime_hash_tree.test.mjs ai_studio/runtime_automation/native_capture_fingerprint.test.mjs
 ```
 
 ## Skill

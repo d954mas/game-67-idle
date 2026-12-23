@@ -243,8 +243,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Seeded UI monkey: random button, scene, touch and key steps until a crash or a ui error.",
                                      epilog="Pass launch flags that start with a dash as --launch-arg=--no-vsync.")
     target = parser.add_argument_group("game")
-    target.add_argument("--game", help="Game id from the workspace catalog; reads executable and launch from its capture/catalog.json.")
-    target.add_argument("--exe", type=Path, help="Native DevAPI executable with asserts on; overrides the catalog executable.")
+    target.add_argument("--game", help="Game id from the workspace catalog; reads its devapi/launch.json.")
+    target.add_argument("--exe", type=Path, help="Native DevAPI executable with asserts on; overrides the launch file.")
     target.add_argument("--cwd", type=Path, help="Launch directory (default: the game root, else the current directory).")
     target.add_argument("--launch-arg", action="append", default=[], help="Extra game argument; may be repeated.")
     target.add_argument("--fresh-state", action=argparse.BooleanOptionalAction, default=None)

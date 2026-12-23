@@ -14,8 +14,10 @@ from pathlib import Path
 from typing import Any
 
 try:
+    from . import game_video
     from .devapi_client import DevApiError, running_game
 except ImportError:
+    import game_video  # type: ignore[no-redef]
     from devapi_client import DevApiError, running_game  # type: ignore[no-redef]
 
 LOAD_TIMEOUT = 30.0
@@ -218,22 +220,14 @@ class Scenario:
         """
         if "game.record.start" not in self.client.endpoint_methods():
             raise DevApiError("this game has no video recorder; install features/game-recording")
-        from capture_game import validate_native_record_receipt
-
         path = self.out / f"{name}.mp4"
         self.do("time.set_mode", mode="run")
         self.do("time.set_fps", fps=fps)
         self.recording = True
         try:
-            # The recorder refuses to start until some input has unlocked the sound.
-            self.do("input.key", key="W", hold=2)
-            self.frames(3)
-            self.do("game.record.start", name=str(path), fps=fps)
-            try:
+            game_video.unlock_sound(self.client)
+            with game_video.record(self.client, path, fps=fps):
                 yield path
-            finally:
-                receipt = self.do("game.record.stop")
-            validate_native_record_receipt(receipt, fps=fps)
             print(f"  video: {path}")
         finally:
             self.recording = False
