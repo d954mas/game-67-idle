@@ -99,8 +99,8 @@ After a change to the root layout, HUD shell, scaling or safe area, run
 `responsive_viewports.py` with its full default set: 4:3, 16:9 and tall phone
 19.5:9, each in portrait and landscape.
 
-Keep `design/ui_window_contracts.json` complete as windows change: one entry per
-window with a stable root ID (`/window` for new ones), its draw function and the
-command that opens it. Schema and the scroll rule:
-`ai_studio/runtime_automation/window_layout_contract.md`. Report evidence paths and
+Keep `design/ui_window_contracts.json` complete as windows change: one line per
+window with its ID (`/window` at the end for new ones), what it is for, and the reason
+for any scroll. A scenario opens the window and compares the screen with the list:
+`ai_studio/runtime_automation/README.md#the-window-list`. Report evidence paths and
 what stayed unverified.

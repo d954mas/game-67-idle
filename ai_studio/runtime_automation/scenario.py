@@ -70,6 +70,38 @@ def frame_is_flat(path: str) -> bool:
         return all(high - low < 8 for low, high in image.convert("RGB").getextrema())
 
 
+def check_windows(tree: dict[str, Any], listed: dict[str, Any]) -> tuple[set[str], list[str]]:
+    """Listed windows on this screen, and where the screen and the game's window list disagree."""
+    nodes = [node for node in tree.get("nodes", []) if node.get("visible")]
+    by_id = {node["id"]: node for node in nodes if "id" in node}
+    names = [node.get("id_string") or "" for node in nodes]
+    seen = {name for name in names if name in listed}
+    notes = [f"{name} is not in the list" for name in names if name.endswith("/window") and name not in listed]
+
+    def chain(node: dict[str, Any] | None):
+        while node:
+            yield node
+            node = by_id.get(node.get("parent"))
+
+    def window_of(node: dict[str, Any]) -> str | None:
+        return next((name for name in (up.get("id_string") or "" for up in chain(node))
+                     if name in listed or name.endswith("/window")), None)
+
+    named_modals = {up["id"] for node in nodes if window_of(node) for up in chain(node) if up.get("role") == "nt_modal"}
+    if any(node.get("role") == "nt_modal" and node["id"] not in named_modals for node in nodes):
+        notes.append("a modal window has no listed name and no id ending in /window")
+    for node in nodes:
+        region = by_id.get(node.get("parent"), {})
+        # A scroll region whose content fits is only a guard for small screens.
+        if region.get("role") != "nt_scroll" or not any(
+                node["bounds"][side] > region["bounds"][side] + 1 for side in ("w", "h")):
+            continue
+        window = window_of(region)
+        if window in listed and not listed[window].get("scroll"):
+            notes.append(f"{window} scrolls, the list gives no reason for it")
+    return seen, notes
+
+
 def advance(client: Any, count: int) -> None:
     skipped = count - INPUT_FRAMES - DRAWN_FRAMES
     if skipped > 0:
@@ -83,11 +115,15 @@ def advance(client: Any, count: int) -> None:
 class Scenario:
     """What a scenario's `run(game)` drives. Time stands still between its calls, so a slow PC changes nothing."""
 
-    def __init__(self, client: Any, out: Path):
+    def __init__(self, client: Any, out: Path, windows: dict[str, Any] | None = None):
         self.client = client
         self.out = out
         self.shots: list[Path] = []
         self.recording = False
+        self.windows = windows
+        self.windows_seen: set[str] = set()
+        # Each disagreement with the list, and the first shot that shows it.
+        self.window_notes: dict[str, str] = {}
 
     def do(self, command: str, **params: Any) -> Any:
         """Any DevAPI command: do("save.new_game"), do("ui.click id=title/new") or do("ui.click", id="title/new")."""
@@ -139,6 +175,11 @@ class Scenario:
         if frame_is_flat(str(path)):
             raise DevApiError(f"shot {name!r} is one flat color: {path}")
         self.shots.append(path)
+        if self.windows is not None:
+            seen, notes = check_windows(self.do("ui.tree"), self.windows)
+            self.windows_seen |= seen
+            for note in notes:
+                self.window_notes.setdefault(note, f"{self.out.name}/{name}")
         return path
 
     @contextmanager
@@ -205,7 +246,14 @@ def wait_for_first_screen(client: Any) -> None:
     advance(client, max(0, round(left * STEP_HZ)))
 
 
-def play(path: Path, exe: Path, out: Path) -> list[Path]:
+def load_windows(path: Path | None) -> dict[str, Any] | None:
+    """The game's window list by id; none when the game keeps no list."""
+    if path is None or not path.is_file():
+        return None
+    return {window["id"]: window for window in json.loads(path.read_text(encoding="utf-8"))["windows"]}
+
+
+def play(path: Path, exe: Path, out: Path, windows: dict[str, Any] | None = None) -> Scenario:
     module = load(path)
     out.mkdir(parents=True, exist_ok=True)
     for old in [*out.glob("*.png"), *out.glob("*.mp4")]:
@@ -220,12 +268,12 @@ def play(path: Path, exe: Path, out: Path) -> list[Path]:
             # The player's mouse and keyboard must not steer the run.
             client.result("input.set_player_enabled", {"enabled": False})
             wait_for_first_screen(client)
-            game = Scenario(client, out)
+            game = Scenario(client, out, windows)
             module.run(game)
             # Nothing in the throwaway profile is worth an orderly shutdown.
             client.process.kill()
             client.process.wait()
-            return game.shots
+            return game
 
 
 def contact_sheet(shots: list[Path], out: Path, columns: int = 3, width: int = 640) -> Path:
@@ -252,24 +300,37 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--windows", type=Path, help="the game's window list, compared with every shot")
+    parser.add_argument("--all", action="store_true", help="these are all the scenarios: name the listed windows none of them showed")
     parser.add_argument("scenarios", type=Path, nargs="+")
     args = parser.parse_args(argv)
     out = args.out.resolve()
+    windows = load_windows(args.windows)
+    windows_seen: set[str] = set()
+    window_notes: dict[str, str] = {}
     shots: list[Path] = []
     failed = 0
     for path in args.scenarios:
         started = time.monotonic()
         try:
-            taken = play(path, args.exe, out / path.stem)
+            game = play(path, args.exe, out / path.stem, windows)
         # A broken script must not hide how the other scenarios went.
         except Exception as error:
             failed += 1
             print(f"FAIL {path.stem}: {type(error).__name__}: {error}")
             continue
-        shots += taken
-        print(f"ok   {path.stem}: {len(taken)} shots in {time.monotonic() - started:.1f}s, {out / path.stem}")
+        shots += game.shots
+        windows_seen |= game.windows_seen
+        window_notes = {**game.window_notes, **window_notes}
+        print(f"ok   {path.stem}: {len(game.shots)} shots in {time.monotonic() - started:.1f}s, {out / path.stem}")
     if len(shots) > 1:
         print(f"sheet: {contact_sheet(shots, out / 'sheet.png')}")
+    # Advice, not a gate: a window can be new work that the list has yet to catch up with.
+    for note, where in window_notes.items():
+        print(f"window list: {note} ({where})")
+    unseen = [name for name in windows or {} if name not in windows_seen]
+    if args.all and unseen:
+        print(f"window list: no scenario showed {', '.join(unseen)}")
     return 1 if failed else 0
 
 

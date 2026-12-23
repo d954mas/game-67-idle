@@ -1,5 +1,9 @@
 # Game Window Layout Contract
 
+This is the older format, read only by `window_layout_contract.py` and
+`window_layout_capture.py`. New lists use the short one that scenarios check:
+[README.md](README.md#the-window-list).
+
 Each game owns `design/ui_window_contracts.json`. The same Studio checker runs
 every game; it contains no rules for named actions or individual games.
 

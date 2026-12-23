@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scenario  # noqa: E402
 from devapi_client import DevApiError  # noqa: E402
-from scenario import Scenario, load, parse_step, ui_lines, wait_for_first_screen  # noqa: E402
+from scenario import Scenario, check_windows, load, load_windows, parse_step, ui_lines, wait_for_first_screen  # noqa: E402
 
 
 class FakeGame:
@@ -99,6 +99,24 @@ class ScenarioTest(unittest.TestCase):
     def test_video_names_the_missing_feature(self):
         with self.assertRaisesRegex(DevApiError, "features/game-recording"), Scenario(FakeGame(), Path(".")).video("clip"):
             pass
+
+    def test_a_screen_is_compared_with_the_window_list(self):
+        def node(key, parent=0, name="", role="", height=100):
+            return {"id": key, "parent": parent, "id_string": name, "role": role, "visible": True, "bounds": {"w": 100, "h": height}}
+
+        listed = {"shop/window": {"id": "shop/window"}, "maps/window": {"id": "maps/window", "scroll": "grows with every map"}}
+
+        def screen(name, content):
+            return {"nodes": [node(1, role="nt_modal"), node(2, 1, name), node(3, 2, role="nt_scroll"), node(4, 3, height=content)]}
+
+        self.assertEqual(check_windows(screen("shop/window", 90), listed), ({"shop/window"}, []))
+        self.assertEqual(check_windows(screen("maps/window", 300), listed), ({"maps/window"}, []))
+        self.assertIn("shop/window scrolls", check_windows(screen("shop/window", 300), listed)[1][0])
+        self.assertEqual(check_windows(screen("new/window", 300), listed), (set(), ["new/window is not in the list"]))
+        self.assertIn("a modal window has no listed name", check_windows(screen("", 90), listed)[1][0])
+
+    def test_a_game_without_a_window_list_is_left_alone(self):
+        self.assertIsNone(load_windows(Path("no/such/list.json")))
 
     def test_a_scenario_needs_run(self):
         with tempfile.TemporaryDirectory() as folder:

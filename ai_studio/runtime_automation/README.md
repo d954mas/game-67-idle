@@ -85,8 +85,33 @@ steps. A name that starts with `_` is a helper module, not a scenario, and
 - Prove each arrival with `wait_for` or an `assert`; a click that did nothing
   otherwise ends in a good picture of the wrong screen.
 - Loops with random content repeat only if the game seeds them.
-- Several windows, a browser, or a performance measurement stay scripts of their
+- Two copies of the game, a browser, or a performance measurement stay scripts of their
   own over `devapi_client.py`; the authored video catalog is described below.
+
+### The window list
+
+`design/ui_window_contracts.json` names every window of the game and what it is
+allowed to do. It holds intent only: how a window looks stays in the code, how to
+open it stays in a scenario.
+
+```json
+{
+  "schema": "ai_studio.ui_window_contracts.v2",
+  "windows": [
+    {"id": "shop/window", "about": "Buying upgrades"},
+    {"id": "maps/window", "about": "Map library", "scroll": "The list grows with every map"}
+  ]
+}
+```
+
+`scroll` and `adaptive` (another arrangement in a tall window) are exceptions; the
+value is the reason. Without them a window neither scrolls nor rearranges.
+
+Each `game.shot` compares the screen with the list and the run ends with advice, not
+a failure: a window that is not in the list, a modal without a name, content that
+scrolls without a reason, and after `--all` the listed windows no scenario showed.
+A window is recognised by an element id that ends in `/window` or stands in the list.
+`adaptive` is not checked. A game without the file is left alone.
 
 ## Fast web preview
 

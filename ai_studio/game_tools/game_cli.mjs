@@ -832,7 +832,7 @@ export function scenarioPlan(gameDir, argv) {
   const files = names.map((name) => name.endsWith(".py") ? resolve(gameDir, name) : join(dir, `${name}.py`));
   const missing = files.findIndex((file) => !existsSync(file));
   if (missing >= 0) throw new Error(`no scenario ${names[missing]}; there are: ${known.join(", ") || "none"}`);
-  return { known, build: !argv.includes("--no-build"), files };
+  return { all: argv.includes("--all"), known, build: !argv.includes("--no-build"), files };
 }
 
 async function playScenarios(gameDir, argv, dependencies) {
@@ -843,7 +843,7 @@ async function playScenarios(gameDir, argv, dependencies) {
   }
   const exe = await devapiExecutable(gameDir, plan.build, dependencies);
   const { studioPythonPath } = await import("../dev_environment/python.mjs");
-  run(studioPythonPath(resolve(TOOLS_DIR, "..", "..")), [join(TOOLS_DIR, "..", "runtime_automation", "scenario.py"), "--exe", exe, "--out", join(gameDir, "build", "scenarios"), ...plan.files], gameDir, "game scenario");
+  run(studioPythonPath(resolve(TOOLS_DIR, "..", "..")), [join(TOOLS_DIR, "..", "runtime_automation", "scenario.py"), "--exe", exe, "--out", join(gameDir, "build", "scenarios"), "--windows", join(gameDir, "design", "ui_window_contracts.json"), ...(plan.all ? ["--all"] : []), ...plan.files], gameDir, "game scenario");
 }
 
 // commands: the game's own extra commands, { name: async (argv, { gameDir }) => message }.
