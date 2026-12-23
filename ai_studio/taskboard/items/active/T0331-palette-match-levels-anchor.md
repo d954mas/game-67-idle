@@ -3,11 +3,11 @@ id: T0331
 title: "Идея: palette-match + levels нормализация пака от anchor-ассета"
 status: idea
 project: P001
-epic: E010
+epic: ""
 priority: P3
 tags: [assets, imagegen, normalization]
 created: 2026-07-06
-updated: 2026-07-14
+updated: 2026-12-23
 ---
 
 ## What
@@ -36,3 +36,4 @@ assets/tools/image/, но quantize только сокращает число ц
 
 - 2026-07-06: заведено по итогам разбора доклада Declarative Art; лид одобрил
   как идею без немедленной реализации.
+- 2026-12-23: Detached from E010, which is closed: Canvas is retired. The idea stands on its own.

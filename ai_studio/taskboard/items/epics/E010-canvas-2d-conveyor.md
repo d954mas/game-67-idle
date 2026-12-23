@@ -1,12 +1,12 @@
 ---
 id: E010
 title: Canvas 2D conveyor
-status: active
+status: done
 project: P001
 priority: P2
 tags: []
 created: 2026-07-02
-updated: 2026-07-14
+updated: 2026-12-23
 ---
 
 ## Goal
@@ -30,3 +30,4 @@ art through editing, provenance, technical acceptance, and reusable export.
 - 2026-07-14: Promoted from `idea` because Canvas is already a shipped Studio
   subsystem. Grooming keeps only concrete maintenance/features and a few
   explicitly deferred ideas.
+- 2026-12-23: Closed by the lead: Canvas in its current form is retired, its tools stay in ai_studio/assets/tools.
