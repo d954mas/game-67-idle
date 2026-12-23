@@ -31,6 +31,10 @@ generated `.vscode` entries. The committed `games/private/` ignore keeps the
 whole root out of parent Git. Do not put private game ids, remotes, task logs,
 or evidence paths in tracked Studio files.
 
+Start a new game from the existing one whose look, lighting or HUD is closest: they
+already work there. Take the blank template only when the architecture genuinely
+differs, and ask the lead which game when it is unclear.
+
 To create a separate private derivative, pass `--from games/private/<source-id>`
 with a fresh `--id`, `--title` and optional `--storage-namespace`. The source
 must own a nested Git repository and a valid `dependencies.json` lock matching

@@ -123,8 +123,8 @@ heads; source working-tree changes are intentionally not transferred.
   `features/*` modules (`ui-kit`, `shader-programs`, `shadow-cascades`, `box3d`,
   `audio-core`, `scenes-core`, `graphics-quality`, etc.) and existing game visual
   stacks (including `games/new_game.mjs --from` derivatives), not hand-rolled
-  substitutes or custom 2D HUD shaders. New prototypes follow
-  `.codex/skills/nt-game-prototype/SKILL.md`.
+  substitutes or custom 2D HUD shaders. A new game starts from the closest
+  existing one (`games/README.md`).
 - Game/world/UI logic is Y-up; convert Y-down input/platform data only at boundaries.
 
 ### Performance
@@ -301,8 +301,6 @@ the knowledge belongs in `games/<game-id>/design/knowledge/` or the owning
   `ai_studio/architecture_map/README.md`.
 - Templates, games, and features: `templates/README.md`, `games/README.md`,
   and `features/README.md`.
-- Fast high-quality prototyping & reuse rules:
-  `.codex/skills/nt-game-prototype/SKILL.md`.
 - Shared reusable game-development knowledge: `ai_studio/game_design/knowledge_base/README.md`.
 - Game-specific design knowledge and GDDs:
   `games/<game-id>/design/README.md`.
