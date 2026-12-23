@@ -161,6 +161,27 @@ test("removal deletes generated ignored data and source-mirrored evidence only",
   assert.equal(readFileSync(join(fixture.gameRoot, "assets/restricted/pack/hero.glb"), "utf8"), "glb\n");
 });
 
+test("removal waits out a brief port probe but refuses a port that stays busy", async (t) => {
+  const fixture = pairFixture();
+  t.after(() => rmSync(fixture.fixtureRoot, { recursive: true, force: true }));
+  const server = createServer();
+  t.after(() => server.close());
+  const listen = (port) => new Promise((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(port, "127.0.0.1", resolveListen);
+  });
+  // A port from the OS keeps this test out of the range that parallel test files allocate from.
+  await listen(0);
+  const { port } = server.address();
+  await new Promise((resolveClose) => server.close(resolveClose));
+  await createFeatureWorkspace({ root: fixture.studioRoot, base: fixture.base, game: "fixture-game", task: "T0001", name: "busy-port", devapiPort: port });
+
+  await listen(port);
+  await assert.rejects(removeFeatureWorkspace({ base: fixture.base, name: "busy-port" }), /ports are occupied/);
+  setTimeout(() => server.close(), 200);
+  assert.equal((await removeFeatureWorkspace({ base: fixture.base, name: "busy-port" })).state, "removed");
+});
+
 test("removal accepts a detached game worktree only at a commit kept by a source branch", async (t) => {
   const fixture = pairFixture();
   t.after(() => rmSync(fixture.fixtureRoot, { recursive: true, force: true }));

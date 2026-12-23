@@ -411,6 +411,18 @@ function portAvailable(port) {
   });
 }
 
+// Another session's availability probe binds a port for an instant; only a process that keeps it is an owner.
+async function portsBecomeFree(ports, timeoutMs = 1000) {
+  const deadline = Date.now() + timeoutMs;
+  for (const port of ports) {
+    while (!(await portAvailable(port))) {
+      if (Date.now() >= deadline) return false;
+      await delay(50);
+    }
+  }
+  return true;
+}
+
 async function allocatePort(base, requested, range, field) {
   const leased = new Set(liveRecords(base)
     .filter((record) => record.portsReleased !== true)
@@ -1331,7 +1343,7 @@ export async function removeFeatureWorkspace({ base, name, failAt }) {
     if (record.state !== "ready") throw new Error(`workspace is ${record.state}; run recover`);
     assertRemovalSafety(authority, record);
     planOwnedIgnored(authority, record, { gameWorktree, engineRoot: join(authority.studioWorktree, "external/neotolis-engine") });
-    if (!(await portAvailable(record.ports.devapi)) || !(await portAvailable(record.ports.web))) {
+    if (!(await portsBecomeFree([record.ports.devapi, record.ports.web]))) {
       throw new Error("workspace ports are occupied; stop its processes before removal");
     }
     record.unmergedBranch = !branchMerged(record.sourceGameRoot, record.gameBranch, record.integrationRef);
