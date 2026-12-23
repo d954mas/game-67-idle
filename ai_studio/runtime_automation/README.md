@@ -58,6 +58,8 @@ launch, empty saves, time, output folders and shutdown; the file holds only the
 steps. A name that starts with `_` is a helper module, not a scenario, and
 `ARGS = [...]` in a file passes flags to the game.
 
+A path instead of a name plays a one-off probe: `scenario tmp/probe.py`.
+
 | Step | Does |
 | --- | --- |
 | `game.do("save.load id=x")` or `game.do("save.load", id="x")` | any DevAPI command; returns its result |
@@ -76,8 +78,6 @@ steps. A name that starts with `_` is a helper module, not a scenario, and
 - Loops with random content repeat only if the game seeds them.
 - `--size 1280x720,1920x1080` plays the scenario once at each window size; the sheet
   then shows one screen per row. A game that ignores `--window-size` fails the run.
-- Two copies of the game, a browser, or a performance measurement stay scripts of their
-  own over `devapi_client.py`.
 
 ### The window list
 
@@ -106,6 +106,38 @@ scrolls without permission, and after `--all` the listed windows no scenario sho
 A window is recognised by an element id that ends in `/window` or stands in the list.
 `adaptive` is not checked. A window that is neither a modal nor named goes unnoticed. A game
 without the file gets one line saying so.
+
+## A session of your own
+
+For a measurement, two copies of the game at once or a browser. Anything else, a one-off
+probe included, is a scenario file: `node tools/game.mjs scenario tmp/probe.py`.
+
+```python
+with running_game(exe=exe, cwd=game_root) as game:      # devapi_client.py; empty saves
+    with game.player_gated():                           # the real mouse and keyboard stay out
+        game.click_ui("title/settings")
+    game.result("time.wait", {"seconds": 1})            # let the window finish opening
+    game.capture_screenshot("tmp/captures/settings.png")
+```
+
+- Never start `game.exe` yourself: it opens the player's real saves.
+- `endpoints` and `command.describe` on the running game are the list of commands.
+- One client per game: a new connection, `devapi_cli.py` included, drops the previous one.
+- A click takes an element's `id_string` or `{x, y}`, Y-up; never its label.
+- Key names are upper case: `ESCAPE`, `ENTER`, `ARROW_LEFT`, `A`.
+- `input.click` and `input.move` are the mouse. A drag is `input.gesture`, a finger.
+- `time.wait` works while time runs; in manual mode step with `time.step`.
+
+### GPU measurements
+
+- `perf.stats` gives the whole frame (`gpu_ms`). It says nothing about one pass: for that
+  the game times its passes and has a command of its own.
+- Prove a new pass timer: skip only the draws inside it, and its time must fall to almost
+  zero while the frame still does other work.
+- Compare on one GPU with the same scene, camera and window; run A-B, then B-A, and give
+  the spread. A repeated sample number is an old result, not a new one.
+- `gfx.record`, `gfx.frames` and `gfx.read` list the real GL calls and upload sizes of a
+  frame. Uploaded bytes are not memory bandwidth.
 
 ## Fast web preview
 
@@ -158,7 +190,10 @@ After the block the whole file is decoded and checked: H.264/AAC, window size an
 48 kHz stereo, frame and sample counts, timestamps and sound drift. `expect_motion` wants
 at least 80% distinct frames, `expect_audio` an audible level, `max_freeze_seconds` limits
 the longest run of identical frames. Needs `ffmpeg` and a window that is not minimized.
-Two takes are never identical: a recording runs in real time.
+Two takes are never identical: a recording runs in real time. The checks do not judge the
+picture, so look at frames from different moments. Raw engine `record.*` commands attach
+no sound. In Codex run a recording with `sandbox_permissions: "require_escalated"` when
+the sandbox cannot reach the game's window or audio device.
 
 ## Responsive viewport evidence
 
@@ -313,25 +348,6 @@ with the sources. CI runs `iterate.py --no-capture --json`.
 `AI_STUDIO_DEVAPI_PORT` or `NT_DEVAPI_PORT` pin a port. Without them `running_game()`
 takes a free port, so parallel sessions never collide. Tools that attach to a running
 game (`devapi_cli.py`, `iterate.py`) default to `17890`.
-
-## Player gate for injected input
-
-Wrap any `ui.click`/`input.*` interaction sequence in `DevApiClient.player_gated()`.
-The player-input gate's ON->OFF edge clears all real pointer slots; without it, an
-injected click can land in a non-primary slot beside a live mouse instead of the
-always-free slot 0. The context manager disables the gate on enter and always
-re-enables it on exit, even if the body raises:
-
-```python
-with game.player_gated():
-    game.click_ui("settings/gear")
-    game.wait_frames(2)
-```
-
-## Skill
-
-Use `nt-runtime-automation` when an agent needs to collect runtime evidence,
-drive DevAPI, capture screenshots/recordings, or change this module's helpers.
 
 ## Boundaries
 

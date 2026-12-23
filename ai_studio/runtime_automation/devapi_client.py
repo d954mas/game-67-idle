@@ -258,9 +258,7 @@ class DevApiClient:
 
     @contextmanager
     def player_gated(self):
-        """Wrap ui.click/input.* injection sequences: the player-gate ON->OFF edge clears all
-        real pointer slots, so an injected click lands in the always-free slot 0 instead of a
-        non-primary slot beside a live mouse."""
+        """Keep the real mouse and keyboard from steering the game while a script drives it."""
         self.result("input.set_player_enabled", {"enabled": False})
         try:
             yield self

@@ -39,6 +39,8 @@ needed again; a one-off probe stays in `tmp/` and is deleted.
 saves; without a name it lists them. Open the pictures: a passing run proves the
 steps, not the look. Play the ones your change touches, and `--all` before a
 release. How to write one: `ai_studio/runtime_automation/README.md#scenarios`.
+Never start `game.exe` directly: it opens the player's real saves. Measurements and
+other sessions by hand: `ai_studio/runtime_automation/README.md#a-session-of-your-own`.
 
 `node tools/game.mjs test --only <ctest-name>` runs one test while you edit.
 
