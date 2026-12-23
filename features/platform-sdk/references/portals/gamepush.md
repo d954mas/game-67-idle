@@ -1,16 +1,7 @@
----
-type: Reference Lesson
-title: GamePush integration (research packet)
-description: GamePush's publisher model, its mirrored SDK loader, ad formats, player-field cloud saves and the multi-host constraint it puts on a single build, mapped onto this repo's platform-sdk wrapper contract.
-tags: [game-knowledge, gamepush, web-release, sdk]
-status: research
-sources_checked: 2026-09-09
----
-
 # GamePush integration — primary-source packet
 
 Every claim below comes from GamePush's own documentation and typed SDK
-reference. Where the documentation is silent this packet says **[docs silent]**
+reference, read 2026-09-09. Where the documentation is silent this packet says **[docs silent]**
 instead of guessing.
 
 Source index:
@@ -34,10 +25,6 @@ Source index:
 Not read for this packet, and therefore not described here: purchases,
 multiplayer, channels, achievements, A/B experiments, rewards, segments,
 triggers, and the isolated (scoped) leaderboards.
-
-Repo files this packet maps onto: `features/platform-sdk/references/contract.md`,
-`features/platform-sdk/web/adapters/gamepush.js`,
-`features/platform-sdk/publish-targets/gamepush.json`.
 
 ---
 

@@ -1,23 +1,15 @@
----
-type: Reference Lesson
-title: Poki Release Guidelines (research packet)
-description: Poki publishing requirements, SDK contract, QA gates and rejection risks, checked against primary sources.
-tags: [game-knowledge, poki, web-release, sdk, qa]
-status: research
-sources_checked: 2026-08-24
-requirements_rechecked: 2026-11-05
----
-
 # Poki release guidelines — primary-source packet
 
 All claims below are quoted or paraphrased from Poki's own developer
 documentation (`sdk.poki.com`, `developers.poki.com`) and from the live SDK
-loader script, checked 2026-08-24. Where a statement is my inference rather
+loader script, checked 2026-08-24; S1, S7, S8, S9, S12 and S18 re-read
+2026-12-24 (their `sdk.poki.com` addresses now redirect to
+`developers.poki.com/guide/`). Where a statement is my inference rather
 than Poki's text, it is marked **[inference]**.
 
 Source index:
 
-- S1 `https://sdk.poki.com/new-requirements.html` — Requirements (the checklist Developer Support runs); now redirects to `https://developers.poki.com/guide/requirements-quality`, re-read 2026-11-05
+- S1 `https://sdk.poki.com/new-requirements.html` — Requirements (the checklist Developer Support runs)
 - S2 `https://sdk.poki.com/requirements.html` — older Requirements page (still live, same core rules)
 - S3 `https://sdk.poki.com/sdk-documentation.html` — SDK general info, event definitions, full HTML example
 - S4 `https://sdk.poki.com/html5.html` — HTML5 integration, code snippets, final steps
@@ -72,9 +64,9 @@ registers, undocumented on those pages: `gameLoadingStart`,
 `gameLoadingProgress`, `gameInteractive`, `roundStart`, `roundEnd`,
 `happyTime`, `captureError`, `logError`, `muteAd`, `customEvent`,
 `sendHighscore`, `showLeaderboard`, `setPlayerAge`, `openExternalLink`,
-`generateScreenshot`, `isAdBlocked`, `measure` (S24). **[inference]** Treat
-only the documented ones as contract; the others exist but Poki does not
-document them for v2 HTML5, so QA will not expect them.
+`generateScreenshot`, `isAdBlocked`, `measure` (S24). Of these Poki documents
+`measure` (S17) and `openExternalLink` (S1). **[inference]** Treat only the
+documented ones as contract.
 
 Leaderboards: `sendHighscore` and `showLeaderboard` exist in the shim only,
 undocumented for v2, so they stay outside the contract. The adapter answers
@@ -229,24 +221,12 @@ Poki's stated rules:
 So: **a no-SDK fallback is required in behaviour** (the game must start and be
 fully playable), even though Poki does not prescribe an implementation.
 
-**[inference], from reading S24:** the v2 script is a thin shim that queues
-calls and then loads the real core (`poki-sdk-core-<hash>.js`) from
-`game-cdn.poki.com`. Two distinct failure modes follow, and the documented
-`.catch()` covers neither cleanly:
-
-1. `poki-sdk.js` itself is blocked → `window.PokiSDK` is undefined → any direct
-   call throws a `ReferenceError`/`TypeError` before your `.catch()` exists.
-   Guard with a `typeof PokiSDK === 'undefined'` stub.
-2. The shim loads but the core script is blocked → queued calls sit in the queue
-   forever. `init()` and `commercialBreak()` return promises that **never settle**
-   (neither resolve nor reject), so a startup flow written as
-   `init().then(startGame)` hangs on a black screen. `rewardedBreak()` is the
-   exception: the shim resolves it `false` immediately.
-
-Practical rule for us: wrap `init()` and every `commercialBreak()` in a timeout
-(e.g. `Promise.race` with a 2–3 s timer) that falls through to gameplay, and
-never make asset loading or the first frame depend on an SDK promise. This also
-covers "must work offline in the Inspector / local file test".
+**[inference], from reading S24:** the v2 script is a thin shim that queues calls
+and then loads the real core from `game-cdn.poki.com`. If the shim is blocked,
+`window.PokiSDK` is undefined. If only the core is blocked, `init()` and
+`commercialBreak()` return promises that never settle, while `rewardedBreak()`
+resolves `false` at once. The adapter covers both: it waits 10 s for the SDK and
+120 s for an ad, and the game starts without waiting for either.
 
 ---
 
@@ -254,17 +234,11 @@ covers "must work offline in the Inspector / local file test".
 
 ### 3.1 Size and loading
 
-- "Target an initial download size under 8 MB." (S1)
-- The developer guide is slightly looser: "try to keep your game's file size as
-  small as possible. Around 8 to 10MB is the size to aim for!" (S21)
-- Re-read 2026-11-05: neither S1 nor S21 gives a size in MB any more, so the two
-  figures above are the earlier text (checked 2026-08-24). S1 now gives a time:
-  "Players tend to move to another game if loading takes more than 10 seconds,
-  and they load from everywhere in the world." Then: "Keep the initial download
-  even smaller with progressive loading." **[inference]** The target is the
-  time on a slow connection; 8 MB is a ceiling, not a goal. A game sets its own
-  first-download limit in `content/web_budget.json`, in brotli, the encoding Poki
-  was observed serving for page, runtime and packs.
+- Poki states a time, not a size, and not as a hard limit: "Players tend to move to another game if
+  loading takes more than 10 seconds". "Keep the initial download even smaller
+  with progressive loading." (S1) A game sets its own first-download limit in
+  `content/web_budget.json`, in brotli, the encoding Poki was observed serving
+  for page, runtime and packs.
 - Loading is called "one of the most important topics for success on the web ...
   The amount of players who drop off during loading shouldn't be
   underestimated." (S21)
@@ -350,6 +324,13 @@ renderer feature set (S19 links it; panel names read from the site bundle).
   per game via the Settings page (S12).
 - "Remove all splash screens and outgoing links from the game. Feel free to
   incorporate your studio's logo into the loading screen instead." (S1)
+- A button that opens an external page must call `PokiSDK.openExternalLink(url)`,
+  never open the address itself (S1; the page names YouTube and Discord). The same
+  page asks to remove outgoing links, so ask Poki before adding one. The `poki`
+  target allows no links and the adapter has no such call. A game that links out
+  also needs a Privacy Policy screen (S1).
+- "For multiplayer games with username input, implement strict profanity
+  filtering." (S1)
 - "Since Poki's SDK comes out of the box with advertisements, no other ads are
   allowed in the game." (S1) "Only Poki's advertisement system is allowed."
 - "Remove any in-game UI elements for purchasing currency or disabling
@@ -433,13 +414,6 @@ never assume music will play on load.
   playtime columns = onboarding/early-game problem; a bulge in the middle
   columns = "lacking content or a needed hook to keep players interested".
 
-### 4.4 Save/restart
-
-Only the two rules above (S1, §3.5): save progress where appropriate or tell the
-player it will not persist; no progress resets (S13). Restart flow is governed
-by the SDK order in §1.2 — every death→restart is a `gameplayStop()` →
-`commercialBreak()` → `gameplayStart()` cycle, with no game-side ad timer.
-
 ---
 
 ## 5. Submission, testing and review flow
@@ -449,10 +423,10 @@ The funnel (S19, S7–S11):
 | Level | Gate | Numbers |
 | --- | --- | --- |
 | 0 | Apply via the game submission form; P4D is closed beta with limited access. Curation looks at Quality (UX/feel + core loop), Player fit, Tech. | — |
-| 1 | Upload build; meet Requirements (S1) and implement the SDK. | initial download < 8 MB; 16:9 |
-| 2 | Playtesting — 10 recordings per test, with inputs, console output, duration, country, device. | must watch ≥ 5 recordings to unlock Level 3 |
-| 3 | Player Fit Test — 500 players, no video, playtime only; ~5 h to run; 2 tests/day. | **pass = average playtime > 3 min AND ≥ 25 % of the 500 gameplays over 3 min** |
-| 4 | Web Fit Test — ~10 000 players on a few category pages, 3–5 days, cannot be stopped once started; needs a static thumbnail. | scored 0–5 vs category averages on CTR, Average Time on Page, % Conversion to Play; 3 = at category average. Example averages Poki gives: 1.5 % CTR, 4 min ATP, 70 % C2P |
+| 1 | Upload build; meet Requirements (S1) and implement the SDK. | 16:9 |
+| 2 | Playtesting — 10 recordings per test, with inputs, console output, duration, country, device. | must watch ≥ 10 recordings to unlock Level 3 |
+| 3 | Player Fit Test — 500 players, no video, playtime only; ~5 h to run; 2 tests/day; needs a static thumbnail. | **pass = average playtime > 3 min AND ≥ 25 % of the 500 gameplays over 3 min** |
+| 4 | Web Fit Test — ~10 000 players on a few category pages, 3–5 days, cannot be stopped once started; needs a passed Player Fit Test. | scored 0–5 vs category averages on CTR, Average Time on Page, % Conversion to Play; 3 = at category average. Example averages Poki gives: 1.5 % CTR, 4 min ATP, 70 % C2P |
 | 5 | Final Poki Review — 1–2 weeks; checks content against Quality Guidelines and "your game is unique enough among the category/categories your game falls into". | — |
 | Release | Optional Technical Test (~5k gameplays/day, new-games category only), then Soft Release (scheduling 1–2 weeks, running 2–3 weeks, cannot be skipped), then Global Release (usually 2–3 weeks later, ~2-week discoverability push). | during soft release Poki expects "at least 1 Ad per DAU (with a nice split between Midroll and Rewarded videos)" |
 
@@ -466,7 +440,7 @@ Monetization events are **not** required for the Web Fit Test —
 phases", and placeholder ads run with no revenue (S9). `gameplayStart()` *is*
 required by then (S9).
 
-Thumbnails: static required before Web Fit; animated required before global
+Thumbnails: static required before Player Fit; animated required before global
 release; full-bleed square, at least 628×628 px, no borders/padding/letterbox,
 avoid text ("Poki has run tests that indicate our players prefer text-free
 thumbnails"), avoid colours near the playground background `#83FFE7` (S18).
@@ -512,5 +486,3 @@ therefore be able to demonstrate how and which tools were used, and be able to
 provide Poki with an overview of the game creation process and prompts and
 iterations upon request." AI-generated or procedurally generated levels must be
 manually tested, tweaked and balanced.
-
----

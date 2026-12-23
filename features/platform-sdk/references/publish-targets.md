@@ -103,8 +103,7 @@ level:
 | `credentialed-portal-smoke` | An authenticated portal smoke run exercised that exact ZIP SHA-256. |
 | `production-certification` | The portal issued its production certification for that exact ZIP SHA-256. |
 
-The offline game-owned reporter always records `local-sdk-contract` as `pass`
-and can additionally attach a matching local mock observation. It does not read
-credentials or make network requests; missing portal access is therefore an
-explicit `unverified` result with the next required evidence, not a fabricated
-success.
+The offline game-owned reporter verifies the ZIP first and writes no report when
+that fails, so a report always carries `local-sdk-contract` as `pass`. It can
+attach a matching local mock observation. It reads no credentials and makes no
+network requests: the other levels stay `unverified` with the evidence they need.

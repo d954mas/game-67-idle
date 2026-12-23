@@ -1,16 +1,7 @@
----
-type: Reference Lesson
-title: Pikabu Games integration (research packet)
-description: Pikabu Games publishing model, the portal-hosted SDK, its ad formats, signed player identity, and the two gaps it leaves to the game's own backend, mapped onto this repo's platform-sdk wrapper contract.
-tags: [game-knowledge, pikabu, web-release, sdk]
-status: research
-sources_checked: 2026-09-08
----
-
 # Pikabu Games integration — primary-source packet
 
 Every claim below comes from Pikabu's own SDK documentation, read directly at
-`games.pikabu.ru/sdk/docs`. Where the documentation is silent this packet says
+`games.pikabu.ru/sdk/docs` on 2026-09-08. Where the documentation is silent this packet says
 **[docs silent]** instead of guessing.
 
 Source index:
@@ -31,10 +22,6 @@ Source index:
 
 Not read for this packet, and therefore not described here: the in-app purchase
 page, featuring, age rating, moderation, and statistics.
-
-Repo files this packet maps onto: `features/platform-sdk/references/contract.md`,
-`features/platform-sdk/web/adapters/pikabu.js`,
-`features/platform-sdk/publish-targets/pikabu.json`.
 
 ---
 
@@ -177,8 +164,6 @@ and purchases use a mock payment sheet, while authorization behaves as in
 production. The link works without authorization, which is why the docs
 recommend deleting it once integration is debugged. An unauthorized player is
 tested through an incognito window (S8).
-
-This is the only environment where the adapter can be exercised at all (S3).
 
 ## 10. What the portal demands of the game
 

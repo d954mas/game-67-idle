@@ -1,17 +1,8 @@
----
-type: Reference Lesson
-title: Wavedash integration (research packet)
-description: Wavedash publishing model, injected SDK contract, cloud-save and leaderboard semantics read from the shipped SDK build, mapped onto this repo's platform-sdk wrapper contract.
-tags: [game-knowledge, wavedash, web-release, sdk]
-status: research
-sources_checked: 2026-09-08
----
-
 # Wavedash integration — primary-source packet
 
 Every claim below comes from Wavedash's own developer documentation
 (`docs.wavedash.com`) or from the published SDK package, read directly at
-`@wvdsh/sdk-js@1.3.48` (`dist/index.d.ts` and `dist/index.js`). Where the
+`@wvdsh/sdk-js@1.3.48` (`dist/index.d.ts` and `dist/index.js`) on 2026-09-08. Where the
 documentation is silent this packet says **[docs silent]** instead of guessing.
 
 Source index:
@@ -29,10 +20,6 @@ Source index:
 - S11 `https://docs.wavedash.com/publishing/upload` — immutable numbered builds, 1 GB limit
 - S12 `https://docs.wavedash.com/cli` — `wavedash auth login`, `dev`, `build push`, `publish`
 - S13 `@wvdsh/sdk-js@1.3.48` — the shipped SDK build and its type declarations
-
-Repo files this packet maps onto: `features/platform-sdk/references/contract.md`,
-`features/platform-sdk/web/adapters/wavedash.js`,
-`features/platform-sdk/publish-targets/wavedash.json`.
 
 ---
 
@@ -95,8 +82,7 @@ accepted.
 
 There is no login call, because there is nothing to open: the player arrived
 signed in. The adapter therefore publishes the player through `getPlayer()` and
-answers `login()` with `unsupported`, the same shape every non-Yandex adapter
-uses.
+answers `login()` with `unsupported`.
 
 `getUserJwt()` returns a short-lived (1 hour) signed token for a game's own
 backend (S6). This game has none; the call is unused here.

@@ -1,12 +1,3 @@
----
-type: Reference Lesson
-title: Yandex Games Release Guidelines (research packet)
-description: Yandex Games publishing requirements with the portal's current numbering, the SDK lifecycle contract, the draft form's documented limits, and moderation blockers.
-tags: [game-knowledge, yandex, web-release, sdk, qa, moderation]
-status: research
-sources_checked: 2026-09-07
----
-
 # Yandex Games release guidelines — primary-source packet
 
 All claims below come from Yandex's own developer documentation
@@ -48,11 +39,8 @@ Source index:
 - S20 `https://yandex.com/dev/games/doc/en/console/add-new-game` — the upload flow
 - S21 `https://yandex.com/dev/games/doc/en/llms.txt` — the full documentation index (used to resolve page URLs; the pause/resume events live on S8, not on S7)
 
-Repo files this packet maps onto: `features/platform-sdk/references/contract.md`,
-`features/platform-sdk/web/adapters/yandex.js`,
-`features/platform-sdk/publish-targets/yandex.json`,
-`features/platform-sdk/scripts/yandex_sdk_probe.mjs`,
-`ai_studio/store_kit/yandex_spec.json`.
+The SDK probe is `features/platform-sdk/scripts/yandex_sdk_probe.mjs`; the store
+numbers a tool checks are in `ai_studio/store_kit/yandex_spec.json`.
 
 ---
 
@@ -69,7 +57,8 @@ path is relative (S6):
 ```
 
 S6 also documents a dynamic, non-blocking load. For a custom-domain integration
-the absolute SDK path is used instead of the relative one (S6). The hard rule is
+the absolute SDK path `https://sdk.games.s3.yandex.net/sdk.js` is used instead of
+the relative one (S6). The hard rule is
 one sentence: "The `/sdk.js` script must be connected before executing
 `YaGames.init()`" (S6).
 
@@ -159,13 +148,8 @@ Two behaviours that change how an adapter should be written:
 
 **[docs silent]** on whether these events are also dispatched on `window`. S8
 documents only `ysdk.on()` / `ysdk.off()`, and requirement 1.19.4 is written
-against those two methods (S1). Our adapter binds
-`window.addEventListener("game_api_pause", ...)`
-(`features/platform-sdk/web/adapters/yandex.js:70-71`), which is an undocumented
-channel; **[inference]** the documented subscription should be added alongside
-it, because 1.19.4 and the moderator's gamepad check are phrased around the SDK
-methods and an undocumented window event can stop being dispatched without
-notice.
+against those two methods (S1). The dev proxy dispatches the `window` events, so
+the adapter listens on both channels.
 
 The other SDK events (S8): an `ESdkEventName` enum carrying `EXIT`,
 `HISTORY_BACK` (TV only), and the account-selection dialog events
@@ -790,85 +774,3 @@ sound persisting when switching tabs; improper Game Ready implementation; missin
 automatic language detection; missing or incorrect SDK integration; unsaved
 progress; game launch failures; console errors; performance issues; and gameplay
 that does not match the declared genre.
-
-Six of those twelve are SDK-contract defects (Game Ready, language detection, SDK
-integration, saves, ad audio, tab audio) — the same ground as §1 and §4 of this
-packet.
-
----
-
-## 7. What differs sharply from Poki, Playgama and CrazyGames
-
-1. **The moderator's instrument is a panel of coloured lights, and it is public.**
-   Yandex documents exactly what the reviewer looks at (S4, S13): loader `IT`/`IF`,
-   Game Ready purple→green within 90 s, the language 文 indicator, the gamepad's
-   colour. No other portal in this set publishes its reviewer's checklist as a UI
-   we can run ourselves. Every SDK requirement is provable before submission.
-2. **Language detection is a requirement about a *read*, not about the result**
-   (2.14, S5). Poki, Playgama and CrazyGames ask the game to *use* the locale;
-   Yandex checks that `environment.i18n.lang` is touched during load, in every
-   game, "even if they declare only one language or have no text".
-3. **The platform drives gameplay state itself.** On `game_api_pause` the
-   platform calls `GameplayAPI.stop()` and on resume `start()` (S8) — and skips
-   the restart if the game had already stopped. CrazyGames has no pause callback
-   at all, and Playgama aggregates its own pause sources; here the portal is an
-   actor in our state machine, not just a notifier.
-4. **Interstitial frequency is entirely the platform's** (S9): no cooldown to
-   respect, no `adCooldown` error code, and `onClose(wasShown=false)` is the
-   documented result of asking too often. Contrast CrazyGames' explicit
-   3-minute rule and Playgama's configurable `minimumDelayBetweenInterstitial`.
-5. **The sticky banner is drawn by the portal.** No DOM container, no size list,
-   no refresh budget — just `showBannerAdv()` / `hideBannerAdv()` and two reason
-   codes (S9). The CrazyGames banner model (a visible DOM element with an id,
-   30 s cooldown, 120 refreshes) does not transfer in either direction.
-6. **Storage is a quota, not a byte cap.** 200 KB per player *and* 100 writes per
-   5 minutes (S10), versus CrazyGames' 1 MB with a debounce and Playgama's
-   "Bridge picks the place". A per-mutation save that is merely wasteful
-   elsewhere is rate-limited here.
-7. **The archive ceiling is 100 MB uncompressed** (1.21, S14) — against
-   CrazyGames' 250 MB / 1500 files and Playgama's 300 MB. Yandex is the tightest
-   of the three, and the limit is on the *uncompressed* content.
-8. **Sitelocking is forbidden** (1.18), where CrazyGames documents a domain
-   whitelist and a CSP as a recommended defence.
-9. **The rejection cost is a doubling cooldown**, 24 h → 384 h (S15). Poki and
-   CrazyGames re-review; Playgama re-moderates in 1-5 days. Only Yandex makes the
-   *next* attempt more expensive than the last.
-10. **Monetization is a requirement** (1.12), not an opportunity — satisfied by
-    ads, by purchases, or by an explicit written refusal in the console (S3).
-11. **The game keeps a requirement after release**: rating above 30, or the game
-    is unpublished after three weeks (2.13). No other portal here ties continued
-    publication to a catalogue score in its requirement list.
-12. **AI content is split by kind** (1.23): pre-generated assets are allowed,
-    interactive AI inside the game is prohibited. Playgama's rule is about
-    quality ("low-quality titles built wholly with generative AI"); Yandex's is
-    about runtime behaviour.
-13. **Most store numbers are documented** (S14) — icon 512×512 PNG, cover
-    800×470 PNG, screenshots 1280-2560 px on the long side, video ≤28 s / ≤100 MB
-    — where Playgama publishes none of them and CrazyGames publishes covers but
-    no formats. For Yandex, `ai_studio/store_kit/yandex_spec.json` can be
-    doc-backed rather than form-scraped.
-
----
-
-## Not covered by Yandex's docs (do not invent a requirement)
-
-- The maximum number of screenshots per platform. Only a floor of 2 is published
-  (S14).
-- Whether promotional materials are stored and mirrored per declared language.
-  **[console]** observation only.
-- Whether the horizontal video is genuinely required for submission. S14 marks it
-  optional; the console was observed to disagree.
-- The automated pre-check above the draft form ("Замечания к релизу"). Observed,
-  undocumented (S15, S19, S20 are silent).
-- Whether a signed contract blocks *submission*, as opposed to blocking ad blocks
-  after publication (S16, S17).
-- Any numeric interval between fullscreen ads. "The frequency ... is controlled by
-  Yandex Games" is the whole of it (S9).
-- Whether `game_api_pause` / `game_api_resume` are dispatched as `window` events
-  in addition to `ysdk.on()` (S8 documents only the SDK methods).
-- A loading-progress API, a `game_ready` call distinct from `LoadingAPI.ready()`,
-  and an SDK analytics/measure sink — none exist in the SDK pages read (S6-S11).
-- A pinch-zoom requirement number. The list has none; 1.10.x and the full-screen
-  items are what a zoomed page violates.
-- Revenue share percentages, payout minimums and payout schedule — not in the
-  pages read; the console and the contract carry them.

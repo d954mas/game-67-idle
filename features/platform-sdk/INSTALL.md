@@ -56,55 +56,26 @@ progress comparison and runtime loading:
 4. Import, compile and copy only the selected adapter. A release build must not
    ship URLs of other portal SDKs.
 
-5. Route game code through the wrapper only. Game code must not call platform
-   globals directly.
+5. For web builds, keep the loading screen as template-owned HTML over the
+   canvas. Staged builds import `platform-sdk.js` before appending `game.js`;
+   release packaging may embed the selected modules at the start of `game.js`.
+   Expose only the internal progress/hide hooks used by `platform_sdk_web.c`,
+   and let the C lifecycle hide only after the first playable frame.
 
-6. Read runtime identity and policy from the C wrapper:
+6. Compile the portal layer from `${PLATFORM_SDK_SRC}`: `platform_lifecycle.c`,
+   `platform_hooks.c`, `platform_sdk_mock.c`, and `platform_sdk_debug.c` when
+   the game draws with `features/ui-kit`; add `platform_sdk_devapi.c` and
+   `platform_hooks_devapi.c` to DevAPI builds. Call
+   `platform_sdk_install_web_backend()` before `platform_lifecycle_init`, which
+   starts the one-shot `platform_sdk_init()`: without a backend a portal build
+   fails boot for good. Call `platform_lifecycle_init`
+   and `platform_hooks_init(&(platform_hooks_config_t){...})` once the runtime
+   starts, `platform_hooks_update` then `platform_lifecycle_update` each tick,
+   and `platform_lifecycle_after_frame_present` after present. Pass
+   `GAME_PLATFORM_SDK_DEBUG_UI=1` only in non-release builds; release builds
+   must keep that define off.
 
-   ```text
-   target platform
-   platform SDK
-   externalLinksAllowed
-   adsSupported
-   rewardedSupported
-   storageSupported
-   ```
-
-   Prefer capability checks for UI decisions. Example: show Telegram links only
-   when `externalLinksAllowed` is true.
-
-7. Install the platform backend through `platform_sdk_set_backend()` for the
-   current runtime. Web builds call `platform_sdk_install_web_backend()` before
-   `platform_sdk_init()`; mobile/desktop builds can provide a native backend
-   with the same C semantics.
-
-8. Route input/gameplay/ad calls through the C facade. Async callbacks use
-   `callback + userdata`; `userdata` is caller-owned context, not a platform
-   player/account user.
-
-9. Emit SDK-originated lifecycle/ad-flow events from the C facade through
-   `features/game-events`. Do not emit events from the JavaScript backend or
-   create a second event bus.
-
-   A game that forwards selected typed events to portal analytics may include
-   the internal `features/platform_sdk/platform_sdk_measure.h` sink header from
-   one recorder/subscriber. Do not call it from gameplay verbs or UI code.
-
-10. For web builds, keep the loading screen as template-owned HTML over the
-    canvas. Staged builds import `platform-sdk.js` before appending `game.js`;
-    release packaging may embed the selected modules at the start of `game.js`.
-    Expose only the internal progress/hide hooks used by `platform_sdk_web.c`,
-    and let the C lifecycle hide only after the first playable frame.
-
-11. Compile the portal layer from `${PLATFORM_SDK_SRC}`: `platform_lifecycle.c`,
-    `platform_hooks.c`, `platform_sdk_mock.c`, and `platform_sdk_debug.c` when
-    the game draws with `features/ui-kit`; add `platform_sdk_devapi.c` and
-    `platform_hooks_devapi.c` to DevAPI builds. Call `platform_lifecycle_init`
-    and `platform_hooks_init(&(platform_hooks_config_t){...})` once the runtime
-    starts, `platform_hooks_update` then `platform_lifecycle_update` each tick,
-    and `platform_lifecycle_after_frame_present` after present. Pass
-    `GAME_PLATFORM_SDK_DEBUG_UI=1` only in non-release builds; release builds
-    must keep that define off.
+What the calls mean, and what game code may call: `references/contract.md`.
 
 ## Web crash reports
 
@@ -125,7 +96,8 @@ runtime URL and the prefix. The shell reports its own loader failures through
 `report(kind, error)`, and `intentionalLoss()` hides a deliberate WebGL loss. The
 shell keeps the fatal overlay and its `Module.onAbort` handler. It catches loader
 I/O failures separately from the runtime's success callback. A failed local SDK
-module is fatal; a blocked portal SDK keeps the adapter's fallback.
+module is fatal; what a blocked portal SDK does
+depends on the adapter (`references/contract.md`, "Required Semantics").
 
 Do not copy the reporter into a game: the packager compares the inline source and
 its arguments with this module. A game with its own prefix, or a runtime file other

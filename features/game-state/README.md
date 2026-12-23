@@ -109,6 +109,11 @@ remote one, whatever the base says: the sync keeps it
 until the caller has persisted it and called `game_save_sync_clear_displaced`.
 `game_save_sync_adoption_displaces` names the copy before the adoption.
 
+Device clocks never decide which copy wins. Portal stores offer no
+compare-and-swap: reading before writing finds a divergence that is already there,
+but two devices writing at once can still lose one write. A game that needs that
+guarantee needs a backend with conditional revisions.
+
 The registered-save coordinator keeps the live state -- unsaved changes
 included -- in a ring of four slots (`cloud_sync_displaced_0..3` plus
 `cloud_sync_displaced_index`) before it overwrites anything, and adopts only if

@@ -1,12 +1,3 @@
----
-type: Reference Lesson
-title: CrazyGames Release Guidelines (research packet)
-description: CrazyGames publishing requirements, SDK v3 contract, QA gates and rejection risks, checked against primary sources.
-tags: [game-knowledge, crazygames, web-release, sdk, qa]
-status: research
-sources_checked: 2026-09-07
----
-
 # CrazyGames release guidelines — primary-source packet
 
 All claims below come from CrazyGames' own developer documentation
@@ -43,11 +34,6 @@ Source index:
 - S24 `https://developer.crazygames.com/qatool` — Preview / QA tool on the developer portal (URL surfaced by site search; page itself is behind the portal and was not fetched)
 - S25 `https://docs.crazygames.com/sdk/html5-v2/intro/` — legacy v2 SDK docs, still published alongside v3
 - S26 `https://developer.crazygames.com/submit` — the submission form itself, read field by field while filling a draft
-
-Repo files this packet maps onto: `features/platform-sdk/references/contract.md`,
-`features/platform-sdk/web/adapters/yandex.js`,
-`features/platform-sdk/web/adapters/playgama.js`,
-`features/platform-sdk/publish-targets/*.json`.
 
 ---
 
@@ -128,10 +114,9 @@ window.CrazyGames.SDK.game.reportGameCompletedPercentage(50);
   playing after a break": game start, resume, revive, level entry (S3).
 - `gameplayStop()` — "called on every game break (entering a menu, ending
   level, pausing the game)". Explicitly **not** to be called when the user
-  switches focus or leaves the game area (S3). Our contract calls
-  `gameplay_stop()` on the same set of breaks, so the semantics line up, but
-  the "don't stop on focus loss" rule is a CrazyGames-specific constraint on
-  any pause/visibility handler.
+  switches focus or leaves the game area (S3). `platform_hooks`
+  does not exempt this target: a game must keep a hidden tab from reaching
+  `platform_sdk_gameplay_stop()` itself.
 - `loadingStart()` / `loadingStop()` bound the loading interval. There is no
   progress-fraction API — **[docs silent]** on anything equivalent to Poki
   `gameLoadingProgress`.
@@ -338,11 +323,8 @@ any throw; `fetchEntries` and `showLeaderboard` answer `unsupported`.
   S20).
 - "Use only relative paths when referring to other files in the game bundle.
   Never use absolute paths" (S11).
-- **[docs silent]** in S11/S21 on the archive format and the mandatory entry
-  filename. S21 only says "simply upload the updated files and submit them for
-  approval". Third-party guides state a ZIP with `index.html` at the root, but
-  that is not CrazyGames' own text — treat it as unconfirmed and verify in the
-  developer portal upload form (S24).
+- The build is uploaded as a folder with `index.html` at its root (S26, §3.6);
+  the documentation pages do not state it.
 
 ### 3.2 Devices, viewports, browsers (S11, S12)
 
@@ -390,7 +372,8 @@ document.addEventListener("touchend", () => {
   games/platforms" (S12). Narrow exceptions: privacy/terms links, community
   links (Discord, developer site) **on menus only**, store links for desktop
   versions, backlinks to CrazyGames, and references to a game's own sequels
-  (S12).
+  (S12). The `crazygames` target still sets `external_links_allowed: false`,
+  because the flag cannot say "menus only". Add a Discord link only if the lead asks.
 - Games must "land new users in gameplay immediately. If this is not feasible
   given the game specifics, a maximum of 1 click is allowed" (S12).
 - English localization is mandatory; other languages should be accurate and
@@ -449,9 +432,6 @@ device".
 
 ### 3.6 The submission form's own answers (S26)
 
-The developer portal's submit form is the fourth source, and it contradicts the
-docs in one place worth knowing before a game is built.
-
 - The build is uploaded as a **folder**, not an archive. The control is a
   directory input, which an agent cannot fill, so the lead uploads it. The only stated
   rule is that `index.html` sits at its root.
@@ -470,8 +450,6 @@ docs in one place worth knowing before a game is built.
   is a tooltip describing global release, not a choice.
 - The steps are Upload, QA, Details, Submit. Covers, videos and listing texts
   live in Details, so none of them can be filled before a build is uploaded.
-
----
 
 ---
 
@@ -548,52 +526,3 @@ portal logs `UploadType is not properly set`, because the type is set by its own
 Upload button. Stub `HTMLInputElement.prototype.click` to a no-op, click the
 portal's Upload button (no native dialog opens), set the file, confirm the crop
 dialog, then restore the prototype. Its video inputs take a file directly.
-
----
-
-## 6. What differs sharply from Poki / Yandex / Playgama
-
-These are the places where a naive port of an existing adapter breaks.
-
-1. **`disabled` environment throws.** Poki and Yandex adapters degrade to
-   no-ops off-portal; CrazyGames throws on every call from an unknown host
-   (S2). Every call site needs a guard.
-2. **Ads are callbacks, not promises, and have no "shown" boolean.** Yandex
-   gives `onClose(wasShown)`, Playgama gives a state machine; CrazyGames gives
-   `adStarted` / `adFinished` / `adError(code)` only (S4). Model "skipped"
-   as absent — **[inference]** treat `adFinished` without a preceding
-   `adStarted` as not shown, and any `adError` as `shown:false` with
-   `reason = error.code`.
-3. **`adsDisabledBasicLaunch` is a normal steady state**, not a bug (S4): for
-   the first 7-21 days every ad request fails. The game must not gate
-   progression behind a rewarded ad that can never fill.
-4. **No portal analytics.** `measure()` has no sink (S8) — unlike Poki.
-5. **No loading-progress API.** Only `loadingStart` / `loadingStop` (S3), so
-   `gameLoadingProgress()` is a no-op and `loadingStart()` must be called
-   explicitly at adapter init — nothing calls it for us.
-6. **No pause/resume callbacks.** Yandex `game_api_pause` / `game_api_resume`
-   and Playgama's runtime state have no counterpart; the nearest signal is
-   `game.settings.muteAudio` plus a settings-change listener (S3). Our
-   `platform_sdk_on_pause` / `on_resume` listeners will only ever fire from the
-   ad flow on this portal.
-7. **`gameplayStop()` must not be called on focus loss** (S3). If our game
-   layer stops gameplay on `visibilitychange`, that path must be suppressed for
-   this target.
-8. **Storage is synchronous, `localStorage`-shaped, 1 MB, debounced** (S6) —
-   not Yandex's async `player.setData` with its own quota.
-9. **Banners need a real DOM container** and are forbidden during active play,
-   max 2 per screen (S5, S13). The Yandex "portal draws a sticky banner" model
-   does not transfer; **[inference]** report banners as unsupported until the
-   web shell grows a container.
-10. **Custom fullscreen buttons are prohibited** (S12) — Poki has no such ban.
-11. **Community links (Discord) are explicitly allowed on menus** (S12), unlike
-    the blanket external-link ban we apply to Poki/Yandex. Our
-    `external_links_allowed` capability is a single boolean, so it cannot
-    express "menus only"; **[inference]** keep it `false` for this target and
-    add the Discord link back only if the lead wants it, rather than widening
-    the capability.
-12. **Locale is a synchronous property** (`user.systemInfo.locale`), not a
-    promise and not read during init (S7) — simpler than the Yandex
-    `environment.i18n.lang` timing requirement our adapter comments about.
-
----

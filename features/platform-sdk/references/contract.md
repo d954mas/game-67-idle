@@ -48,12 +48,14 @@ After the first successful start, `hasGameplayStarted()` stays true;
 
 ### Player identity and login
 
-Only Yandex has a login the game opens: its leaderboard writes and the
-player's own row need one. Wavedash is the opposite case — the host signs the
-player in before the game starts, so identity is read and never requested. Both
-of them, and every other adapter, answer `login()` with `unsupported` unless a
-dialog actually exists to open; the `local` mock signs in a fake player so the
-flow can be walked without a portal.
+Only Yandex has a login a game can open: its leaderboard writes and the player's own
+row need one. The GamePush and Pikabu adapters can open a dialog too, but
+`auth_supported` is false there, so `platform_sdk_login()` answers `UNSUPPORTED`
+unless the build defines `PLATFORM_SDK_AUTH_SUPPORTED=1`. The Poki, Playgama,
+CrazyGames and Wavedash adapters and the `itch` mock answer `login()` with
+`unsupported`; Wavedash signs the player in before the game starts, so identity is
+read and never requested. The `local` mock signs in a fake player so the flow can
+be walked without a portal.
 
 - `platform_sdk_capabilities().auth_supported` is what the build promises;
   `platform_sdk_auth_supported()` is that minus a portal that answered a login
@@ -112,7 +114,7 @@ knows; nothing in this pack knows what the score measures.
   have (`not found`) is `UNSUPPORTED`; everything else is `FAILED`. Getting
   the first of these wrong withdraws a board the player was allowed to read.
 - The adapters enforce the portal's own quotas so no caller schedules around
-  them (see `yandex`).
+  them (`portals/yandex.md`, 1.9).
 - `scope` is passed through untouched. The portals serve one all-time board
   per id; the consumer keeps other scopes off the portal.
 - A fetched page carries up to `PLATFORM_SDK_LEADERBOARD_TOP_MAX` top rows and
@@ -156,15 +158,16 @@ portal branches.
 
 ## Required Semantics
 
-- `platform_sdk_init()` is the one-shot boot barrier, not a readiness getter. It
-  initializes the selected backend; if the SDK is absent, blocked, or
-  unavailable, it moves to `PLATFORM_SDK_BOOT_FAILED` because the selected
-  portal build cannot run correctly. For web portal SDKs, init may be async:
-  `platform_sdk_init()` returns `PLATFORM_SDK_RESULT_NOT_READY` while the
-  selected backend is still loading, and the backend completes the C facade with
-  `platform_sdk_backend_complete_init()`. JavaScript may cache portal script
-  loading inside the selected backend, but that cache is not a game-facing
-  policy API.
+- `platform_sdk_init()` is the one-shot boot barrier, not a readiness getter. A
+  web backend loads asynchronously: the call returns
+  `PLATFORM_SDK_RESULT_NOT_READY` until the backend completes it with
+  `platform_sdk_backend_complete_init()`. When the portal SDK is blocked or
+  absent, the adapter's `ready()` decides. Poki, GamePush and Pikabu answer true
+  and turn their calls into no-ops. Yandex, Playgama, CrazyGames and Wavedash
+  answer false, and the facade moves to `PLATFORM_SDK_BOOT_FAILED`: there is no
+  retry, and `platform_sdk_game_loading_finished()` refuses for good, so a loading
+  overlay that only it hides never lifts. Yandex, Playgama and CrazyGames have no
+  init timeout: a vendor `init()` that hangs leaves the facade initializing.
 - `platform_sdk_game_loading_progress(progress01)` is a monotonic, clamped
   `0..1` loading signal. It is allowed before SDK init has completed so the web
   shell can show boot progress while the selected portal SDK and game runtime
@@ -261,43 +264,14 @@ second event per attempt.
 `double_reward`, or `level_break`. Do not pass dynamic strings, counters, player
 IDs, prices, or free-form text.
 
-Do not add platform-sdk events for pure queries or cleanup:
+Pure queries, cleanup, loading progress, storage operations and the pause, audio
+and visibility callbacks are not events. Neither is forwarding to portal
+analytics. A blocked `gameplay_start` is a dev warning.
 
-- `platform.capabilities` is not an event. Capabilities are state returned by
-  `platform_sdk_capabilities()`.
-- `platform.destroy` is cleanup, not gameplay or SDK telemetry.
-- `game.ready` remains a wrapper method for portal SDK calls such as Playgama
-  `game_ready`, but it is not a required analytics event because
-  `game.loading_finished` already marks the first interactive handoff.
-- `game.loading_progress` is not an event. Loading progress is a platform/web
-  shell lifecycle signal from `platform_sdk_game_loading_progress()`, not
-  telemetry for analytics subscribers.
-- `session.end` belongs to the app/game lifecycle, not platform-sdk.
-- `save.write` belongs to game-state/save code; platform-sdk may emit only
-  platform storage operation failures as warnings or health counters if needed.
-- `storage.load.request/result` and `storage.save.request/result` are not
-  required events. Save/load can happen often enough to spam the event stream;
-  game-state owns save/write analytics, and platform storage should stay an API
-  detail unless a later health feature needs aggregate counters.
-- `track`/`measure` forwarding is not an event. Analytics reads game events; an
-  adapter may translate selected events to portal analytics internally from the
-  `features/game-events` bridge. The platform wrapper must not expose a second
-  event bus through `track()`.
-- `input.first` is an input/game event. Platform-sdk may consume it as a
-  precondition for `platform_sdk_gameplay_start()`, but it is not SDK-originated
-  telemetry.
-- `gameplay.start.blocked` should be a dev warning, not an analytics event. The
-  facade should refuse the invalid call and warn in debug/dev builds.
-- `sdk.pause`, `sdk.resume`, `sdk.audio_toggle`, and `sdk.visibility_change` are
-  runtime callbacks, not required events. The game reacts by pausing/resuming
-  simulation, input, and audio as appropriate; if that changes game state, the
-  game layer emits the game-owned lifecycle events.
-- `game.loading_finished` is not an asset streaming event. If a later feature,
-  level, skin, locale, or downloadable content pack loads after the first
-  interactive screen, emit asset/loader events from the asset system instead.
-  If that load blocks active play, surround the blocking interval with
-  `platform_sdk_gameplay_stop()` and `platform_sdk_gameplay_start()` as
-  appropriate, but do not call `platform_sdk_game_loading_finished()` again.
+`game.loading_finished` marks the initial load only. Content loaded later emits
+events of the asset system; if that load blocks play, surround it with
+`platform_sdk_gameplay_stop()` and `platform_sdk_gameplay_start()`, and do not call
+`platform_sdk_game_loading_finished()` again.
 
 Scorecards may consume a mixed stream containing these platform-sdk events plus
 game/app events such as `first_60s.complete`, `gameplay.stop`, `items.txn`,
@@ -308,130 +282,25 @@ event.
 
 ## Platform SDK Adapters
 
+What each portal requires and how its adapter maps it: `portals/<portal>.md`. An
+adapter without a leaderboard or an analytics sink answers `unsupported` or does
+nothing.
+
 ### `mock`
 
-Used by `local` and `itch`.
+Used by `local` and `itch`; needs no network.
 
-- Provides deterministic local SDK behavior for development and automation.
-- In `local`, may simulate successful/failed ads when tests opt in.
-- In `local`, interstitial and rewarded calls display an in-game mock overlay
-  through the C/UI layer. Rewarded grants only on explicit success; skip, close,
-  decline, and fail never grant.
-- In `itch`, production behavior is no-op/unsupported for ads because itch.io
-  has no required game SDK.
-- Does not own analytics emission; the C facade will bridge SDK-originated
-  lifecycle/ad-flow events into `features/game-events`.
-- Must not require network access.
-- In `local`, `login()` signs in a fake player for the page so identity screens
-  can be exercised; in `itch` it answers `unsupported`.
-- In `local`, a canned board: fixed rivals plus the best score submitted on
-  this page, ranked among them, so a board screen has rows before any portal
-  exists. In `itch`, every leaderboard call answers `unsupported`.
-
-### `poki`
-
-- Loads the Poki SDK script from the official CDN and calls `PokiSDK.init()`.
-- Forwards monotonic loading progress to `PokiSDK.gameLoadingProgress()` when
-  that SDK method exists.
-- Calls `gameLoadingFinished()` when the game can be played.
-- Uses `gameplayStart()` and `gameplayStop()` around active play, pause, menus,
-  settings, dialogs, game over screens, and ads. `gameReady()` or first menu
-  render is not a gameplay start.
-- Uses `commercialBreak()` for natural interstitial opportunities.
-- Uses `rewardedBreak()` only after clear user opt-in.
-- Forwards selected finite typed game events through the official
-  `PokiSDK.measure(category, what, action)` call. Other adapters safely no-op.
-- Use the Poki Inspector for SDK event checks before submission.
-- No leaderboard: `sendHighscore` is undocumented for SDK v2, so every
-  leaderboard call answers `unsupported` and a game keeps its own board here.
-
-### `yandex`
-
-- For Yandex-hosted archives, load `/sdk.js`. For custom-domain integration,
-  load the absolute Yandex SDK URL (`https://sdk.games.s3.yandex.net/sdk.js`).
-- Initialize with `YaGames.init()`.
-- Call `ysdk.features.LoadingAPI?.ready()` only when the game is ready for
-  interaction.
-- Use `ysdk.features.GameplayAPI?.start()` and `.stop()` to mark active
-  gameplay.
-- Forward `game_api_pause` and `game_api_resume` through `lifecycle.pause()` and
-  `lifecycle.resume()`. The C facade stops gameplay for the portal, dispatches
-  pause/resume listeners, and restores gameplay on resume only if it was active
-  when the pause arrived.
-- Use `ysdk.adv.showFullscreenAdv()` for interstitial ads and
-  `ysdk.adv.showRewardedVideo()` for rewarded ads.
-- If using Yandex player data, keep save payloads below documented limits and
-  throttle writes.
-- `getPlayer()` reads the cached `ysdk.getPlayer()` object: `isAuthorized()`,
-  and for an authorized player `getName()` and `getPhoto("medium")`. An
-  anonymous player publishes empty name and avatar.
-- `login()` opens `ysdk.auth.openAuthDialog()` and, once it settles, drops the
-  cached player object and re-reads `getPlayer()`: the anonymous object keeps
-  answering as anonymous, and player data written through it keeps going to
-  the anonymous id. A rejected dialog promise is `declined`, never logged as an
-  error. An already-authorized player answers `accepted` without a dialog.
-- Leaderboards: `ysdk.leaderboards.setScore(name, score, extraData)` and
-  `ysdk.leaderboards.getEntries(name, { quantityTop: 20, includeUser,
-  quantityAround: 10 })`. Capabilities are read, write, `needsLogin`, no
-  popup, all-time only; the board must exist in the console under that name.
-  An anonymous player's write answers `needs_login` without reaching the
-  portal; the top is read anonymously (`includeUser` and `quantityAround` are
-  sent only for an authorized player). Rows carry `publicName`,
-  `getAvatarSrc("small")` and `extraData`; the first `ranges` entry is the top,
-  every later one the neighbourhood. The portal quotas are enforced in the
-  adapter: writes queue one second apart (a coalesced burst becomes spaced
-  calls, not refused ones), and the twenty-first `getEntries` within five
-  minutes answers `rate_limited` without a portal call. A `setScore` rejected
-  with a payload is retried once without it: the extra is dropped, never the
-  score.
-
-### `crazygames`
-
-Mapped in full in `portals/crazygames.md`; the leaderboard half:
-
-- Write-only. `CrazyGames.SDK.user.submitScore({ encryptedScore, score })`
-  with the score AES-GCM encrypted (12-byte iv, `base64(iv || cipher)`,
-  plaintext the decimal score) under the console key the game passes as
-  `__PLATFORM_SDK_CONFIG__.leaderboardKey`. Without a key `canWrite` is
-  false. The portal draws the board itself and offers no read API and no
-  call to open it, so `fetchEntries` and `showLeaderboard` answer
-  `unsupported`. The portal validates server-side and answers success
-  regardless, so `ok` proves delivery, not a place.
+- `local`, web: an interstitial completes and a rewarded ad is granted at once,
+  `login()` signs in a fake player, and a canned board ranks the best score
+  submitted on the page among fixed rivals.
+- `local`, native: `platform_sdk_mock.h` holds an ad or a login until the player
+  answers it; `platform_sdk_debug.h` draws the choice. Only an explicit success
+  grants the reward.
+- `itch`: ads, login and leaderboards answer `unsupported`, because itch.io has no
+  game SDK ([its HTML5 rules](https://itch.io/docs/creators/html5)).
 
 ### `playgama`
 
-- Loads `https://bridge.playgama.com/v2/stable/playgama-bridge.js`.
-- Initializes with `bridge.initialize()`.
-- Calls `bridge.platform.sendMessage("game_ready")` after all loading screens
-  are gone.
-- Sends Playgama gameplay messages with the documented platform-message names:
-  first gameplay start uses `level_started`, resume after a stop uses
-  `level_resumed`, and gameplay stop uses `level_paused`.
-- Forwards Playgama advertisement/runtime state changes as callbacks to the C
-  facade. The C facade dispatches pause/resume listeners; game code decides how
-  simulation, input, and audio respond.
-- Uses `bridge.advertisement.showInterstitial()` for interstitials.
-- Uses `bridge.advertisement.showRewarded()` and rewards only on the `rewarded`
-  state.
-- Uses `bridge.storage.get/set` only through the wrapper.
-- Leaderboards: capability is read from `bridge.leaderboards.type` on every
-  call, never at build time — `in_game` reads and writes, `native` writes
-  (the platform draws the board), `native_popup` writes and opens the overlay
-  through `showNativePopup(id)`, `not_available` is a complete answer, not a
-  bug. `setScore(id, score)` and `getEntries(id)` (rows `id, name, photo,
-  score, rank`; `you` is matched against `bridge.player.id`). Board ids come
-  from the `leaderboards` block of `playgama-bridge-config.json`, which the
-  game authors. On `playgama.com` itself the type is currently
-  `not_available`.
-
-## Sources
-
-- itch.io HTML5 games: https://itch.io/docs/creators/html5
-- Poki SDK docs: https://sdk.poki.com/html5
-- Yandex Games SDK connection: https://yandex.com/dev/games/doc/en/sdk/sdk-about
-- Yandex gameplay/loading: https://yandex.com/dev/games/doc/en/sdk/sdk-game-events
-- Yandex advertising: https://yandex.com/dev/games/doc/en/sdk/sdk-adv
-- Yandex player data: https://yandex.com/dev/games/doc/en/sdk/sdk-player
-- Playgama SDK setup: https://wiki.playgama.com/playgama/sdk/engines/core-plain-js/setup
-- Playgama platform parameters: https://wiki.playgama.com/playgama/sdk/engines/core-plain-js/platform-parameters
-- Playgama advertising: https://wiki.playgama.com/playgama/sdk/engines/core-plain-js/advertising
+The first gameplay start sends `level_started`, a start after a stop sends
+`level_resumed`, a stop sends `level_paused`. `game_ready` goes out in the
+same tick that starts hiding the loading screen.

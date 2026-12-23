@@ -1,12 +1,3 @@
----
-type: Reference Lesson
-title: Playgama Release Guidelines (research packet)
-description: Playgama Bridge SDK contract, bridge config, submission requirements, moderation blockers.
-tags: [game-knowledge, playgama, playgama-bridge, web-release, sdk, qa]
-status: research
-sources_checked: 2026-09-07
----
-
 # Playgama release guidelines — primary-source packet
 
 All claims below come from Playgama's own documentation (`wiki.playgama.com`),
@@ -14,9 +5,8 @@ the `playgama/bridge` GitHub repository, and the two live bridge bundles served
 from `bridge.playgama.com`, read 2026-09-07. Where a statement is my inference
 rather than Playgama's text or code, it is marked **[inference]**.
 
-Nobody has shipped a Playgama build from this repository yet. The adapter does not
-read `bridge.platform.isExternalLinksAllowed` (S15): links follow the static policy
-in `targets.json`.
+The adapter does not read `bridge.platform.isExternalLinksAllowed` (S15): links
+follow the static policy in `publish-targets/targets.json`.
 
 Source index:
 
@@ -306,18 +296,8 @@ bridge.storage.set(['key_1', 'key_2'], ['value_1', 'value_2'])
 bridge.storage.delete(key)
 ```
 
-Signatures changed between majors (S21):
-
-| v1 | v2 |
-| --- | --- |
-| `get(key, storageType, tryParseJson)` | `get(key, tryParseJson = true)` |
-| `set(key, value, storageType)` | `set(key, value)` |
-| `delete(key, storageType)` | `delete(key)` |
-| `isSupported()`, `isAvailable()`, `defaultType`, `bridge.STORAGE_TYPE` | removed |
-
-The migration page carries an explicit warning: "The 2nd argument of `get()` is
-now `tryParseJson`, not a storage type. Calls like `get('key', someType)` will
-silently reinterpret that value — audit them."
+In v2 the second argument of `get()` is `tryParseJson` (default `true`), not a storage type: a v1
+call `get('key', someType)` is silently reinterpreted (S21).
 
 Cloud storage stays gated behind player authorization unless
 `storage.allowAnonymousCloudSave` is set (S27). `PLATFORM_STORAGE_AVAILABILITY_CHANGED`
@@ -357,17 +337,8 @@ primary board used on `jio_games` and `youtube`. Per S19 (read 2026-09-08)
 `jio_games`, `lagged`, `msn`, `youtube`, `native_popup` on `facebook`;
 `playgama.com` itself answers `not_available`.
 
-Adapter mapping (`web/adapters/playgama.js`): `leaderboardCaps` reads the
-type on every call, after the bridge is up — `in_game` → read + write,
-`native` → write, `native_popup` → write + popup, `not_available` → nothing,
-and nothing is cached because the host platform, not the build, decides.
-`submitScore` calls `setScore(id, score)`; `fetchEntries` calls
-`getEntries(id)` and maps rows to `{ value: score, rank, name, avatarUrl:
-photo, extra: "" }` with `you` matched against `bridge.player.id`;
-`showLeaderboard` calls `showNativePopup(id)`. A rejected bridge promise is
-`failed`; a type that does not serve the call is `unsupported`. **[docs
-silent]** on whether writes need a signed-in player; `needsLogin` is answered
-false.
+The adapter reads the type on every call, because the host platform, not the
+build, decides it. **[docs silent]** on whether writes need a signed-in player.
 
 ### 1.11 Analytics
 
@@ -424,38 +395,15 @@ Top-level fields, from the typed source of truth (S27 `types.ts`):
 | `videoPreviews` | `[{ image, videoId }]` | YouTube loading-screen preview |
 | `disableAutoNotifications` | boolean | Suppresses built-in re-engagement notifications |
 
-`advertisement` (S28 `AdvertisementOptions`, matching the doc examples in S17):
-
-```json
-{
-    "advertisement": {
-        "minimumDelayBetweenInterstitial": 60,
-        "initialInterstitialDelay": 0,
-        "useBuiltInErrorPopup": false,
-        "useAdvertisementErrorPopup": false,
-        "builtInErrorPopupCooldown": 0,
-        "interstitial": {
-            "disable": false,
-            "preloadOnStart": "level_completed",
-            "placementFallback": "level_completed",
-            "autoShow": [],
-            "placements": [ { "id": "level_completed", "yandex": "native_placement_id" } ]
-        },
-        "rewarded": {
-            "disable": false,
-            "preloadOnStart": "extra_life",
-            "placementFallback": "extra_life",
-            "placements": [ { "id": "extra_life", "yandex": "native_placement_id" } ]
-        },
-        "banner": {
-            "disable": false,
-            "placementFallback": "main_menu",
-            "placements": [ { "id": "main_menu", "yandex": "native_placement_id" } ]
-        },
-        "advancedBanners": { "disable": false, "placementFallback": "..." }
-    }
-}
-```
+`advertisement` (S28 `AdvertisementOptions`, S17) holds
+`minimumDelayBetweenInterstitial` (60), `initialInterstitialDelay` (0),
+`useBuiltInErrorPopup`, `useAdvertisementErrorPopup`, `builtInErrorPopupCooldown`,
+and the blocks `interstitial`, `rewarded`, `banner`, `advancedBanners`. A block
+takes `disable`, `placementFallback` and
+`placements: [{ "id": "level_completed", "yandex": "native_placement_id" }]`;
+interstitial and rewarded also take `preloadOnStart`, interstitial `autoShow`.
+`preloadOnStart` and `placementFallback` take a placement id, `autoShow` an array.
+Full example: `features/platform-sdk/web/portal/playgama-bridge-config.json`.
 
 A placement id that has no entry in `placements` is passed through to the
 platform unchanged (S28 `getPlatformPlacement`), so the array is a native-id
@@ -659,24 +607,3 @@ Rejection reasons, verbatim from the self-check (S3):
 - Copyright violations (names, brand logos, music).
 - The game fully or partially copies another game in the catalog.
 - Integrated analytics such as GA4.
-
-Note that four of the thirteen are SDK-integration defects and two more are the
-pause/audio contract — the same six required steps from §1.4.
-
----
-
-## Not covered by Playgama's docs (do not invent a requirement)
-
-- Pixel sizes, formats, file-size caps, counts and character limits for icon,
-  cover, screenshots and video. Absent from the whole corpus; read them off the
-  upload form in the console and record them here.
-- The list of catalog-supported interface languages.
-- Whether the QA Tool blocks submission on a failed check, or only reports.
-- Any documented revenue share, minimum-performance or contractual KPI. Playgama
-  says only that platforms "require [interstitials] to qualify for revenue share"
-  (S14) and that reports and payouts run through one account (S1).
-- Whether a `rewarded` state is always followed by `closed` on every platform
-  adapter. The core's terminal-state handling implies it (S24, S25), but the
-  per-platform adapters are fetched at runtime and were not read.
-- Playgama-specific load-time or frame-rate thresholds. Only partner platforms
-  publish numbers (S9).
