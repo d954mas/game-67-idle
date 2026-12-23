@@ -15,7 +15,8 @@ video, or an accepted capture. If there is none, get one before building.
 
 ## Round
 
-1. Build, then capture the result as the player sees it. Tests do not replace
+1. Build, then capture the result as the player sees it. In a game use one scenario
+   for every round, so the camera and the state stay the same. Tests do not replace
    seeing player-facing output.
 2. Give a separate read-only critic the reference, the previous round, the last
    approved look and the current result, side by side at the same viewport,
@@ -34,7 +35,9 @@ When separately built parts come together, a critic judges the whole as well.
 ## Stop
 
 Stop when critics pass every part and the whole on current evidence, when the
-budget ends, or when a blocker needs the user. "Better than before" is not a
+budget ends, or when a blocker needs the user. Stop too when the critic has not
+named the new version better five rounds in a row: show the user the best
+version and the gap that stays open. "Better than before" is not a
 pass, and a builder never approves its own work. Report the verdicts and name
 any bar that was not met.
 
