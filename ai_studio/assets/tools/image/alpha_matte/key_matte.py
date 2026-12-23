@@ -23,17 +23,26 @@ work entirely.
 """
 from __future__ import annotations
 
+import argparse
+import os
+import sys
+from pathlib import Path
 from time import perf_counter
 
 import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+ROOT = Path(__file__).resolve().parents[5]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 from ai_studio.assets.tools.image.alpha_matte.chroma_key_alpha import (
     decontaminate_source_key_spill_image,
     source_key_spill_mask,
     zero_fully_transparent_rgb,
 )
+from ai_studio.assets.tools.lib.atomic_io import save_image_atomic
 from ai_studio.assets.tools.lib.color import key_distance
 
 RGB = tuple[int, int, int]
@@ -245,3 +254,46 @@ def _has_key_spill(image: Image.Image, key: RGB, *, min_visible_alpha: int = 12)
     green = array[..., 1].astype(np.int16)
     blue = array[..., 2].astype(np.int16)
     return bool(np.any(visible & source_key_spill_mask(red, green, blue, key)))
+
+
+def border_key(image: Image.Image) -> RGB:
+    """Median border colour: a key that is a few steps off makes flat background read as soft."""
+    rgb = np.asarray(image.convert("RGB"))
+    border = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
+    return tuple(int(value) for value in np.median(border, axis=0))
+
+
+def drop_specks(image: Image.Image, below: int) -> Image.Image:
+    """Clear every separate spot whose alpha never reaches `below`: invisible, but it defeats trimming."""
+    array = np.asarray(image.convert("RGBA")).copy()
+    labels, count = ndimage.label(array[..., 3] > 0, structure=np.ones((3, 3)))
+    if count:
+        peaks = ndimage.maximum(array[..., 3], labels, index=np.arange(count + 1))
+        array[(labels > 0) & (peaks[labels] < below)] = 0
+    return Image.fromarray(array, "RGBA")
+
+
+def cut_flat_key(image: Image.Image) -> tuple[Image.Image, RGB]:
+    """Cut one whole picture off its flat background, at full resolution."""
+    key = border_key(image)
+    # The matte works at 512 px by default, which leaves a stepped edge on a larger image.
+    return drop_specks(key_matte_cutout(image, key, max_dim=max(image.size)), below=64), key
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Cut one hard-edged image off a flat key background.")
+    parser.add_argument("--image", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True, help="output .png")
+    args = parser.parse_args(argv)
+    base = Path(os.environ.get("NT_CALLER_CWD") or Path.cwd())
+    out = base / args.out
+    with Image.open(base / args.image) as opened:
+        cutout, key = cut_flat_key(opened.convert("RGB"))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    save_image_atomic(cutout, out, format="PNG")
+    print(f"OK {args.out} key={','.join(map(str, key))}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

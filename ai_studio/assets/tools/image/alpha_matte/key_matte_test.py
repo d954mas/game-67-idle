@@ -9,7 +9,7 @@ from PIL import Image
 
 import ai_studio.assets.tools.image.alpha_matte.key_matte as key_matte
 from ai_studio.assets.tools.image.alpha_matte.chroma_key_alpha import source_key_spill_mask
-from ai_studio.assets.tools.image.alpha_matte.key_matte import key_matte_cutout
+from ai_studio.assets.tools.image.alpha_matte.key_matte import cut_flat_key, drop_specks, key_matte_cutout
 
 
 def make_ring_on_key(size: int = 160, key: tuple[int, int, int] = (0, 255, 0)):
@@ -177,6 +177,23 @@ class KeyMatteGoldenBytesTest(unittest.TestCase):
         crop = make_dark_square_on_magenta(64)
         result = key_matte_cutout(crop, (255, 0, 255))
         self.assertEqual(_image_digest(result), self.GOLDEN["soft_square_on_magenta"])
+
+
+class WholePictureTest(unittest.TestCase):
+    def test_noise_on_the_background_does_not_widen_the_bounds(self) -> None:
+        picture = Image.new("RGB", (640, 640), (252, 3, 251))
+        picture.paste((40, 90, 60), (200, 150, 400, 500))
+        picture.putpixel((0, 639), (236, 30, 235))
+        cutout, key = cut_flat_key(picture)
+        self.assertEqual(key, (252, 3, 251))
+        self.assertEqual(cutout.getchannel("A").getbbox(), (200, 150, 400, 500))
+
+    def test_a_faint_edge_stays_with_its_subject(self) -> None:
+        image = Image.new("RGBA", (9, 3), (0, 0, 0, 0))
+        for x, alpha in ((1, 5), (2, 200), (6, 5)):
+            image.putpixel((x, 1), (90, 90, 90, alpha))
+        kept = drop_specks(image, below=64).getchannel("A")
+        self.assertEqual([kept.getpixel((x, 1)) for x in (1, 2, 6)], [5, 200, 0])
 
 
 if __name__ == "__main__":

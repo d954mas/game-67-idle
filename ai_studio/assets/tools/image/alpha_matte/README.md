@@ -8,6 +8,8 @@ background -> use `../alpha_dualplate/` instead; `../route/` decides which.
 
 ## Entry
 
+- Command: `key_matte.py --image <in.png> --out <out.png>` cuts one whole picture at full
+  size. It takes the key colour from the border and clears invisible specks.
 - `key_matte.py` -> `key_matte_cutout(image, key, *, exact_tolerance=12,
   foreground_tolerance=80, max_dim=512, timings=None) -> Image` — run PER CROP.
 - `chroma_key_alpha.py` — the shared keying primitive (spill masks, despill,

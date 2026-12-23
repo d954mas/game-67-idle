@@ -24,7 +24,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -34,7 +33,7 @@ if str(ROOT) not in sys.path:
 from ai_studio.assets.tools.image.alpha_dualplate.dual_plate_alpha import build_report, extract_dual_plate_alpha
 from ai_studio.assets.tools.image.alpha_dualplate.dual_plate_pair_gate import evaluate as evaluate_pair
 from ai_studio.assets.tools.image.alpha_dualplate.pair_align import align_pair
-from ai_studio.assets.tools.image.alpha_matte.key_matte import key_matte_cutout
+from ai_studio.assets.tools.image.alpha_matte.key_matte import cut_flat_key, drop_specks
 from ai_studio.assets.tools.image.route.route_cutout import SCORE_THRESHOLD, soft_metrics
 from ai_studio.assets.tools.lib.atomic_io import copy_file_atomic, save_image_atomic, write_json_atomic
 
@@ -144,19 +143,11 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def border_key(image: Image.Image) -> tuple[int, int, int]:
-    """Median border colour: a key that is a few steps off makes flat background read as soft."""
-    rgb = np.asarray(image.convert("RGB"))
-    border = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
-    return tuple(int(value) for value in np.median(border, axis=0))
-
-
 def cut_out(source: Path, out: Path) -> dict[str, Any]:
     with Image.open(source) as opened:
         image = opened.convert("RGB")
-    key = border_key(image)
-    # The matte works at 512 px by default, which leaves a stepped edge on a larger image.
-    save_image_atomic(key_matte_cutout(image, key, max_dim=max(image.size)), out, format="PNG")
+    cutout, key = cut_flat_key(image)
+    save_image_atomic(cutout, out, format="PNG")
     score = soft_metrics(image, key)["soft_score"]
     return {"method": "key_matte", "key": list(key), "soft_score": score, "soft": score >= SCORE_THRESHOLD}
 
@@ -177,7 +168,8 @@ def solve_plates(light_path: Path, dark_path: Path, out: Path) -> dict[str, Any]
         dark = dark.resize(light.size, Image.Resampling.LANCZOS)
     dx, dy, _, dark = align_pair(light, dark)
     pair = evaluate_pair(light, dark)
-    result = extract_dual_plate_alpha(light, dark)
+    # Two generations never repeat the flat background exactly: that noise is an alpha of 1 or 2.
+    result = drop_specks(extract_dual_plate_alpha(light, dark, alpha_cutoff=2), below=8)
     report = build_report(result, removed_blob_pixels=0)
     if report["verdict"] != "pass":
         raise GenerationError(f"plates gave no usable alpha: {'; '.join(report['problems'])}")
