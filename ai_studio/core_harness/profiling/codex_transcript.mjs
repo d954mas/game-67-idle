@@ -221,7 +221,7 @@ function tokenTelemetry(payload, measuredRecords) {
   };
 }
 
-function* transcriptLines(file) {
+export function* transcriptLines(file) {
   const descriptor = openSync(file, "r");
   try {
     const buffer = Buffer.alloc(64 * 1024);

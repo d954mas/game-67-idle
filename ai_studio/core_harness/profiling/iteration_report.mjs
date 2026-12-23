@@ -8,7 +8,7 @@
 // re-read on each later request, so a noisy command is charged again on every
 // turn that follows it.
 
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parseArgs, stringArg, numberArg } from "./profile_lib.mjs";
 import { parseSince } from "./agent_rollup.mjs";
-import { categoryFor, heaviestWork, parseCodexTranscript, programOf, readCodexSessionCwd } from "./codex_transcript.mjs";
+import { categoryFor, heaviestWork, parseCodexTranscript, programOf, readCodexSessionCwd, transcriptLines } from "./codex_transcript.mjs";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const MAX_TOOL_MS = 20 * 60 * 1000;
@@ -84,7 +84,7 @@ export function parseClaudeTranscript(file) {
   let turnTools = 0;
   let lastActivity = 0;
 
-  for (const rawLine of readFileSync(file, "utf8").split(/\r?\n/)) {
+  for (const [, rawLine] of transcriptLines(file)) {
     if (!rawLine.trim()) continue;
     let line;
     try { line = JSON.parse(rawLine); } catch { continue; }
