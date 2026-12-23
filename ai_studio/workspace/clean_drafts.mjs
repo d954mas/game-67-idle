@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Lists old drafts and builds of every game and feature workspace; deletes them with --apply.
+// Lists old drafts and builds of the Studio, every game and feature workspace; deletes them with --apply.
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -26,9 +26,10 @@ function subdirectories(path) {
 }
 
 export function draftRoots(studioRoot, base = defaultWorkspaceBase(studioRoot)) {
-  const roots = [...subdirectories(join(studioRoot, "games")), ...subdirectories(join(studioRoot, "games", "private"))]
+  const games = [...subdirectories(join(studioRoot, "games")), ...subdirectories(join(studioRoot, "games", "private"))]
     .filter((path) => existsSync(join(path, "game.json")))
     .map((path) => ({ path, label: basename(path), type: "game" }));
+  const roots = [{ path: studioRoot, label: "studio", type: "game" }, ...games];
   const active = join(base, ".feature-workspaces", "active");
   for (const name of existsSync(active) ? readdirSync(active).filter((file) => file.endsWith(".json")) : []) {
     const record = JSON.parse(readFileSync(join(active, name), "utf8"));
@@ -120,7 +121,7 @@ function parseArgs(argv) {
       if (!Number.isFinite(value) || value < 1) throw new Error(`${arg} takes a number of days, at least 1`);
       options.days[arg.slice(2, -5)] = value;
     } else if (["--only", "--base", "--root"].includes(arg) && args.length) options[arg.slice(2)] = args.shift();
-    else throw new Error("usage: clean_drafts.mjs [--only <game or workspace>] [--workspace-days 3] [--game-days 14] [--apply] [--json]");
+    else throw new Error("usage: clean_drafts.mjs [--only <studio, game or workspace>] [--workspace-days 3] [--game-days 14] [--apply] [--json]");
   }
   return options;
 }

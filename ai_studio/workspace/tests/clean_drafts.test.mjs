@@ -40,7 +40,8 @@ test("only untouched drafts nobody refers to are deleted", (t) => {
   write(game, "build/old/game.exe", 30);
   write(game, "assets/hero.glb", 30);
 
-  const [root] = draftRoots(studio, join(studio, "workspaces"));
+  const [own, root] = draftRoots(studio, join(studio, "workspaces"));
+  assert.deepEqual([own.path, root.path], [studio, game], "the Studio's own drafts are listed beside the games'");
   // Files made by this test were born today; their written age is what counts here.
   const later = Date.now() + 20 * DAY;
   assert.equal(planDrafts(root, { days: 14 }).entries.filter((entry) => !entry.kept).length, 0, "a file created today is not old, whatever its written time");

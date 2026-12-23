@@ -105,16 +105,16 @@ cherry-pick the probe onto it.
 Final `done` and archiving of a card happen after the merge, in the main game
 checkout.
 
-Drafts and old builds are what makes workspaces and games large. This lists them
+Drafts and old builds are what makes workspaces, games and the Studio large. This lists them
 and, with `--apply`, deletes the entries of `tmp/` and `build/` in which nothing
-changed for 3 days in a workspace or 14 days in a game:
+changed for 3 days in a workspace or 14 days in a game or the Studio itself:
 
 ```powershell
-node ai_studio/workspace/clean_drafts.mjs [--only <game or workspace>] [--workspace-days 3] [--game-days 14] [--apply]
+node ai_studio/workspace/clean_drafts.mjs [--only <studio, game or workspace>] [--workspace-days 3] [--game-days 14] [--apply]
 ```
 
 It keeps what Git tracks, what holds a link, a `tmp/` entry that a committed file
-of the game names, editable sources such as `.blend` or `.psd`, and a folder with a
+of the same repository names, editable sources such as `.blend` or `.psd`, and a folder with a
 `.keep` file. Deleting needs the lead's yes.
 
 An agent deletes its own fresh temporary files by name:

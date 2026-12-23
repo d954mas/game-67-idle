@@ -65,7 +65,7 @@ function check(path, { roots, scratchBase }) {
 }
 
 export function removeTemp(paths, { studioRoot, base = defaultWorkspaceBase(studioRoot), scratchBase = join(tmpdir(), "claude", "s") }) {
-  const roots = [studioRoot, ...draftRoots(studioRoot, base).map((root) => root.path)].map((path) => realpathSync.native(path));
+  const roots = draftRoots(studioRoot, base).map((root) => realpathSync.native(root.path));
   return paths.map((path) => {
     const full = resolve(path);
     if (!exists(full)) return { path, missing: true };
