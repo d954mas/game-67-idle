@@ -29,11 +29,11 @@ windows), do not extend that code: report it to the lead.
 
 ## Lead's rules
 
-- A new or reworked full screen (menu, settings, lobby, HUD layout, shop) is
-  designed by the lead in Claude Design. Prepare a brief from
-  [`references/screen-brief.md`](../../../.codex/skills/nt-game-ui-layout/references/screen-brief.md) plus game
-  screenshots on an Artifact page; build only after the lead sends the chosen
-  design. Small fixes inside an approved layout go straight to code.
+- Build screens yourself in the running game, new ones and prototypes too. The lead
+  alone decides when a screen goes through Claude Design: do not propose it or wait
+  for it. When the lead asks for it, prepare a brief from
+  [`references/screen-brief.md`](../../../.codex/skills/nt-game-ui-layout/references/screen-brief.md) plus game screenshots on
+  an Artifact page, and build after the lead sends the chosen design.
 - Read the game's own UI rules first (`design/knowledge/`, its window
   contract); some games add stricter ones (no scroll at all, icon-first tiles).
 - One composition scales across every size and orientation the game supports; a

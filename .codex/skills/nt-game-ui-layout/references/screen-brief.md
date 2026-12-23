@@ -1,7 +1,6 @@
 # Screen Brief
 
-Fill this in before a new or reworked screen goes to the lead for Claude
-Design. Attach screenshots of the current screen, adjacent screens and the
+Fill this in when the lead asks to take a screen through Claude Design. Attach screenshots of the current screen, adjacent screens and the
 clean scene with regions the UI must not cover. Unknown items stay marked
 unknown; do not invent mechanics or numbers.
 
