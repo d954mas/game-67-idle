@@ -9,7 +9,7 @@ or portal behavior.
 
 For local iteration, run `node tools/game.mjs native` and start the `game.exe` it
 names; `--devapi` builds the one automation drives, and
-`node tools/game.mjs shot` saves a picture of it. Build web for browser questions
+`node tools/game.mjs scenario` plays the scripts in `devapi/scenarios/`. Build web for browser questions
 and before a portal release.
 Use `node tools/game.mjs test --only <ctest-name>` for a changed native contract;
 this focused mode skips unrelated tooling suites. Ordinary `test` retains them.

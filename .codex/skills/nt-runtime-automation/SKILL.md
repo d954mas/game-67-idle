@@ -10,8 +10,9 @@ Drive a running game and collect evidence with the helpers in
 
 ## Launch
 
-One picture of one state needs no session: `node tools/game.mjs shot` in the game
-builds, launches, drives, captures and closes (`nt-game-iteration`).
+A path worth repeating is a scenario, not a session: `node tools/game.mjs scenario`
+(`ai_studio/runtime_automation/README.md`, "Scenarios"). Open a session to explore,
+to measure, or for several windows at once.
 
 Launch or reuse the game's native DevAPI build as its `README.md` says; use a web
 build only when the question is about the web. The default port is `17890`, and the

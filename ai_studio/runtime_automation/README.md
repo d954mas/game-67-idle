@@ -50,6 +50,44 @@ DevAPI screenshots use the engine's `capture.frame` and `capture.region`
 commands. Capture errors propagate to the caller. Use `capture_window.py`
 explicitly when the required evidence includes the operating-system window.
 
+## Scenarios
+
+A scenario is one Python file in the game's `devapi/scenarios/` that reaches a
+screen or a game moment and captures it:
+
+```python
+"""Settings opened from the title."""
+
+
+def run(game):
+    game.click("title/settings")
+    game.shot("settings")
+```
+
+`node tools/game.mjs scenario <name>` plays it (`scenario.py`). The runner owns the
+launch, empty saves, time, output folders and shutdown; the file holds only the
+steps. A name that starts with `_` is a helper module, not a scenario, and
+`ARGS = [...]` in a file passes flags to the game.
+
+| Step | Does |
+| --- | --- |
+| `game.do("save.load id=x")` or `game.do("save.load", id="x")` | any DevAPI command; returns its result |
+| `game.click(id)`, `game.wait_for(id)` | wait until the UI element is there, then click it or return it |
+| `game.wait(seconds)`, `game.frames(n)` | play on in game time |
+| `game.shot(name)` | one picture; fails on a flat frame |
+| `with game.video(name):` | an MP4 with the game's sound; needs `features/game-recording` |
+| `game.elements()` | names on the screen, to find an id |
+
+- Time moves only when the scenario asks, in fixed steps, so a slow PC gives the
+  same run. A long wait passes undrawn and costs almost nothing. Inside `video`
+  the game runs in real time and is not frame-exact.
+- Start close to the goal: a save or a state command beats clicking through menus.
+- Prove each arrival with `wait_for` or an `assert`; a click that did nothing
+  otherwise ends in a good picture of the wrong screen.
+- Loops with random content repeat only if the game seeds them.
+- Several windows, a browser, or a performance measurement stay scripts of their
+  own over `devapi_client.py`; the authored video catalog is described below.
+
 ## Fast web preview
 
 Use web preview for browser-specific work; ordinary gameplay iteration should

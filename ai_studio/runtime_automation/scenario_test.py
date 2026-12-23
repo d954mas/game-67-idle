@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Tests for the scenario runner (no live game required)."""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scenario  # noqa: E402
+from devapi_client import DevApiError  # noqa: E402
+from scenario import Scenario, load, parse_step, ui_lines, wait_for_first_screen  # noqa: E402
+
+
+class FakeGame:
+    """Counts stepped frames; its button appears after `loading` of them."""
+
+    def __init__(self, loading: int = 0) -> None:
+        self.loading = loading
+        self.stepped = 0
+        self.drawing = True
+        self.steps: list[tuple[int, bool]] = []
+        self.calls: list[str] = []
+
+    def result(self, method, params=None):
+        self.calls.append(method)
+        ready = self.stepped >= self.loading
+        if method == "time.step":
+            self.fast_forward(params["count"])
+        if method == "ui.tree":
+            if not ready:
+                raise DevApiError("ui.tree failed: ui: context has not rendered a frame yet")
+            return {"nodes": [{"visible": True, "id_string": "play"}]}
+        if method == "ui.element" and not ready:
+            raise DevApiError("ui.element: unknown or stale id")
+        if method == "frame.current":
+            return {"time": self.stepped / scenario.STEP_HZ}
+        return {}
+
+    def fast_forward(self, count):
+        self.stepped += count
+        self.steps.append((count, self.drawing))
+
+    @contextmanager
+    def rendering_off(self):
+        self.drawing = False
+        yield self
+        self.drawing = True
+
+    def endpoint_methods(self):
+        return {"ping"}
+
+
+class ScenarioTest(unittest.TestCase):
+    def test_steps_take_pairs_or_json(self):
+        self.assertEqual(parse_step("ui.click id=title/new hold=2"), ("ui.click", {"id": "title/new", "hold": 2}))
+        self.assertEqual(parse_step('time.step {"count": 3}'), ("time.step", {"count": 3}))
+        self.assertEqual(parse_step("ping"), ("ping", {}))
+        with self.assertRaises(ValueError):
+            parse_step("ui.click title/new")
+
+    def test_tree_keeps_only_elements_a_reader_can_name(self):
+        node = {"visible": True, "enabled": True, "shown": {"x": 1.6, "y": 2, "w": 3, "h": 4}}
+        lines = ui_lines({"nodes": [
+            {**node, "id": 1, "id_string": "title/new"}, {**node, "id": 2}, {**node, "id": 3, "id_string": "Clay__X"},
+            {**node, "id": 4, "id_string": "hidden", "visible": False}, {**node, "id": 5, "text": "Play", "enabled": False}]})
+        self.assertEqual(lines, ["  [2,2,3,4] title/new", "  [2,2,3,4] disabled  'Play'"])
+
+    def test_a_long_wait_draws_only_its_ends(self):
+        game = FakeGame()
+        Scenario(game, Path(".")).wait(10)
+        self.assertEqual(game.stepped, 600)
+        self.assertEqual([drawn for _, drawn in game.steps], [True, False, True])
+        self.assertEqual(sum(count for count, drawn in game.steps if drawn), scenario.INPUT_FRAMES + scenario.DRAWN_FRAMES)
+
+    def test_every_scenario_starts_at_the_same_game_time(self):
+        for loading in (1, 40):
+            game = FakeGame(loading)
+            wait_for_first_screen(game)
+            self.assertEqual(game.stepped, scenario.START_SECONDS * scenario.STEP_HZ)
+
+    def test_click_waits_for_the_element(self):
+        game = FakeGame(loading=20)
+        Scenario(game, Path(".")).click("play")
+        self.assertGreaterEqual(game.stepped, 20)
+        self.assertEqual(game.calls.count("ui.click"), 1)
+
+    def test_a_missing_element_fails_with_what_is_on_screen(self):
+        game = FakeGame()
+        with mock.patch.object(scenario, "LOAD_TIMEOUT", -1), \
+                mock.patch.object(Scenario, "do", side_effect=[DevApiError("unknown id"), {"nodes": [{"visible": True, "id_string": "play"}]}]), \
+                self.assertRaisesRegex(DevApiError, "(?s)'shop' did not appear.*play"):
+            Scenario(game, Path(".")).wait_for("shop")
+
+    def test_video_names_the_missing_feature(self):
+        with self.assertRaisesRegex(DevApiError, "features/game-recording"), Scenario(FakeGame(), Path(".")).video("clip"):
+            pass
+
+    def test_a_scenario_needs_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "empty.py"
+            path.write_text("", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "no run"):
+                load(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

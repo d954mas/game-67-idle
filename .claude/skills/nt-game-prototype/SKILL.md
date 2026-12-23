@@ -53,7 +53,7 @@ differs, and install the modules below from the start.
 1. First frame: real meshes, shadows, grading and a `ui-kit` HUD, or a cheap fake
    shot, before content tables and secondary menus.
 2. One short playable loop of this game, with sound and feedback, before more content.
-3. Everyday edits and checks: `nt-game-iteration`.
+3. Everyday edits and checks: `AGENTS.md`, "Fast Iteration".
 
 ## Before showing it
 

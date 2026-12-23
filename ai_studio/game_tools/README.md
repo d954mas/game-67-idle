@@ -30,9 +30,10 @@ sit in, so loading the CLI from the same checkout adds no new coupling.
   Before packaging, `verify` runs every test twice: in the debug tree, then in
   `build/native-release-tests`, for bugs only full optimization shows. `test --release`
   repeats the second run alone.
-  `shot` builds the PC DevAPI game, starts it on a free port with empty saves,
-  runs its `--do` commands and saves one frame under `build/shots`; the player's
-  own saves are never read or written (`runtime_automation/shot.py`).
+  `scenario <name>... | <file.py>... | --all` builds the PC DevAPI game and plays
+  the scripts of its `devapi/scenarios/`, each in a fresh game with empty saves;
+  pictures and video go to `build/scenarios/<name>/`, all pictures of a run to
+  `build/scenarios/sheet.png` (`../runtime_automation/README.md`, "Scenarios").
   `clean` removes build variants and keeps `build/native-debug`; `clean --all`
   removes the whole `build/`.
 - `build_web.mjs`: the web build plan and runtime build fingerprint.

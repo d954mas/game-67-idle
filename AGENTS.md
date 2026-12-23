@@ -31,6 +31,17 @@ before presenting the draft as ready or publishing it.
 Develop on the PC build: `node tools/game.mjs native --devapi` builds it. Use web
 and Chrome only for a browser question or before a portal release.
 
+Reach a screen or a game moment with a scenario: one script per path in the game's
+`devapi/scenarios/`, any DevAPI commands plus screenshots and video. Look there
+before writing one, extend what fits, and add a new file when the path will be
+needed again; a one-off probe stays in `tmp/` and is deleted.
+`node tools/game.mjs scenario <name>` builds the PC game and plays it from empty
+saves; without a name it lists them. Open the pictures: a passing run proves the
+steps, not the look. Play the ones your change touches, and `--all` before a
+release. How to write one: `ai_studio/runtime_automation/README.md#scenarios`.
+
+`node tools/game.mjs test --only <ctest-name>` runs one test while you edit.
+
 Fast local feedback is a priority. Use incremental builds, local preview and
 the smallest relevant test selection while editing. Run owner checks when the
 change is ready; reserve complete Studio and release proof for their CI/release
@@ -291,8 +302,7 @@ the knowledge belongs in `games/<game-id>/design/knowledge/` or the owning
 - Templates, games, and features: `templates/README.md`, `games/README.md`,
   and `features/README.md`.
 - Fast high-quality prototyping & reuse rules:
-  `.codex/skills/nt-game-prototype/SKILL.md` (and `nt-game-iteration` for
-  ongoing edits).
+  `.codex/skills/nt-game-prototype/SKILL.md`.
 - Shared reusable game-development knowledge: `ai_studio/game_design/knowledge_base/README.md`.
 - Game-specific design knowledge and GDDs:
   `games/<game-id>/design/README.md`.

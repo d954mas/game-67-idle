@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Play a game's scenario scripts: any DevAPI commands, screenshots and video in one repeatable run."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+try:
+    from .devapi_client import DevApiError, running_game
+except ImportError:
+    from devapi_client import DevApiError, running_game  # type: ignore[no-redef]
+
+LOAD_TIMEOUT = 30.0
+# Game time every scenario starts at, so a looping background is in the same phase each run.
+START_SECONDS = 5.0
+STEP_HZ = 60
+# The UI lives only in drawn frames: a wait starts with enough of them for a click
+# or key sent before it to land, and ends with enough for a window to open.
+INPUT_FRAMES = 10
+DRAWN_FRAMES = 30
+
+
+def parse_step(text: str) -> tuple[str, dict[str, Any]]:
+    """`method`, `method {"json": 1}` or `method key=value ...`; values are JSON when they parse as it."""
+    method, _, rest = text.strip().partition(" ")
+    rest = rest.strip()
+    if not method:
+        raise ValueError("a step needs a command")
+    if rest.startswith("{"):
+        return method, json.loads(rest)
+    params: dict[str, Any] = {}
+    for pair in rest.split():
+        key, separator, value = pair.partition("=")
+        if not key or not separator:
+            raise ValueError(f"{text!r}: expected key=value, got {pair!r}")
+        try:
+            params[key] = json.loads(value)
+        except json.JSONDecodeError:
+            params[key] = value
+    return method, params
+
+
+def ui_lines(tree: dict[str, Any]) -> list[str]:
+    """One line per element with a name or a text; the raw tree runs to tens of kilobytes."""
+    lines = []
+    for node in tree.get("nodes", []):
+        name = node.get("id_string") or node.get("label") or ""
+        text = node.get("text") or ""
+        if not node.get("visible") or not (name or text) or name.startswith("Clay__"):
+            continue
+        box = node.get("shown") or node.get("bounds") or {}
+        place = ",".join(str(round(box.get(key, 0))) for key in ("x", "y", "w", "h"))
+        off = "" if node.get("enabled", True) else " disabled"
+        lines.append(f"  [{place}]{off} {name}{f' {text!r}' if text else ''}")
+    return lines
+
+
+def frame_is_flat(path: str) -> bool:
+    from PIL import Image
+
+    with Image.open(path) as image:
+        return all(high - low < 8 for low, high in image.convert("RGB").getextrema())
+
+
+def advance(client: Any, count: int) -> None:
+    skipped = count - INPUT_FRAMES - DRAWN_FRAMES
+    if skipped > 0:
+        client.fast_forward(INPUT_FRAMES)
+        with client.rendering_off():
+            client.fast_forward(skipped)
+        count = DRAWN_FRAMES
+    client.fast_forward(count)
+
+
+class Scenario:
+    """What a scenario's `run(game)` drives. Time stands still between its calls, so a slow PC changes nothing."""
+
+    def __init__(self, client: Any, out: Path):
+        self.client = client
+        self.out = out
+        self.shots: list[Path] = []
+        self.recording = False
+
+    def do(self, command: str, **params: Any) -> Any:
+        """Any DevAPI command: do("save.new_game"), do("ui.click id=title/new") or do("ui.click", id="title/new")."""
+        method, parsed = parse_step(command)
+        return self.client.result(method, {**parsed, **params})
+
+    def wait(self, seconds: float) -> None:
+        """Let the game play for this much game time; a long wait passes undrawn, in an instant."""
+        if self.recording:
+            self.do("time.wait", seconds=seconds)
+        else:
+            self.frames(round(seconds * STEP_HZ))
+
+    def frames(self, count: int) -> None:
+        if self.recording:
+            self.client.wait_frames(count)
+        else:
+            advance(self.client, count)
+
+    def wait_for(self, element: str) -> dict[str, Any]:
+        """Play on until the UI element is on screen and enabled."""
+        deadline = time.monotonic() + LOAD_TIMEOUT
+        while True:
+            try:
+                node = self.do("ui.element", id=element)
+                if node.get("visible", True) and node.get("enabled", True):
+                    return node
+                reason = "it is hidden or disabled"
+            except DevApiError as error:
+                reason = str(error)
+            if time.monotonic() > deadline:
+                raise DevApiError(f"{element!r} did not appear: {reason}\n" + "\n".join(self.elements()))
+            self.frames(5)
+
+    def click(self, element: str, settle: float = 0.5) -> None:
+        """Wait for the element, click it and let the screen settle."""
+        self.wait_for(element)
+        self.do("ui.click", id=element)
+        self.wait(settle)
+
+    def elements(self) -> list[str]:
+        try:
+            return ui_lines(self.do("ui.tree"))
+        except DevApiError as error:
+            return [str(error)]
+
+    def shot(self, name: str) -> Path:
+        path = Path(self.client.capture_framebuffer(output=str(self.out / f"{name}.png")))
+        if frame_is_flat(str(path)):
+            raise DevApiError(f"shot {name!r} is one flat color: {path}")
+        self.shots.append(path)
+        return path
+
+    @contextmanager
+    def video(self, name: str, fps: int = 60):
+        """Record what happens inside the block, with the game's sound; it plays in real time.
+
+        Needs `features/game-recording` in the game.
+        """
+        if "game.record.start" not in self.client.endpoint_methods():
+            raise DevApiError("this game has no video recorder; install features/game-recording")
+        from capture_game import validate_native_record_receipt
+
+        path = self.out / f"{name}.mp4"
+        self.do("time.set_mode", mode="run")
+        self.do("time.set_fps", fps=fps)
+        self.recording = True
+        try:
+            # The recorder refuses to start until some input has unlocked the sound.
+            self.do("input.key", key="W", hold=2)
+            self.frames(3)
+            self.do("game.record.start", name=str(path), fps=fps)
+            try:
+                yield path
+            finally:
+                receipt = self.do("game.record.stop")
+            validate_native_record_receipt(receipt, fps=fps)
+            print(f"  video: {path}")
+        finally:
+            self.recording = False
+            self.do("time.set_mode", mode="manual")
+            self.do("time.set_fps", fps=0)
+
+
+def load(path: Path) -> Any:
+    # The game's folder must not fill with bytecode caches.
+    sys.dont_write_bytecode = True
+    # Scenarios of one game share helpers from a module beside them.
+    sys.path.insert(0, str(path.resolve().parent))
+    spec = importlib.util.spec_from_file_location(f"scenario_{path.stem}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if not callable(getattr(module, "run", None)):
+        raise ValueError(f"{path} has no run(game)")
+    return module
+
+
+def wait_for_first_screen(client: Any) -> None:
+    """Load in fixed steps, then play up to START_SECONDS: how long loading took must not show."""
+    client.result("time.set_mode", {"mode": "manual"})
+    # Stepped time needs no 60 Hz cap: frames follow each other as fast as they draw.
+    client.result("time.set_fps", {"fps": 0})
+    deadline = time.monotonic() + LOAD_TIMEOUT
+    while True:
+        client.result("time.step", {"count": 1})
+        try:
+            if client.result("ui.tree").get("nodes"):
+                break
+        except DevApiError as error:
+            if "not rendered a frame yet" not in str(error):
+                raise
+        if time.monotonic() > deadline:
+            raise DevApiError("the game showed no screen")
+    left = START_SECONDS - client.result("frame.current")["time"]
+    advance(client, max(0, round(left * STEP_HZ)))
+
+
+def play(path: Path, exe: Path, out: Path) -> list[Path]:
+    module = load(path)
+    out.mkdir(parents=True, exist_ok=True)
+    for old in [*out.glob("*.png"), *out.glob("*.mp4")]:
+        old.unlink()
+    # Every game keeps its saves under these roots: an empty one gives a fresh
+    # game each time and leaves the player's saves alone.
+    with tempfile.TemporaryDirectory(prefix="game-scenario-", ignore_cleanup_errors=True) as profile:
+        roots = {name: profile for name in ("LOCALAPPDATA", "APPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME")}
+        with running_game(exe=str(exe), cwd=str(exe.parent), fresh_state=False, autosave_enabled=True,
+                          extra_args=list(getattr(module, "ARGS", [])), env_overrides=roots,
+                          startup_timeout=LOAD_TIMEOUT) as client:
+            # The player's mouse and keyboard must not steer the run.
+            client.result("input.set_player_enabled", {"enabled": False})
+            wait_for_first_screen(client)
+            game = Scenario(client, out)
+            module.run(game)
+            # Nothing in the throwaway profile is worth an orderly shutdown.
+            client.process.kill()
+            client.process.wait()
+            return game.shots
+
+
+def contact_sheet(shots: list[Path], out: Path, columns: int = 3, width: int = 640) -> Path:
+    from PIL import Image, ImageDraw
+
+    tiles = []
+    for path in shots:
+        with Image.open(path) as image:
+            tiles.append(image.convert("RGB").resize((width, round(width * image.height / image.width))))
+    columns = min(columns, len(tiles))
+    label = 18
+    row = max(tile.height for tile in tiles) + label
+    sheet = Image.new("RGB", (columns * width, row * -(-len(tiles) // columns)))
+    draw = ImageDraw.Draw(sheet)
+    for index, (path, tile) in enumerate(zip(shots, tiles)):
+        x, y = index % columns * width, index // columns * row
+        draw.text((x + 4, y + 3), f"{path.parent.name}/{path.stem}", fill="white")
+        sheet.paste(tile, (x, y + label))
+    sheet.save(out)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("scenarios", type=Path, nargs="+")
+    args = parser.parse_args(argv)
+    out = args.out.resolve()
+    shots: list[Path] = []
+    failed = 0
+    for path in args.scenarios:
+        started = time.monotonic()
+        try:
+            taken = play(path, args.exe, out / path.stem)
+        # A broken script must not hide how the other scenarios went.
+        except Exception as error:
+            failed += 1
+            print(f"FAIL {path.stem}: {type(error).__name__}: {error}")
+            continue
+        shots += taken
+        print(f"ok   {path.stem}: {len(taken)} shots in {time.monotonic() - started:.1f}s, {out / path.stem}")
+    if len(shots) > 1:
+        print(f"sheet: {contact_sheet(shots, out / 'sheet.png')}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    raise SystemExit(main())
