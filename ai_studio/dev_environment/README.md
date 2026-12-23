@@ -30,7 +30,7 @@ node ai_studio/dev_environment/python_setup.mjs --base-python "C:\Path\To\Python
 ```
 
 Normal commands use only `.venv` after bootstrap. ComfyUI embedded Python,
-CorridorKey, VitMatte, MatAnyone, Blender, and SDK-owned interpreters are
+CorridorKey, Blender, and SDK-owned interpreters are
 explicit specialist environments, never fallback candidates.
 
 This module owns generated local IDE wiring, not game/template creation and not

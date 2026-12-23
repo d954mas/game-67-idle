@@ -36,7 +36,7 @@ score alone proves nothing. When the result is unclear, ask the lead.
 ## The style lock
 
 The lock owns only what must repeat exactly: prompt inputs, accepted owned exemplars,
-background preparation, asset dimensions and technical-gate thresholds. Do not copy the
+background preparation and asset dimensions. Do not copy the
 contract into it.
 
 `draft` is exploration state. `accepted` means the lead has chosen one shared
@@ -52,17 +52,11 @@ the accepted asset.
 - 2-12 unique colors and an explicit transparent or magenta/green chroma rule.
 - 2-3 owned exemplar images covering both `world` and `gui`: files under the
   game's `design/` or `assets/`, with `canvas_ref` set to `null`.
-- Fixed generation size and complete deterministic gate thresholds. Chroma
-  locks require spill/halo ratios; native-transparent locks use `null` for
-  those two color-key metrics.
+- Fixed generation size.
 - `model_checkpoint` stays `null`.
 
 Locks accepted before the Canvas editor was retired keep their `canvas://` refs
 and stay valid. They name projects on the lead's synchronized disk;
 `canvas_names.tsv` beside `canvas_projects/` there maps image names to files.
 
-The formulas behind `technical_gate` are in the
-[post-cutout quality gate](../tools/image/quality_gate/README.md). Accept a
-game's values only after its real broken and clean art separates; the committed
-example is not universal tuning. Style acceptance is the lead's decision against
-the exemplars, never an automatic gate.
+Style acceptance is the lead's decision against the exemplars, never an automatic gate.

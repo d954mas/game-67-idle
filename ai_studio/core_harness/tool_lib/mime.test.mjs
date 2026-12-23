@@ -15,10 +15,7 @@ test("mimeType falls back to binary for unknown extensions", () => {
   assert.equal(mimeType("weird.xyz", "text/plain"), "text/plain");
 });
 
-test("overlapping extensions both servers used map identically (no conflict)", () => {
-  // These extensions appeared in BOTH serve_tunnel and serve_gallery before the
-  // merge; the shared map must keep their (identical) types so neither server
-  // changes behaviour for them.
+test("common extensions keep their types", () => {
   for (const [ext, type] of Object.entries({
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript",

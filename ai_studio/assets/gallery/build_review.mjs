@@ -114,7 +114,6 @@ async function discoverGameAssets({ base, repo }) {
 const GLB_EXT = [".glb", ".gltf"];
 const IMG_EXT = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
 
-const relPosix = (root, abs) => relative(root, abs).replace(/\\/g, "/");
 
 function isInside(root, file) {
   const rel = relative(root, file);
@@ -131,11 +130,8 @@ function resolveScanRoot(repo, scanPath = "") {
   return root;
 }
 
-// Build display cards + their media URLs. Default: COPY media into <mediaDir>
-// (self-contained, tunnel-safe). ref mode: REFERENCE library files in place via
-// a `lib/` prefix (a 2-root server maps it) - for huge libraries where copying
-// every .glb would be hundreds of MB.
-async function buildLibraryCards(records, { mediaDir, ref = false, libRoot = "" }) {
+// Media is copied into <mediaDir>, so the page is self-contained and opens through a tunnel.
+async function buildLibraryCards(records, { mediaDir }) {
   const cards = [];
   for (const r of records) {
     const card = {
@@ -145,12 +141,13 @@ async function buildLibraryCards(records, { mediaDir, ref = false, libRoot = "" 
       sourceId: r.source_id || "", genre: [], style: [], thumb: "", model: "",
     };
     if (r.preview && existsSync(r.preview)) {
-      if (ref) card.thumb = `lib/${relPosix(libRoot, r.preview)}`;
-      else { const dst = `${safeName(r.asset_id)}.png`; try { await cp(r.preview, join(mediaDir, dst)); card.thumb = `media/${dst}`; } catch { /* skip */ } }
+      const dst = `${safeName(r.asset_id)}.png`;
+      try { await cp(r.preview, join(mediaDir, dst)); card.thumb = `media/${dst}`; } catch { /* skip */ }
     }
     if (r.kind === "model" && r.modelPath && existsSync(r.modelPath)) {
-      if (ref) card.model = `lib/${relPosix(libRoot, r.modelPath)}`;
-      else { const dst = `${safeName(r.asset_id)}.glb`; await cp(r.modelPath, join(mediaDir, dst)); card.model = `media/${dst}`; }
+      const dst = `${safeName(r.asset_id)}.glb`;
+      await cp(r.modelPath, join(mediaDir, dst));
+      card.model = `media/${dst}`;
     }
     cards.push(card);
   }
@@ -228,10 +225,9 @@ function renderHtml({ mode, title, cards = [], packs = [] }) {
 }
 
 function parseArgs(argv) {
-  const a = { mode: "library", game: "", base: "clean-seed", library: defaultLibrarySourceRoot(process.cwd()), repo: process.cwd(), out: "tmp/asset-review", path: "", ref: false };
+  const a = { mode: "library", game: "", base: "clean-seed", library: defaultLibrarySourceRoot(process.cwd()), repo: process.cwd(), out: "tmp/asset-review", path: "" };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--ref") { a.ref = true; continue; } // reference library files in place (no media copy) - for huge libraries
     const next = argv[i + 1];
     if (next === undefined || next.startsWith("--")) throw new Error(`missing value for ${arg}`);
     i += 1;
@@ -272,8 +268,7 @@ async function main(argv = process.argv.slice(2)) {
     await writeFile(join(outDir, "review-manifest.json"), JSON.stringify({ game: a.game, base: "scan", root, generated: new Date().toISOString(), assets }, null, 2), "utf8");
   } else {
     const { records, packs: packMeta } = await scanPackManifestSource(a.library);
-    const libRootEarly = resolve(a.library);
-    cards = await buildLibraryCards(records, { mediaDir, ref: a.ref, libRoot: libRootEarly });
+    cards = await buildLibraryCards(records, { mediaDir });
     const pm = new Map(packMeta.map((p) => [p.pack, p]));
     for (const c of cards) { const p = pm.get(c.pack); c.genre = p ? p.genre : []; c.style = p ? p.style : []; }
     const libRoot = resolve(a.library);
@@ -292,8 +287,9 @@ async function main(argv = process.argv.slice(2)) {
       candidates.push(join(libRoot, "previews", p.pack, "cover.png"));
       for (const src of candidates) {
         if (existsSync(src)) {
-          if (a.ref) coverImg = `lib/${relPosix(libRoot, src)}`;
-          else { const dst = `pack__${safeName(p.pack)}.png`; await cp(src, join(mediaDir, dst)); coverImg = `media/${dst}`; }
+          const dst = `pack__${safeName(p.pack)}.png`;
+          await cp(src, join(mediaDir, dst));
+          coverImg = `media/${dst}`;
           break;
         }
       }

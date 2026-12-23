@@ -69,7 +69,6 @@ endpoint as the shared library.
 node ai_studio/assets/gallery/build_review.mjs --mode library
 node ai_studio/assets/gallery/build_review.mjs --mode review --game <id> --base <git-ref>
 node ai_studio/assets/gallery/build_review.mjs --mode scan --path <asset-dir>
-node ai_studio/assets/gallery/serve_gallery.mjs --gallery tmp/lib-gallery --lib <library-root> --port 8910
 node ai_studio/assets/previews/render_library_previews.mjs --pack <pack>
 ```
 
@@ -97,12 +96,9 @@ node ai_studio/assets/gallery/pull.mjs --ids <asset-ids> --to <game>/assets
 - `../sources/ops.mjs` and `../../workspace/games.mjs` expose those sources to
   the gallery and CLI commands.
 - `viewer.js` and `viewer.css` are surface implementation details.
-- `serve_gallery.mjs` is kept because library mode can reference a large
-  external asset library through `/lib/` instead of copying every model.
 - `promote.mjs` moves selected project assets into Pack Manifest storage.
 - `pull.mjs` copies selected shared-library assets into a game-local asset tree.
-- `record_gallery.mjs` captures a browser session of the gallery.
 
 The broader intake, conversion, and validators are separate asset modules. The
-raster image tools (region detection, slicing, alpha) live in
+raster image tools live in
 `../tools/image/`.

@@ -1,11 +1,10 @@
-# Frames to a spritesheet
+# Frames with the background cut out
 
-Turns a folder of PNG frames into a flipbook: `matte` cuts the background, `sheet` packs
-the result. Where the frames come from is up to you.
+`matte` cuts the background from a folder of PNG frames. Where the frames come from is up
+to you; pack the result into a sheet with a few lines of Pillow, one frame size per cell.
 
 ```
 node ai_studio/assets/tools/video/matte/matte.mjs --frames <dir> --out <run>/matte --tool corridorkey
-node ai_studio/dev_environment/python_run.mjs ai_studio/assets/tools/video/sheet/pack_sheet.py --run-dir <run>
 ```
 
 - `--tool corridorkey` (the default) keeps glow and other soft edges on a green or blue
@@ -18,4 +17,4 @@ gitignored `ai_studio/studio.config.local.json`; `CORRIDOR_KEY_ROOT` wins over i
 CorridorKey is CC-BY-NC-SA-4.0: its README allows processing images for commercial
 projects and forbids reselling the tool or a paid inference API.
 
-Options, provenance and tests: [matte](matte/README.md), [sheet](sheet/README.md).
+Options, provenance and tests: [matte](matte/README.md).

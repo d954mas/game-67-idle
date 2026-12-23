@@ -10,9 +10,8 @@ Two cutout paths, disjoint problems:
     plate pair (generate.py --cut plates) instead.
 
 Beyond these two there are explicit-only neural alpha tools this router never
-emits: corridorkey (glow on a green/magenta key, first choice),
-vitmatte (thin detail / fur / mesh on a key), and birefnet (arbitrary background,
-NO key). See README.md "Что и когда" for the full routing table. Those do not affect
+emits: corridorkey (glow on a green/magenta key) and birefnet (arbitrary background, NO key). See README.md
+"Which method" for the full routing table. Those do not affect
 the key_matte-vs-dual_plate discriminator below.
 
 This module decides which, FROM THE SINGLE FLAT-KEY SOURCE, so the choice can be

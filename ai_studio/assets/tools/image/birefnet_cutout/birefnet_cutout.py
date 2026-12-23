@@ -5,7 +5,7 @@ runtime bridge to the BiRefNet-general checkpoint.
 
 Niche (see tmp/alpha_bench/final/metrics_table.md): this is the
 only path here that works from a single arbitrary-background photo with no
-key plate and no aligned pair. It LOSES to CorridorKey/ViTMatte on soft glow
+key plate and no aligned pair. It LOSES to CorridorKey and plate pairs on soft glow
 and thin/fur detail (see ``../route/`` and ``../alpha_dualplate/`` for those),
 and is markedly weak on flat monochrome line-art over a busy background (the
 char2_busy fixture: alpha-MAE 9.92 vs isnet's 3.95 on the same fixture) --
@@ -74,7 +74,7 @@ def _require_rembg() -> Any:
     ~930MB birefnet-general checkpoint over HTTPS, and this studio box sits
     behind an Avast TLS-MITM proxy that certifi does not trust -- without the
     OS trust store the first-run download dies with a raw certificate-verify
-    error (same pattern as vitmatte_matte.py). A warm
+    error. A warm
     ``~/.u2net`` cache masks this, which is exactly why it must not be relied
     on. truststore is a pinned hard dep -- missing means the venv is stale."""
     try:

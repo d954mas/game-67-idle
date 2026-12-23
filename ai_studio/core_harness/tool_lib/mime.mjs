@@ -1,8 +1,6 @@
-// Single source for the static-file MIME types used by the local dev servers
-// (serve_tunnel.mjs, gallery/serve_gallery.mjs). Just the extension->type
+// Single source for the static-file MIME types used by the local dev servers. Just the extension->type
 // map + a lookup - each server keeps its own routing/security/tunnel logic.
-// A shared superset is safe: every overlapping extension maps identically, and
-// both servers fall back to application/octet-stream for unknown types.
+// Servers fall back to application/octet-stream for unknown types.
 import { extname } from "node:path";
 
 export const MIME_TYPES = {

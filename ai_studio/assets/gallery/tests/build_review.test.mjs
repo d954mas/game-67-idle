@@ -64,7 +64,6 @@ test("parseArgs covers gallery builder CLI contract", () => {
     "--repo", "C:/repo",
     "--out", "tmp/out",
     "--path", "demo/assets",
-    "--ref",
   ]);
 
   assert.equal(args.mode, "scan");
@@ -74,7 +73,6 @@ test("parseArgs covers gallery builder CLI contract", () => {
   assert.equal(args.repo, "C:/repo");
   assert.equal(args.out, "tmp/out");
   assert.equal(args.path, "demo/assets");
-  assert.equal(args.ref, true);
 
   assert.throws(() => parseArgs(["--mode"]), /missing value/);
   assert.throws(() => parseArgs(["--bad", "x"]), /unknown option/);

@@ -10,8 +10,8 @@ full hygiene pipeline like `../alpha_matte/`.
 
 ## Explicit weaknesses (do not use this where these apply)
 
-- Soft glow and thin detail: loses to CorridorKey and ViTMatte (alpha error 13.72 and
-  5.58 against ViTMatte's 1.26 and 0.63 on the glow and fur test images).
+- Soft glow and thin detail: alpha error 13.72 on the glow test image and 5.58 on fur; use
+  CorridorKey or a plate pair.
 - Flat monochrome line art over a busy background: alpha error 9.92 against 3.95 for
   isnet. The model learned from photographic objects, not vector art.
 - Its win is opaque art on a busy background: alpha error 0.62, edge error 5.8.

@@ -17,12 +17,12 @@ The lead approved this table from a side-by-side test. Take the first row that f
 | Case | Method | Cost / venv | Notes |
 | --- | --- | --- | --- |
 | Hard edge on a flat key | `key_matte` (`../alpha_matte/`) | ~0.3s CPU, shared venv | Crisp opaque sprites; exact color. Also the DEFAULT for FLAT magenta. |
-| Glow / soft bloom on a key | **`corridorkey` FIRST** (`../corridorkey/`), `vitmatte` second | ~15s GPU / ~1-3s GPU | The lead preferred CorridorKey by eye: it removes the key tint. A wide glow on magenta keeps a pink ring: generate it again with plates. ViTMatte has the better raw alpha but leaves more tint. |
-| Thin detail (spider-web / mesh / fur / hair) on a key | `vitmatte` + despill (`../vitmatte_matte/`) | ~1-3s GPU, OWN venv | ~2x more accurate than CorridorKey on strand-level structure. Green/magenta key. |
-| Arbitrary / unknown background, NO key | `birefnet` (`../birefnet_cutout/`) | ~10-30s CPU, shared venv | MIT; weak on flat line-art (SOD training distribution is photographic). |
+| Glow / soft bloom on a key | **`corridorkey` FIRST** (`../corridorkey/`) | ~15s GPU | The lead preferred CorridorKey by eye: it removes the key tint. A wide glow on magenta keeps a pink ring: generate it again with plates. |
+| Thin detail (spider-web / mesh / fur / hair) | **dual-plate** (`../alpha_dualplate/`) | 2 generations | One flat plate loses the strands. The pair re-generates the art. |
+| Arbitrary / unknown background, NO key | `birefnet` (`../birefnet_cutout/`) | ~7-9s CPU, shared venv | MIT; weak on flat line-art (SOD training distribution is photographic). |
 | Translucent uniform interior (ghost / glass) | **dual-plate ONLY** (`../alpha_dualplate/`) | 2 generations at the GENERATION stage | Fractional alpha is unrecoverable from one plate — needs a white+black pair; this CHANGES the art (re-generation), not a post cut. |
 
-`corridorkey`, `vitmatte` and `birefnet` are separate commands: the router itself only
+`corridorkey` and `birefnet` are separate commands: the router itself only
 answers `key_matte` or `dual_plate`.
 
 ## Entry
