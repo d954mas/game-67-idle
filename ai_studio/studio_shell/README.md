@@ -71,5 +71,6 @@ Current hosted surfaces:
 - `/architecture_map/` -> Architecture Map surface.
 - `/taskboard/` -> Taskboard surface.
 - `/asset_viewer/` -> Asset Viewer launcher.
+- `/game/<game-id>` -> the [page of one game](../game_page/README.md).
 - `/items` -> 302 redirect (query string preserved) to the Items Viewer surface
   (`ai_studio/assets/items_viewer/site/items.html`), owned by `assets/items_viewer/`.

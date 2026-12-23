@@ -37,14 +37,10 @@ starts with `type`, `title`, `description` and `tags` in its frontmatter.
 - [Как довести проект до инвестора](sources/indie_investor_pitch_2026-11-30.md) — конспект лекции о трекшне, команде, бюджете и рисках инди-проекта.
 - [Game Caster: AI-Powered Game Marketing](sources/game_caster_ai_marketing_2026-11-05.md) —
   все 28 слайдов, ограничения статистики и уточнения по документации Valve.
-- [Короткий ролик с ярким моментом игры](sources/short_gameplay_hook_clips_2026-11-03.md) —
-  переданный пользователем совет: один отличительный момент и проверка реакции.
 - [Reddit: сообщества для обсуждения маркетинга](sources/reddit_marketing_communities_2026-11-03.md) —
   первичные правила для аналитики, обратной связи и саморекламы.
-- [How To Market A Game — блог Chris Zukowski](sources/how_to_market_a_game.md) —
-  архив, стартовая подборка, связь с книгой и границы применения советов.
 - [Chris Zukowski: 60 marketing mistakes](sources/chris_zukowski_60_marketing_mistakes_2026-11-03.md) —
-  all 60 topics with PDF pages and corrections against current Steam rules.
+  all 60 topics with PDF pages, corrections against current Steam rules, and his blog.
 - [Steam calendar and Next Fest](sources/steam_calendar_next_fest_2026-11-02.md) —
   release-date rules, spring 2027 dates, and evidence about post-festival crowding.
 - [Pitch Deck Template — Mark Shumarov](sources/pitch_deck_miro_mark_shumarov_2026-11-02.md) —

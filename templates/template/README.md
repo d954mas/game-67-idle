@@ -28,29 +28,23 @@ Recording needs an audio device, so the starter keeps
 
 ## Lifecycle
 
-The web shell exposes effective safe-area insets to UI Kit through
-`window.__gameSafeAreaInsets()`. Phone-sized screens with a coarse primary
-pointer reserve at least 32 CSS pixels at the top in portrait and at both sides
-in landscape. Larger browser insets win; they are never added to this minimum.
-Desktop and larger touch screens use the browser values unchanged. Screen
-orientation takes precedence over viewport aspect ratio so an opened keyboard
-does not rotate the protected edges. This minimum is a defensive layout margin,
-not a measurement of the physical cutout. Keep the world canvas full-screen and
-use the effective insets for UI placement and hit regions.
-
-`init -> update -> update_root -> react -> record -> draw_world -> draw_ui -> shutdown`
-
 `World` holds runtime state. Persistent state is declared in
-`state/game_state.schema.json` and is registered through the save lifecycle in
-`src/shell/shell_boot.c` and loaded in `src/shell/shell_tick.c`.
+`state/game_state.schema.json`, registered in `src/shell/shell_boot.c` and loaded in
+`src/shell/shell_tick.c`. The order of the feature phases and the other code rules:
+[CONVENTIONS.md](CONVENTIONS.md).
+
+## Safe area
+
+The web shell gives UI Kit the safe-area insets through
+`window.__gameSafeAreaInsets()`. A phone reserves at least 32 CSS pixels at the top in
+portrait and at both sides in landscape; a larger browser inset wins. Draw the world on
+the whole canvas and use the insets for UI and hit regions.
 
 ## Web and release tooling
 
 Run `node tools/build_web.mjs --preset wasm-release`, then
-`node tools/game.mjs verify --target itch --template-proof`. The CI scaffold and release procedure
-are retained so a game can add features without rebuilding its delivery path;
-the build and release CLI itself is Studio-owned (`ai_studio/game_tools`) and
-`tools/game.mjs` and `tools/build_web.mjs` are thin entrypoints into it.
+`node tools/game.mjs verify --target itch --template-proof`. The CLI belongs to
+the Studio (`ai_studio/game_tools`); the game's `tools/` files only call it.
 
 The template proof requires an empty frame and two WebGL context-loss/recovery
 cycles. Normal game verification requires rendered content. The foundation has
@@ -71,23 +65,19 @@ For example, `assets/audio/music/town.mp3` becomes `audio/music/town` and
 
 `game_music_pack` starts the optional request on an update after the first
 complete frame has been swapped to the screen. Never add music readiness to
-the startup barrier. Slow delivery, HTTP retry or invalid music cannot stop
-the world. Once audio/settings are installed, pass their enabled and nonzero
-master/music mix to `game_music_pack_update(wanted)` instead of the starter's
-`true`; muted music then waits. After terminal failure, changing wanted from
-false to true remounts and tries again. HTTP failures retain the engine's
-normal backoff. Shut audio down before the shell unmounts the pack.
+the startup barrier: a slow or broken music pack must not stop the game. Once
+the game has audio settings, pass "music is on and audible" to
+`game_music_pack_update(wanted)` instead of the starter's `true`, so muted music
+is not downloaded. After a final failure, switching `wanted` off and on tries
+again. Shut audio down before the shell unmounts the pack.
 
 This is delivery infrastructure, not a music player. Install `audio-core`
 following `features/audio-core/INSTALL.md`, request track BLOBs only after
 `game_music_pack_state() == NT_PACK_STATE_READY`, and decode long MP3 tracks
 with `audio_clip_stream`. Playback also needs a real browser gesture and the
-game's pause/attention policy. The integration consumer demonstrates that
-catalog wiring without putting demonstration audio into this blank starter.
+game's pause policy. A working example: `ai_studio/feature_testing/consumer`.
 
-Without tracks, the starter omits the music pack. Removing the last track removes stale staged
-music and its generated header. Web export already stages the optional pack;
-the copied game owns its music files, licenses and later catalog changes.
+Without tracks there is no music pack.
 
 Focused checks from this folder:
 

@@ -1,58 +1,17 @@
 # Agent Surfaces
 
-This Core Harness module owns generated agent-facing compatibility surfaces.
+One source of skills and hooks, rendered into the files Codex and Claude expect.
 
-It does not define skill behavior or profiling semantics. It only renders the
-same discoverable entrypoints and hook sources into the file shapes expected by
-different agent CLIs.
+| Edit | Generated from it |
+| --- | --- |
+| `.codex/skills/*/SKILL.md` | `.claude/skills/` and `.agents/skills/`: copies with links rebased; supporting files stay with the source |
+| `hooks_sync.mjs` | `.codex/hooks.json`, and the hooks in `.claude/settings.json`, whose other keys are kept |
 
-## Source Of Truth
-
-- `.codex/skills/*/SKILL.md`: Codex-discoverable skill entrypoints. Small
-  skills may keep canonical content there; reviewed module-owned skills may
-  point to canonical instructions inside their owning `ai_studio/` module.
-- `hooks_sync.mjs`: canonical hook event/matcher source for passive profiling
-  and workspace-owned shell guards such as the private game Git guard.
-
-## Generated Outputs
-
-- `.claude/skills/*/SKILL.md` and `.agents/skills/*/SKILL.md`: generated copies
-  of the canonical entrypoint body, so invoking a skill needs no second read.
-  Supporting files stay with the canonical skill; links into it are rebased.
-- `.codex/hooks.json`: generated Codex hook config.
-- `.claude/settings.json`: generated Claude hook config; Claude-only keys are
-  preserved.
-- `.claude/settings.local.json`: never generated and never committed.
-
-## Commands
-
-Follow [skill authoring](skill_authoring.md) when changing skill content or
-discovery. It records the official Codex/Claude guides and Studio conventions.
-
-Public facade:
+`.claude/settings.local.json` is never generated and never committed.
 
 ```powershell
 node ai_studio/core_harness/agent_surfaces/sync.mjs
 node ai_studio/core_harness/agent_surfaces/sync.mjs --check
 ```
 
-Internal generator checks:
-
-```powershell
-node ai_studio/core_harness/agent_surfaces/skills_sync.mjs --check
-node ai_studio/core_harness/agent_surfaces/hooks_sync.mjs --check
-```
-
-## Boundary
-
-This module does not own:
-
-- skill content;
-- hook recorder implementation;
-- workspace guard implementation;
-- task state;
-- profiling analysis;
-- agent runtime permissions.
-
-Those belong to their owning modules. Agent Surfaces only prevents generated
-Codex/Claude compatibility files from drifting.
+Before changing a skill, read [skill authoring](skill_authoring.md).

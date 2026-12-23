@@ -5,9 +5,10 @@
   phase file, never `main.c`. No phase contains game rules or presentation
   details that a feature or renderer could own.
 - `World` owns transient game data. State that must survive a restart belongs
-  in a schema fragment under `state/`.
-- A feature owns one coherent rule set. `game_features.c` calls its lifecycle
-  phases in a stable order.
+  in a schema fragment under `state/`, registered in `src/shell/shell_boot.c`.
+- A feature owns one coherent rule set. `src/features/game_features.c` calls its
+  phases in this order: `init -> update -> update_root -> react -> record ->
+  draw_world -> draw_ui -> shutdown`.
 - Rule updates happen before presentation. Renderer and UI modules read state;
   they do not mutate gameplay state.
 - Add an asset only when a feature uses it, with its provenance in the asset
@@ -20,4 +21,5 @@
   GPU resources restores them on the engine's `context_restored` signal before
   drawing. Web recovery is acknowledged only after presenting a restored frame.
 
-Optional integration examples live in `ai_studio/feature_testing/consumer`.
+Features to copy, and how a copied one is built:
+`ai_studio/feature_testing/consumer/src/features/README.md`.

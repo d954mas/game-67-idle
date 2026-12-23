@@ -259,13 +259,8 @@ function ensureGameStudioScaffold(gameDir, identity, visibility) {
     schema: "ai_studio.game.workspace.v1", gameId: identity.id, visibility,
     stores,
   });
-  const docs = [
-    ["taskboard/items/README.md", "Game-local taskboard items live here for private or game-owned work.\n"],
-    ["evidence/README.md", "Game-local validation evidence, screenshots, and reports live here.\n"],
-  ];
-  for (const [rel, text] of docs) {
-    if (visibility === "private" || rel.startsWith("evidence/")) writeFileSync(join(studioDir, rel), text, "utf8");
-  }
+  // The board finds a game's store by this folder, and Git keeps no empty ones.
+  if (visibility === "private") writeFileSync(join(studioDir, "taskboard", "items", ".gitkeep"), "");
 }
 
 function transformIdentityOwnedFiles(gameDir, template, identity) {

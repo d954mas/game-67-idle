@@ -34,7 +34,7 @@ node ai_studio/studio.mjs verify --full
 | [workspace](workspace/README.md) | finding games, the privacy check, parallel feature workspaces, cleanup of drafts |
 | [taskboard](taskboard/README.md) | projects, epics and tasks |
 | [assets](assets/README.md) | the asset library, sourcing, licenses, image, audio, model and Blender tools |
-| [game_design](game_design/README.md) | Reusable design knowledge |
+| [game_design](game_design/knowledge_base/README.md) | reusable design knowledge and its sources |
 | [shaders](shaders/README.md) | GLSL rules, offline compilation and vendor profiling |
 | [store_kit](store_kit/README.md) | what each portal's draft form asks for, and the checker |
 | [feature_testing](feature_testing/README.md) | the test consumer of `features/` |

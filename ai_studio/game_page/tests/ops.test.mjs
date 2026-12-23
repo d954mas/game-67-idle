@@ -182,27 +182,20 @@ test("getGameStateSchemas lists schema files and getGameCaptures sorts sessions 
     "state/game_state.schema.json",
   ]);
 
-  write("tmp/captures/shot-a/20260820T000000Z-aa/draft/representative-frame.png", "png");
-  write("tmp/captures/shot-a/20260820T000000Z-aa/draft/edit.mp4", "mp4");
-  write("tmp/captures/shot-b/20260822T000000Z-bb/master/recording.mkv", "mkv");
+  write("build/scenarios/fight/1280x720/start.png", "png");
+  write("build/scenarios/fight/1280x720/fight.mp4", "mp4");
+  write("build/scenarios/settings/settings.png", "png");
+  write("build/scenarios/sheet.png", "png");
   const past = new Date("2026-08-01T00:00:00Z");
-  utimesSync(join(gameRoot, "tmp/captures/shot-a/20260820T000000Z-aa/draft/representative-frame.png"), past, past);
-  utimesSync(join(gameRoot, "tmp/captures/shot-a/20260820T000000Z-aa/draft/edit.mp4"), past, past);
+  utimesSync(join(gameRoot, "build/scenarios/fight/1280x720/start.png"), past, past);
+  utimesSync(join(gameRoot, "build/scenarios/fight/1280x720/fight.mp4"), past, past);
 
   const captures = getGameCaptures(root, "alpha-game");
-  assert.deepEqual(captures.sessions.map((session) => session.label), [
-    "shot-b · 20260822T000000Z-bb · master",
-    "shot-a · 20260820T000000Z-aa · draft",
-  ]);
-  assert.equal(captures.sessions[1].previewRel, "tmp/captures/shot-a/20260820T000000Z-aa/draft/representative-frame.png");
-  assert.equal(captures.sessions[1].videoRel, "tmp/captures/shot-a/20260820T000000Z-aa/draft/edit.mp4");
-  assert.equal(captures.sessions[0].videoRel, "tmp/captures/shot-b/20260822T000000Z-bb/master/recording.mkv");
+  assert.deepEqual(captures.sessions.map((session) => session.label), ["settings", "fight · 1280x720"]);
+  assert.equal(captures.sessions[1].previewRel, "build/scenarios/fight/1280x720/start.png");
+  assert.equal(captures.sessions[1].videoRel, "build/scenarios/fight/1280x720/fight.mp4");
+  assert.equal(captures.sessions[0].videoRel, "");
   assert.equal(getGameCaptures(root, "missing"), null);
-
-  // Flat ad-hoc recordings (one level, media only) are takes too.
-  write("tmp/captures/adhoc-run/frame.png", "png");
-  const flat = getGameCaptures(root, "alpha-game");
-  assert.ok(flat.sessions.some((session) => session.label === "adhoc-run"));
 });
 
 test("getGameBuilds dedupes the same pack staged in two folders", (t) => {

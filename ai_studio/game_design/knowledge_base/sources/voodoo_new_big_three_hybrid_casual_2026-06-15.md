@@ -68,7 +68,7 @@ lineup and replicates the formula across themes (marbles, sand, ...).
 ## Borrow (for our prototype)
 
 - Pick a core loop whose single action is intrinsically SATISFYING in motion
-  (physics, ASMR) - matches our own "core moment must be a felt reveal" rule.
+  (physics, ASMR).
 - Learn-in-seconds first screen; add depth after the loop reads.
 - One small mechanical twist on a proven genre, not a new genre from scratch.
 - Plan monetization as one dominant pack + No-Ads + difficulty-driven fail

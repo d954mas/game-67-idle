@@ -53,7 +53,6 @@ templates/*/.ai_studio/canvas/
 # local paths. Promote sanitized artifacts through normal assets/design folders.
 games/*/.ai_studio/evidence/*
 !games/*/.ai_studio/evidence/.gitignore
-!games/*/.ai_studio/evidence/README.md
 
 # Restricted paid/licensed asset binaries: never commit to an open repo.
 # Only catalog/license metadata is committed; binaries live locally and in the

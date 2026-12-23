@@ -11,15 +11,14 @@ import { entryDetail, parseNameHeader, parseNtpack } from "./ntpack.mjs";
 // Layout contract: everything the page knows about a game folder, in one
 // place. These are template conventions, not per-game knowledge — owners:
 // build/release layout comes from the template's game tools, generated name
-// headers from nt_builder, captures from runtime_automation's capture
-// workflow. A game that diverges simply shows an empty section.
+// headers from nt_builder, captures from `game.mjs scenario`. A game that diverges simply shows an empty section.
 const GAME_LAYOUT = {
   designDir: "design",
   buildDir: "build",
   releaseArtifactsDir: "release/artifacts",
   generatedNamesDir: "src/generated",
   stateDir: "state",
-  capturesDir: "tmp/captures",
+  capturesDir: "build/scenarios",
 };
 
 // Front-of-list design docs; every other design/*.md follows alphabetically.
@@ -464,22 +463,17 @@ export function getGameStateSchemas(root, gameId) {
 }
 
 const CAPTURE_SESSION_LIMIT = 100;
-const CAPTURE_MEDIA = new Set([".png", ".mp4", ".mkv", ".webm", ".jpg", ".webp"]);
+const CAPTURE_MEDIA = new Set([".png", ".mp4"]);
 
-// A capture "take" is any folder (up to 3 levels under the captures root)
-// holding a capture.json or media files: the capture workflow writes
-// <shot>/<session>/<stage>/, ad-hoc recorders write flatter paths. Dot-folders
-// (recorder state) are skipped by safeDirs.
+// A take is a folder with pictures or video: `scenario` writes <name>/, and
+// <name>/<width>x<height>/ when it plays several window sizes.
 function captureTakeRows(gameRoot) {
   const rows = [];
   const walk = (rel, depth) => {
     const files = safeFiles(join(gameRoot, rel))
       .map((entry) => fileRow(gameRoot, `${rel}/${entry.name}`))
       .filter(Boolean);
-    const isTake = files.some((file) =>
-      file.rel.endsWith("/capture.json") || CAPTURE_MEDIA.has(extname(file.rel).toLowerCase()));
-    if (isTake) {
-      const named = (name) => files.find((file) => file.rel.endsWith(`/${name}`));
+    if (files.some((file) => CAPTURE_MEDIA.has(extname(file.rel).toLowerCase()))) {
       const parts = rel.split("/").slice(2);
       rows.push({
         label: parts.join(" · "),
@@ -487,18 +481,15 @@ function captureTakeRows(gameRoot) {
         mtimeMs: newestMtime(files),
         bytes: files.reduce((sum, file) => sum + file.bytes, 0),
         fileCount: files.length,
-        previewRel: named("representative-frame.png")?.rel
-          || files.find((file) => [".png", ".jpg", ".webp"].includes(extname(file.rel).toLowerCase()))?.rel
-          || "",
-        videoRel: (named("edit.mp4")
-          || files.find((file) => [".mp4", ".webm", ".mkv"].includes(extname(file.rel).toLowerCase())))?.rel || "",
+        previewRel: files.find((file) => file.rel.toLowerCase().endsWith(".png"))?.rel || "",
+        videoRel: files.find((file) => file.rel.toLowerCase().endsWith(".mp4"))?.rel || "",
       });
     }
     if (depth <= 0) return;
     for (const dir of safeDirs(join(gameRoot, rel))) walk(`${rel}/${dir.name}`, depth - 1);
   };
   for (const dir of safeDirs(join(gameRoot, GAME_LAYOUT.capturesDir))) {
-    walk(`${GAME_LAYOUT.capturesDir}/${dir.name}`, 2);
+    walk(`${GAME_LAYOUT.capturesDir}/${dir.name}`, 1);
   }
   return rows;
 }

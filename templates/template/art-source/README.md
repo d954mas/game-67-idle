@@ -1,14 +1,19 @@
 # Editable project sources
 
-Keep approved editable masters here when the work needs to be revised later.
-Check ownership and redistribution rights for every embedded file.
+Approved masters the team may need to revise.
 
-| Path relative to the game root | Storage | Examples |
+| Path | Storage | Examples |
 | --- | --- | --- |
-| `art-source/binary/<area>/<work>/` | Git LFS, any file type | Blender scenes, layered artwork, animation, editing and audio projects |
-| `art-source/` outside `binary/` | Ordinary Git | Text projects, scripts, provenance, export steps, checksums |
-| `release/` or existing asset paths | Ordinary Git | Steam PNGs, transparent logos, delivery files |
+| `art-source/binary/<area>/<work>/` | Git LFS, any file type | Blender scenes, layered artwork, editing and audio projects |
+| `art-source/` outside `binary/` | ordinary Git | scripts, provenance, export steps, checksums |
+| `release/` or the asset folders | ordinary Git | finished files: Steam PNGs, logos |
 
-Before the first binary commit, install Git LFS and run `git lfs install --local` from the game root. Create a subfolder for the work. For a scene in `art-source/binary/steam/`, check the rule with `git check-attr filter -- art-source/binary/steam/Wide.blend`. Expect `filter: lfs`. Stage the file and verify `git lfs ls-files` before committing. A fresh checkout can retrieve the files with `git lfs pull`.
+Before the first binary commit, run `git lfs install --local` in the game root and check
+the rule: `git check-attr filter -- art-source/binary/steam/Wide.blend` must answer
+`filter: lfs`. After staging, `git lfs ls-files` must list the file.
 
-Keep filenames stable for subsequent revisions. Record the editor version, input sources, license, hashes and export instructions in a companion document. Keep autosaves, temporary renders and unapproved experiments local. Do not store restricted packs or third-party originals without redistribution rights.
+Keep file names stable between revisions. Next to the master, record the editor version,
+the input sources, licenses, hashes and how to export. Keep autosaves, test renders and
+unapproved work local. Never store restricted packs or third-party originals without
+redistribution rights: check every embedded file. The full rule is in the Studio's
+`ai_studio/assets/external_game_workfiles.md#approved-masters-in-git-lfs`.

@@ -615,7 +615,7 @@
             "path": "ai_studio/core_harness/validation",
             "owner": "Validation Owner",
             "description": "Shared validation primitives used by Studio verification domains.",
-            "entry": "ai_studio/core_harness/validation/README.md",
+            "entry": "ai_studio/core_harness/README.md",
             "verifyDomain": "harness",
             "coverage": "subtree"
           },
@@ -854,7 +854,7 @@
         "path": "ai_studio/game_design",
         "owner": "Design Lead",
         "description": "Shared design knowledge and research ownership.",
-        "entry": "ai_studio/game_design/README.md",
+        "entry": "ai_studio/game_design/knowledge_base/README.md",
         "verifyDomain": "design",
         "coverage": "subtree",
         "children": [
