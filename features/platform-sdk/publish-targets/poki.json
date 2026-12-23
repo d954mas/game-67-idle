@@ -55,6 +55,7 @@
   "sdk_policy": {
     "adapter": "poki",
     "sdk_url": "https://game-cdn.poki.com/scripts/v2/poki-sdk.js",
+    "remote_hosts": ["poki.com", "poki-cdn.com", "poki.io"],
     "load_policy": "The selected adapter is embedded into game.js and loads the SDK during web backend init; no HTML injection.",
     "ads": "commercialBreak for interstitial, rewardedBreak for rewarded opt-in",
     "debug_ui": "forbidden in release artifact",

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  PUBLISH_TARGETS,
   consoleChecklist,
   generateHeader,
   mergeLeaderboardsBlock,
@@ -19,15 +20,11 @@ const valid = () => ({
       scopes: ["all_time", "utc_day"],
       portal_ids: { yandex: "planets", crazygames: "main", playgama: { id: "planets", isMain: true }, wavedash: "planets" },
       backends: {
+        ...Object.fromEntries(PUBLISH_TARGETS.map((target) => [target, "http"])),
         yandex: "portal",
         crazygames: "portal",
         wavedash: "portal",
         playgama: "portal",
-        pikabu: "http",
-        gamepush: "http",
-        poki: "http",
-        itch: "http",
-        local: "http",
       },
     },
   ],
@@ -128,7 +125,8 @@ test("a portal without a leaderboard API cannot be the portal family", () => {
 
 test("a scope no target can serve is refused at authoring time", () => {
   const manifest = valid();
-  for (const target of ["pikabu", "gamepush", "poki", "itch", "local"]) manifest.boards[0].backends[target] = "none";
+  const { backends } = manifest.boards[0];
+  for (const target of PUBLISH_TARGETS) if (backends[target] === "http") backends[target] = "none";
   assert.match(validateManifest(manifest).join("\n"), /can serve the utc_day scope/);
 });
 

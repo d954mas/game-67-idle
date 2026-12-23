@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 import {
   existsSync,
   readFileSync,
@@ -511,6 +512,15 @@ const ENGINE_HTTP_FETCH_FAILED = /^ERROR \[http\] fetch failed slot=\d+(\s|$)/;
 
 /* An endpoint the build compiled in. Each base URL admits itself and the paths
    below it on the same origin, nothing else. */
+// A portal that serves its SDK from its own hosts names them in its publish target;
+// only those are exempt from the no-remote rule. Offline the adapter degrades to no-ops,
+// which the smoke still proves.
+export function sdkHostPatterns(target) {
+  const path = fileURLToPath(new URL(`../../features/platform-sdk/publish-targets/${target}.json`, import.meta.url));
+  const hosts = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")).sdk_policy?.remote_hosts || [] : [];
+  return hosts.map((host) => new RegExp(`^https://([a-z0-9-]+\\.)?${host.replaceAll(".", "\\.")}/`));
+}
+
 export function remoteEndpointMatcher(allowedRemoteUrls = []) {
   const bases = allowedRemoteUrls.map((raw) => {
     let url;
@@ -1191,13 +1201,7 @@ export async function smokePackagedWebArtifact({
     throw new Error("readiness asset must name a file in the package");
   }
   const server = await serveEntries(entries, release.entrypoint, expectedTarget);
-  // the poki adapter is REQUIRED to fetch the official SDK from the poki CDN;
-  // that single origin is exempt from the hermetic no-remote rule (offline the
-  // adapter degrades to no-ops, which the smoke still proves)
-  const allowedRemote = expectedTarget === "poki"
-    ? [/^https:\/\/([a-z0-9-]+\.)?poki\.com\//,
-       /^https:\/\/([a-z0-9-]+\.)?poki-cdn\.com\//,
-       /^https:\/\/([a-z0-9-]+\.)?poki\.io\//] : [];
+  const allowedRemote = sdkHostPatterns(expectedTarget);
   // the ad stack the poki SDK pulls, poki's own ad settings endpoint included:
   // BLOCKED (adblock simulation) and its failures tolerated; any other non-poki
   // remote request still fails the smoke. ads.poki.com belongs here and not in

@@ -202,6 +202,9 @@ portal branches.
 - Rewarded ads grant rewards only when the SDK confirms reward completion:
   Poki returns a success boolean, Yandex uses `onRewarded`, Playgama uses the
   `rewarded` state.
+- Count a rewarded offer by its steps: `offered`, `requested`, `watched` only after the
+  confirmed reward, `ad-<reason>`, `granted`, `grant-failed` and `declined`. A failure
+  uses up no offer, cap or schedule.
 - A rewarded call-to-action is a button of its own: **blue** (Poki's ad rule,
   applied on every portal so one build serves all) with an ad mark (a
   video/play icon or an AD label), so the player knows a video is coming

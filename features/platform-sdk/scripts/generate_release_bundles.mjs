@@ -4,11 +4,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { descriptorForTarget, targetNames } from "../publish-targets/target_config.mjs";
 import { platformSdkSourceBundle } from "./artifact_tools.mjs";
 
 const FEATURE_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const RELEASE_DIR = join(FEATURE_DIR, "web", "release");
-const ADAPTERS = Object.freeze(["mock", "poki", "yandex", "playgama", "crazygames", "wavedash", "pikabu", "gamepush"]);
+const ADAPTERS = Object.freeze([...new Set(targetNames().map((target) => descriptorForTarget(target).adapter))]);
 // The crash reporter a release page inlines; its top-level installPlatformDiagnostics keeps its name.
 const DIAGNOSTICS_SOURCE = join(FEATURE_DIR, "web", "runtime-diagnostics.js");
 export const DIAGNOSTICS_BUNDLE = "runtime-diagnostics.min.js";

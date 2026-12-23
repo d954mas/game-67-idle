@@ -2,7 +2,6 @@
    serves them. Validation, the generated C table, the console checklist and the
    Playgama config block all read this file, so a board id is written once. */
 
-export const PUBLISH_TARGETS = ["local", "itch", "poki", "yandex", "playgama", "crazygames", "wavedash", "pikabu", "gamepush"];
 
 /* What each target's portal can actually serve. A
    portal board never resets, so no portal can hold a day scope; the http
@@ -21,6 +20,8 @@ export const PORTAL_ABILITY = {
   itch: { boards: false, read: false, write: false, scopes: [] },
   local: { boards: false, read: false, write: false, scopes: [] },
 };
+
+export const PUBLISH_TARGETS = Object.keys(PORTAL_ABILITY);
 
 const HTTP_SCOPES = ["all_time", "utc_day"];
 const SCOPE_ENUM = { all_time: "LEADERBOARD_SCOPE_ALL_TIME", utc_day: "LEADERBOARD_SCOPE_UTC_DAY" };

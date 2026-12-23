@@ -44,6 +44,7 @@
   "sdk_policy": {
     "adapter": "crazygames",
     "sdk_url": "https://sdk.crazygames.com/crazygames-sdk-v3.js",
+    "remote_hosts": ["crazygames.com"],
     "load_policy": "The selected adapter is embedded into game.js and loads the portal CDN script during web backend init. The portal forbids bundling or self-hosting its SDK, so the URL must survive minification unchanged.",
     "ads": "ad.requestAd('midgame') for interstitial, ad.requestAd('rewarded') for rewarded; reward only on adFinished",
     "storage": "data.getItem/setItem through the wrapper only, 1 MB per game",

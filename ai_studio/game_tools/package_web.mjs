@@ -28,7 +28,7 @@ const { inspectPlatformSdkArtifact } = await import(pathToFileURL(join(
   "scripts",
   "artifact_tools.mjs",
 )).href);
-const { compileProfileForTarget } = await import(pathToFileURL(join(
+const { compileProfileForTarget, portalTargetNames } = await import(pathToFileURL(join(
   DEFAULT_STUDIO_ROOT,
   "features",
   "platform-sdk",
@@ -36,7 +36,7 @@ const { compileProfileForTarget } = await import(pathToFileURL(join(
   "target_config.mjs",
 )).href);
 
-const TARGETS = new Set(["itch", "poki", "yandex", "playgama", "crazygames", "wavedash", "pikabu", "gamepush"]);
+const TARGETS = new Set(portalTargetNames());
 const SOURCE_EXTENSIONS = /\.(?:c|cc|cpp|cxx|h|hh|hpp|cmake|py|ts|map|pdb|obj|o)$/i;
 const DEVAPI_MARKERS = ["window.__devapi", "--devapi", "wasm-devapi", "GAME_DEVAPI_ENABLED"];
 const AUDIO_SMOKE_MARKERS = [

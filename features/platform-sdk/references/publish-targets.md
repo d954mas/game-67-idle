@@ -21,7 +21,8 @@ Each manifest declares:
   show only loading and ad overlays. `target_config.mjs#reservedZonesForTarget`
   validates it, and `ai_studio/runtime_automation/responsive_viewports.py --portal <target>` checks
   HUD bounds against it;
-- `sdk_policy`: selected adapter, SDK/placeholder policy, forbidden markers,
+- `sdk_policy`: selected adapter, SDK/placeholder policy, `remote_hosts` that the packaged
+  smoke lets the page load the SDK from, forbidden markers,
   and unsupported/no-op behavior;
 - `validation_command`: the local artifact inspection command.
 

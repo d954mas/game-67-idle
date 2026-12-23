@@ -51,8 +51,8 @@
     "DevAPI game.platform_sdk.state and platform.state/attention/break/reward"
   ],
   "flags": {
-    "target": "local|itch|poki|yandex|playgama|crazygames|wavedash",
-    "platform_sdk": "mock|poki|yandex|playgama|crazygames|wavedash",
+    "target": "a target of publish-targets/targets.json",
+    "platform_sdk": "the adapter of that target",
     "debug_ui": "off in release, on by explicit/debug build"
   },
   "manuals": {
@@ -99,23 +99,6 @@
     ]
   },
   "test_consumer": {
-    "target_platforms": [
-      "local",
-      "itch",
-      "poki",
-      "yandex",
-      "playgama",
-      "crazygames",
-      "wavedash"
-    ],
-    "platform_sdks": [
-      "mock",
-      "poki",
-      "yandex",
-      "playgama",
-      "crazygames",
-      "wavedash"
-    ],
     "c_api": "features/platform_sdk/platform_sdk.h",
     "web_entry": "platform-sdk.js",
     "web_bridge": "features/platform-sdk/src/platform_sdk_web.c"

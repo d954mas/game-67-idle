@@ -453,8 +453,8 @@ The developer portal's submit form is the fourth source, and it contradicts the
 docs in one place worth knowing before a game is built.
 
 - The build is uploaded as a **folder**, not an archive. The control is a
-  directory input and the only stated rule is that `index.html` sits at its
-  root.
+  directory input, which an agent cannot fill, so the lead uploads it. The only stated
+  rule is that `index.html` sits at its root.
 - The game name is capped at **35 characters** and must be the same string the
   game itself shows.
 - An Emscripten/wasm build files under engine **HTML5**. The list also offers
@@ -542,6 +542,12 @@ Commercials (S21): no exclusivity — publishing elsewhere (Steam, App Store,
 Google Play) does not affect revenue-share eligibility; earnings vary with
 performance; minimum payout €100, monthly, wire or PayPal. **[docs silent]** on
 the revenue-share percentage.
+
+In the console (observed): cover images refuse a file set straight into their input; the
+portal logs `UploadType is not properly set`, because the type is set by its own
+Upload button. Stub `HTMLInputElement.prototype.click` to a no-op, click the
+portal's Upload button (no native dialog opens), set the file, confirm the crop
+dialog, then restore the prototype. Its video inputs take a file directly.
 
 ---
 

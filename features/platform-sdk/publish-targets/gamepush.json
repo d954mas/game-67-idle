@@ -45,6 +45,7 @@
   "sdk_policy": {
     "adapter": "gamepush",
     "sdk_url": "https://gs.eponesh.com/sdk/game-score.js",
+    "remote_hosts": ["eponesh.com"],
     "load_policy": "The adapter injects the SDK with the project id and public token as query parameters and receives the instance through a global callback. Four mirrors carry the same file; the first that answers wins, so a blocked CDN is not a dead game.",
     "ads": "showFullscreen for interstitial, showRewardedVideo for rewarded, showSticky/closeSticky for the banner, showPreloader before gameStart only; every format is gated on its is*Available flag",
     "storage": "player fields on GamePush servers: set() then sync(); a field the panel does not declare is dropped silently; moderation rejects a sync at boot or on every change",

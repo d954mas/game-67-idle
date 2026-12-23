@@ -44,6 +44,7 @@
   "sdk_policy": {
     "adapter": "pikabu",
     "sdk_url": "https://games.pikabu.ru/sdk/sdk.js",
+    "remote_hosts": ["pikabu.ru"],
     "load_policy": "The SDK is loaded from the portal's own origin at runtime. It answers only inside a Pikabu game page or a Studio test environment link, so it cannot be self-hosted, mirrored, or exercised offline; the URL must survive minification.",
     "ads": "preloader (mobile, before gameStarted), fullscreen (3s timer, >= 120s apart) and rewarded (10s timer); canShow() is required before every show",
     "storage": "no platform store: cloud saves live on the game's own backend, keyed by the player id carried in the SDK's signed JWT",

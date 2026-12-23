@@ -616,6 +616,10 @@ safer than declaring aspirational ones.
 
 ## 5. Submission funnel and rejection reasons
 
+The lead's choices for every game: distribution to all partner platforms with no
+exclusions, and Plain JS as the engine, also for a WebAssembly build. Check both after
+saving a draft.
+
 Funnel (S1, S2, S10):
 
 1. Register at `developer.playgama.com` and verify the email.

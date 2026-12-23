@@ -32,7 +32,7 @@ const COMMANDS = new Set(["doctor", "native", "build", "run", "test", "playable"
 // The tier vocabulary is shared with cmake/GameTests.cmake; CTest labels carry it.
 export const TEST_TIERS = ["core", "slow", "taste"];
 export const TEST_TIER_DEFAULT = "core";
-const USAGE = "usage: node tools/game.mjs <doctor|native|scenario|build|run|test|playable|package|portal-check|verify|clean> [native: --devapi] [native|test: --release] [--target local|itch|poki|yandex|playgama|crazygames|wavedash|pikabu|gamepush] [--assert-text] [--no-build] [--out <dir>] [--template-proof] [--skip-tests] [test: --tier core|slow|taste | --all | --only <test>] [--update-goldens] [test|verify: --verbose] [clean: --all]";
+const USAGE = `usage: node tools/game.mjs <doctor|native|scenario|build|run|test|playable|package|portal-check|verify|clean> [native: --devapi] [native|test: --release] [--target ${TARGET_CONFIG.targetNames().join("|")}] [--assert-text] [--no-build] [--out <dir>] [--template-proof] [--skip-tests] [test: --tier core|slow|taste | --all | --only <test>] [--update-goldens] [test|verify: --verbose] [clean: --all]`;
 
 function readJson(path, label) {
   let value;

@@ -60,5 +60,25 @@ The local tests use portal doubles. A portal claim needs a run on that portal.
 
 ## Extension points
 
-A new portal adds a target in `targets.json`, its manifest, an adapter in
-`web/adapters/` and a packet in `references/portals/`.
+**A new portal**, in this order. The tools read the list of portals from `targets.json`,
+so nothing else in them changes.
+
+1. `references/portals/<portal>.md`: what the portal requires, each rule with its source,
+   and what its docs do not say. Copy the shape of the smallest one, `wavedash.md`.
+2. `publish-targets/targets.json`: the next free `target_id`. Without an SDK of its own
+   the target uses the adapter `mock` with `sdk_id` 0. Lower-case letters only.
+3. `publish-targets/<portal>.json`: the files of the archive and the SDK policy. Start
+   from `itch.json` for `mock`, from `crazygames.json` for an SDK loaded from the portal's
+   own host: `remote_hosts` lets the packaged smoke load it.
+4. `PLATFORM_TARGET_<PORTAL>` in `platform_sdk.h` and its name in `platform_sdk.c`.
+5. Only with an SDK of its own: `PLATFORM_SDK_<PORTAL>` beside them,
+   `web/adapters/<portal>.js`, its marker in `scripts/artifact_tools.mjs`, adapter tests,
+   then run `scripts/generate_release_bundles.mjs`.
+6. `features/leaderboard`: what the portal's boards can do in `lib/leaderboards.mjs`, and
+   the target in the example and in each game's board file.
+7. The portal's name in the description of `.codex/skills/nt-web-portal-publish/`, then
+   `node ai_studio/core_harness/agent_surfaces/skills_sync.mjs`.
+8. `ai_studio/store_kit/<portal>_spec.json`, once the draft form has been seen.
+
+Check with `node ai_studio/studio.mjs verify --domain features,template-release,harness`,
+then package one game for the new target.

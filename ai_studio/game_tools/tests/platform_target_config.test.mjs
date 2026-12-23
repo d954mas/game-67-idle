@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,8 +24,12 @@ const { descriptorForTarget, portalTargetNames, targetNames } =
 const { inspectPlatformSdkArtifact } = await import(featureUrl("scripts/artifact_tools.mjs"));
 
 test("canonical target descriptors expose every target and its SDK mapping", () => {
-  assert.deepEqual(targetNames(), ["local", "itch", "poki", "yandex", "playgama", "crazygames", "wavedash", "pikabu", "gamepush"]);
-  assert.deepEqual(portalTargetNames(), ["itch", "poki", "yandex", "playgama", "crazygames", "wavedash", "pikabu", "gamepush"]);
+  assert.deepEqual(portalTargetNames(), targetNames().filter((target) => target !== "local"));
+  for (const target of portalTargetNames()) {
+    const manifest = JSON.parse(readFileSync(join(studioRoot(), "features", "platform-sdk", "publish-targets", `${target}.json`), "utf8"));
+    assert.equal(manifest.target, target);
+    assert.equal(manifest.platform_sdk, descriptorForTarget(target).adapter, target);
+  }
   assert.deepEqual(descriptorForTarget("poki"), {
     target: "poki", adapter: "poki", targetId: 2, sdkId: 1,
     externalLinksAllowed: false, adsSupported: true, rewardedSupported: true, storageSupported: false,
@@ -44,7 +48,6 @@ test("artifact inspection rejects a missing local artifact when required files a
 });
 
 test("canonical target descriptor IDs match the C platform enums", async () => {
-  const { readFileSync } = await import("node:fs");
   const { join } = await import("node:path");
   const root = studioRoot();
   const header = readFileSync(join(root, "features", "platform-sdk", "include", "features", "platform_sdk", "platform_sdk.h"), "utf8");

@@ -47,6 +47,7 @@
   "sdk_policy": {
     "adapter": "playgama",
     "sdk_url": "https://bridge.playgama.com/v2/stable/playgama-bridge.js",
+    "remote_hosts": ["playgama.com"],
     "load_policy": "The selected adapter is embedded into game.js and loads Playgama Bridge during web backend init; no universal wrapper.",
     "ads": "bridge.advertisement.showInterstitial/showRewarded/showBanner; reward only on the rewarded state; a sticky banner is the one extra ad block the portal allows",
     "storage": "bridge.storage v2 signatures (get(key, tryParseJson), set(key, value)) through wrapper only",

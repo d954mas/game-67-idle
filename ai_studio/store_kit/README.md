@@ -55,4 +55,4 @@ game, the draft and the materials.
 
 - `features/platform-sdk/references/portals/` — the requirement packets each
   spec answers to, cited to the portals' own documentation.
-- `.codex/skills/nt-portal-publish/` — the order of work for a portal draft.
+- `.codex/skills/nt-web-portal-publish/` — the order of work for a portal draft.

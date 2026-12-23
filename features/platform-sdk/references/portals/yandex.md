@@ -677,14 +677,50 @@ The material rules that decide whether those files are accepted, from S1:
   authority: a card without a horizontal clip is incomplete.
 - **[console]** A video slot cannot be filled through the widget by an agent —
   its validator reads the clip through a `<video>` element that never decodes in
-  an automated browser — and the draft is filled through the console's own API
-  instead. The calls, the field names and the CSRF rule are procedure, not a
-  requirement, and live in the `nt-portal-publish` skill under "Uploading into a
-  console". **[docs silent]** — none of it is documented; it is observed console
-  behaviour.
+  an automated browser. Hand the finished clip to the lead and do not re-encode it.
+  **[docs silent]**: observed console behaviour.
 - **[docs silent]** on which text fields may repeat one another. 5.11 bans
   padding a field with repeating symbols; nothing on the live list bans one field
   reusing another field's text. Do not cite a requirement number for that.
+
+### Console API
+
+Observed, not documented. How to work with a console at all:
+`.codex/skills/nt-web-portal-publish/references/console-upload.md`.
+
+Every write needs the header `x-csrf-token`. A token the page has held for hours goes
+stale and the answer is a bare 403; `<meta name="csrf-token">` holds a fresh one.
+
+Uploads are multipart to `POST /console/api/files/<kind>`, always
+with `file` and `app-id`:
+
+| Kind | Extra fields | How the draft references it |
+| --- | --- | --- |
+| `sources` (the archive) | `?size-limit=104857600&size-limit-type=custom` | `{"sources": <id>}` — a bare id; an object answers `Invalid type` |
+| `screenshots` | — | `{"screenshots":{"desktop":[{"ru":<id>,"en":<id>}],"mobile":[…]}}` — bare ids |
+| `videos` | `orientation` (`horizontal`/`vertical`) and one `tag` field per tag: `promo` for the gameplay slots, `ad` for the promotional ones | `{"videos":{"common":[{"ru":{"file_id":<id>,"options":{"orientation":"horizontal"}},"en":{…}}],"desktop":[],"mobile":[]}}` |
+
+The draft itself is a merge: `PATCH /console/api/application-draft/<app-id>`
+writes only the fields the body carries. Video entries are the fussy ones — the
+field is `file_id` even though the draft reads the same slot back as `file`, an
+entry without `options` answers `Invalid type`, and an entry that also carries
+`tags` answers `Invalid value`. One entry per orientation holds one file per
+language, so a horizontal file for one language paired with a vertical one for
+the other is not a slot the console can draw.
+
+Read the result back from `GET /console/api/application/<app-id>`: `data.draft`
+carries `fill_info` (percent and `missed_fields` per language) and `status`. That
+is the only honest completion check — the form's own percentages lag a write.
+
+A clip of about 7 MB with an audio track was transcoded in roughly four minutes; the same footage
+at 13–20 MB without one had not appeared hours later and was rejected as invalid.
+
+`?draft=true` may open an old build. Add `&game_url=<draft.sources.url>` and compare the
+fingerprint in `runtime-build.json` with the package.
+
+`GET /console/api/moderation-history/<app-id>` answering `was_moderated: false` means no
+human saw the draft, so no resubmission cooldown was spent. The rejection line is frozen:
+it names the old file id until the next submission, and saving does not clear it.
 
 ---
 

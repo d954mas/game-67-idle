@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// Local static server for a wasm game build (one command from the done-when).
-// Self-contained on purpose (inline MIME, stdlib http only) so a copied game
-// stays portable if it is ever moved out of the repo -- no ai_studio import.
+// Local static server for a wasm game build.
 //
-//   node <studio>/ai_studio/game_tools/serve_web.mjs (from the game root) [--preset wasm-release|wasm-release-asserts|wasm-debug|wasm-devapi-debug|wasm-devapi-perf] [--target local|itch|poki|yandex|playgama|crazygames|wavedash|pikabu|gamepush] [--port N] [--dir <bin>]
+//   node <studio>/ai_studio/game_tools/serve_web.mjs (from the game root) [--preset wasm-release|wasm-release-asserts|wasm-debug|wasm-devapi-debug|wasm-devapi-perf] [--target <local|portal>] [--port N] [--dir <bin>]
 //
 // Serves build/<preset>/bin/ over http://127.0.0.1:<port>/. game.wasm is served
 // as application/wasm so emscripten's streaming compile does not fall back.
 import { createServer } from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { extname, isAbsolute, join, normalize, resolve, sep } from "node:path";
+
+import { targetNames } from "../../features/platform-sdk/publish-targets/target_config.mjs";
 
 // Run from the game root; the game CLI spawns it there.
 const GAME_DIR = process.cwd();
@@ -60,7 +60,7 @@ function requestRel(urlPath) {
 
 function main() {
   const a = parseArgs(process.argv.slice(2));
-  if (!["local", "itch", "poki", "yandex", "playgama", "crazygames", "wavedash", "pikabu", "gamepush"].includes(a.target)) {
+  if (!targetNames().includes(a.target)) {
     throw new Error(`unknown target: ${a.target}`);
   }
   const buildName = a.target === "local" ? a.preset : `${a.preset}-${a.target}`;
