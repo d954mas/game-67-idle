@@ -2,27 +2,12 @@
 
 Two files describe a game's look. `design/art/art_contract.json` is the broad taste
 brief used to judge screenshots. `design/style_lock.json` is the compact contract for
-generating and checking assets, and it points at the brief. Validate the lock with:
-
-```powershell
-node ai_studio/assets/style_lock/validate.mjs games/<game-id>/design/style_lock.json
-```
-
-Start from `style_lock.example.json`. `style_lock.schema.json` is the portable
-structural JSON Schema. Cross-field ownership rules (matching game id, unique
-exemplars) are intentionally enforced by the
-dependency-free fail-closed `validate.mjs`, because JSON Schema cannot express
-those equalities. The CLI additionally binds the lock to the current Studio
-workspace at `games/<id>/design/style_lock.json` or
-`games/private/<id>/design/style_lock.json`, resolves links physically, and
-requires the exemplars and a regular `art_contract_ref` file inside that game's physical design directory.
+generating assets, and it points at the brief.
 
 ## The art contract
 
-It has no fixed schema: the validator checks only that the lock's `art_contract_ref`
-names an existing `art_contract.json` inside the game's `design/`. Write what a reviewer
-needs to answer "does this look right for this game?", which a generic readability check
-does not:
+It has no fixed schema. Write what a reviewer needs to answer "does this look right for
+this game?", which a generic readability check does not:
 
 - audience, player fantasy and platform;
 - shape language, materials, palette, and the scale of characters, rewards and controls;
@@ -35,28 +20,23 @@ score alone proves nothing. When the result is unclear, ask the lead.
 
 ## The style lock
 
-The lock owns only what must repeat exactly: prompt inputs, accepted owned exemplars,
-background preparation and asset dimensions. Do not copy the
-contract into it.
+Start from `style_lock.example.json` and check it:
+
+```powershell
+node ai_studio/assets/style_lock/validate.mjs games/<game-id>/design/style_lock.json
+```
+
+The lock owns only what must repeat exactly: prompt inputs, 2-3 owned exemplar images
+covering both `world` and `gui`, background preparation and asset dimensions. Do not copy
+the contract into it. `validate.mjs` names any rule the file breaks; the structure is in
+`style_lock.schema.json`.
 
 `draft` is exploration state. `accepted` means the lead has chosen one shared
 direction for world/sprites and GUI. Pass the lock's `prompt_preamble` and its
-exemplars (`--ref`) to `../tools/image/generate/`, and record the lock id with
-the accepted asset.
-
-## v1 invariants
-
-- One lock id and game id, both lowercase slugs.
-- A confined `design/.../art_contract.json` link.
-- A non-empty prompt preamble and negative prompt.
-- 2-12 unique colors and an explicit transparent or magenta/green chroma rule.
-- 2-3 owned exemplar images covering both `world` and `gui`: files under the
-  game's `design/` or `assets/`, with `canvas_ref` set to `null`.
-- Fixed generation size.
-- `model_checkpoint` stays `null`.
+exemplars (`--ref`) to `../tools/image/generate/generate.py`, and record the lock id with
+the accepted asset. Style acceptance is the lead's decision against the exemplars, never
+an automatic gate.
 
 Locks accepted before the Canvas editor was retired keep their `canvas://` refs
 and stay valid. They name projects on the lead's synchronized disk;
 `canvas_names.tsv` beside `canvas_projects/` there maps image names to files.
-
-Style acceptance is the lead's decision against the exemplars, never an automatic gate.

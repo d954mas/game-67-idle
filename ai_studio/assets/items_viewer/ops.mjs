@@ -316,7 +316,7 @@ function buildStatusById(items, lock) {
 // rule (`id: null`) or a rule keyed on a DELETED id (the removed-without-reaction
 // family) has no card to live on and routes to the summary/Removed section instead.
 // The site re-implements this SAME tiny partition in vanilla JS (it cannot import this
-// Node-only module — see README "Why the site can't import ops.mjs").
+// Node-only module).
 export function routeIssues(itemIds, issues) {
   const ids = itemIds instanceof Set ? itemIds : new Set(itemIds);
   const byItem = new Map();

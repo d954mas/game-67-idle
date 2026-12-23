@@ -751,7 +751,7 @@
             "path": "ai_studio/assets/tools",
             "owner": "Asset Tooling Owner",
             "description": "Asset preparation and media workflow tools.",
-            "entry": "ai_studio/assets/tools/README.md",
+            "entry": "ai_studio/assets/README.md",
             "verifyDomain": "assets",
             "coverage": "subtree",
             "children": [
@@ -761,7 +761,7 @@
                 "kind": "module",
                 "path": "ai_studio/assets/tools/blender",
                 "owner": "3D Asset Pipeline Owner",
-                "description": "Fail-closed Blender workflow separating topology, art-direction, evidence freshness, independent review, and completion gates, plus the vertex-colour bake add-on and command.",
+                "description": "Blender and GLB tools: review renders, advisory checks, retargeting and the vertex-colour bake.",
                 "entry": "ai_studio/assets/tools/blender/README.md",
                 "verifyDomain": "assets",
                 "coverage": "subtree"
@@ -797,7 +797,7 @@
             "path": "ai_studio/assets/sources",
             "owner": "Asset Sourcing Owner",
             "description": "Shared source records and provenance boundary.",
-            "entry": "ai_studio/assets/sources/README.md",
+            "entry": "ai_studio/assets/README.md",
             "verifyDomain": "assets",
             "coverage": "subtree"
           },

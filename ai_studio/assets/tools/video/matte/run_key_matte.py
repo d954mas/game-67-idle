@@ -52,7 +52,7 @@ def main() -> int:
     for fn in frames:
         img = Image.open(os.path.join(args.frames, fn)).convert("RGB")
         t0 = perf_counter()
-        cutout = key_matte_cutout(img, key)
+        cutout = key_matte_cutout(img, key, max_dim=max(img.size))
         dt = (perf_counter() - t0) * 1000.0
         cutout.save(os.path.join(args.out, fn))
         per_frame.append(round(dt, 1))

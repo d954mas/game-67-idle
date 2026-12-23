@@ -1,40 +1,19 @@
-# image/alpha_dualplate — fractional alpha from a plate pair (path 2)
+# Fractional alpha from a plate pair
 
-Recovers FRACTIONAL alpha (glow, glass, smoke, soft cast shadow) from two aligned
-generations of the same subject on different flat backgrounds (default white
-`#fff` + black `#000`). Uses the Smith & Blinn (1996) Theorem-4 joint-channel
-projection: with `D = bg_light - bg_dark` and `O = light - dark`,
-`alpha = clip(1 - (O·D)/(D·D))`. Foreground = un-composite each plate and average.
+Recovers glow, glass, smoke, hair and soft shadow from two generations of the same subject,
+on white and on black: `alpha = 1 - (light - dark)·D / (D·D)`, where `D` is the difference
+of the two backgrounds.
 
-Dual-plate is exact ONLY when the two plates show the same subject in the same
-place, so a pair-consistency gate runs BEFORE extraction and fails a
-redrawn/misaligned pair.
+`../generate/generate.py --cut plates` makes the pair and solves it. When the plates differ
+it only prints a note, because a wide glow trips the check too: look at the result for
+ghosting and fringes, and generate again only if you see them. For a pair you already have:
 
-## Entry
+```
+node ai_studio/dev_environment/python_run.mjs ai_studio/assets/tools/image/alpha_dualplate/dual_plate_alpha.py --light <white.png> --dark <black.png> --output <out.png>
+```
 
-- `dual_plate_alpha.py` -> `extract_dual_plate_alpha(...)` (CLI: `--light`,
-  `--dark`, `--output`, `--alpha-combine proj`). Imports the pair gate and the
-  aligner; alignment runs before gating/extraction by default (`--skip-align`
-  to disable).
-- `dual_plate_pair_gate.py` -> `evaluate(light, dark)` -> verdict
-  `pass` | `align` | `regenerate`. Also exposes `compute_inconsistency(light_rgb,
-  dark_rgb)`, the core metric, so the aligner optimizes the SAME objective
-  instead of inventing a second one.
-- `pair_align.py` -> `align_pair(light, dark, max_shift=8)`: when the
-  gate says "align" ("a translation align may rescue it"), searches small
-  integer translations of the dark plate that minimize the gate's own
-  inconsistency metric and returns `(dx, dy, fraction, aligned_dark)`. Never
-  returns a shift worse than doing nothing. CLI: `--light`, `--dark`,
-  `--max-shift`, `--output` (aligned dark plate), `--json-output`.
-
-Paired with `../generate/generate.py --cut plates`
-(generates the white/black pair and calls the gate).
-
-## Python deps
-
-numpy, Pillow (studio `.venv`).
-
-## Tests
-
-`dual_plate_alpha_test.py`, `dual_plate_pair_gate_test.py`, `pair_align_test.py`
-(`.venv/Scripts/python.exe -m unittest ai_studio.assets.tools.image.alpha_dualplate.dual_plate_alpha_test`).
+The result is exact only when both plates show the same subject in the same place. So the
+dark plate is first shifted by a few pixels to fit (`pair_align.py`), and then
+`dual_plate_pair_gate.py` checks the pair. On the verdict `regenerate` the command exits 1
+but has already written the file, so do not take the file as a sign of success. Both steps
+share one inconsistency metric; do not add a second one.

@@ -2,26 +2,11 @@
 
 What six games learned building 3D assets with agents in Blender: what cost the most
 iterations, why, and what helped. Each lesson ends with a tip and the shared tool that makes
-the tip cheap. Tips are advice from experience, not rules; pick what helps the asset at hand.
+the tip cheap; `README.md` describes the tools. Tips are advice from experience, not rules; pick what helps the asset at hand.
 
 Evidence is given as `<game folder>/<path>` (game repositories under `games/` and
 `games/private/`) or as the commit in that game's repository. A private game whose id must
 not appear in Studio files is named by a short description instead.
-
-## Problem → tool
-
-| You want to… | Tool |
-|---|---|
-| run a script in headless Blender without version or path trouble | `run_blender.py` |
-| see an asset the way the lead will judge it (game camera, ¾, turntable, clay, wire) | `render_views.py` |
-| get renders, every applicable check and one card in a single call | `review.py` |
-| find holes, flipped or unwelded faces, open shells | `mesh_check.py` |
-| check pivot, bounds, normals, textures, skin weights, rig against a reference | `glb_check.py` |
-| prove parts touch (door in frame, item in hand, prop on floor) | `contact_check.py` |
-| find foot slide, soles under the floor, pops, teleports in clips | `clip_check.py` |
-| put many materials in one palette texture without silent overflow | `lib/color.py` `PaletteAtlas` |
-| read, pose or write GLB without Blender | `lib/glb.py` |
-| scene reset, palette materials, primitives, GLB import/export with pivot | `lib/bpy_scene.py`, `lib/bpy_io.py` |
 
 ## Look and style — the most expensive misses
 
@@ -224,11 +209,9 @@ not appear in Studio files is named by a short description instead.
   voxel-hero game (private) tools/actors/build_actors.py; digging game (private) design/dragon/WORKER.md.
 
 ### 18. Fast optional tools get used; a heavy gate gets bypassed
-- **What happened:** The six-stage fail-closed gate was used by four games until late October;
-  the two newest Blender-heavy games never called it and wrote their own fast checks. The
-  vertex-colour bake, with a one-line CLI and an add-on, stayed in steady use.
-- **Tip:** Reach for the one-command `review.py`; the staged gate has been removed.
-- **Tools:** `review.py`.
+- **What happened:** Four games used a six-stage gate; the two newest never called it and wrote
+  their own fast checks. The gate is gone.
+- **Tip:** Reach for the one-command `review.py`.
 
 ### 19. What worked for speed
 - One script per prop (250–350 lines, flat-matte, low-poly) on shared helpers shipped fast.

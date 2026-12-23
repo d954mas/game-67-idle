@@ -189,18 +189,12 @@ A clip file that carries its skeleton (Mixamo, Meshy, most exports) is its own s
 reports mapped joints, scale, foot slide before and after the lock, the `clip_check` drift and
 lowest sole, and seconds (tens of milliseconds per clip). `--report r.json` keeps it all.
 
-Method (`lib/retarget.py`, numpy only, also importable inside Blender): each mapped target joint
-takes its source joint's world rotation change from the source rest, after a constant rest
-alignment. Both rests are put in one body frame (left, up, forward), so facing and Z-up exports do
-not matter. The torso aligns rest to rest; upper arms and thighs align bone direction plus the
-elbow/knee bend plane (or the parent's roll when a rest limb is nearly straight), forearms and hands
-add the thumb side, so a different rest palm becomes forearm twist rather than a rolled shoulder;
-feet and toes align their horizontal heading only, which keeps the target's own foot pitch. A constant translation key on a non-root joint is taken as that joint's
-true rest. Hips move by the source displacement times the hips-height ratio; the legs then reach
-the source ankles mapped the same way (`--no-leg-ik` copies rotations only), which matters for
-cartoon legs. `--foot-lock` pins planted ankles with `lib/motion` (contacts, ramped plan, two-bone
-IK); for clips authored in place pass `--speed` so plants are found in the moving frame. Unmapped
-target joints keep their rest and are not keyed.
+How it maps, in `lib/retarget.py`: each target joint takes its source joint's world rotation
+change from the source rest, after both rests are put in one body frame, so facing, Z-up exports
+and T-pose or A-pose do not matter. The target keeps its own foot pitch. Hips move by the
+hips-height ratio and the legs reach the source ankles (`--no-leg-ik` copies rotations only).
+For clips authored in place pass `--speed`, so `--foot-lock` finds the plants. Unmapped target
+joints keep their rest and are not keyed.
 
 Maps are data: `retarget_maps/<id>.json` lists canonical joints (`hips`, `spine`, `chest`,
 `spine_mid`, `neck`, `head`, `<side>_shoulder|upper_arm|lower_arm|hand|upper_leg|lower_leg|foot|toe`,
@@ -229,67 +223,33 @@ Set the object property `audit_topology` when the guess is wrong: `volume` (wate
 
 ## Vertex Colour Bake
 
-`vertex_color_bake.py` moves a sourced model's colour out of its texture and
-into `COLOR_0`. Free CC0 models normally carry colour in one shared palette
-atlas; a game that draws vertex colour with no textures imports such a model
-grey, which is why an otherwise usable model gets rejected and rebuilt by hand.
-
-The tool is one file with three entry points over one pipeline, so the panel and
-the command produce a byte-identical GLB from the same parameters.
-
-### Install the add-on
-
-Edit > Preferences > Add-ons > the dropdown > Install from Disk, pick
-`ai_studio/assets/tools/blender/vertex_color_bake.py`, enable
-`AI Studio Vertex Colour Bake`. The panel is View3D > sidebar (`N`) > AI Studio.
-Blender copies the file, so re-install after the repository copy changes.
-
-### Bake headlessly
+`vertex_color_bake.py` moves a sourced model's colour out of its texture into `COLOR_0`. Use it
+when the game draws vertex colour without textures and a free model with a palette atlas would
+import grey.
 
 ```powershell
 & $blender --background --factory-startup `
   --python ai_studio/assets/tools/blender/vertex_color_bake.py -- `
   --input <sourced.glb> --output <game>/assets/models/environment/park_bench.glb `
-  --height 1.55 --pivot floor `
-  --report tmp/vertex_color_bake/park_bench.json `
-  --proof tmp/vertex_color_bake/park_bench_proof.png
+  --height 1.55 --pivot floor --proof tmp/vertex_color_bake/park_bench_proof.png
 ```
 
-Accepted sources are `.glb`, `.gltf`, `.fbx` and `.obj`. Omitting `--input`
-bakes the open scene, which is how a `.blend` opened by Blender's own arguments
-is converted.
+It reads `.glb`, `.gltf`, `.fbx` and `.obj`; without `--input` it bakes the open scene.
+Lengths are game Y-up metres.
 
-Parameters:
+- `--height 0` keeps the source size; scaling is always uniform.
+- `--pivot floor|center|top|keep` plus `--pivot-offset X,Y,Z` puts that model point on the
+  origin. A grip point is `--pivot floor --pivot-offset 0,<grip height>,0`.
+- `--sample face` (default) paints a whole face with one colour, for a flat palette.
+  `--sample corner` follows a texture that varies across a face.
+- `--proof` renders the textured and the baked model side by side with their pixel
+  difference: a wrong colour conversion shows as a shift. `--report` writes what became what.
 
-- `--height` metres, measured on the game's Y axis; `0` keeps the source size.
-  The scale is always uniform, because a non-uniform one leaves the exported
-  normals off unit length.
-- `--pivot floor|center|top|keep` plus `--pivot-offset X,Y,Z` in game Y-up
-  metres. The pivot is the model point that lands on the origin, so a grip point
-  is `--pivot floor --pivot-offset 0,<grip height>,0`.
-- `--yaw` degrees around the game's up axis.
-- `--sample face|corner` and `--filter nearest|bilinear`. `face` samples the UV
-  centroid of each polygon and paints the whole face with it, which is what a
-  flat palette fill needs. `corner` samples every loop, which follows a texture
-  that actually varies across a face.
-- `--report` writes what came in, which material became which fills, the
-  resulting bounds and counts, and the contract audit.
-- `--proof` renders the same geometry twice from one camera, textured and then
-  vertex-coloured, and reports the pixel difference between them. Both passes
-  use flat Workbench shading and the Standard view transform, so a correct sRGB
-  decode makes the halves identical and a wrong one shows as a colour shift.
+`python vertex_color_bake.py --audit <shipped.glb>` checks a shipped file without Blender: one
+node, one mesh, one primitive, unit normals, `COLOR_0` and no textures.
 
-### Check a shipped file
-
-The audit half needs no Blender:
-
-```powershell
-python ai_studio/assets/tools/blender/vertex_color_bake.py --audit <shipped.glb>
-```
-
-It requires one node with an identity transform, one mesh with one primitive,
-`POSITION`/`NORMAL`/`COLOR_0` with colour as float RGBA in `0..1`, unit normals,
-and no images, textures or external URIs.
+The same file is a Blender add-on: Preferences > Add-ons > Install from Disk, then the sidebar
+(`N`) > AI Studio. Install it again after the file changes.
 
 ### Limits
 
@@ -299,10 +259,7 @@ and no images, textures or external URIs.
   report, as `"source": "fallback"` with a reason.
 - Alpha is always `1`. Cutout foliage that relies on texture alpha loses its
   holes and needs real geometry.
-- One output object. Split a kit into separate GLBs by running the tool once per
-  source file.
-- The grip pivot is a number the caller supplies; nothing infers it from
-  geometry.
+- One output object. Split a kit by running the tool once per source file.
 
 ## Pack a GLB into a game
 
@@ -312,21 +269,9 @@ and no images, textures or external URIs.
   several of them first.
 - A model with colour only takes a neutral white texture and the material colour.
 
-## Validation
+## Tests
 
-```powershell
-node ai_studio/studio.mjs verify --domain assets
-node ai_studio/architecture_map/validate_map.mjs --strict
-```
-
-`verify --domain assets` runs every `test_*.py` here and in `lib/` while files in this
-folder are uncommitted, and always with `--release`. A single file:
+`node ai_studio/studio.mjs verify --domain assets` runs every `test_*.py` here while files in
+this folder are uncommitted, and always with `--release`. The Blender ones find it through
+`BLENDER`, `PATH` or the default install folder and skip when there is none. One file:
 `node ai_studio/dev_environment/python_run.mjs -m unittest ai_studio.assets.tools.blender.test_glb_check`.
-The library, check and card tests need no Blender. `test_bpy_tools.py` and the bake
-tests start Blender and skip when none is found.
-
-The bake tests build their own palette-atlas model, so they need Blender: set
-`BLENDER` when it is not in `C:\Program Files\Blender Foundation` or on `PATH`.
-They assert that each flat fill comes back as the source colour, that the export
-passes the contract, and that the panel and the command line write the same
-bytes.

@@ -57,7 +57,12 @@ embedding a copy in every model.
 
 - State the usage before accepting: tileable surface, texture for one model
   (name its UV assumption), decal, or a map set with the role of each map.
-- Audit a repeated surface (`ai_studio/assets/tools/textures/README.md`) and look at the
-  2x2 preview: a seamless texture can still be visibly repetitive.
+- Audit a repeated surface and look at the 2x2 preview: a seamless texture can still be
+  visibly repetitive.
+
+  ```powershell
+  node ai_studio/dev_environment/python_run.mjs ai_studio/assets/tools/textures/audit_tileable_texture.py --source <texture.png> --preview <texture_2x2.png>
+  ```
+
 - Record the edits made: resize, crop, seam fix, color grade, normal generation,
   packing.

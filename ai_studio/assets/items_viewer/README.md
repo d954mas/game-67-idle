@@ -4,15 +4,14 @@ Studio page for a registered template's or game's item catalog: a compact table,
 item's detail (levels, costs, where each value is written), charts, release state,
 diagnostics and built icons.
 
-Editing goes through the same `items_cli.py` operations agents use; the page writes no
-Lua itself. It offers only fields whose recorded source matches the selected literal,
-curve or override. A preview changes nothing. Apply sends the reviewed patch with the
-source hash it expects, and Undo replays the inverse patch the CLI returned.
+It offers only fields whose recorded source matches the selected literal, curve or
+override. A preview changes nothing. Apply sends the reviewed patch with the source hash
+it expects, and Undo replays the inverse patch the CLI returned.
 
 ## Boundary
 
-The Viewer does not parse authored catalog data. `ops.mjs` invokes the
-single-source semantic CLI with an explicit game root:
+The page neither parses nor evaluates the catalog and defines no second schema. `ops.mjs`
+asks the same CLI agents use, and edits go through it too:
 
 ```powershell
 node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_cli.py --project-root <game> list
@@ -20,76 +19,17 @@ node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_
 node ai_studio/dev_environment/python_run.mjs features/items-core/scripts/items_cli.py --project-root <game> schema
 ```
 
-`list` fills the table, `validate` gives the snapshot, requirement and release-receipt
-diagnostics, and `schema` gives the item kinds with their `label_key`, used or not. A
-selected item makes one `detail` call; a selected chart field makes one `chart` call.
-The page never evaluates the catalog itself and defines no second schema.
-
 Containers are saved state, not catalog definitions, so they are not shown.
 
-## Files
+## Behaviour worth knowing
 
-- `ops.mjs` resolves registered catalogs, invokes the semantic CLI, projects
-  release status, and attaches built icon previews.
-- `api.mjs` exposes the focused HTTP routes.
-- `site/` renders the responsive master/detail view with bare ESM and no build
-  step.
-
-## HTTP
-
-- `GET /api/items-viewer/catalogs` lists registered catalogs. Private games
-  require `?include-private=true` and still pass workspace privacy checks.
-- `GET /api/items-viewer/catalog?id=<kind>:<id>` returns one complete view.
-- `GET /api/items-viewer/icon-page?catalog=<kind>:<id>` serves the bounded built
-  atlas PNG referenced by catalog metadata; catalog JSON never embeds base64.
-- `GET /api/items-viewer/item?catalog=<kind>:<id>&item=<def_id>` returns one
-  bounded `detail` result from one evaluator process.
-- `GET /api/items-viewer/chart?catalog=<kind>:<id>&item=<def_id>&field=<member>`
-  returns only the selected generated numeric series.
-- `POST /api/items-viewer/edit` accepts exactly a registered catalog, one
-  `items.cli.patch.v1`, and `apply`. `apply: false` is an ephemeral what-if;
-  `apply: true` uses the CLI's expected-hash/lock/validation/atomic-replace
-  path. Returned inverse patches are replayed through the same endpoint.
-- Expensive catalog, item, chart, icon-page, and edit operations share one
-  admission queue (one active and sixteen queued by default). Duplicate reads
-  coalesce; overflow is rejected with HTTP 429 and `Retry-After: 1`. One queued
-  slot is reserved for same-origin edits, which run ahead of queued reads so a
-  read flood cannot starve preview/apply.
-  Semantic CLI work has a configurable 30-second deadline; timeout cleanup
-  terminates the evaluator process tree before the API returns HTTP 504.
-
-A folder with no `items.lua.json` is a valid empty state. Invalid Lua or a
-Snapshot failure returns a top-level `content_error`.
-Validation incompatibility remains visible through `validate.ok: false`; a
-tool/process failure is the only server error.
-
-## Release status
-
-`items.lock.json` is a separate release receipt, not catalog authoring data.
-The Viewer reads it only to label current IDs as:
-
-- `shipped` when present in `def_ids`;
-- `removed` when present in `removed` but not `def_ids`;
-- `draft` otherwise.
-
-Removed receipt entries with no current item appear in the Removed section.
-Semantic CLI validation remains authoritative for whether the receipt is
-compatible; the Viewer does not duplicate those rules.
-
-## Icon preview
-
-`icon_preview.mjs` asynchronously reads capped built `game.ntpack` and generated
-header inputs, then reads only the PNG header for catalog metadata. It caps file,
-asset, atlas, page, region, vertex, image-dimension, and pixel counts before
-using offsets. The focused icon-page route separately serves the capped PNG.
-The parser preserves 64-bit hashes as `BigInt` and degrades to a reason when
-build artifacts are missing. The browser decodes the shared atlas image once
-and crops every item icon from it into a fixed 34-by-34 backing canvas. Invalid,
-empty, or out-of-page crop rectangles are rejected before metadata reaches the
-browser, so atlas dimensions cannot amplify per-row canvas memory.
-
-## Verify
-
-```powershell
-node --test ai_studio/assets/items_viewer/tests/api.test.mjs ai_studio/assets/items_viewer/tests/icon_preview.test.mjs ai_studio/assets/items_viewer/tests/ops.test.mjs ai_studio/assets/items_viewer/tests/site_model.test.mjs
-```
+- Routes are in `api.mjs`. Private games need `?include-private=true`.
+- Expensive requests share one queue. Duplicate reads join, overflow answers HTTP 429, and
+  one slot is kept for edits, so a flood of reads cannot block Apply. CLI work past its
+  30-second deadline is killed with its process tree and answers HTTP 504.
+- A folder with no `items.lua.json` is a valid empty state. Broken Lua shows as
+  `content_error`; failed validation shows as `validate.ok: false`, not as a server error.
+- `items.lock.json` only labels ids: `shipped` when in `def_ids`, `removed` when in
+  `removed` alone, `draft` otherwise. Whether the receipt is compatible is the CLI's answer.
+- Icons come from the built `game.ntpack`. The parser caps every size before using an
+  offset, and a missing build gives a reason instead of an icon.

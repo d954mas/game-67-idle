@@ -62,6 +62,7 @@ games/*/.ai_studio/evidence/*
 **/assets/restricted/
 **/assets/_incoming/
 **/assets/_rejected/
+**/assets/_accepted/
 
 templates/*/build/
 templates/*/src/generated/
