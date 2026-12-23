@@ -853,7 +853,7 @@
         "kind": "module",
         "path": "ai_studio/game_design",
         "owner": "Design Lead",
-        "description": "Shared design knowledge, GDD structure, and research ownership.",
+        "description": "Shared design knowledge and research ownership.",
         "entry": "ai_studio/game_design/README.md",
         "verifyDomain": "design",
         "coverage": "subtree",

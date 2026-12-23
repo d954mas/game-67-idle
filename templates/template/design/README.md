@@ -13,11 +13,13 @@ This folder is the game-owned design source of truth.
 
 ## Map
 
-- `concept.md` - first-pass hook, audience, pillars, and no-go list.
-- `gdd.md` - current game design document for implementation.
 - `knowledge/` - private game knowledge base: accepted reference lessons,
   playtest findings, build observations, and game-specific decisions.
 - `knowledge/sources/` - source notes and reference packets for this game.
+
+Add a document when there is something to record; `gdd.md` is the usual name for the
+rules of the game. Numbers live in the game's code or content, and a document points to
+them: a copy drifts from the original.
 
 Keep reusable cross-game rules in the shared game-design knowledge base. Keep
 work status in Taskboard.
