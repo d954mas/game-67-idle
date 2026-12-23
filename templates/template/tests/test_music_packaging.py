@@ -1,5 +1,6 @@
 """Check built container boundaries and codec-neutral music IDs."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import struct
 import subprocess
@@ -18,17 +19,20 @@ def run(builder):
     with tempfile.TemporaryDirectory(prefix="music-pack-") as directory:
         root = Path(directory)
         pack, headers = root / "packs", root / "headers"
-        pack.mkdir()
-        headers.mkdir()
-        subprocess.run([str(builder), str(pack), str(headers)], cwd=root, check=True, capture_output=True)
-        assert not (pack / "music.ntpack").exists()
+        silent = root / "silent"
+        for folder in (pack, headers, silent):
+            folder.mkdir()
         source = root / "assets/audio/music"
         (source / "quiet place").mkdir(parents=True)
         fixtures = {"a.mp3": b"short encoded fixture", "quiet place/theme.mp3": b"different encoded fixture"}
         for name, payload in fixtures.items():
             (source / name).write_bytes(payload)
-        subprocess.run([str(builder), str(pack), str(headers),
-                        *["assets/audio/music/" + name for name in fixtures]], cwd=root, check=True, capture_output=True)
+        # Each run packs the whole game, so the build without music goes alongside.
+        commands = ([str(builder), str(silent), str(silent)],
+                    [str(builder), str(pack), str(headers), *["assets/audio/music/" + name for name in fixtures]])
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(lambda command: subprocess.run(command, cwd=root, check=True, capture_output=True), commands))
+        assert (silent / "game.ntpack").exists() and not (silent / "music.ntpack").exists()
         core = entries(pack / "game.ntpack")
         music = entries(pack / "music.ntpack")
         assert len(music) == len(fixtures)
