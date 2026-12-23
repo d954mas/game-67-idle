@@ -102,7 +102,7 @@ class ScenarioTest(unittest.TestCase):
 
     def test_a_screen_is_compared_with_the_window_list(self):
         def node(key, parent=0, name="", role="", height=100):
-            return {"id": key, "parent": parent, "id_string": name, "role": role, "visible": True, "bounds": {"w": 100, "h": height}}
+            return {"id": key, "parent": parent, "id_string": name, "role": role, "visible": True, "bounds": {"x": 0, "y": 0, "w": 100, "h": height}}
 
         listed = {"shop/window": {"id": "shop/window"}, "maps/window": {"id": "maps/window", "scroll": "grows with every map"}}
 
@@ -114,6 +114,25 @@ class ScenarioTest(unittest.TestCase):
         self.assertIn("shop/window scrolls", check_windows(screen("shop/window", 300), listed)[1][0])
         self.assertEqual(check_windows(screen("new/window", 300), listed), (set(), ["new/window is not in the list"]))
         self.assertIn("a modal window has no listed name", check_windows(screen("", 90), listed)[1][0])
+
+    def test_rows_scroll_together_even_when_each_fits(self):
+        rows = [{"id": 10 + i, "parent": 3, "id_string": "", "role": "", "visible": i < 2,
+                 "bounds": {"x": 0, "y": 100 - 60 * i, "w": 100, "h": 60}} for i in range(6)]
+        bar = {"id": 30, "parent": 3, "id_string": "", "role": "nt_scrollbar", "visible": True, "bounds": {"x": 0, "y": 0, "w": 5, "h": 400}}
+
+        def screen(content):
+            return {"nodes": [
+                {"id": 2, "parent": 0, "id_string": "shop/window", "role": "", "visible": True, "bounds": {"x": 0, "y": 0, "w": 100, "h": 100}},
+                {"id": 3, "parent": 2, "id_string": "", "role": "nt_scroll", "visible": True, "bounds": {"x": 0, "y": 0, "w": 100, "h": 100}}, *content]}
+
+        listed = {"shop/window": {"id": "shop/window"}}
+        self.assertEqual(len(check_windows(screen(rows), listed)[1]), 1)
+        self.assertEqual(check_windows(screen([rows[0], bar]), listed)[1], [])
+
+    def test_a_kit_sheet_goes_by_its_own_name(self):
+        nodes = [{"id": 1, "parent": 0, "id_string": "", "role": "nt_modal", "visible": True, "bounds": {}},
+                 {"id": 2, "parent": 1, "id_string": "shop/window/panel", "role": "", "visible": True, "bounds": {}}]
+        self.assertEqual(check_windows({"nodes": nodes}, {"shop/window": {}}), ({"shop/window"}, []))
 
     def test_a_game_without_a_window_list_is_left_alone(self):
         self.assertIsNone(load_windows(Path("no/such/list.json")))

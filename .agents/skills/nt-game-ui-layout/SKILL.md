@@ -7,7 +7,7 @@ description: "Build or fix game HUDs, screens, menus, and responsive layouts usi
 # NT Game UI Layout
 
 Build the requested UI change on the Studio UI stack, prove it in the running
-game, and keep the window contract current.
+game, and keep the window list current.
 
 ## Stack
 
@@ -19,8 +19,8 @@ game, and keep the window contract current.
    `ui_text_fit_width`, glyphs. Worked screens: UI Lab
    `features/ui-kit/example/native/src/scenes/scene_*.c`, mapped in
    `example/native/SCENES.md`. Sizing and safe area: `features/ui-kit/INSTALL.md`.
-3. The game's own widget file, built from kit looks (find a sibling game's
-   with `git grep -l ui_kit_look` under `games/`).
+3. The game's own widget file; in sibling games look for `ui_widgets.h`, `widgets.h`
+   or `hud_style.h` under `games/private/*/src/` (Git and plain `rg` skip that folder).
 
 Copy from a UI Lab scene or a sibling game before writing a new widget. A
 widget a second game would use unchanged belongs in ui-kit; propose the move.
@@ -35,11 +35,11 @@ windows), do not extend that code: report it to the lead.
   [`references/screen-brief.md`](../../../.codex/skills/nt-game-ui-layout/references/screen-brief.md) plus game screenshots on
   an Artifact page, and build after the lead sends the chosen design.
 - Read the game's own UI rules first (`design/knowledge/`, its window
-  contract); some games add stricter ones (no scroll at all, icon-first tiles).
+  list); some games add stricter ones (no scroll at all, icon-first tiles).
 - One composition scales across every size and orientation the game supports; a
-  PC-only game needs no portrait here or in the checks below. Never fix a
-  failing size with a size- or device-specific branch. `portrait`/`in_hand`
-  may change arrangement only, with the reason in the window contract.
+  PC-only game has no portrait. Never fix a failing size with a size- or
+  device-specific branch. `portrait`/`in_hand` may change arrangement only, with the
+  reason as `adaptive` in the window list.
 - No window scrolls by default; only the lead allows it, window by window. Make the
   content fit. When it cannot without becoming cramped, show the lead the window and
   ask; after the yes, record it as `scroll` in the game's window list. The ui-kit
@@ -69,38 +69,18 @@ How-to for each: [`references/recipes.md`](../../../.codex/skills/nt-game-ui-lay
 
 ## Verify
 
-Per edit:
+1. Play a scenario that opens the window and takes a picture; add one if none does.
+   For a list or grid also picture it empty and full. If it buys, saves or deletes,
+   `assert` in the scenario that Back changed nothing and a double press acted once.
+   Rules and commands: `AGENTS.md`, "Fast Iteration".
+2. Read the `window list:` lines the run ends with and fix what they name. Keep
+   `design/ui_window_contracts.json` complete, and create it if the game has none:
+   `ai_studio/runtime_automation/README.md#the-window-list`.
+3. Open the picture. No script judges overlap, readability or crowding.
 
-1. The smallest native test for changed logic.
-2. Screenshots of the changed surface in each supported orientation (desktop size
-   included); check density, not only fit.
-3. State matrix for a list or grid window: 0, 1, typical and maximum items,
-   removing an item while it is open, and a double press. Capture each case.
-4. One scripted path through the window by DevAPI: open, act, open a nested
-   window, close it, Back. Assert where focus and selection end and what was
-   saved.
-5. The static contract scan; read your game's lines:
-   `node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/window_layout_contract.py --studio-root .`
-
-For acceptance or shared layout changes, build the native DevAPI preset and run
-
-```powershell
-node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/window_layout_capture.py --game <game-id>
-```
-
-It opens every declared window of the game in portrait and landscape, checks
-composition, clipping and scroll, and saves screenshots. It cannot judge overlap,
-readability, density or touch-target size: look at both captures and use the
-controls. From the same folder: `ui_monkey.py` for transitions, `ui_readability.py`
-for text over the world, `responsive_viewports.py --portal <target>` for HUD.
-
-After a local change, check only the affected surface at the sizes that can break.
-After a change to the root layout, HUD shell, scaling or safe area, run
-`responsive_viewports.py` with its full default set: 4:3, 16:9 and tall phone
-19.5:9, each in portrait and landscape.
-
-Keep `design/ui_window_contracts.json` complete as windows change: one line per
-window with its ID (`/window` at the end for new ones), what it is for, and any
-scroll the lead allowed. A scenario opens the window and compares the screen with the list:
-`ai_studio/runtime_automation/README.md#the-window-list`. Report evidence paths and
-what stayed unverified.
+A window made for more than one size or orientation, and any change to the root
+layout, HUD shell, scaling or safe area, also needs `responsive_viewports.py` with
+`--scenario <file.py>:<function>` that reaches the changed screen (without it you get
+the first screen): `ai_studio/runtime_automation/README.md#responsive-viewport-evidence`.
+If the game does not accept `--window-size`, all pictures come out one size: report the
+sizes as unverified.

@@ -14,11 +14,9 @@ native playable work:
   audiovisual recording through DevAPI.
 - PNG encode/decode utilities used by capture and health checks.
 - Pixel-health checks for blank or flat screenshots.
-- UI readability zoom audit for screenshot evidence.
 - Live-state screenshot coverage and acceptance-matrix helper.
 - Responsive viewport capture and portal reserved-zone check for any game.
-- Game-owned window contract capture: all declared windows in portrait and
-  landscape, with scene coverage and scroll-policy checks.
+- Scenarios, and the comparison of each picture with the game's window list.
 
 This module does not own engine DevAPI implementation, game-specific commands,
 game state schemas, or task state. The engine owns DevAPI runtime behavior;
@@ -36,15 +34,10 @@ node ai_studio/dev_environment/python_run.mjs -m unittest discover -s ai_studio/
 node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/devapi_cli.py 17890 endpoints
 node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/iterate.py --json
 node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/iterate.py 17890 --reuse --json
-node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/ui_readability.py tmp/captures/screenshot.png
 node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/pixel_health.py tmp/captures/screenshot.png
 node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/capture_window.py --process-id <pid> --output tmp/captures/window.png
 node ai_studio/runtime_automation/web_local_mock_probe.mjs --url http://127.0.0.1:8092/ --cdp http://127.0.0.1:9222 --out games/<game-id>/.ai_studio/evidence/local-mock/<observation>.json
-node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/window_layout_capture.py --game <game-id>
 ```
-
-The game-owned contract format and proof limits are in
-[window_layout_contract.md](window_layout_contract.md).
 
 DevAPI screenshots use the engine's `capture.frame` and `capture.region`
 commands. Capture errors propagate to the caller. Use `capture_window.py`
@@ -113,7 +106,9 @@ Each `game.shot` compares the screen with the list and the run ends with advice,
 a failure: a window that is not in the list, a modal without a name, content that
 scrolls without permission, and after `--all` the listed windows no scenario showed.
 A window is recognised by an element id that ends in `/window` or stands in the list.
-`adaptive` is not checked. A game without the file is left alone.
+`adaptive` is not checked. A window that is neither a modal nor named goes unnoticed. An
+older list with `source` and `open` keeps its format, because its game's own tests
+read it; scenarios understand it too. A game without the file gets one line saying so.
 
 ## Fast web preview
 

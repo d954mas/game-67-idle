@@ -70,34 +70,45 @@ def frame_is_flat(path: str) -> bool:
         return all(high - low < 8 for low, high in image.convert("RGB").getextrema())
 
 
+def window_name(node: dict[str, Any], listed: dict[str, Any]) -> str | None:
+    """The window this element is the root of. A ui-kit sheet names only its panel: `<id>/panel`."""
+    name = node.get("id_string") or ""
+    for candidate in (name, name.removesuffix("/panel")):
+        if candidate in listed or candidate.endswith("/window"):
+            return candidate
+    return None
+
+
+def content_outgrows(region: dict[str, Any], content: list[dict[str, Any]]) -> bool:
+    boxes = [node["bounds"] for node in content if node.get("role") != "nt_scrollbar"]
+    return any(max(box[at] + box[size] for box in boxes) - min(box[at] for box in boxes) > region["bounds"][size] + 1
+               for at, size in (("x", "w"), ("y", "h"))) if boxes else False
+
+
 def check_windows(tree: dict[str, Any], listed: dict[str, Any]) -> tuple[set[str], list[str]]:
     """Listed windows on this screen, and where the screen and the game's window list disagree."""
-    nodes = [node for node in tree.get("nodes", []) if node.get("visible")]
+    nodes = tree.get("nodes", [])
     by_id = {node["id"]: node for node in nodes if "id" in node}
-    names = [node.get("id_string") or "" for node in nodes]
+    shown = [node for node in nodes if node.get("visible")]
+    names = [name for name in (window_name(node, listed) for node in shown) if name]
     seen = {name for name in names if name in listed}
-    notes = [f"{name} is not in the list" for name in names if name.endswith("/window") and name not in listed]
+    notes = [f"{name} is not in the list" for name in names if name not in listed]
 
     def chain(node: dict[str, Any] | None):
         while node:
             yield node
             node = by_id.get(node.get("parent"))
 
-    def window_of(node: dict[str, Any]) -> str | None:
-        return next((name for name in (up.get("id_string") or "" for up in chain(node))
-                     if name in listed or name.endswith("/window")), None)
-
-    named_modals = {up["id"] for node in nodes if window_of(node) for up in chain(node) if up.get("role") == "nt_modal"}
-    if any(node.get("role") == "nt_modal" and node["id"] not in named_modals for node in nodes):
+    named_modals = {up["id"] for node in shown if window_name(node, listed) for up in chain(node) if up.get("role") == "nt_modal"}
+    if any(node.get("role") == "nt_modal" and node["id"] not in named_modals for node in shown):
         notes.append("a modal window has no listed name and no id ending in /window")
-    for node in nodes:
-        region = by_id.get(node.get("parent"), {})
-        # A scroll region whose content fits is only a guard for small screens.
-        if region.get("role") != "nt_scroll" or not any(
-                node["bounds"][side] > region["bounds"][side] + 1 for side in ("w", "h")):
+    for region in shown:
+        if region.get("role") != "nt_scroll":
             continue
-        window = window_of(region)
-        if window in listed and not listed[window].get("scroll"):
+        window = next(filter(None, (window_name(up, listed) for up in chain(region))), None)
+        # A region whose content fits is only a guard for small screens. Rows clipped out of it count: they are the overflow.
+        content = [node for node in nodes if node.get("parent") == region["id"]]
+        if window in listed and not listed[window].get("scroll") and content_outgrows(region, content):
             notes.append(f"{window} scrolls, and the lead has not allowed it: make it fit or ask")
     return seen, notes
 
@@ -326,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
     if len(shots) > 1:
         print(f"sheet: {contact_sheet(shots, out / 'sheet.png')}")
     # Advice, not a gate: a window can be new work that the list has yet to catch up with.
+    if args.windows and windows is None:
+        print(f"window list: none, so no window was compared ({args.windows})")
     for note, where in window_notes.items():
         print(f"window list: {note} ({where})")
     unseen = [name for name in windows or {} if name not in windows_seen]

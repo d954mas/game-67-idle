@@ -6,7 +6,7 @@ game's widget file.
 ## Input across transitions
 
 - Gate world input with `nt_ui_wants_pointer(ctx, i)` / `nt_ui_wants_keyboard(ctx)`,
-  read before `nt_ui_begin`. A HUD press must not also hit the world.
+  read after `nt_ui_begin`; before it they give last frame's answer. A HUD press must not also hit the world.
 - A key or button held when a window opens or closes is ignored until it is
   released. The engine has no helper; keep one latch per game, not per window.
 - A pointer resting on a control after a keyboard or gamepad action does not
@@ -21,8 +21,7 @@ Toasts, reward popups, tutorial captions and first-use labels get fixed slots
 when the HUD layout is designed: each kind has its own zone clear of the HUD
 and of the other kinds, and a slot shows one message at a time. Do not add a
 runtime placer that fits messages around the HUD; it hides layout mistakes and
-behaves unpredictably. Capture every transient at once over the full HUD;
-`window_layout_capture` cannot judge overlap.
+behaves unpredictably. Capture every transient at once over the full HUD.
 
 ## Layers
 
@@ -39,7 +38,7 @@ visible over windows; currencies usually do.
 - Settings recipe: `ui_kit_scrim` + `nt_ui_block_pointer` + a kit panel that
   fits its content (UI Lab `scene_settings.c`). A slider inside a scroll inside
   a sheet trips a walker assert.
-- Every window has a visible close, Esc, and a portrait-reachable close.
+- Every window has a visible close and answers Esc.
 - On close, return focus to the control that opened the window, or a defined
   fallback when it is gone.
 - `nt_ui_state` is owned by the window: clear its IDs on close, or all state on a
@@ -56,8 +55,8 @@ row and the empty grid. Badges carry numbers; a tile has at most one short line.
 
 ## Tabs
 
-`nt_ui_tabbar`; ui-kit has no tab look, so style it from kit looks in the game
-widget file. Define which tab is focused on first entry and which one is
+Build tabs from kit buttons in the game widget file; `nt_ui_tabbar` does not take kit
+looks. Define which tab is focused on first entry and which one is
 restored on return; keep each tab's scroll position.
 
 ## Scroll
@@ -87,14 +86,10 @@ and keeps the selection when the list arrives.
   loc wrap.
 - Test the longest locale, a 20-character player name and a CJK name in every
   window that shows player text; player text needs a font packed for it.
-- Size counters for the widest value (max money, Level 99) so nothing reflows
-  when a value grows.
-- Russian copy writes `е`, never `ё`; the alphabet still declares `ё`.
 
 ## Readability over the world
 
-HUD text and icons over the 3D world sit on a backing or carry an outline.
-Run `ui_readability.py` on the brightest and the darkest world frames.
+Look at HUD text and icons over the brightest and the darkest world frames.
 
 ## Frame order and IDs
 
@@ -107,7 +102,7 @@ Run `ui_readability.py` on the brightest and the darkest world frames.
 ## Keyboard and gamepad
 
 The engine has key ownership, text-field focus and `nt_ui_menu` navigation, but
-no general focus navigation for windows. Do not invent one per game and do not
+no general focus navigation for windows. Use the game's own if it has one; do not add one, and do not
 promise gamepad support for a window; report the need to the lead (an engine
 change goes through an engine issue). Where a menu uses `nt_ui_menu`, every
 control is reachable, Back closes one level, and focus returns on close.

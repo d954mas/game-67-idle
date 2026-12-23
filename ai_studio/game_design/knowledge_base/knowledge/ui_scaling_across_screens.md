@@ -132,12 +132,10 @@ longer fit or touch targets become too small, reduce optional spacing or copy,
 or revisit the content. A scroll container or orientation branch does not
 resolve that design problem.
 
-Each game declares its windows, allowed scroll regions and justified layout
-exceptions in its [window contract](../../../runtime_automation/window_layout_contract.md).
-The shared capture script opens every declared window in both orientations and
-checks actual `ui.tree` geometry and scroll behavior. Inspect the screenshots
-for text, touch targets and safe-area clearance; geometry checks do not
-replace visual review.
+Each game names its windows, allowed scrolls and justified layout exceptions in its
+[window list](../../../runtime_automation/README.md#the-window-list). Scenarios
+compare the screen with it. Inspect the screenshots for text, touch targets and
+safe-area clearance.
 
 ## Sources
 

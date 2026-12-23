@@ -42,11 +42,9 @@ Take `capture.frame` or `capture.region` once the state is stable, then open the
 
 ```powershell
 node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/pixel_health.py tmp/captures/screenshot.png
-node ai_studio/dev_environment/python_run.mjs ai_studio/runtime_automation/ui_readability.py tmp/captures/screenshot.png
 ```
 
-The first finds blank or flat frames, the second unreadable text. Many states at once:
-`state_capture.py`.
+It finds blank or flat frames. Many states at once: `state_capture.py`.
 
 Read before the work it covers:
 

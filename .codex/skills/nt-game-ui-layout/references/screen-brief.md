@@ -19,4 +19,4 @@ unknown; do not invent mechanics or numbers.
 - **Lead's feedback so far:** quoted, with the date.
 - **Engine limits:** what `nt_ui`/ui-kit cannot do today (no grid wrap, no
   gamepad focus, no tab look), so the design does not depend on it unannounced.
-- **Wanted back:** layout(s) for portrait and landscape.
+- **Wanted back:** layout(s) for each orientation the game supports.
