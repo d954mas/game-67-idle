@@ -135,7 +135,7 @@ function syntheticAtlas() {
   const bytes = new Uint8Array(32 + 8 + 48 + 4 * 12 + 6 * 2);
   const view = new DataView(bytes.buffer);
   view.setUint32(0, 0x534c5441, true);
-  view.setUint16(4, 8, true);
+  view.setUint16(4, 9, true);
   view.setUint16(6, 1, true);
   view.setUint16(8, 1, true);
   view.setUint32(12, 32 + 8 + 48, true);
@@ -146,13 +146,13 @@ function syntheticAtlas() {
   view.setBigUint64(32, 0xaabbn, true);
   const region = 40;
   view.setBigUint64(region, 0x1234n, true);
-  view.setUint16(region + 8, 32, true);
-  view.setUint16(region + 10, 16, true);
+  view.setUint16(region + 24, 32, true);
+  view.setUint16(region + 26, 16, true);
   view.setFloat32(region + 16, 0.5, true);
   view.setFloat32(region + 20, 0.25, true);
   view.setUint8(region + 32, 4);
-  view.setUint8(region + 33, 0);
-  view.setUint8(region + 35, 6);
+  view.setUint8(region + 33, 6);
+  view.setUint8(region + 34, 0);
   view.setUint16(region + 38, 3, true);
   const vertexBase = region + 48;
   [[0, 0, 0, 0], [32, 0, 65535, 0], [32, 16, 65535, 65535], [0, 16, 0, 65535]].forEach(([x, y, u, v], index) => {
@@ -171,11 +171,12 @@ test("atlasInfo reads pages, regions, and normalized vertices", () => {
   const view = new DataView(bytes.buffer);
   const names = new Map([[hashHex(0x1234n), "ui/button"], [hashHex(0xaabbn), "ui/tex0"]]);
   const atlas = atlasInfo(view, 0, bytes.length, names);
-  assert.equal(atlas.version, 8);
+  assert.equal(atlas.version, 9);
   assert.equal(atlas.inversePixelsPerUnit, 0.5);
   assert.deepEqual(atlas.pages, [{ resourceId: hashHex(0xaabbn), name: "ui/tex0" }]);
   assert.equal(atlas.regions[0].name, "ui/button");
   assert.deepEqual([atlas.regions[0].sourceW, atlas.regions[0].sourceH], [32, 16]);
+  assert.deepEqual([atlas.regions[0].vertexCount, atlas.regions[0].indexCount, atlas.regions[0].pageIndex], [4, 6, 0]);
   assert.deepEqual(atlas.regions[0].slice9, [3, 0, 0, 0]);
   assert.equal(atlas.vertices.length, 4);
   assert.deepEqual(atlas.vertices[2], { x: 16, y: 8, u: 1, v: 1 });

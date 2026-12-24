@@ -2,7 +2,7 @@
 // Run: node --test ai_studio/assets/items_viewer/tests/
 //
 // Fixture: a REAL two-atlas pack (`ui` + `icons`) captured from a
-// native-debug build and repacked for NTPACK v5 -- tests/fixtures/icon_pack/{game.ntpack,icons_page0.png,
+// native-debug build and repacked for NTPACK v5 and atlas v9 -- tests/fixtures/icon_pack/{game.ntpack,icons_page0.png,
 // game_assets.h.slice} -- copied into a throwaway temp folder per test so the
 // module's own preset/file-layout lookup (build/<preset>/pack/...,
 // src/generated/game_assets.h) is exercised unmodified, exactly as it runs
@@ -197,12 +197,12 @@ test("parsePackBuffer: rejects an index offset that does not immediately follow 
 test("parsePackBuffer: rejects region vertex and index spans outside their atlas arrays", () => {
   const vertexOverflow = Buffer.from(readFileSync(join(FIXTURE_DIR, "game.ntpack")));
   const vertexAtlas = firstAtlas(vertexOverflow);
-  vertexOverflow.writeUInt32LE(vertexAtlas.totalVertexCount, vertexAtlas.regionsStart + 24); // NtAtlasRegion.vertex_start
+  vertexOverflow.writeUInt32LE(vertexAtlas.totalVertexCount, vertexAtlas.regionsStart + 8); // NtAtlasRegion.vertex_start
   assert.match(parseModifiedAtlas(vertexOverflow).reason, /region vertex span exceeds atlas vertices/);
 
   const indexOverflow = Buffer.from(readFileSync(join(FIXTURE_DIR, "game.ntpack")));
   const indexAtlas = firstAtlas(indexOverflow);
-  indexOverflow.writeUInt32LE(indexAtlas.totalIndexCount, indexAtlas.regionsStart + 28); // NtAtlasRegion.index_start
+  indexOverflow.writeUInt32LE(indexAtlas.totalIndexCount, indexAtlas.regionsStart + 12); // NtAtlasRegion.index_start
   assert.match(parseModifiedAtlas(indexOverflow).reason, /region index span exceeds atlas indices/);
 });
 

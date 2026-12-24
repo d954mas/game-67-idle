@@ -287,9 +287,7 @@ def capture_viewport(
         "orientation": viewport.orientation,
         "view": view,
         "ui": {
-            "width": tree.get("width"),
-            "height": tree.get("height"),
-            "viewport": tree.get("viewport"),
+            "projection": tree.get("projection"),
             "node_count": len(nodes),
             "stable_ids": sorted(node.get("id_string") for node in nodes if isinstance(node.get("id_string"), str) and node.get("id_string")),
         },
@@ -297,7 +295,8 @@ def capture_viewport(
         "screenshot": screenshot,
     }
     if portal:
-        check = portal_zones.check_tree(tree, zones or [], viewport.width, viewport.height, ignore=zone_ignore or [])
+        check = portal_zones.check_tree(tree, zones or [], viewport.width, viewport.height,
+                                        fb_width=view.get("fb_width"), ignore=zone_ignore or [])
         entry["portal_zones"] = {"target": portal, **check}
     return entry
 

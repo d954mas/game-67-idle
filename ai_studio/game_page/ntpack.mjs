@@ -4,6 +4,9 @@
 import { gzipSync } from "node:zlib";
 import { readPackIndex } from "../game_tools/ntpack_format.mjs";
 
+// An atlas page is a texture payload under its own type.
+const isTexture = (type) => type === 2 || type === 10;
+
 const TEXTURE_MAGIC = 0x58455454; // "TTEX"
 const TEXTURE_HEADER_SIZE = 28;
 const BASIS_SIG = 0x4273; // 'sB'
@@ -18,6 +21,7 @@ export const ASSET_TYPE_NAMES = {
   7: "SKELETON",
   8: "SKIN",
   9: "CLIP",
+  10: "ATLAS_PAGE",
 };
 
 function textureFormatTag(view, offset, size) {
@@ -79,7 +83,7 @@ export function atlasInfo(view, offset, size, names = new Map()) {
     indexOffset: view.getUint32(offset + 20, true),
     totalIndexCount: view.getUint32(offset + 24, true),
   };
-  if (header.version !== 8) return { ...header, unsupported: true, pages: [], regions: [], vertices: [] };
+  if (header.version !== 9) return { ...header, unsupported: true, pages: [], regions: [], vertices: [] };
   header.inversePixelsPerUnit = view.getFloat32(offset + 28, true);
   const pages = [];
   let cursor = offset + ATLAS_HEADER_SIZE;
@@ -95,18 +99,18 @@ export function atlasInfo(view, offset, size, names = new Map()) {
     const nameHash = hashHex(view.getBigUint64(cursor, true));
     regions.push({
       name: names.get(nameHash) || `...${nameHash.slice(-12)}`,
-      sourceW: view.getUint16(cursor + 8, true),
-      sourceH: view.getUint16(cursor + 10, true),
-      trimX: view.getInt16(cursor + 12, true),
-      trimY: view.getInt16(cursor + 14, true),
+      vertexStart: view.getUint32(cursor + 8, true),
+      indexStart: view.getUint32(cursor + 12, true),
       originX: view.getFloat32(cursor + 16, true),
       originY: view.getFloat32(cursor + 20, true),
-      vertexStart: view.getUint32(cursor + 24, true),
-      indexStart: view.getUint32(cursor + 28, true),
+      sourceW: view.getUint16(cursor + 24, true),
+      sourceH: view.getUint16(cursor + 26, true),
+      trimX: view.getInt16(cursor + 28, true),
+      trimY: view.getInt16(cursor + 30, true),
       vertexCount: view.getUint8(cursor + 32),
-      pageIndex: view.getUint8(cursor + 33),
-      transform: view.getUint8(cursor + 34),
-      indexCount: view.getUint8(cursor + 35),
+      indexCount: view.getUint8(cursor + 33),
+      pageIndex: view.getUint8(cursor + 34),
+      transform: view.getUint8(cursor + 35),
       slice9: [38, 40, 42, 44].map((at) => view.getUint16(cursor + at, true)),
     });
     cursor += ATLAS_REGION_SIZE;
@@ -228,7 +232,7 @@ export function entryDetail(buffer, entry, names = new Map()) {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (!entry || entry.offset + entry.size > bytes.length) return null;
-  if (entry.type === 2) return { kind: "texture", texture: textureInfo(view, entry.offset, entry.size) };
+  if (isTexture(entry.type)) return { kind: "texture", texture: textureInfo(view, entry.offset, entry.size) };
   if (entry.type === 6) return { kind: "atlas", atlas: atlasInfo(view, entry.offset, entry.size, names) };
   if (entry.type === 5) return { kind: "font", font: fontInfo(view, entry.offset, entry.size) };
   return { kind: "binary" };
@@ -253,7 +257,7 @@ export function parseNtpack(buffer, options = {}) {
       ownerEntry,
       type,
       typeName,
-      typeTag: type === 2 ? textureFormatTag(view, offset, size) : typeName,
+      typeTag: isTexture(type) ? textureFormatTag(view, offset, size) : typeName,
     };
   });
   const byLocation = new Map();

@@ -25,14 +25,8 @@ PILL = {
 }
 
 
-def tree(width, height, nodes, viewport=None, dpr=1.0):
-    return {
-        "width": width,
-        "height": height,
-        "dpr": dpr,
-        "viewport": viewport if viewport is not None else {"x": 0, "y": 0, "w": width * dpr, "h": height * dpr},
-        "nodes": nodes,
-    }
+def tree(nodes, projection="2d"):
+    return {"projection": projection, "nodes": nodes}
 
 
 def leaf(id_string, x, y, w, h, **extra):
@@ -66,52 +60,43 @@ class ZoneRectTest(unittest.TestCase):
 
 
 class NodeMappingTest(unittest.TestCase):
-    def test_y_up_bounds_flip_to_window_top(self):
-        t = tree(400, 300, [])
-        # A node touching the layout top (y + h == height) lands at window top.
-        self.assertEqual(pz.node_window_rect({"x": 10, "y": 280, "w": 20, "h": 20}, t), (10.0, 0.0, 30.0, 20.0))
-        self.assertEqual(pz.node_window_rect({"x": 0, "y": 0, "w": 50, "h": 10}, t), (0.0, 290.0, 50.0, 300.0))
+    def test_bounds_keep_their_place_from_the_top(self):
+        self.assertEqual(pz.node_window_rect({"x": 10, "y": 0, "w": 20, "h": 20}, 1), (10.0, 0.0, 30.0, 20.0))
 
-    def test_scaled_letterboxed_viewport_and_dpr(self):
-        # Layout 200x100 drawn at 2x into device px offset (0, 100), dpr 2 -> window scale 1x, y offset 50.
-        t = tree(200, 100, [], viewport={"x": 0, "y": 100, "w": 400, "h": 200}, dpr=2.0)
-        self.assertEqual(pz.node_window_rect({"x": 0, "y": 90, "w": 10, "h": 10}, t), (0.0, 50.0, 10.0, 60.0))
+    def test_device_pixels_shrink_to_window_pixels(self):
+        self.assertEqual(pz.node_window_rect({"x": 10, "y": 100, "w": 20, "h": 40}, 2), (5.0, 50.0, 15.0, 70.0))
 
-    def test_negative_viewport_height_normalises(self):
-        t = tree(100, 100, [], viewport={"x": 0, "y": 100, "w": 100, "h": -100})
-        self.assertEqual(pz.node_window_rect({"x": 0, "y": 90, "w": 10, "h": 10}, t), (0.0, 90.0, 10.0, 100.0))
-
-    def test_missing_viewport_reports_error(self):
-        t = tree(100, 100, [leaf("hud/coins", 0, 90, 10, 10)])
-        t.pop("viewport")
-        self.assertIn("error", pz.check_tree(t, [PILL], 100, 100))
+    def test_unmappable_screen_reports_error(self):
+        nodes = [leaf("hud/coins", 0, 90, 10, 10)]
+        self.assertIn("error", pz.check_tree(tree(nodes, projection="3d"), [PILL], 100, 100, fb_width=100))
+        self.assertIn("error", pz.check_tree(tree(nodes), [PILL], 100, 100, fb_width=None))
 
 
 class CheckTreeTest(unittest.TestCase):
     def test_reports_visible_leaf_in_zone(self):
-        t = tree(640, 360, [
-            leaf("hud/coins", 4, 300, 60, 30),          # window y 30..60 -> inside the Pill
-            leaf("hud/score", 500, 300, 60, 30),        # far right
-            leaf("hud/hidden", 4, 300, 60, 30, visible=False),
+        t = tree([
+            leaf("hud/coins", 4, 30, 60, 30),           # inside the Pill
+            leaf("hud/score", 500, 30, 60, 30),         # far right
+            leaf("hud/hidden", 4, 30, 60, 30, visible=False),
             leaf("hud/panel", 0, 0, 640, 360, child_count=3),
-            leaf("hud/empty", 4, 300, 0, 30),
+            leaf("hud/empty", 4, 30, 0, 30),
         ])
-        result = pz.check_tree(t, [PILL], 640, 360)
+        result = pz.check_tree(t, [PILL], 640, 360, fb_width=640)
         self.assertEqual([v["id_string"] for v in result["violations"]], ["hud/coins"])
         self.assertEqual(result["violations"][0]["zone"], "pill")
 
     def test_ignore_patterns_skip_decorative_leaves(self):
-        t = tree(640, 360, [leaf("bg/backdrop", 0, 0, 640, 360), leaf("hud/coins", 4, 300, 60, 30)])
-        result = pz.check_tree(t, [PILL], 640, 360, ignore=["bg/*"])
+        t = tree([leaf("bg/backdrop", 0, 0, 640, 360), leaf("hud/coins", 4, 30, 60, 30)])
+        result = pz.check_tree(t, [PILL], 640, 360, fb_width=640, ignore=["bg/*"])
         self.assertEqual([v["id_string"] for v in result["violations"]], ["hud/coins"])
 
     def test_window_wide_leaves_are_backdrops_not_violations(self):
-        t = tree(640, 360, [
+        t = tree([
             leaf("shell", 0, 0, 640, 360),              # full-window root panel
-            leaf("tutorial/scrim/top", 0, 300, 640, 60),  # full-width scrim band over the corner
-            leaf("hud/pets", 4, 300, 60, 30),           # the button drawn over them still counts
+            leaf("tutorial/scrim/top", 0, 0, 640, 60),  # full-width scrim band over the corner
+            leaf("hud/pets", 4, 30, 60, 30),           # the button drawn over them still counts
         ])
-        result = pz.check_tree(t, [PILL], 640, 360)
+        result = pz.check_tree(t, [PILL], 640, 360, fb_width=640)
         self.assertEqual([v["id_string"] for v in result["violations"]], ["hud/pets"])
         self.assertEqual(result["backdrops"], 2)
 
@@ -121,14 +106,14 @@ class CheckTreeTest(unittest.TestCase):
 
     def test_leaf_below_pill_is_clear(self):
         # Pill bottom is window y 86 at width 640; a leaf from y 90 down is clear.
-        t = tree(640, 360, [leaf("hud/coins", 0, 240, 60, 30)])
-        self.assertEqual(pz.check_tree(t, [PILL], 640, 360)["violations"], [])
+        t = tree([leaf("hud/coins", 0, 90, 60, 30)])
+        self.assertEqual(pz.check_tree(t, [PILL], 640, 360, fb_width=640)["violations"], [])
 
     def test_wide_breakpoint_catches_leaf_the_narrow_pill_misses(self):
-        t = tree(1280, 720, [leaf("hud/coins", 60, 650, 20, 20)])  # window x 60..80, y 50..70
-        self.assertEqual(len(pz.check_tree(t, [PILL], 1280, 720)["violations"]), 1)
-        t = tree(1200, 720, [leaf("hud/coins", 60, 650, 20, 20)])
-        self.assertEqual(pz.check_tree(t, [PILL], 1200, 720)["violations"], [])
+        t = tree([leaf("hud/coins", 60, 50, 20, 20)])  # window x 60..80, y 50..70
+        self.assertEqual(len(pz.check_tree(t, [PILL], 1280, 720, fb_width=1280)["violations"]), 1)
+        t = tree([leaf("hud/coins", 60, 50, 20, 20)])
+        self.assertEqual(pz.check_tree(t, [PILL], 1200, 720, fb_width=1200)["violations"], [])
 
 
 if __name__ == "__main__":

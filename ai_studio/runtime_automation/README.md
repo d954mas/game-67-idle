@@ -122,9 +122,10 @@ with running_game(exe=exe, cwd=game_root) as game:      # devapi_client.py; empt
 - Never start `game.exe` yourself: it opens the player's real saves.
 - `endpoints` and `command.describe` on the running game are the list of commands.
 - One client per game: a new connection, `devapi_cli.py` included, drops the previous one.
-- A click takes an element's `id_string` or `{x, y}`, Y-up; never its label.
+- `ui.click` takes an element's `id_string`, never its label; a point goes to `input.click`.
+- Points and `ui.tree` bounds are pixels of the picture: from its top-left corner, y down.
 - Key names are upper case: `ESCAPE`, `ENTER`, `ARROW_LEFT`, `A`.
-- `input.click` and `input.move` are the mouse. A drag is `input.gesture`, a finger.
+- `input.click` and `input.move` are the mouse. A mouse drag is `input.drag`, a finger's is `input.gesture`.
 - `time.wait` works while time runs; in manual mode step with `time.step`.
 - A window opened from an agent shell never comes to the front, and with vsync it
   draws about six frames a second. Pass `extra_args=["--no-vsync"]`.

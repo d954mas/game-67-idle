@@ -29,13 +29,11 @@ class FakeGame:
     def result(self, method, params=None):
         if method == "ui.tree":
             return {
-                "width": self.viewport.width,
-                "height": self.viewport.height,
-                "viewport": {"x": 0, "y": 0, "w": self.viewport.width, "h": self.viewport.height},
+                "projection": "2d",
                 "nodes": [{"id_string": "settings/gear"}, {"id_string": ""}],
             }
         if method == "view":
-            return {"width": self.viewport.width, "height": self.viewport.height}
+            return {"fb_width": self.viewport.width, "fb_height": self.viewport.height}
         raise AssertionError(f"unexpected method: {method}")
 
     def wait_frames(self, frames=1):
@@ -106,7 +104,7 @@ class ViewportMatrixTest(unittest.TestCase):
                 if method == "ui.tree":
                     height = self.viewport.height
                     tree["nodes"] = [
-                        {"id": 1, "id_string": "hud/coins", "child_count": 0, "visible": True, "bounds": {"x": 4, "y": height - 60, "w": 40, "h": 30}},
+                        {"id": 1, "id_string": "hud/coins", "child_count": 0, "visible": True, "bounds": {"x": 4, "y": 30, "w": 40, "h": 30}},
                         {"id": 2, "id_string": "bg/full", "child_count": 0, "visible": True, "bounds": {"x": 0, "y": 0, "w": self.viewport.width, "h": height}},
                     ]
                 return tree

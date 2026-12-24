@@ -59,40 +59,11 @@ def zone_rect(zone: dict[str, Any], window_w: float, window_h: float) -> Rect:
     return (max(0.0, left), max(0.0, top), min(float(window_w), right), min(float(window_h), bottom))
 
 
-def layout_to_window(tree: dict[str, Any]) -> tuple[float, float, float, float] | None:
-    """(scale_x, offset_x, scale_y, offset_y) from Y-down layout px to window px, or None without a 2D viewport.
+def node_window_rect(bounds: dict[str, Any], pixels_per_window_px: float) -> Rect:
+    """ui.tree bounds are device px with the zones' own origin and y direction, so only the density differs."""
+    x, y, w, h = (float(bounds[key]) / pixels_per_window_px for key in ("x", "y", "w", "h"))
+    return (x, y, x + w, y + h)
 
-    The engine's viewport block is the device image of Y-down layout (0,0) and (width,height);
-    device px are framebuffer px, so dividing by dpr gives window px.
-    """
-    lw = tree.get("width")
-    lh = tree.get("height")
-    if not isinstance(lw, (int, float)) or not isinstance(lh, (int, float)) or lw <= 0 or lh <= 0:
-        return None
-    vp = tree.get("viewport")
-    if not isinstance(vp, dict):
-        return None
-    dpr = tree.get("dpr")
-    dpr = float(dpr) if isinstance(dpr, (int, float)) and dpr > 0 else 1.0
-    try:
-        vx, vy, vw, vh = (float(vp[key]) for key in ("x", "y", "w", "h"))
-    except (KeyError, TypeError, ValueError):
-        return None
-    return (vw / lw / dpr, vx / dpr, vh / lh / dpr, vy / dpr)
-
-
-def node_window_rect(bounds: dict[str, Any], tree: dict[str, Any]) -> Rect | None:
-    """Map Y-up layout bounds {x,y,w,h} to a normalised window rect."""
-    mapping = layout_to_window(tree)
-    if mapping is None:
-        return None
-    sx, ox, sy, oy = mapping
-    lh = float(tree["height"])
-    x, y, w, h = (float(bounds[key]) for key in ("x", "y", "w", "h"))
-    x0, x1 = ox + x * sx, ox + (x + w) * sx
-    # Y-up layout -> Y-down layout is lh - y; mapping both corners and sorting tolerates a flipped viewport (h < 0).
-    y0, y1 = oy + (lh - (y + h)) * sy, oy + (lh - y) * sy
-    return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
 
 BACKDROP_WIDTH_SHARE = 0.9
 
@@ -127,22 +98,26 @@ def check_tree(
     window_w: float,
     window_h: float,
     *,
+    fb_width: float | None,
     ignore: Iterable[str] = (),
 ) -> dict[str, Any]:
-    """Report visible ui leaves whose window rect overlaps a reserved zone."""
+    """Report visible ui leaves whose window rect overlaps a reserved zone.
+
+    `fb_width` is the drawn width in device px, `fb_width` of the `view` command.
+    """
     patterns = list(ignore)
     zone_rects = [{"id": zone.get("id"), "rect": list(zone_rect(zone, window_w, window_h))} for zone in zones]
     result: dict[str, Any] = {"zones": zone_rects, "violations": [], "checked_leaves": 0, "backdrops": 0}
-    if zones and layout_to_window(tree) is None:
-        result["error"] = "ui.tree has no 2D viewport block; zone overlap cannot be mapped"
+    if not zones:
+        return result
+    if tree.get("projection") != "2d" or not isinstance(fb_width, (int, float)) or fb_width <= 0:
+        result["error"] = "zone overlap needs a 2D ui.tree and fb_width of view"
         return result
     nodes = tree.get("nodes") if isinstance(tree.get("nodes"), list) else []
     for node in nodes:
         if not isinstance(node, dict) or not _is_visible_leaf(node) or _ignored(node, patterns):
             continue
-        rect = node_window_rect(node["bounds"], tree)
-        if rect is None:
-            continue
+        rect = node_window_rect(node["bounds"], fb_width / window_w)
         # A leaf spanning the window is a backdrop (root panel, scrim); the
         # text and controls drawn over it are leaves of their own and are checked.
         if rect[2] - rect[0] >= BACKDROP_WIDTH_SHARE * window_w:

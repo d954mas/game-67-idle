@@ -3,7 +3,7 @@
 // for the items-viewer's item cards. Pure, no HTTP, no subprocess -- a small,
 // version-guarded binary reader over the engine's ntpack/atlas formats
 // (nt_pack_format.h, nt_atlas_format.h). Deliberately NOT the engine's runtime
-// atlas reader (nt_atlas_find_region/nt_atlas_get_region) -- that would need a
+// atlas reader -- that would need a
 // native studio target; the current module keeps this code in the JS tool layer.
 import { existsSync, readdirSync } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
@@ -18,11 +18,11 @@ import { readPackIndex } from "../../game_tools/ntpack_format.mjs";
 export const ICON_PRESETS = ["native-debug", "devapi-debug"];
 
 const NT_ATLAS_MAGIC = 0x534c5441; // "ATLS" LE (nt_atlas_format.h)
-const NT_ATLAS_VERSION = 8;
+const NT_ATLAS_VERSION = 9;
 const NT_ASSET_ATLAS = 6; // nt_asset_type_t
 
 const ATLAS_HEADER_SIZE = 32; // NtAtlasHeader
-const ATLAS_REGION_SIZE = 48; // NtAtlasRegion (v8)
+const ATLAS_REGION_SIZE = 48; // NtAtlasRegion
 const ATLAS_POSITION_SIZE = 8; // float[2]
 const ATLAS_UV_SIZE = 4; // NtAtlasUv
 
@@ -75,11 +75,11 @@ export function parsePackBuffer(buf) {
     if (regionCount > ICON_LIMITS.maxRegionCount) return { reason: "atlas region count exceeds viewer cap" };
     if (totalVertexCount > ICON_LIMITS.maxVertexCount) return { reason: "atlas vertex count exceeds viewer cap" };
     const vertexOffset = dv.getUint32(base + 12, true);
-    const regionsStart = base + ATLAS_HEADER_SIZE + pageCount * 8; // skip texture_resource_ids[page_count]
+    const regionsStart = base + ATLAS_HEADER_SIZE + pageCount * 8; // skip page_ids[page_count]
     const metadataEnd = regionsStart + regionCount * ATLAS_REGION_SIZE;
     if (metadataEnd > base + atlasSize) return { reason: "atlas region section exceeds asset bounds" };
 
-    // Mirror atlas_try_validate_and_carve_blob: the builder serializes the
+    // Mirrors the engine's own check: the builder serializes the
     // metadata, positions, UVs and indices as one ordered asset layout.
     const metadataSize = metadataEnd - base;
     if (vertexOffset !== metadataSize) return { reason: "atlas vertex offset does not follow metadata" };
@@ -100,7 +100,7 @@ export function parsePackBuffer(buf) {
       // lossless read; Number()/parseInt() would silently truncate and the
       // name<->hash join below would silently miss.
       const nameHash = dv.getBigUint64(rOff, true);
-      const vertexStart = dv.getUint32(rOff + 24, true);
+      const vertexStart = dv.getUint32(rOff + 8, true);
       const vertexCount = dv.getUint8(rOff + 32);
       if (vertexCount < 1 || vertexCount > ICON_LIMITS.maxRegionVertices) {
         return { reason: "atlas region vertex count exceeds viewer cap" };
@@ -110,12 +110,12 @@ export function parsePackBuffer(buf) {
       }
       totalVertices += vertexCount;
       if (totalVertices > ICON_LIMITS.maxVertexCount) return { reason: "atlas vertex count exceeds viewer cap" };
-      const indexStart = dv.getUint32(rOff + 28, true);
-      const indexCount = dv.getUint8(rOff + 35);
+      const indexStart = dv.getUint32(rOff + 12, true);
+      const indexCount = dv.getUint8(rOff + 33);
       if (indexStart > totalIndexCount || indexCount > totalIndexCount - indexStart) {
         return { reason: "atlas region index span exceeds atlas indices" };
       }
-      const pageIndex = dv.getUint8(rOff + 33);
+      const pageIndex = dv.getUint8(rOff + 34);
       if (pageIndex >= pageCount) return { reason: "atlas region page index exceeds page count" };
       let minU = Infinity;
       let minV = Infinity;

@@ -81,14 +81,6 @@ def buttons(tree: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-def ui_to_framebuffer(tree: dict[str, Any], x: float, y: float) -> tuple[float, float]:
-    """ui.tree space -> framebuffer px; both are Y-up from the bottom-left."""
-    view = tree.get("viewport") or {}
-    scale_x = view.get("w", tree["width"]) / tree["width"]
-    scale_y = view.get("h", tree["height"]) / tree["height"]
-    return view.get("x", 0) + x * scale_x, view.get("y", 0) + y * scale_y
-
-
 class Chooser:
     """Episodes over the game's windows: each opens the next modal scene of a seeded
     round (or returns to the bare screen) and then presses inside it, so every
@@ -101,7 +93,8 @@ class Chooser:
         self.round: list[str] = []
         self.left = 0
 
-    def next(self, tree: dict[str, Any]) -> dict[str, Any]:
+    def next(self, tree: dict[str, Any], screen: tuple[float, float]) -> dict[str, Any]:
+        """`screen` is the drawn size in device px, the space of ui.tree bounds and of input.*."""
         rng = self.rng
         gap = round(rng.uniform(*STEP_GAP), 3)
         if self.left <= 0:
@@ -122,14 +115,10 @@ class Chooser:
             box = node["bounds"]
             x, y = box["x"] + box["w"] * rng.uniform(0.3, 0.7), box["y"] + box["h"] * rng.uniform(0.3, 0.7)
             via = rng.choice(["mouse", "touch"])
-            step: dict[str, Any] = {"kind": "button", "via": via, "id": node.get("id_string") or node.get("id")}
-            if via == "touch":
-                step["fb"] = [round(v, 1) for v in ui_to_framebuffer(tree, x, y)]
-            else:
-                step["ui"] = [round(x, 1), round(y, 1)]
+            step: dict[str, Any] = {"kind": "button", "via": via, "id": node.get("id_string") or node.get("id"),
+                                    "at": [round(x, 1), round(y, 1)]}
         elif kind in ("touch_empty", "mouse_empty"):
-            x, y = rng.uniform(0.05, 0.95) * tree["width"], rng.uniform(0.05, 0.95) * tree["height"]
-            step = {"kind": kind, "fb": [round(v, 1) for v in ui_to_framebuffer(tree, x, y)]}
+            step = {"kind": kind, "at": [round(rng.uniform(0.05, 0.95) * side, 1) for side in screen]}
         elif kind == "key":
             step = {"kind": kind, "key": rng.choice(self.keys), "hold": rng.choice([1, 2, 20])}
         else:
@@ -140,20 +129,18 @@ class Chooser:
 
 # --- performing a step ----------------------------------------------------------
 
-def finger(game: Any, fb: list[float], hold: float = 0.08) -> None:
-    game.result("input.pointer", {"action": "down", "id": 7, "x": fb[0], "y": fb[1], "type": "touch"})
+def finger(game: Any, at: list[float], hold: float = 0.08) -> None:
+    game.result("input.pointer", {"action": "down", "id": 7, "x": at[0], "y": at[1], "type": "touch"})
     time.sleep(hold)
-    game.result("input.pointer", {"action": "up", "id": 7, "x": fb[0], "y": fb[1], "type": "touch"})
+    game.result("input.pointer", {"action": "up", "id": 7, "x": at[0], "y": at[1], "type": "touch"})
 
 
 def perform(game: Any, step: dict[str, Any]) -> None:
     kind = step["kind"]
-    if kind == "button" and step["via"] == "mouse":
-        game.result("ui.click", {"id": {"x": step["ui"][0], "y": step["ui"][1]}})
-    elif kind in ("button", "touch_empty"):
-        finger(game, step["fb"])
-    elif kind == "mouse_empty":
-        game.result("input.click", {"x": step["fb"][0], "y": step["fb"][1]})
+    if kind == "touch_empty" or (kind == "button" and step["via"] == "touch"):
+        finger(game, step["at"])
+    elif kind in ("button", "mouse_empty"):
+        game.result("input.click", {"x": step["at"][0], "y": step["at"][1]})
     elif kind == "scene_show":
         game.result("game.scene.show", {"scene": step["scene"]})
     elif kind == "close_modals":
@@ -217,9 +204,11 @@ def run_one(
             if prepare is not None:
                 result["scenario_result"] = prepare(game, viewport)
             chooser = Chooser(rng, modal_scenes(game), keys)
+            view = game.result("view")
+            screen = (view["fb_width"], view["fb_height"])
             plan = replay if replay is not None else [None] * steps
             for index, planned in enumerate(plan):
-                step = planned if planned is not None else chooser.next(game.result("ui.tree"))
+                step = planned if planned is not None else chooser.next(game.result("ui.tree"), screen)
                 trace.append(step)
                 perform(game, step)
                 exited = game.process.poll() if getattr(game, "process", None) else None

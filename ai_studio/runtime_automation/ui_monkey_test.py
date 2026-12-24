@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the UI monkey's step choice, coordinate mapping and log watch."""
+"""Tests for the UI monkey's step choice and log watch."""
 
 from __future__ import annotations
 
@@ -15,8 +15,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ui_monkey as um  # noqa: E402
 
 
-def tree(nodes, width=1000.0, height=500.0, view=(0, 0, 500, 250)):
-    return {"width": width, "height": height, "viewport": {"x": view[0], "y": view[1], "w": view[2], "h": view[3]}, "nodes": nodes}
+SCREEN = (1000, 500)
+
+
+def tree(nodes):
+    return {"projection": "2d", "nodes": nodes}
 
 
 def button(node_id, x=10.0, y=10.0, w=40.0, h=20.0, visible=True, enabled=True):
@@ -30,15 +33,10 @@ class ButtonsTest(unittest.TestCase):
         self.assertEqual([n["id"] for n in um.buttons(tree(nodes))], [1])
 
 
-class MappingTest(unittest.TestCase):
-    def test_ui_space_scales_into_the_framebuffer_viewport(self):
-        self.assertEqual(um.ui_to_framebuffer(tree([], view=(20, 10, 500, 250)), 500.0, 250.0), (270.0, 135.0))
-
-
 class ChooserTest(unittest.TestCase):
     def steps(self, seed, count=120):
         chooser = um.Chooser(random.Random(seed), ["a", "b", "c"], ["E"])
-        return [chooser.next(tree([button(1), button(2, x=100)])) for _ in range(count)]
+        return [chooser.next(tree([button(1), button(2, x=100)]), SCREEN) for _ in range(count)]
 
     def test_a_seed_repeats_its_steps(self):
         self.assertEqual(self.steps(4), self.steps(4))
@@ -53,9 +51,18 @@ class ChooserTest(unittest.TestCase):
         kinds = [s["kind"] for s in self.steps(2, 400)]
         self.assertGreater(kinds.count("button"), kinds.count("scene_show") + kinds.count("close_modals"))
 
+    def test_points_are_inside_the_button_or_the_screen(self):
+        for step in self.steps(3, 400):
+            if step["kind"] == "button":
+                x, y = step["at"]
+                left = 10 if step["id"] == 1 else 100
+                self.assertTrue(left <= x <= left + 40 and 10 <= y <= 30, step)
+            elif "at" in step:
+                self.assertTrue(0 < step["at"][0] < SCREEN[0] and 0 < step["at"][1] < SCREEN[1], step)
+
     def test_no_button_falls_back_to_a_touch(self):
         chooser = um.Chooser(random.Random(1), [], ["E"])
-        steps = [chooser.next(tree([])) for _ in range(60)]
+        steps = [chooser.next(tree([]), SCREEN) for _ in range(60)]
         self.assertNotIn("button", [s["kind"] for s in steps])
 
 

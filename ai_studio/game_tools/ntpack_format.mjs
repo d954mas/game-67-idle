@@ -72,7 +72,7 @@ export function readPackIndex(buffer, { maxAssetCount = 0xffff } = {}) {
     const ownerEntry = view.getUint16(at + 16, true);
     const type = view.getUint8(at + 18);
     if (!key || ownerEntry > i) throw new Error(`invalid asset identity or owner at entry ${i}`);
-    if (type < 1 || type > 9) throw new Error(`unsupported asset type at entry ${i}`);
+    if (type < 1 || type > 10) throw new Error(`unsupported asset type at entry ${i}`);
     if (offset < dataStart || offset % 4 || offset + size > view.byteLength) {
       throw new Error(`invalid asset range at entry ${i}`);
     }
