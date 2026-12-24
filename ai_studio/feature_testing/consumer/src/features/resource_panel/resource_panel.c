@@ -154,13 +154,11 @@ static uint32_t rp_lerp_color(uint32_t a, uint32_t b, float t) {
 }
 
 /* Graceful no-art: icon==NULL -> flat rect placeholder, never
-   requires an atlas. icon!=NULL -> nt_ui_image with a MUTABLE copy (resolve
-   mutates the ref; entry->icon is game-owned and const from here). */
+   requires an atlas. icon!=NULL -> nt_ui_image. */
 static void rp_draw_icon_or_fallback(nt_ui_context_t *ctx, const resource_panel_entry_t *entry) {
     if (entry->icon != NULL) {
-        nt_atlas_region_ref_t region_copy = *entry->icon;
         nt_ui_image_style_t style = nt_ui_image_style_defaults();
-        nt_ui_image(ctx, NT_UI_DATA_LAYER(LAYER_IMG), &region_copy, &style,
+        nt_ui_image(ctx, NT_UI_DATA_LAYER(LAYER_IMG), *entry->icon, &style,
                     &(Clay_ElementDeclaration){.layout = {.sizing = {CLAY_SIZING_FIXED(rp_icon_size()), CLAY_SIZING_FIXED(rp_icon_size())}}});
     } else {
         CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(rp_icon_size()), CLAY_SIZING_FIXED(rp_icon_size())}},

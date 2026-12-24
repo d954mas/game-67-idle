@@ -168,7 +168,7 @@ void ui_kit_panel_begin(nt_ui_context_t *ctx, const Clay_ElementDeclaration *dec
         ui_kit_panel_begin_styled(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), &s, decl);
         return;
     }
-    nt_ui_panel_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), &g_ui_theme.art.panel, &g_ui_theme.plate_img, decl);
+    nt_ui_panel_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), g_ui_theme.art.panel, &g_ui_theme.plate_img, decl);
 }
 
 void ui_kit_panel_end(nt_ui_context_t *ctx) {
@@ -185,7 +185,7 @@ void ui_kit_tile_begin(nt_ui_context_t *ctx, const Clay_ElementDeclaration *decl
         ui_kit_panel_begin_styled(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), &s, decl);
         return;
     }
-    nt_ui_panel_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), &g_ui_theme.art.tile, &g_ui_theme.plate_img, decl);
+    nt_ui_panel_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), g_ui_theme.art.tile, &g_ui_theme.plate_img, decl);
 }
 
 void ui_kit_tile_end(nt_ui_context_t *ctx) { ui_kit_panel_end(ctx); }
@@ -403,7 +403,7 @@ void ui_kit_meter(nt_ui_context_t *ctx, float w, float h, float ratio, uint32_t 
         ui_kit_panel(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), &s, &track);
     } else {
         nt_ui_image_style_t art = g_ui_theme.plate_img;
-        nt_ui_image(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), &g_ui_theme.art.slider_track, &art, &track);
+        nt_ui_image(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), g_ui_theme.art.slider_track, &art, &track);
     }
 
     // The pill rides inside the track's own rim, so the recess stays visible at
@@ -426,7 +426,7 @@ void ui_kit_meter(nt_ui_context_t *ctx, float w, float h, float ratio, uint32_t 
     }
     nt_ui_image_style_t fill = g_ui_theme.plate_img;
     fill.color_packed = fill_tint;
-    nt_ui_image(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), &g_ui_theme.art.slider_fill, &fill, &pill);
+    nt_ui_image(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), g_ui_theme.art.slider_fill, &fill, &pill);
 }
 
 static nt_ui_slider_style_t *slider_style_sized(const ui_metrics_t *m) {
@@ -555,14 +555,14 @@ bool ui_kit_close_button(nt_ui_context_t *ctx, const char *id, const char *label
 
 void ui_kit_icon(nt_ui_context_t *ctx, nt_atlas_region_ref_t *icon, float size) {
     const nt_ui_image_style_t style = nt_ui_image_style_defaults();
-    nt_ui_image(ctx, NT_UI_DATA_LAYER(UI_LAYER_ICON), icon, &style,
+    nt_ui_image(ctx, NT_UI_DATA_LAYER(UI_LAYER_ICON), *icon, &style,
                 &(Clay_ElementDeclaration){.layout = {.sizing = {CLAY_SIZING_FIXED(size), CLAY_SIZING_FIXED(size)}}});
 }
 
 void ui_kit_icon_tinted(nt_ui_context_t *ctx, nt_atlas_region_ref_t *icon, float size, uint32_t tint) {
     nt_ui_image_style_t style = nt_ui_image_style_defaults();
     style.color_packed = tint;
-    nt_ui_image(ctx, NT_UI_DATA_LAYER(UI_LAYER_ICON), icon, &style,
+    nt_ui_image(ctx, NT_UI_DATA_LAYER(UI_LAYER_ICON), *icon, &style,
                 &(Clay_ElementDeclaration){.layout = {.sizing = {CLAY_SIZING_FIXED(size), CLAY_SIZING_FIXED(size)}}});
 }
 
@@ -572,7 +572,7 @@ void ui_kit_icon_rotated(nt_ui_context_t *ctx, nt_atlas_region_ref_t *icon, floa
     nt_ui_transform_t turn = nt_ui_transform_defaults();
     // Clay lays out Y-down, so a Y-up counter-clockwise turn is negative there.
     turn.rotation_z = -angle;
-    nt_ui_image(ctx, NT_UI_DATA_XFORM(UI_LAYER_ICON, &turn, 1.0F), icon, &style,
+    nt_ui_image(ctx, NT_UI_DATA_XFORM(UI_LAYER_ICON, &turn, 1.0F), *icon, &style,
                 &(Clay_ElementDeclaration){.layout = {.sizing = {CLAY_SIZING_FIXED(size), CLAY_SIZING_FIXED(size)}}});
 }
 
@@ -616,7 +616,7 @@ static void tinted_begin(nt_ui_context_t *ctx, nt_atlas_region_ref_t *region, co
                          uint32_t tint) {
     nt_ui_image_style_t art = g_ui_theme.plate_img;
     art.color_packed = tint;
-    nt_ui_panel_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), region, &art, decl);
+    nt_ui_panel_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), *region, &art, decl);
 }
 
 void ui_kit_plate_begin(nt_ui_context_t *ctx, const Clay_ElementDeclaration *decl, uint32_t tint) {
@@ -801,7 +801,7 @@ static bool dialog_open(nt_ui_context_t *ctx, const char *id, const char *title,
             if (look != NULL && look->calm_scroll && frame->scrolls) { s.checker_px = 0.0F; }
             ui_kit_panel_begin_styled(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), &s, &band);
         } else {
-            nt_ui_panel_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), &g_ui_theme.art.header, &g_ui_theme.plate_img, &band);
+            nt_ui_panel_begin(ctx, NT_UI_DATA_LAYER(UI_LAYER_SURFACE), g_ui_theme.art.header, &g_ui_theme.plate_img, &band);
         }
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) { ui_kit_label(ctx, title, title_style); }
         if (square != NULL) { closed = square_close(ctx, derived_id(id, "close"), close_label, square, title_style, side); }

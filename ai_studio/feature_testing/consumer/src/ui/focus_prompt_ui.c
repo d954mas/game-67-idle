@@ -73,7 +73,7 @@ void focus_prompt_ui_build(nt_ui_context_t *ctx) {
 
     const ui_metrics_t m = ui_metrics();
     nt_ui_panel_begin(
-        ctx, NT_UI_DATA_LAYER(FOCUS_PROMPT_BG_LAYER), &g_ui_theme.art.panel,
+        ctx, NT_UI_DATA_LAYER(FOCUS_PROMPT_BG_LAYER), g_ui_theme.art.panel,
         &g_ui_theme.plate_img,
         &(Clay_ElementDeclaration){
             .floating = {.attachTo = CLAY_ATTACH_TO_ROOT,

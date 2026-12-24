@@ -14,7 +14,7 @@
 #include "render/nt_render_defs.h"
 #include "renderers/nt_sprite_renderer.h"
 #include "resource/nt_resource.h"
-#include "ui/nt_ui_scale.h"
+#include "ui/nt_ui.h"
 #include "window/nt_window.h"
 
 #include "generated/game.h"
@@ -34,14 +34,14 @@
 
 static NT_UI_DECLARE_ARENA(s_ui_arena, UI_ARENA_SIZE);
 static nt_ui_context_t *s_ctx;
-static nt_ui_scale_t s_scale;
+static nt_ui_mapping_t s_mapping;
 
 static nt_resource_t s_sprite_vs, s_sprite_fs, s_atlas;
 static nt_material_t s_sprite_material;
 static nt_material_t s_text_material; // owned by main; reused for UI text
 static nt_font_t s_font;              // owned by main
 static const bool *s_font_filled;     // owned by main
-static bool s_atlas_bound, s_font_bound;
+static bool s_font_bound;
 
 static nt_hash64_t rid(const char *s) { return nt_hash64_str(s); }
 
@@ -74,6 +74,7 @@ void ui_runtime_init(nt_material_t text_material, nt_font_t font, const bool *fo
         .cull_mode = NT_CULL_NONE,
         .label = "ui_sprite",
     });
+    nt_ui_set_atlas_white_region(s_ctx, s_atlas, ASSET_ATLAS_REGION_UI__WHITE.value);
     nt_ui_set_sprite_material(s_ctx, s_sprite_material);
     nt_ui_set_text_material(s_ctx, s_text_material);
 
@@ -81,13 +82,6 @@ void ui_runtime_init(nt_material_t text_material, nt_font_t font, const bool *fo
 }
 
 static void resolve_runtime_bindings(void) {
-    if (!s_atlas_bound && nt_resource_is_ready(s_atlas)) {
-        const uint32_t white = nt_atlas_find_region(s_atlas, ASSET_ATLAS_REGION_UI__WHITE.value);
-        if (white != NT_ATLAS_INVALID_REGION) {
-            nt_ui_set_atlas_white_region(s_ctx, s_atlas, white);
-            s_atlas_bound = true;
-        }
-    }
     if (!s_font_bound && *s_font_filled) {
         nt_ui_set_font(s_ctx, 0U, s_font);
         s_font_bound = true;
@@ -96,7 +90,7 @@ static void resolve_runtime_bindings(void) {
 
 bool ui_runtime_ready(void) {
     resolve_runtime_bindings();
-    return s_atlas_bound && s_font_bound && material_program_ready(s_sprite_material) &&
+    return nt_resource_is_ready(s_atlas) && s_font_bound && material_program_ready(s_sprite_material) &&
            material_program_ready(s_text_material);
 }
 
@@ -110,21 +104,12 @@ bool ui_runtime_begin(float dt, const game_input_frame_t *input) {
     // The ui-kit feature owns the canvas rule and the frame every metric is
     // read from; this only hands it the framebuffer it is about to draw into.
     const UiScaleFit fit = ui_frame_begin(fb_w, fb_h, g_nt_window.dpr);
-    s_scale = (nt_ui_scale_t){
-        .logical_w = fit.logical_w,
-        .logical_h = fit.logical_h,
-        .scale_x = fit.scale,
-        .scale_y = fit.scale,
-        .offset_x = 0.0F,
-        .offset_y = 0.0F,
-        .fb_w = fb_w,
-        .fb_h = fb_h,
-    };
+    s_mapping = (nt_ui_mapping_t){.layout_w = fit.logical_w, .layout_h = fit.logical_h, .viewport = {0, 0, (int32_t)fb_w, (int32_t)fb_h}};
 
     nt_frame_uniforms_t u;
     memset(&u, 0, sizeof u);
     float vp[16];
-    nt_ui_make_screen_view_proj(s_scale.logical_w, s_scale.logical_h, vp);
+    nt_ui_make_screen_view_proj(&s_mapping, vp);
     memcpy(u.view_proj, vp, 64);
     memcpy(u.proj, vp, 64);
     glm_mat4_identity((vec4 *)u.view);
@@ -166,24 +151,21 @@ bool ui_runtime_begin(float dt, const game_input_frame_t *input) {
         pointers[i] = pointer;
     }
     nt_ui_begin(s_ctx, &(nt_ui_frame_desc_t){
-        .layout_w = s_scale.logical_w,
-        .layout_h = s_scale.logical_h,
+        .mapping = s_mapping,
         .dt = dt,
         .pointers = pointers,
         .pointer_count = NT_INPUT_MAX_POINTERS,
         .primary = g_nt_input.primary,
-        .viewport = nt_ui_viewport_from_scale(&s_scale, g_nt_window.dpr)});
+        .px_per_dp = g_nt_window.dpr});
     return true;
 }
 
 void ui_runtime_end(void) {
     nt_ui_end(s_ctx);
-    nt_ui_target_t target = nt_ui_scale_make_target(&s_scale);
-    nt_ui_walk(s_ctx, &target);
+    nt_ui_walk(s_ctx);
 }
 
 void ui_runtime_restore_gpu(void) {
-    s_atlas_bound = false; // re-resolve atlas white region after GL restore
     s_font_bound = false;
 }
 

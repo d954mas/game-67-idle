@@ -110,9 +110,10 @@ into, and lays out on the canvas it gets back:
 
 ```c
 const UiScaleFit fit = ui_frame_begin(fb_w, fb_h, g_nt_window.dpr);
-nt_ui_begin(ctx, &(nt_ui_frame_desc_t){.layout_w = fit.logical_w, .layout_h = fit.logical_h, .dt = dt,
+const nt_ui_mapping_t mapping = {.layout_w = fit.logical_w, .layout_h = fit.logical_h, .viewport = {0, 0, (int32_t)fb_w, (int32_t)fb_h}};
+nt_ui_begin(ctx, &(nt_ui_frame_desc_t){.mapping = mapping, .dt = dt,
                                         .pointers = pointers, .pointer_count = NT_INPUT_MAX_POINTERS,
-                                        .primary = g_nt_input.primary, .viewport = {.px_per_dp = g_nt_window.dpr}});
+                                        .primary = g_nt_input.primary, .px_per_dp = g_nt_window.dpr});
 ```
 
 Build the tree and `nt_ui_walk` inside the pass: the walk records sprite and text

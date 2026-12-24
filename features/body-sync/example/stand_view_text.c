@@ -50,10 +50,7 @@ bool stand_view_text_init(const char *pack_path) {
     }
     nt_resource_register_type(NT_ASSET_SHADER_CODE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_shader, .deactivate = nt_gfx_deactivate_shader});
     nt_resource_register_type(NT_ASSET_TEXTURE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_texture, .deactivate = nt_gfx_deactivate_texture});
-    if (nt_atlas_init() != NT_OK) {
-        stand_view_text_shutdown();
-        return false;
-    }
+    nt_atlas_init(1);
     nt_material_init(&(nt_material_desc_t){.max_materials = 2});
     s_text.material = true;
     nt_font_init(&(nt_font_desc_t){.max_fonts = 1});
@@ -99,6 +96,7 @@ void stand_view_text_shutdown(void) {
     if (s_text.resource) {
         nt_resource_step();
         nt_resource_shutdown();
+        nt_atlas_shutdown();
     }
     nt_hash_shutdown();
     if (s_text.fs) {
@@ -231,7 +229,7 @@ void stand_view_text_draw(const char *text, uint32_t width, uint32_t height) {
     glm_translate(model, (vec3){margin * 0.5f, h - margin * 0.5f - panel_h, 0.0f});
     glm_scale(model, (vec3){panel_w, panel_h, 1.0f});
     nt_sprite_renderer_set_material(s_text.panel_material);
-    nt_sprite_renderer_emit_region(s_text.panel_atlas, 0, (const float *)model, 0.0f, 0.0f, PANEL_COLOUR, 0, NULL, 0);
+    nt_sprite_renderer_emit_region(nt_atlas_ref_resolve(nt_atlas_ref(s_text.panel_atlas, ASSET_ATLAS_REGION_STAND_VIEW_PANEL__WHITE.value)), (const float *)model, 0.0f, 0.0f, PANEL_COLOUR, 0, NULL, 0);
 
     glm_mat4_identity(model);
     glm_translate(model, (vec3){margin, h - margin - size, 0.0f});

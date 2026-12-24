@@ -34,9 +34,7 @@ void shell_present_upload(void) {
    invalidation on the next top-of-frame resource step, so this frame must not
    touch their stale handles and draws nothing. */
 static void restore_gpu(void) {
-    nt_resource_invalidate(NT_ASSET_SHADER_CODE);
-    nt_resource_invalidate(NT_ASSET_MESH);
-    nt_resource_invalidate(NT_ASSET_TEXTURE);
+    nt_resource_restore_gpu();
     nt_font_step();
     shader_programs_restore_gpu();
     ui_runtime_restore_gpu();

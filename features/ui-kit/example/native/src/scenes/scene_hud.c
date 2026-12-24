@@ -21,7 +21,7 @@ void scene_hud_build_world(nt_ui_context_t *ctx) {
     const nt_ui_image_style_t style = nt_ui_image_style_defaults();
     // zIndex -1 puts the picture under the main tree, whatever the walker does
     // with root-attached floats at zero.
-    nt_ui_image(ctx, NT_UI_DATA_LAYER(UI_LAYER_SCRIM), &g_lab_art.world, &style,
+    nt_ui_image(ctx, NT_UI_DATA_LAYER(UI_LAYER_SCRIM), g_lab_art.world, &style,
                 &(Clay_ElementDeclaration){
                     .floating = {.attachTo = CLAY_ATTACH_TO_ROOT,
                                  .zIndex = -1,

@@ -40,7 +40,7 @@ typedef struct csm_cascades_t {
     float tile[CSM_MAX_CASCADES][4];         // atlas uv rect of each cascade: min x, min y, max x, max y
     float texel_world[CSM_MAX_CASCADES];     // world size of one shadow texel
     float half_depth[CSM_MAX_CASCADES];      // light-space depth either side of the slice centre, metres
-    int viewport[CSM_MAX_CASCADES][4];       // x, y, w, h of each cascade in the atlas, pixels
+    int viewport[CSM_MAX_CASCADES][4];       // x, y, w, h of each cascade in the atlas, pixels from the top left
 } csm_cascades_t;
 
 bool csm_config_valid(const csm_config_t *config);

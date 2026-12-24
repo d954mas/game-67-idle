@@ -10,7 +10,6 @@
 static const char *const k_attr_names[] = {"a_layout", "a_shape", "a_paint", "a_fx", NULL};
 
 static nt_material_t s_uber;
-static nt_resource_t s_atlas;
 
 nt_material_create_desc_t ui_kit_uber_material_desc(void) {
     return (nt_material_create_desc_t){
@@ -29,10 +28,7 @@ nt_material_create_desc_t ui_kit_uber_material_desc(void) {
     };
 }
 
-void ui_kit_shape_bind(nt_material_t uber, nt_resource_t atlas) {
-    s_uber = uber;
-    s_atlas = atlas;
-}
+void ui_kit_shape_bind(nt_material_t uber) { s_uber = uber; }
 
 static Clay_Color tint_color(uint32_t rgb, float alpha) {
     const uint32_t packed = ui_kit_shape_tint(rgb, alpha);
@@ -51,7 +47,7 @@ static void leaf(nt_ui_context_t *ctx, const nt_ui_element_data_t *data, const u
     float blk[UI_KIT_UBER_BLOCK_FLOATS];
     block_floats(b, blk);
     nt_ui_image_custom(ctx, data,
-        &(nt_ui_image_custom_t){.atlas = s_atlas, .material = s_uber, .custom_attrs = blk,
+        &(nt_ui_image_custom_t){.material = s_uber, .custom_attrs = blk,
             .custom_bytes = (uint8_t)UI_KIT_UBER_BLOCK_BYTES, .geom_mode = NT_UI_IMAGE_GEOM_GEOMETRY,
             .slice9_scale = 1.0F, .color_packed = ui_kit_shape_tint(rgb, alpha), .attr_names = k_attr_names},
         decl);
@@ -71,7 +67,7 @@ static void open(const nt_ui_element_data_t *data, const ui_kit_shape_block_t *b
     block_floats(b, blk->custom_attrs);
     nt_ui_image_payload_t *p = NT_ARENA_ALLOC(&g_nt_mem_scratch, nt_ui_image_payload_t);
     NT_ASSERT(p != NULL && "ui_kit shapes: scratch alloc failed");
-    *p = (nt_ui_image_payload_t){.atlas = s_atlas, .slice9_scale = 1.0F, .material = s_uber, .custom = blk};
+    *p = (nt_ui_image_payload_t){.slice9_scale = 1.0F, .material = s_uber, .custom = blk};
     Clay_ElementDeclaration final = decl != NULL ? *decl : (Clay_ElementDeclaration){0};
     final.image = (Clay_ImageElementConfig){.imageData = p};
     final.backgroundColor = tint_color(rgb, alpha);

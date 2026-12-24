@@ -118,7 +118,8 @@ void csm_compute(const csm_config_t *config, const csm_camera_t *camera, csm_cas
         out->tile[i][3] = oy + 2.0F * sy;
         out->texel_world[i] = texel;
         out->viewport[i][0] = (int)((i % out->grid_x) * config->resolution);
-        out->viewport[i][1] = (int)((i / out->grid_x) * config->resolution);
+        // Texture v runs up, a viewport counts from the top.
+        out->viewport[i][1] = (int)((out->grid_y - 1U - i / out->grid_x) * config->resolution);
         out->viewport[i][2] = (int)config->resolution;
         out->viewport[i][3] = (int)config->resolution;
         slice_near = slice_far;

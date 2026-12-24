@@ -308,11 +308,10 @@ static void frame(void) {
     nt_window_poll();
     nt_gfx_begin_frame(g_nt_window.fb_width, g_nt_window.fb_height);
     if (g_nt_gfx.context_restored) {
-        nt_resource_invalidate(NT_ASSET_TEXTURE);
+        nt_resource_restore_gpu();
         nt_program_ref_drop(&s_sprite_program);
         nt_program_ref_drop(&s_text_program);
         nt_program_ref_drop(&s_radial_program);
-        nt_resource_invalidate(NT_ASSET_SHADER_CODE);
         lab_ui_runtime_restore_gpu();
     }
     nt_input_poll();
@@ -431,7 +430,7 @@ int main(int argc, char *argv[]) {
     nt_arena_init(&g_nt_mem_scratch, s_scratch_mem, sizeof s_scratch_mem);
     nt_resource_register_type(NT_ASSET_TEXTURE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_texture, .deactivate = nt_gfx_deactivate_texture});
     nt_resource_register_type(NT_ASSET_SHADER_CODE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_shader, .deactivate = nt_gfx_deactivate_shader});
-    nt_atlas_init();
+    nt_atlas_init(1);
     nt_material_init(&(nt_material_desc_t){.max_materials = 4});
     nt_font_init(&(nt_font_desc_t){.max_fonts = 1});
 
@@ -483,7 +482,7 @@ int main(int argc, char *argv[]) {
     nt_resource_set_activate_time_budget(0);
 
     lab_ui_runtime_init(s_sprite_material, s_text_material, s_font, &s_font_filled, s_atlas);
-    ui_kit_shape_bind(s_sprite_material, s_atlas);
+    ui_kit_shape_bind(s_sprite_material);
     lab_theme_bind(s_atlas, s_radial_material);
     lab_init();
     // The id itself was already validated pre-init; a failure here means the
@@ -520,6 +519,7 @@ int main(int argc, char *argv[]) {
     // Releases the pins the destroys above queued, so the pack unmounts clean.
     nt_resource_step();
     nt_resource_shutdown();
+    nt_atlas_shutdown();
     nt_fs_shutdown();
     nt_http_shutdown();
     nt_hash_shutdown();

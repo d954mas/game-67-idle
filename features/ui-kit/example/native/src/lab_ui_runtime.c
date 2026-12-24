@@ -6,7 +6,7 @@
 #include "math/nt_math.h"
 #include "memory/nt_mem_scratch.h"
 #include "render/nt_render_defs.h"
-#include "ui/nt_ui_scale.h"
+#include "ui/nt_ui.h"
 #include "window/nt_window.h"
 
 #include "features/ui_kit/ui_metrics.h"
@@ -20,14 +20,13 @@
 
 static NT_UI_DECLARE_ARENA(s_ui_arena, UI_ARENA_SIZE);
 static nt_ui_context_t *s_ctx;
-static nt_ui_scale_t s_scale;
+static nt_ui_mapping_t s_mapping;
 
 static nt_material_t s_sprite_material;
 static nt_material_t s_text_material;
 static nt_font_t s_font;
 static const bool *s_font_filled;
 static nt_resource_t s_atlas;
-static bool s_atlas_bound;
 static bool s_font_bound;
 
 static bool material_ready(nt_material_t material) {
@@ -51,18 +50,12 @@ void lab_ui_runtime_init(nt_material_t sprite_material, nt_material_t text_mater
     s_ctx = nt_ui_create_context(s_ui_arena, sizeof s_ui_arena, &desc);
     NT_ASSERT(s_ctx != NULL && "ui_lab: failed to create UI context");
 
+    nt_ui_set_atlas_white_region(s_ctx, s_atlas, ASSET_ATLAS_REGION_UI__WHITE.value);
     nt_ui_set_sprite_material(s_ctx, s_sprite_material);
     nt_ui_set_text_material(s_ctx, s_text_material);
 }
 
 static void resolve_bindings(void) {
-    if (!s_atlas_bound && nt_resource_is_ready(s_atlas)) {
-        const uint32_t white = nt_atlas_find_region(s_atlas, ASSET_ATLAS_REGION_UI__WHITE.value);
-        if (white != NT_ATLAS_INVALID_REGION) {
-            nt_ui_set_atlas_white_region(s_ctx, s_atlas, white);
-            s_atlas_bound = true;
-        }
-    }
     if (!s_font_bound && *s_font_filled) {
         nt_ui_set_font(s_ctx, 0U, s_font);
         s_font_bound = true;
@@ -71,7 +64,7 @@ static void resolve_bindings(void) {
 
 bool lab_ui_runtime_ready(void) {
     resolve_bindings();
-    return s_atlas_bound && s_font_bound && material_ready(s_sprite_material) && material_ready(s_text_material);
+    return nt_resource_is_ready(s_atlas) && s_font_bound && material_ready(s_sprite_material) && material_ready(s_text_material);
 }
 
 bool lab_ui_runtime_begin(float dt, const nt_pointer_t *pointers, uint32_t count, uint32_t primary) {
@@ -81,21 +74,12 @@ bool lab_ui_runtime_begin(float dt, const nt_pointer_t *pointers, uint32_t count
     const float fb_w = (float)(g_nt_window.fb_width > 0 ? g_nt_window.fb_width : 1280);
     const float fb_h = (float)(g_nt_window.fb_height > 0 ? g_nt_window.fb_height : 720);
     const UiScaleFit fit = ui_frame_begin(fb_w, fb_h, g_nt_window.dpr);
-    s_scale = (nt_ui_scale_t){
-        .logical_w = fit.logical_w,
-        .logical_h = fit.logical_h,
-        .scale_x = fit.scale,
-        .scale_y = fit.scale,
-        .offset_x = 0.0F,
-        .offset_y = 0.0F,
-        .fb_w = fb_w,
-        .fb_h = fb_h,
-    };
+    s_mapping = (nt_ui_mapping_t){.layout_w = fit.logical_w, .layout_h = fit.logical_h, .viewport = {0, 0, (int32_t)fb_w, (int32_t)fb_h}};
 
     nt_frame_uniforms_t u;
     memset(&u, 0, sizeof u);
     float vp[16];
-    nt_ui_make_screen_view_proj(s_scale.logical_w, s_scale.logical_h, vp);
+    nt_ui_make_screen_view_proj(&s_mapping, vp);
     memcpy(u.view_proj, vp, 64);
     memcpy(u.proj, vp, 64);
     glm_mat4_identity((vec4 *)u.view);
@@ -106,24 +90,21 @@ bool lab_ui_runtime_begin(float dt, const nt_pointer_t *pointers, uint32_t count
     nt_gfx_bind_uniform_block(NT_GFX_SLOT_GLOBALS, &u, sizeof u);
 
     nt_ui_begin(s_ctx, &(nt_ui_frame_desc_t){
-        .layout_w = s_scale.logical_w,
-        .layout_h = s_scale.logical_h,
+        .mapping = s_mapping,
         .dt = dt,
         .pointers = pointers,
         .pointer_count = count,
         .primary = primary,
-        .viewport = nt_ui_viewport_from_scale(&s_scale, g_nt_window.dpr)});
+        .px_per_dp = g_nt_window.dpr});
     return true;
 }
 
 void lab_ui_runtime_end(void) {
     nt_ui_end(s_ctx);
-    const nt_ui_target_t target = nt_ui_scale_make_target(&s_scale);
-    nt_ui_walk(s_ctx, &target);
+    nt_ui_walk(s_ctx);
 }
 
 void lab_ui_runtime_restore_gpu(void) {
-    s_atlas_bound = false;
     s_font_bound = false;
 }
 

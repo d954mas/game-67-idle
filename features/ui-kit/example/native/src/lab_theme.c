@@ -171,14 +171,14 @@ bool lab_theme_regions_ready(void) {
     s_regions_ok = true;
     for (int t = 0; t < THEME_COUNT; ++t) {
         for (int r = 0; r < REGION_COUNT && t != SHAPE_THEME; ++r) {
-            if (nt_atlas_find_region(s_ui_atlas, region_hash(s_themes[t].id, REGIONS[r])) == NT_ATLAS_INVALID_REGION) {
+            if (nt_atlas_ref_resolve(region_ref(s_themes[t].id, REGIONS[r])).atlas.id == 0U) {
                 nt_log_error("ui_lab: atlas has no region ui/%s/%s", s_themes[t].id, REGIONS[r]);
                 s_regions_ok = false;
             }
         }
     }
     for (int i = 0; i < UI_ICON_COUNT; ++i) {
-        if (nt_atlas_find_region(s_ui_atlas, region_hash("kit", ui_icon_name((ui_icon_t)i))) == NT_ATLAS_INVALID_REGION) {
+        if (nt_atlas_ref_resolve(region_ref("kit", ui_icon_name((ui_icon_t)i))).atlas.id == 0U) {
             nt_log_error("ui_lab: atlas has no glyph kit/%s", ui_icon_name((ui_icon_t)i));
             s_regions_ok = false;
         }

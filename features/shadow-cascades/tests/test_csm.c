@@ -76,11 +76,12 @@ static void test_lookup_lands_in_the_cascade_tile(void) {
         for (int axis = 0; axis < 3; ++axis) uv[axis] = light[axis] * out.lookup_scale[i][axis] + out.lookup_offset[i][axis];
         const float atlas = (float)csm_atlas_width(&c);
         const float x = (float)out.viewport[i][0] / atlas + (clip[0] * 0.5F + 0.5F) * (float)out.viewport[i][2] / atlas;
-        const float y = (float)out.viewport[i][1] / atlas + (clip[1] * 0.5F + 0.5F) * (float)out.viewport[i][3] / atlas;
+        const float bottom = atlas - (float)(out.viewport[i][1] + out.viewport[i][3]);
+        const float y = bottom / atlas + (clip[1] * 0.5F + 0.5F) * (float)out.viewport[i][3] / atlas;
         ASSERT_CLOSE(1e-4F, x, uv[0]);
         ASSERT_CLOSE(1e-4F, y, uv[1]);
         ASSERT_CLOSE(1e-6F, out.tile[i][0], (float)out.viewport[i][0] / atlas);
-        ASSERT_CLOSE(1e-6F, out.tile[i][3], (float)(out.viewport[i][1] + out.viewport[i][3]) / atlas);
+        ASSERT_CLOSE(1e-6F, out.tile[i][3], 1.0F - (float)out.viewport[i][1] / atlas);
         ASSERT_CLOSE(1e-4F, clip[2] * 0.5F + 0.5F, uv[2]);
     }
 }

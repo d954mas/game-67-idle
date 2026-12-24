@@ -8,7 +8,7 @@
 //
 //   nt_material_t uber = <create from ui_kit_uber_material_desc()>;
 //   nt_ui_set_sprite_material(ctx, uber);
-//   ui_kit_shape_bind(uber, atlas);
+//   ui_kit_shape_bind(uber);
 //
 // Plain emits carry no block of their own; they bake the material's attr
 // defaults, which are all zero: mode 0, a sprite.
@@ -29,8 +29,8 @@
 // The sprite renderer owns the atlas page binding; the game supplies the shader program.
 nt_material_create_desc_t ui_kit_uber_material_desc(void);
 
-// The material and atlas every shape below draws with.
-void ui_kit_shape_bind(nt_material_t uber, nt_resource_t atlas);
+// The material every shape below draws with.
+void ui_kit_shape_bind(nt_material_t uber);
 
 // A panel as a leaf, or as a container whose children draw over it. The
 // container owns decl's image, backgroundColor and userData; decl may carry an id.
