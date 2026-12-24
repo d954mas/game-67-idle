@@ -31,7 +31,7 @@ var capacitySteps = map[time.Duration]bool{time.Minute: true, 2 * time.Minute: t
 
 const capacityPointsMax = 1500
 
-// Norms of design/admin-console.md («Нормы мощности»).
+// Fleet CPU load: above the norm is a warning, above the alarm an overload.
 const (
 	cpuNormPct  = 80
 	cpuAlarmPct = 90

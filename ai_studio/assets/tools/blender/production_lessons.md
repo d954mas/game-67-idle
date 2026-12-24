@@ -23,9 +23,7 @@ not appear in Studio files is named by a short description instead.
   paint-over). Review the asset framed tight, next to two shipped neighbours, at the game
   camera, with the in-game crop on the card. Let someone other than the builder give the verdict.
 - **Tools:** `render_views.py` (`game` view), `review.py --game-crop`, `contact_check.py`.
-- **Evidence:** tram game (private): design/knowledge/city_square_blender_model_qa_workflow_2026-08-06.md;
-  tram game (private): design/knowledge/hotel_runtime_acceptance_2026-10-29.md;
-  co-op jam game (private): design/STATUS.md.
+- **Evidence:** co-op jam game (private): design/STATUS.md.
 
 ### 2. Detail and sources drifted from the shipped kit
 - **What happened:** Detailed diorama props and a paving pattern were rejected as distracting.
@@ -37,8 +35,8 @@ not appear in Studio files is named by a short description instead.
 - **Tip:** Render candidates beside shipped assets at the game camera; prefer one pack family
   per kit; note which style traits a candidate breaks before importing it.
 - **Tools:** `render_views.py`, `review.py`.
-- **Evidence:** digging game (private) design/dragon/artifacts_v7/; brawler game (private) tools/city_kit/;
-  runner game (private) design/knowledge/evidence/.
+- **Evidence:** digging game (private) design/dragon/artifacts_v7/; brawler game (private)
+  tools/city_kit/.
 
 ### 3. Concepts used marketing art as the style reference
 - **What happened:** A concept round styled from glossy capsule art was "very far from the
@@ -46,7 +44,8 @@ not appear in Studio files is named by a short description instead.
 - **Tip:** Start concept and fake-shot work from a render of the real game asset with game
   shading and palette.
 - **Tools:** `render_views.py` (beauty, game view).
-- **Evidence:** tram game (private): design/references/steam_capsule/concepts/composite_blender_gen_v005.
+- **Evidence:** tram game (private):
+  design/references/steam_capsule/concepts/composite_blender_gen_v005.
 
 ### 4. Each round fixed one point and broke its neighbours
 - **What happened:** Character gauntlet rounds scaled the head, smoothed, added a decal face,
@@ -55,7 +54,7 @@ not appear in Studio files is named by a short description instead.
 - **Tip:** Every round shows the previous round and the last approved look side by side.
   When a base does not fit, swap or recolour a clean base rather than sculpting locally.
 - **Tools:** `review.py` (one card per round), `mesh_check.py`.
-- **Evidence:** digging game (private) design/dragon/worker_k4/; digging game (private) design/dragon/WORKER.md.
+- **Evidence:** digging game (private) design/dragon/worker_k4/.
 
 ## Characters
 
@@ -69,8 +68,8 @@ not appear in Studio files is named by a short description instead.
 - **Tip:** Search owned, purchased and CC0 rigged bases first, especially for hands, faces and
   animals. Spend iterations on silhouette and palette; use Blender to adapt, not to invent.
 - **Tools:** `glb_check.py` (skin, reference rig), `review.py`.
-- **Evidence:** voxel-hero game (private) design/art/modular-hero/; tram game (private): tools/blender_player_hand_g0/;
-  digging game (private) commit f082794.
+- **Evidence:** tram game (private): tools/blender_player_hand_g0/; digging game (private) commit
+  f082794.
 
 ### 6. A generated mesh is a measurement; a good generated shape can be polished
 - **What happened:** A single multi-view generation (one mesh, one JPEG atlas, painted-on
@@ -84,7 +83,7 @@ not appear in Studio files is named by a short description instead.
   secondary characters; build hero parts (head, hair, body, garments) as clean separate shells.
   Ask critics to check limbs and mesh artifacts at the game camera and in motion first.
 - **Tools:** `lib/glb.py` (measure), `mesh_check.py`, `clip_check.py`, `review.py`.
-- **Evidence:** co-op jam game (private): design/knowledge/character-modeling-guide.md; co-op jam game (private): design/knowledge/cast-v2-spec.md.
+- **Evidence:** co-op jam game (private): design/knowledge/character-modeling-guide.md.
 
 ### 7. Clothing as pushed-out body islands opened holes
 - **What happened:** Six unwelded islands with 167 coincident pairs opened gaps up to 0.26
@@ -95,8 +94,7 @@ not appear in Studio files is named by a short description instead.
   decimate before layering. What worked elsewhere: derive garments from the body's rings
   (6–10 mm offset) and transfer weights from the body by nearest face.
 - **Tools:** `mesh_check.py` (welded topology, miswound, inward faces), `contact_check.py`.
-- **Evidence:** brawler game (private) design/knowledge/evidence/thug-costume-defects-2026-09-25/README.md;
-  co-op jam game (private): design/knowledge/character-outfit-pipeline-research.md; co-op jam game (private): tools/lin3/garment_lib.py.
+- **Evidence:** co-op jam game (private): tools/lin3/garment_lib.py.
 
 ### 8. One rig standard, one skinned rig instead of pose meshes
 - **What worked:** Characters from different generators were reposed onto one fixed rig by
@@ -105,8 +103,8 @@ not appear in Studio files is named by a short description instead.
   seven clips and crossfades fixed it.
 - **Tip:** Keep the rig standard as data and compare every export with it.
 - **Tools:** `glb_check.py --reference-rig`, `clip_check.py`.
-- **Evidence:** co-op jam game (private): tools/npc_v2/; co-op jam game (private): tools/lin3/check_rig.py;
-  tram game (private) commit 656cfafc.
+- **Evidence:** co-op jam game (private): tools/npc_v2/; co-op jam game (private):
+  tools/lin3/check_rig.py; tram game (private) commit 656cfafc.
 
 ### 9. Weights cannot fix a deep crease under linear-blend skinning
 - **What happened:** A tight garment pierced the body at about 98° hip flexion; four rounds of
@@ -127,8 +125,8 @@ not appear in Studio files is named by a short description instead.
 - **Tip:** Check floor extremes, planted-foot slide, pops and hand-to-item contact on every
   retargeted clip; keep skeleton maps as data.
 - **Tools:** `clip_check.py`, `contact_check.py`, `lib/motion.py`.
-- **Evidence:** voxel-hero game (private) design/art/modular-hero/ready-animation-handoff.md;
-  brawler game (private) tools/visual_slice/retarget_fight_clips.py; voxel-hero game (private) tools/actors/retarget_ready_hero.py.
+- **Evidence:** brawler game (private) tools/visual_slice/retarget_fight_clips.py; voxel-hero game
+  (private) tools/actors/retarget_ready_hero.py.
 
 ### 11. Numbers ended opinion rounds; eyeballed takes reached the lead broken
 - **What worked:** A foot-slip metric and a stride per leg length set playback rate; a glTF
@@ -137,8 +135,7 @@ not appear in Studio files is named by a short description instead.
   through chairs; the review was a glance at frames.
 - **Tip:** Run contact and clip checks plus an independent critic before anything is shown.
 - **Tools:** `clip_check.py`, `contact_check.py`, `review.py`.
-- **Evidence:** brawler game (private) design/knowledge/fight-anims-2026-09-23.md;
-  voxel-hero game (private) design/art/modular-hero/animated-export-diagnostic.md; co-op jam game (private): tools/qa/take_qa.py.
+- **Evidence:** co-op jam game (private): tools/qa/take_qa.py.
 
 ## Geometry and export
 
@@ -149,8 +146,7 @@ not appear in Studio files is named by a short description instead.
 - **Tip:** Report pivot, bounds bottom and bounds centre separately on every export; check
   attachment pairs (item to hand, prop to floor) in the same pass as weights.
 - **Tools:** `glb_check.py` (pivot rule, bounds centre), `contact_check.py`, `lib/bpy_io.py`.
-- **Evidence:** co-op jam game (private): design/knowledge/floating-props-audit.md;
-  tram game (private) commit 62eea9c0.
+- **Evidence:** tram game (private) commit 62eea9c0.
 
 ### 13. Palette atlases: great default, silent overflow
 - **What worked:** One shared palette replaced five baked textures and a weapons atlas; a pack
@@ -180,7 +176,7 @@ not appear in Studio files is named by a short description instead.
 
 ## Tooling
 
-### 0. Hash text the way git stores it
+### 16. Hash text the way git stores it
 - **What happened:** Clip fixes recorded the hashes of the tool scripts they ran. The scripts
   had been written by Python on Windows, which writes CRLF, while the repositories store and
   check out LF (`.gitattributes eol=lf`); every recorded hash was of bytes no clone would ever
@@ -195,8 +191,8 @@ not appear in Studio files is named by a short description instead.
 - **Tip:** Import the shared library; keep only shape recipes in the game; bump versions with
   parameters, not file copies.
 - **Tools:** `lib/`, `render_views.py`, `review_card.py`.
-- **Evidence:** tram game (private): tools/blender_city_square/; digging game (private) tools/visual_slice/;
-  brawler game (private) tools/visual_slice/.
+- **Evidence:** tram game (private): tools/blender_city_square/; digging game (private)
+  tools/visual_slice/; brawler game (private) tools/visual_slice/.
 
 ### 17. Blender version and launch friction
 - **What happened:** Receipts cite 4.3.2, a 4.5 portable and 5.2.3; one install had no
@@ -205,8 +201,8 @@ not appear in Studio files is named by a short description instead.
 - **Tip:** Launch through one runner that resolves and records the version, and keep 4.x/5.x
   differences in one module. Import heavy optional dependencies lazily.
 - **Tools:** `run_blender.py`, `lib/bpy_scene.py`.
-- **Evidence:** tram game (private): tools/blender_player_hand_g0/run_blender52.py;
-  voxel-hero game (private) tools/actors/build_actors.py; digging game (private) design/dragon/WORKER.md.
+- **Evidence:** tram game (private): tools/blender_player_hand_g0/run_blender52.py; voxel-hero
+  game (private) tools/actors/build_actors.py.
 
 ### 18. Fast optional tools get used; a heavy gate gets bypassed
 - **What happened:** Four games used a six-stage gate; the two newest never called it and wrote
@@ -218,8 +214,8 @@ not appear in Studio files is named by a short description instead.
 - A one-page target sheet (facet scale, normals, colour source, acceptance) before modelling
   a hero, then parameterised build scripts that re-run in seconds.
 - One review card per asset: render, wireframe with triangle count, textures, in-game crop.
-- **Evidence:** tram game (private): tools/blender_district_barrier/;
-  co-op jam game (private): design/knowledge/character-modeling-guide.md; runner game (private) design/knowledge/evidence/gem-model-v002/README.md.
+- **Evidence:** tram game (private): tools/blender_district_barrier/; co-op jam game (private):
+  design/knowledge/character-modeling-guide.md.
 
 ## Architecture and materials
 
