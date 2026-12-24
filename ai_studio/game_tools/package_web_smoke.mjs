@@ -632,11 +632,12 @@ export function registerBrowserIssueCapture(client, issues, allowedRemote = [], 
       if (requestId) toleratedRequestIds.add(requestId);
       return;
     }
-    if (allowed(request?.url)) {
-      return;
-    }
+    // Before allowed: a game may name its portal's own SDK as offline.
     if (offline?.(request?.url)) {
       if (requestId) offlineRequestIds.add(requestId);
+      return;
+    }
+    if (allowed(request?.url)) {
       return;
     }
     if (remoteNetworkUrl(request?.url)) addIssue(issues, "resource.remote", request?.url);

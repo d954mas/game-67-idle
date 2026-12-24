@@ -16,6 +16,7 @@ import {
   findSupportedBrowser,
   PipeTransport,
   registerBrowserIssueCapture,
+  sdkHostPatterns,
   remoteEndpointMatcher,
   serveSites,
   smokeProbePlan,
@@ -794,6 +795,17 @@ test("browser issue capture fails compiled-in endpoints offline and pairs their 
   listeners.get("Runtime.consoleAPICalled")(engineFetchFailed);
   capture.settle();
   assert.deepEqual(issues.map((issue) => issue.kind), ["resource.remote", "resource.remote", "console.error"]);
+});
+
+test("a portal SDK a game names as offline fails as expected, not as a load error", () => {
+  const listeners = new Map();
+  const client = { on(method, listener) { listeners.set(method, listener); } };
+  const issues = [];
+  const sdk = "https://sdk.crazygames.com/crazygames-sdk-v3.js";
+  registerBrowserIssueCapture(client, issues, sdkHostPatterns("crazygames"), [], { offlineRemote: remoteEndpointMatcher([sdk]) });
+  listeners.get("Network.requestWillBeSent")({ requestId: "1", request: { url: sdk } });
+  listeners.get("Network.loadingFailed")({ requestId: "1", errorText: "net::ERR_INTERNET_DISCONNECTED" });
+  assert.deepEqual(issues, []);
 });
 
 test("without compiled-in endpoints an engine fetch error is an ordinary console error", () => {
