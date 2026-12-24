@@ -9,13 +9,13 @@ import { dropForeignTree, foreignTree, usePinnedToolchain } from "../lib/toolcha
 const versions = { LLVM_VERSION: "23.1", CMAKE_VERSION: "4.4.5", NINJA_VERSION: "1.13.2" };
 
 test("the pinned tools come first on PATH, once", () => {
-  const env = { Path: ["C:/old", "C:/other"].join(delimiter) };
+  const env = { Path: ["/old", "/other"].join(delimiter) };
   const options = { home: "home", platform: "win32", exists: () => true, versions };
   usePinnedToolchain(usePinnedToolchain(env, options), options);
   const dirs = env.Path.split(delimiter);
   assert.equal(dirs.length, 5);
   assert.match(dirs[0], /llvm-23\.1.bin$/);
-  assert.deepEqual(dirs.slice(3), ["C:/old", "C:/other"]);
+  assert.deepEqual(dirs.slice(3), ["/old", "/other"]);
   assert.equal(env.PATH, undefined);
 });
 
