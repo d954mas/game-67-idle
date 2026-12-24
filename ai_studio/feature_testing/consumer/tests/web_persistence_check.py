@@ -72,6 +72,7 @@ TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE_DIR = os.path.dirname(TESTS_DIR)
 sys.path.insert(0, str(Path(TEMPLATE_DIR).parents[1] / "runtime_automation"))
 from chrome_profile import PROFILE_ROOT, remove_profile, sweep_stale_profiles  # noqa: E402
+from toolchain import use_pinned_toolchain  # noqa: E402
 # The raw localStorage key game_storage.c resolves: "<GAME_STORAGE_APP_ID>/save/<slot>"
 # with APP_ID "template" (CMakeLists) and the fixed autosave slot. Read directly
 # in session 2 (before the game boots) to classify a failure as "browser did not
@@ -274,15 +275,15 @@ def ensure_web_pack(wasm_bin_dir):
     The wasm build cannot run the native pack builder. This mirrors the
     required and optional pack staging in tools/build_web.mjs.
     """
+    use_pinned_toolchain()
     native_dir = os.path.join(TEMPLATE_DIR, "build", "native-debug")
-    if not os.path.isfile(os.path.join(native_dir, "CMakeCache.txt")):
-        configure = [
-            "cmake", "-S", TEMPLATE_DIR, "-B", native_dir, "-G", "Ninja",
-            "-DCMAKE_C_COMPILER=clang", "-DCMAKE_BUILD_TYPE=Debug",
-        ]
-        print("+ " + " ".join(configure))
-        if subprocess.run(configure, cwd=TEMPLATE_DIR).returncode != 0:
-            raise CheckFailure("native configure (for pack) failed")
+    configure = [
+        "cmake", "--fresh", "-S", TEMPLATE_DIR, "-B", native_dir, "-G", "Ninja",
+        "-DCMAKE_C_COMPILER=clang", "-DCMAKE_BUILD_TYPE=Debug",
+    ]
+    print("+ " + " ".join(configure))
+    if subprocess.run(configure, cwd=TEMPLATE_DIR).returncode != 0:
+        raise CheckFailure("native configure (for pack) failed")
     build = ["cmake", "--build", native_dir, "--target", "game_asset_packs"]
     print("+ " + " ".join(build))
     if subprocess.run(build, cwd=TEMPLATE_DIR).returncode != 0:

@@ -4,7 +4,9 @@ import { existsSync, lstatSync, realpathSync, rmSync, writeFileSync } from "node
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { emsdkEnvironment, emsdkToolchainFile, readCachedToolchain, resolveEmsdk } from "../game_tools/build_web.mjs";
 import { hasCopiedGameTooling } from "../game_tools/lib/copied_tooling.mjs";
+import { dropForeignTree, treeConfigured, usePinnedToolchain } from "../game_tools/lib/toolchain.mjs";
 import { listWorkspaceMounts } from "../workspace/catalog.mjs";
 
 const PREVIEW_SCHEMA = "ai_studio.runtime_build.preview.v1";
@@ -170,23 +172,29 @@ export async function main(argv = process.argv.slice(2), environment = process.e
     const gameDir = resolveGameDir(studioRoot, gameId);
     const builder = await import(pathToFileURL(resolveGameModule(gameDir, studioRoot)).href);
     supportedBuilder(builder);
-    const emsdk = environment.EMSDK || (process.platform === "win32" && existsSync("C:/develop/emsdk") ? "C:/develop/emsdk" : "");
-    const toolchain = emsdk ? join(emsdk, "upstream", "emscripten", "cmake", "Modules", "Platform", "Emscripten.cmake") : "";
-    const prepared = createPreviewPlan({
+    usePinnedToolchain(environment);
+    const args = builder.parseBuildArgs(buildArgs);
+    const nativeTree = typeof builder.nativeTreeFor === "function" ? builder.nativeTreeFor(gameDir, args) : join(gameDir, "build", "native-debug");
+    const emsdk = resolveEmsdk(environment, studioRoot);
+    const toolchain = emsdk ? emsdkToolchainFile(emsdk) : "";
+    const webEnvironment = emsdkEnvironment(environment, emsdk);
+    const prepare = (options = {}) => createPreviewPlan({
       builder,
       gameDir,
       buildArgs,
-      environment: { ...environment, ...(emsdk ? { EMSDK: emsdk } : {}) },
+      environment: webEnvironment,
       options: {
         emcmakePath: typeof builder.resolveEmcmakePath === "function"
-          ? builder.resolveEmcmakePath({ ...environment, ...(emsdk ? { EMSDK: emsdk } : {}) }, process.platform)
+          ? builder.resolveEmcmakePath(webEnvironment, process.platform)
           : undefined,
-        nativeConfigured: existsSync(join(typeof builder.nativeTreeFor === "function"
-          ? builder.nativeTreeFor(gameDir, builder.parseBuildArgs(buildArgs))
-          : join(gameDir, "build", "native-debug"), "CMakeCache.txt")),
         toolchainExists: Boolean(toolchain && existsSync(toolchain)),
+        ...options,
       },
     });
+    // Only the game's own plan knows the name of its web tree.
+    const { webDir } = prepare().plan;
+    for (const tree of [nativeTree, webDir]) dropForeignTree(tree);
+    const prepared = prepare({ nativeConfigured: treeConfigured(nativeTree), webToolchainRecord: readCachedToolchain(webDir) });
     console.log(executePreviewPlan({ builder, ...prepared }));
     return 0;
   } catch (error) {

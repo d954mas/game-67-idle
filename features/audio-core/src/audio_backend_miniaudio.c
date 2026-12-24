@@ -87,20 +87,25 @@ static ma_bool32 s_unlocked;
 static ma_bool32 s_enabled;
 static ma_bool32 s_paused;
 static ma_bool32 s_started;
+#if defined(AUDIO_MINIAUDIO_TEST_NO_DEVICE)
 static uint64_t s_allocation_count;
+#define COUNT_ALLOCATION() ((void)++s_allocation_count)
+#else
+#define COUNT_ALLOCATION() ((void)0)
+#endif
 static uint64_t s_decoded_pcm_bytes;
 static uint64_t s_decoded_pcm_per_clip_limit;
 static uint64_t s_decoded_pcm_total_limit;
 
 static void *audio_malloc(size_t size, void *user_data) {
     (void)user_data;
-    ++s_allocation_count;
+    COUNT_ALLOCATION();
     return malloc(size);
 }
 
 static void *audio_realloc(void *memory, size_t size, void *user_data) {
     (void)user_data;
-    ++s_allocation_count;
+    COUNT_ALLOCATION();
     return realloc(memory, size);
 }
 
@@ -867,7 +872,6 @@ static void backend_reset(void) {
     s_enabled = MA_TRUE;
     s_paused = MA_FALSE;
     s_started = MA_FALSE;
-    s_allocation_count = 0;
     s_decoded_pcm_bytes = 0;
     s_decoded_pcm_per_clip_limit = AUDIO_NATIVE_MAX_DECODED_BYTES_PER_CLIP;
     s_decoded_pcm_total_limit = AUDIO_NATIVE_MAX_DECODED_BYTES_TOTAL;

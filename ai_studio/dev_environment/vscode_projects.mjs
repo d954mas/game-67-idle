@@ -61,41 +61,19 @@ function exePath(project, config) {
   return `${buildDir(project, config)}/bin/game.exe`;
 }
 
-function configureTask(project, config) {
+// The game's CLI, not cmake: it finds the pinned tools and starts a tree of other tools over.
+function buildTask(project, config) {
   return {
-    label: `${taskPrefix(project)}: configure native ${config}`,
+    label: `${taskPrefix(project)}: build native ${config}`,
     type: "shell",
-    command: "cmake",
-    args: [
-      "-S",
-      sourceDir(project),
-      "-B",
-      buildDir(project, config),
-      "-G",
-      "Ninja",
-      "-DCMAKE_C_COMPILER=clang",
-      `-DCMAKE_BUILD_TYPE=${config === "debug" ? "Debug" : "Release"}`,
-    ],
-    problemMatcher: [],
-  };
-}
-
-function buildTask(project, target, config, labelPart, group = "build") {
-  const task = {
-    label: `${taskPrefix(project)}: ${labelPart} native ${config}`,
-    type: "shell",
-    command: "cmake",
-    args: [
-      "--build",
-      buildDir(project, config),
-      "--target",
-      target,
-    ],
-    dependsOn: `${taskPrefix(project)}: configure native ${config}`,
+    command: "node",
+    args: ["tools/game.mjs", "native", ...(config === "release" ? ["--release"] : [])],
+    options: {
+      cwd: sourceDir(project),
+    },
+    group: "build",
     problemMatcher: ["$gcc"],
   };
-  if (group) task.group = group;
-  return task;
 }
 
 function runTask(project, config) {
@@ -137,9 +115,7 @@ function renderTasks(projects) {
   const tasks = [];
   for (const project of projects) {
     for (const config of ["debug", "release"]) {
-      tasks.push(configureTask(project, config));
-      tasks.push(buildTask(project, "game_asset_packs", config, "build packs"));
-      tasks.push(buildTask(project, "game", config, "build"));
+      tasks.push(buildTask(project, config));
       tasks.push(runTask(project, config));
     }
     tasks.push(captureTask(project));

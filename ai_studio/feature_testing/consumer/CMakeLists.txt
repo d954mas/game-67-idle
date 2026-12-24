@@ -5,6 +5,7 @@ include(cmake/GameOptions.cmake)
 
 # Shared engine (one copy, referenced not copied).
 set(ENGINE_DIR "${GAME_REPO_ROOT}/external/neotolis-engine")
+include("${GAME_REPO_ROOT}/ai_studio/game_tools/cmake/build_tree.cmake")
 # The UI kit outlines its action labels and on-world text; the engine
 # defaults the feature off and asserts on the first outlined glyph.
 set(NT_FONT_EMBOLDEN_ENABLED ON CACHE BOOL "Build synthetic font weight and outline support." FORCE)

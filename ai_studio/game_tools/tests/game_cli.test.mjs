@@ -572,7 +572,7 @@ test("a red test run shows the failing step's tail and where the full log is", a
     (error) => /exited 8\n[\s\S]*test_save \(Failed\)\nfull log: /.test(error.message) && error.message.split("\n").length < 90,
   );
   assert.deepEqual(summarizeTestCapture({ steps: [{ output: "ℹ pass 3\n" }, { output: "ℹ pass 2\n90% tests passed, 1 tests failed out of 10\n" }] }), { nodePassed: 5, nativePassed: 9, releasePassed: null });
-  assert.deepEqual(summarizeTestCapture({ steps: [{ output: "100% tests passed, 0 tests failed out of 10\n" }, { output: "100% tests passed, 0 tests failed out of 8\n" }] }), { nodePassed: 0, nativePassed: 10, releasePassed: 8 });
+  assert.deepEqual(summarizeTestCapture({ steps: [{ output: "100% tests passed, 0 tests failed out of 10\n" }, { output: "100% tests passed out of 8\n" }] }), { nodePassed: 0, nativePassed: 10, releasePassed: 8 });
 });
 
 test("clean drops build variants and keeps the native debug tree unless --all", (t) => {

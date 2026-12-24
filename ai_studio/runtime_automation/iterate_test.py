@@ -230,6 +230,9 @@ class IterateContractTest(unittest.TestCase):
             build = Path(tmp, "build").resolve()
             build.mkdir()
             cache = build / "CMakeCache.txt"
+            (build / "build.ninja").touch()
+            pins = iterate.pinned_versions()
+            llvm = f"C:/tools/llvm-{pins['LLVM_VERSION']}/bin"
 
             def write(**overrides):
                 values = {
@@ -238,8 +241,10 @@ class IterateContractTest(unittest.TestCase):
                     "GAME_DEVAPI_ENABLED": "ON",
                     "CMAKE_GENERATOR": "Ninja",
                     "CMAKE_BUILD_TYPE": "Debug",
-                    "CMAKE_C_COMPILER": "clang",
-                    "CMAKE_CXX_COMPILER": "clang++",
+                    **{f"CMAKE_CACHE_{part}_VERSION": number for part, number in zip(("MAJOR", "MINOR", "PATCH"), pins["CMAKE_VERSION"].split("."))},
+                    "CMAKE_C_COMPILER": f"{llvm}/clang.exe",
+                    "CMAKE_CXX_COMPILER": f"{llvm}/clang++.exe",
+                    "CMAKE_MAKE_PROGRAM": f"C:/tools/ninja-{pins['NINJA_VERSION']}/ninja.exe",
                     "CMAKE_EXE_LINKER_FLAGS_DEBUG": "-fsanitize=address,undefined",
                 }
                 values.update(overrides)
@@ -253,6 +258,9 @@ class IterateContractTest(unittest.TestCase):
                 {"GAME_DEVAPI_ENABLED": "OFF"},
                 {"CMAKE_C_COMPILER": "cl.exe"},
                 {"CMAKE_CXX_COMPILER": "cl.exe"},
+                {"CMAKE_C_COMPILER": "C:/Program Files/LLVM/bin/clang.exe"},
+                {"CMAKE_MAKE_PROGRAM": "C:/tools/ninja.exe"},
+                {"CMAKE_CACHE_MINOR_VERSION": "0"},
                 {"CMAKE_BUILD_TYPE": "Release"},
             ):
                 write(**overrides)

@@ -57,6 +57,16 @@ jobs:
         with:
           path: ${{ steps.identity.outputs.game_path }}
           fetch-depth: 0
+      - name: Set up Python for the pinned build tools (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install the pinned compiler, CMake and Ninja (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: workspace
+        run: python external/neotolis-engine/scripts/setup_toolchain.py llvm build
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -74,15 +84,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build clang libwayland-bin libwayland-dev wayland-protocols libxkbcommon-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev
-      - name: Prepare space-free CMake path (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $cmakeBin = Split-Path -Parent (Get-Command cmake).Source
-          $cmakeRoot = Split-Path -Parent $cmakeBin
-          New-Item -ItemType Directory -Force workspace/.toolchains | Out-Null
-          Copy-Item -Recurse -LiteralPath $cmakeRoot -Destination workspace/.toolchains/cmake
-          "$(Resolve-Path workspace/.toolchains/cmake/bin)" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Install deterministic Emscripten
         shell: bash
         working-directory: workspace

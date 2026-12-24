@@ -196,5 +196,6 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     (void)printf("Built ui_lab.ntpack\n");
+    nt_builder_write_record(argv[1]);
     return 0;
 }

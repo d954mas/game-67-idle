@@ -136,42 +136,6 @@ if(EMSCRIPTEN)
     set_property(GLOBAL PROPERTY RULE_LAUNCH_LINK "${_game_emcache_launcher}")
 endif()
 
-# Preset name must encode the devapi split: engine libs land in
-# build/engine/<preset> and build/tools/builder/<preset>, so two builds sharing
-# one preset would overwrite each other's engine libs (nt_input with/without
-# inject symbols; nt_devapi_web presence) — the parallel-build collision the
-# convention exists to prevent. Every web (publish-target x devapi x build-type)
-# gets a UNIQUE name, so no combination can alias into another's engine dir.
-# Local keeps the legacy wasm preset names because it is the default developer
-# path; portal targets append the publish target.
-if(EMSCRIPTEN)
-    if(GAME_DEVAPI_ENABLED)
-        if(CMAKE_BUILD_TYPE STREQUAL "Release")
-            set(NT_PRESET_NAME "wasm-devapi-release")
-        else()
-            set(NT_PRESET_NAME "wasm-devapi-debug")
-        endif()
-    elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
-        set(NT_PRESET_NAME "wasm-release")
-    else()
-        set(NT_PRESET_NAME "wasm-debug")
-    endif()
-else()
-    if(GAME_DEVAPI_ENABLED)
-        if(CMAKE_BUILD_TYPE STREQUAL "Release")
-            set(NT_PRESET_NAME "native-devapi-release")
-        else()
-            set(NT_PRESET_NAME "devapi-debug")
-        endif()
-    elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
-        set(NT_PRESET_NAME "native-release")
-    else()
-        set(NT_PRESET_NAME "native-debug")
-    endif()
-endif()
-if(EMSCRIPTEN AND NOT GAME_PUBLISH_TARGET STREQUAL "local")
-    set(NT_PRESET_NAME "${NT_PRESET_NAME}-${GAME_PUBLISH_TARGET}")
-endif()
 set(GAME_TITLE "Template" CACHE STRING "Game window title base")
 if(GAME_DEVAPI_ENABLED)
     set(GAME_WINDOW_TITLE "${GAME_TITLE} [AI]")

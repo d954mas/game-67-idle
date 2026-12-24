@@ -329,5 +329,6 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     (void)printf("Built music.ntpack\n");
+    nt_builder_write_record(out_dir);
     return 0;
 }

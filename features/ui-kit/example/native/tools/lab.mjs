@@ -16,6 +16,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFile
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { dropForeignTree, treeConfigured, usePinnedToolchain } from "../../../../../ai_studio/game_tools/lib/toolchain.mjs";
+
 const LAB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STUDIO = resolve(LAB, "..", "..", "..", "..");
 const BUILD = join(LAB, "build", "native-debug");
@@ -47,7 +49,9 @@ function run(cmd, args, { cwd = LAB, log } = {}) {
 function configure(fresh) {
   const cache = join(BUILD, "CMakeCache.txt");
   if (fresh && existsSync(cache)) unlinkSync(cache);
-  if (existsSync(cache)) return;
+  usePinnedToolchain();
+  dropForeignTree(BUILD);
+  if (treeConfigured(BUILD)) return;
   mkdirSync(BUILD, { recursive: true });
   run("cmake", ["-S", LAB, "-B", BUILD, "-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++", "-DCMAKE_BUILD_TYPE=Debug"],
     { log: join(BUILD, "configure.log") });

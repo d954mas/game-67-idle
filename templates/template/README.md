@@ -63,6 +63,10 @@ pack builder discovers them recursively, writes `assets/music.ntpack` beside
 For example, `assets/audio/music/town.mp3` becomes `audio/music/town` and
 `ASSET_BLOB_AUDIO_MUSIC_TOWN`. Short cues belong in the core game pack.
 
+List every source that includes `game.h` or `music.h` in `HEADER_USERS` of
+`game_packs_before_link` (`CMakeLists.txt`). It recompiles when the packs change; the build
+fails and names a source you forgot.
+
 `game_music_pack` starts the optional request on an update after the first
 complete frame has been swapped to the screen. Never add music readiness to
 the startup barrier: a slow or broken music pack must not stop the game. Once

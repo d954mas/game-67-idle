@@ -3,6 +3,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { resolveEmsdk } from "./lib/toolchain.mjs";
+
 export const HTML_MINIFY_OPTIONS = Object.freeze({
   collapseBooleanAttributes: true,
   collapseWhitespace: true,
@@ -17,7 +19,7 @@ export const HTML_MINIFY_OPTIONS = Object.freeze({
 });
 
 export function resolveHtmlMinifierModule(environment = process.env, platform = process.platform) {
-  const emsdk = environment.EMSDK || (platform === "win32" && existsSync("C:/develop/emsdk") ? "C:/develop/emsdk" : "");
+  const emsdk = resolveEmsdk(environment, resolve(import.meta.dirname, "..", ".."), { platform });
   if (!emsdk) throw new Error("EMSDK is required for release HTML minification");
   const modulePath = resolve(emsdk, "upstream", "emscripten", "node_modules", "html-minifier-terser", "src", "htmlminifier.js");
   if (!existsSync(modulePath)) throw new Error(`html-minifier-terser is missing from Emscripten: ${modulePath}`);

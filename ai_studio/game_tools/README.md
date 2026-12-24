@@ -83,6 +83,36 @@ this checkout after checking its dependency record (`version_drift`), and fails
 if any game drifts or fails. Run it before merging an engine move or a shared
 feature change.
 
+## Builds are always current
+
+- **Tools.** The engine pins clang, CMake, Ninja and Emscripten
+  (`external/neotolis-engine/.toolchain-versions`). The CLI puts the pinned ones
+  first on PATH (`lib/toolchain.mjs`) and starts a PC tree of other tools over.
+  `cmake/build_tree.cmake`, included by every live game, stops configure on any other
+  version, also when cmake is started by hand. After a pin moves, install with
+  `python external/neotolis-engine/scripts/setup_toolchain.py` (Python 3.14).
+  Linux images of room servers bring their own compiler and are not checked.
+- **Engine libraries.** Each build tree has its own folder,
+  `build/engine/<tree name>`: `build_tree.cmake` sets it. Never set
+  `NT_PRESET_NAME` in a game; trees that share a folder link each other's libraries
+  and Ninja does not notice.
+- **Packs.** The pack builder writes a record of every file it read
+  (`nt_builder_write_record`), and `game_pack_inputs` gives it to Ninja, so an edited
+  engine shader or include repacks. A file `build_packs.c` opens with its own code
+  is not in the record: list it in `DEPENDS`.
+- **Code does not wait for packs.** `game_packs_before_link` builds packs beside the
+  code; sources that include a generated pack header go in `HEADER_USERS`. After
+  each PC build the CLI fails if a source uses a generated `.h` Ninja does not track
+  for it (`lib/generated_headers.mjs`).
+- **Cache.** ccache serves the engine and shared modules only; a game's own code
+  changes too often to gain from it (`cmake/native_build.cmake`). A tree records
+  the path of that hook, so after a checkout of a Studio commit without the file,
+  delete the tree.
+- **New trees.** `lib/native_configure.mjs` reuses CMake's answers about the compiler
+  and system from an earlier tree with the same scripts, options and tools
+  (`%LOCALAPPDATA%\game-build-cache\configure-seeds`; delete it to reset).
+  `GAME_CONFIGURE_SEED=0` configures without it.
+
 ## Game-specific commands
 
 A game adds commands in its shim; they are tried before the shared ones:

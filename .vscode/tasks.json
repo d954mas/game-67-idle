@@ -2,52 +2,20 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Template: template: configure native debug",
-      "type": "shell",
-      "command": "cmake",
-      "args": [
-        "-S",
-        "${workspaceFolder}/templates/template",
-        "-B",
-        "${workspaceFolder}/templates/template/build/native-debug",
-        "-G",
-        "Ninja",
-        "-DCMAKE_C_COMPILER=clang",
-        "-DCMAKE_BUILD_TYPE=Debug"
-      ],
-      "problemMatcher": []
-    },
-    {
-      "label": "Template: template: build packs native debug",
-      "type": "shell",
-      "command": "cmake",
-      "args": [
-        "--build",
-        "${workspaceFolder}/templates/template/build/native-debug",
-        "--target",
-        "game_asset_packs"
-      ],
-      "dependsOn": "Template: template: configure native debug",
-      "problemMatcher": [
-        "$gcc"
-      ],
-      "group": "build"
-    },
-    {
       "label": "Template: template: build native debug",
       "type": "shell",
-      "command": "cmake",
+      "command": "node",
       "args": [
-        "--build",
-        "${workspaceFolder}/templates/template/build/native-debug",
-        "--target",
-        "game"
+        "tools/game.mjs",
+        "native"
       ],
-      "dependsOn": "Template: template: configure native debug",
+      "options": {
+        "cwd": "${workspaceFolder}/templates/template"
+      },
+      "group": "build",
       "problemMatcher": [
         "$gcc"
-      ],
-      "group": "build"
+      ]
     },
     {
       "label": "Template: template: run native debug",
@@ -64,52 +32,21 @@
       "problemMatcher": []
     },
     {
-      "label": "Template: template: configure native release",
-      "type": "shell",
-      "command": "cmake",
-      "args": [
-        "-S",
-        "${workspaceFolder}/templates/template",
-        "-B",
-        "${workspaceFolder}/templates/template/build/native-release",
-        "-G",
-        "Ninja",
-        "-DCMAKE_C_COMPILER=clang",
-        "-DCMAKE_BUILD_TYPE=Release"
-      ],
-      "problemMatcher": []
-    },
-    {
-      "label": "Template: template: build packs native release",
-      "type": "shell",
-      "command": "cmake",
-      "args": [
-        "--build",
-        "${workspaceFolder}/templates/template/build/native-release",
-        "--target",
-        "game_asset_packs"
-      ],
-      "dependsOn": "Template: template: configure native release",
-      "problemMatcher": [
-        "$gcc"
-      ],
-      "group": "build"
-    },
-    {
       "label": "Template: template: build native release",
       "type": "shell",
-      "command": "cmake",
+      "command": "node",
       "args": [
-        "--build",
-        "${workspaceFolder}/templates/template/build/native-release",
-        "--target",
-        "game"
+        "tools/game.mjs",
+        "native",
+        "--release"
       ],
-      "dependsOn": "Template: template: configure native release",
+      "options": {
+        "cwd": "${workspaceFolder}/templates/template"
+      },
+      "group": "build",
       "problemMatcher": [
         "$gcc"
-      ],
-      "group": "build"
+      ]
     },
     {
       "label": "Template: template: run native release",

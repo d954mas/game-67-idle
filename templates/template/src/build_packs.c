@@ -53,7 +53,11 @@ int main(int argc, char *argv[]) {
         "foundation/marker");
     nt_build_result_t result = nt_builder_finish_pack(ctx);
     nt_builder_free_pack(ctx);
-    if (result != NT_BUILD_OK || argc == 3) { return result == NT_BUILD_OK ? 0 : 1; }
+    if (result != NT_BUILD_OK) { return 1; }
+    if (argc == 3) {
+        nt_builder_write_record(argv[1]);
+        return 0;
+    }
     if (snprintf(path, sizeof path, "%s/music.ntpack", argv[1]) >= (int)sizeof path) { return 1; }
     ctx = nt_builder_start_pack(path);
     if (ctx == NULL) { return 1; }
@@ -67,5 +71,7 @@ int main(int argc, char *argv[]) {
     }
     result = nt_builder_finish_pack(ctx);
     nt_builder_free_pack(ctx);
-    return result == NT_BUILD_OK ? 0 : 1;
+    if (result != NT_BUILD_OK) { return 1; }
+    nt_builder_write_record(argv[1]);
+    return 0;
 }

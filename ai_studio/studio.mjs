@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { enterVerifyQueue } from "./core_harness/validation/verify_queue.mjs";
+import { dropForeignTree, emsdkEnvironment, resolveEmsdk, usePinnedToolchain } from "./game_tools/lib/toolchain.mjs";
 import { basename, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
@@ -431,6 +432,15 @@ function rollingAppend(current, chunk, limit = 8192) {
 
 export function runCommandBounded(command, args, options) {
   return new Promise((resolveResult) => {
+    if (command === "cmake" || command === "ctest") {
+      try {
+        usePinnedToolchain();
+        if (args[0] === "-S") dropForeignTree(resolve(options.root, args[args.indexOf("-B") + 1]));
+      } catch (error) {
+        resolveResult({ status: 2, setupError: true, tail: error.message });
+        return;
+      }
+    }
     const child = spawn(command, args, { cwd: options.root, shell: false, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
@@ -442,8 +452,21 @@ export function runCommandBounded(command, args, options) {
   });
 }
 
+// Node and Python tests start compilers of their own. A missing tool is reported by the step that needs it.
+function pinBuildTools(root) {
+  try {
+    usePinnedToolchain();
+    const pinned = emsdkEnvironment(process.env, resolveEmsdk(process.env, root));
+    for (const name of ["EMSDK", "EM_CONFIG", "EMSDK_PYTHON", "EMSDK_NODE"]) {
+      if (pinned[name]) process.env[name] = pinned[name];
+      else delete process.env[name];
+    }
+  } catch {}
+}
+
 export async function runOwnedDomain(domain, options = {}) {
   const root = resolve(options.root || ROOT);
+  if (!options.runCommand) pinBuildTools(root);
   const platform = options.platform || process.platform;
   const includeRelease = options.includeRelease === true;
   const verificationMode = options.verificationMode || (includeRelease ? "domain" : "changed");

@@ -26,7 +26,6 @@ static nt_hash64_t s_requested_ids[2];
 static uint8_t s_requested_types[2];
 static unsigned s_request_count;
 static unsigned s_audio_init_count;
-static unsigned s_audio_update_count;
 static unsigned s_audio_shutdown_count;
 static unsigned s_clip_load_count[2];
 static unsigned s_clip_stream_count;
@@ -70,7 +69,6 @@ void setUp(void) {
     s_resource_ready[1] = false;
     s_request_count = 0;
     s_audio_init_count = 0;
-    s_audio_update_count = 0;
     s_audio_shutdown_count = 0;
     s_clip_load_count[0] = 0;
     s_clip_load_count[1] = 0;
@@ -156,9 +154,7 @@ void audio_shutdown(void) {
     ++s_audio_shutdown_count;
 }
 
-void audio_update(void) {
-    ++s_audio_update_count;
-}
+void audio_update(void) {}
 
 audio_clip_t audio_clip_load(nt_hash64_t ready_blob_id) {
     const unsigned index = asset_index(ready_blob_id);

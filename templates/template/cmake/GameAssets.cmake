@@ -29,19 +29,25 @@ endif()
 if(NOT EMSCRIPTEN)
     set(GAME_MUSIC_OUTPUTS)
     set(GAME_MUSIC_STAGED)
+    set(GAME_MUSIC_HEADER)
     if(GAME_MUSIC_PACK_ENABLED)
         set(GAME_MUSIC_OUTPUTS "${GAME_PACK_DIR}/music.ntpack" "${GAME_SOURCE_GENERATED_DIR}/music.h")
         set(GAME_MUSIC_STAGED "${GAME_ASSETS_DIR}/music.ntpack")
+        set(GAME_MUSIC_HEADER "${GAME_SOURCE_GENERATED_DIR}/music.h")
     endif()
     add_executable(build_game_packs src/build_packs.c)
     target_compile_definitions(build_game_packs PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(build_game_packs PRIVATE nt_builder nt_log nt_meshwire)
     set_target_properties(build_game_packs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${GAME_OUTPUT_DIR}")
+    include("${GAME_REPO_ROOT}/ai_studio/game_tools/cmake/game_packs.cmake")
+    game_pack_inputs("${GAME_PACK_DIR}" "${GAME_PACK_DIR}/game.ntpack" GAME_PACK_RECORD_COMMAND GAME_PACK_DEPFILE)
     add_custom_command(
         OUTPUT "${GAME_PACK_DIR}/game.ntpack" "${GAME_SOURCE_GENERATED_DIR}/game.h" ${GAME_MUSIC_OUTPUTS}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${GAME_PACK_DIR}" "${GAME_SOURCE_GENERATED_DIR}"
         COMMAND $<TARGET_FILE:build_game_packs> "${GAME_PACK_DIR}" "${GAME_SOURCE_GENERATED_DIR}" ${GAME_MUSIC_FILES}
+        COMMAND ${GAME_PACK_RECORD_COMMAND}
         DEPENDS build_game_packs src/build_packs.c ${GAME_MUSIC_FILES}
+        DEPFILE "${GAME_PACK_DEPFILE}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         VERBATIM)
     add_custom_command(

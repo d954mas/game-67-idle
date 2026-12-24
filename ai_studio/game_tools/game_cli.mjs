@@ -18,7 +18,10 @@ import { memorySummary, readMemoryBudget } from "./web_memory_budget.mjs";
 import { checkShaderPaths } from "../shaders/check_shaders.mjs";
 import { assertReleaseBuild, assertReleaseSources } from "./release_opt_flags.mjs";
 import { createRuntimeBuildRecord } from "./lib/runtime_build.mjs";
+import { assertHeadersTracked } from "./lib/generated_headers.mjs";
+import { configureNative, missingHookArgs } from "./lib/native_configure.mjs";
 import { findStudioRoot } from "./lib/studio_root.mjs";
+import { dropForeignTree, usePinnedToolchain } from "./lib/toolchain.mjs";
 import { readPackInputReceipt, usesPackInputReceipt } from "./lib/game_release_input_receipt.mjs";
 
 // One CLI for every game. A game keeps a thin tools/game.mjs that passes its
@@ -212,7 +215,7 @@ function runNodeTests(gameDir, capture = null) {
 export function summarizeTestCapture(capture) {
   const text = capture.steps.map((step) => step.output).join("\n");
   const nodePassed = [...text.matchAll(/^(?:ℹ|#) pass (\d+)$/gm)].reduce((sum, match) => sum + Number(match[1]), 0);
-  const passed = [...text.matchAll(/(\d+)% tests passed, (\d+) tests? failed out of (\d+)/g)].map((match) => Number(match[3]) - Number(match[2]));
+  const passed = [...text.matchAll(/\d+% tests passed(?:, (\d+) tests? failed)? out of (\d+)/g)].map((match) => Number(match[2]) - Number(match[1] || 0));
   return { nodePassed, nativePassed: passed[0] ?? 0, releasePassed: passed[1] ?? null };
 }
 
@@ -413,10 +416,17 @@ export function debugOptimizationArgs(cache, env = process.env) {
   });
 }
 
-function settleDebugOptimization(buildDir, runCmake) {
+// The same flags on the first configure save a new tree the second one.
+function freshDebugFlags(args, env = process.env) {
+  if (process.platform !== "win32" || !args.includes("-DCMAKE_BUILD_TYPE=Debug")) return [];
+  return debugOptimizationArgs("CMAKE_BUILD_TYPE:STRING=Debug\nCMAKE_C_FLAGS_DEBUG:STRING=\nCMAKE_CXX_FLAGS_DEBUG:STRING=\n", env);
+}
+
+function settleTreeFlags(buildDir, runCmake) {
   const cachePath = join(buildDir, "CMakeCache.txt");
   if (!existsSync(cachePath)) return;
-  const args = debugOptimizationArgs(readFileSync(cachePath, "utf8"));
+  const cache = readFileSync(cachePath, "utf8");
+  const args = [...debugOptimizationArgs(cache), ...missingHookArgs(cache)];
   if (args.length) runCmake([...args, buildDir]);
 }
 
@@ -459,25 +469,36 @@ export function runNativeTests(gameDir, options = {}, dependencies = {}) {
   const catalogue = dependencies.catalogue || ctestCatalogue;
   const env = goldenEnvironment(gameDir, options.updateGoldens === true);
   mkdirSync(env.GAME_GOLDENS_DIR, { recursive: true });
+  const cmake = (args, label) => runCommand("cmake", args, gameDir, label, env, options.capture);
+  const configure = dependencies.run ? (args) => cmake(args, "native game tests")
+    : (args) => configureNative({ gameDir, args: [...args, ...freshDebugFlags(args, env)], env, runCmake: (seeded) => cmake(seeded, "native game tests") });
   const selection = { ...options.selection };
   const buildDir = nativeTestDir(gameDir, selection.release);
   let configured = true;
+  if (!dependencies.run) dropForeignTree(buildDir);
   if (dependencies.settle) {
     dependencies.settle((command, args, label) => runCommand(command, args, gameDir, label, env, options.capture), env);
   } else {
     configured = existsSync(join(buildDir, "CMakeCache.txt")) && existsSync(join(buildDir, "build.ninja"));
     // Ninja regenerates the build graph before discovery, so a new test is visible
     // without paying for a second configure process on every iteration.
-    if (configured) settleDebugOptimization(buildDir, (args) => runCommand("cmake", args, gameDir, "native test flags", env, options.capture));
-    if (configured) runCommand("cmake", ["--build", buildDir, "--target", "build.ninja"], gameDir, "native test graph refresh", env, options.capture);
+    if (configured) settleTreeFlags(buildDir, (args) => cmake(args, "native test flags"));
+    if (configured) cmake(["--build", buildDir, "--target", "build.ninja"], "native test graph refresh");
   }
   if (configured) Object.assign(selection, selectTests(catalogue(buildDir), selection, { gameTarget: dependencies.gameTarget }));
   for (const [command, ...args] of nativeTestPlan(gameDir, process.platform, configured, selection)) {
+    if (command === "cmake" && args[0] === "-S") {
+      configure(args);
+      settleTreeFlags(buildDir, (flags) => cmake(flags, "native test flags"));
+      continue;
+    }
     runCommand(command, args, gameDir, "native game tests", env, options.capture);
-    if (command === "cmake" && args[0] === "-S") settleDebugOptimization(buildDir, (flags) => runCommand("cmake", flags, gameDir, "native test flags", env, options.capture));
     // CMake regenerates during the build step, so the labels are only settled
     // once it has run.
-    if (command === "cmake" && args[0] === "--build") assertTiersLabelled(catalogue(buildDir));
+    if (command === "cmake" && args[0] === "--build") {
+      assertTiersLabelled(catalogue(buildDir));
+      if (!dependencies.run) assertHeadersTracked(buildDir);
+    }
   }
 }
 
@@ -508,11 +529,16 @@ export function nativeBuildPlan(gameDir, { devapi = false, release = false, game
 
 function buildNative(gameDir, options) {
   const { buildDir } = nativeBuildPlan(gameDir, options);
+  dropForeignTree(buildDir);
   const configured = existsSync(join(buildDir, "CMakeCache.txt")) && existsSync(join(buildDir, "build.ninja"));
   for (const [command, ...args] of nativeBuildPlan(gameDir, options, configured).steps) {
-    if (args[0] === "--build") settleDebugOptimization(buildDir, (flags) => run("cmake", flags, gameDir, "native build flags"));
-    run(command, args, gameDir, "native build");
+    if (args[0] === "-S") configureNative({ gameDir, args: [...args, ...freshDebugFlags(args)], runCmake: (seeded) => run("cmake", seeded, gameDir, "native build") });
+    else {
+      settleTreeFlags(buildDir, (flags) => run("cmake", flags, gameDir, "native build flags"));
+      run(command, args, gameDir, "native build");
+    }
   }
+  assertHeadersTracked(buildDir, options.gameTarget || "game");
 }
 
 const releasePreset = (assertText) => assertText ? "wasm-release-asserts" : "wasm-release";
@@ -868,6 +894,7 @@ async function playScenarios(gameDir, argv, dependencies) {
 // They are tried before the shared ones, so a game can also replace one.
 export async function main(argv = process.argv.slice(2), dependencies = {}) {
   try {
+    usePinnedToolchain();
     const custom = dependencies.commands?.[argv[0]];
     if (custom) {
       // A game's own command may build or ship a release (a deploy, a publish);

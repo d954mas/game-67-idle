@@ -44,12 +44,16 @@ if(NOT EMSCRIPTEN)
     nt_set_sanitizer_flags(build_game_packs)
     set_target_properties(build_game_packs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${GAME_OUTPUT_DIR}")
 
+    include("${GAME_REPO_ROOT}/ai_studio/game_tools/cmake/game_packs.cmake")
+    game_pack_inputs("${GAME_PACK_DIR}" "${GAME_PACK_DIR}/game.ntpack" GAME_PACK_RECORD_COMMAND GAME_PACK_DEPFILE)
     add_custom_command(
         OUTPUT "${GAME_PACK_DIR}/game.ntpack" "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/game.h"
             "${GAME_PACK_DIR}/music.ntpack" "${CMAKE_CURRENT_SOURCE_DIR}/src/generated/music.h"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${GAME_PACK_DIR}"
         COMMAND $<TARGET_FILE:build_game_packs>
             "${GAME_PACK_DIR}" "${GAME_FONT_SOURCE}"
+        COMMAND ${GAME_PACK_RECORD_COMMAND}
+        DEPFILE "${GAME_PACK_DEPFILE}"
         DEPENDS build_game_packs src/build_packs.c
             "${GAME_FONT_SOURCE}" ${GAME_PACK_SOURCE_ASSETS}
             assets/audio/sfx/ui_click.wav assets/audio/music/demo_jingle.mp3

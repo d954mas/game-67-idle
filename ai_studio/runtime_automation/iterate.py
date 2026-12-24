@@ -25,6 +25,7 @@ from devapi_client import (
     running_game,
     write_engine_capture_payload_png,
 )
+from toolchain import pinned_versions, use_pinned_toolchain
 
 
 ROOT_PATH = Path(ROOT)
@@ -144,6 +145,9 @@ def cache_compatibility(
         values.get("CMAKE_CACHEFILE_DIR", ""), build
     ):
         return "foreign"
+    # A failed configure leaves the cache alone.
+    if not (build / "build.ninja").is_file():
+        return "incompatible"
     required = {
         "GAME_DEVAPI_ENABLED": "ON",
         "CMAKE_GENERATOR": "Ninja",
@@ -156,6 +160,15 @@ def cache_compatibility(
     if "clang++" not in values.get("CMAKE_CXX_COMPILER", "").lower():
         return "incompatible"
     platform_name = platform_name or sys.platform
+    if platform_name == "win32":
+        pins = pinned_versions()
+        cmake = ".".join(values.get(f"CMAKE_CACHE_{part}_VERSION", "") for part in ("MAJOR", "MINOR", "PATCH"))
+        if cmake != pins["CMAKE_VERSION"]:
+            return "incompatible"
+        if f"ninja-{pins['NINJA_VERSION']}" not in values.get("CMAKE_MAKE_PROGRAM", "") or not all(
+            f"llvm-{pins['LLVM_VERSION']}" in values.get(key, "") for key in ("CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER")
+        ):
+            return "incompatible"
     if platform_name.startswith("linux") and "-fsanitize=address,undefined" not in values.get(
         "CMAKE_EXE_LINKER_FLAGS_DEBUG", ""
     ):
@@ -613,6 +626,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    use_pinned_toolchain()
     result = execute_iteration(reuse=args.reuse, port=args.port, capture=not args.no_capture and not args.reuse)
     if args.json or result["status"] != "passed":
         print(json.dumps(result, separators=(",", ":"), ensure_ascii=False))

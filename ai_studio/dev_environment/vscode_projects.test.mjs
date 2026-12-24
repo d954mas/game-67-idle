@@ -58,8 +58,6 @@ test("renderTasks and renderLaunch create matching project build and run entries
   const projects = [{ kind: "game", id: "first-game", title: "First Game", folder: "games/first-game" }];
   const tasks = renderTasks(projects);
   const labels = tasks.tasks.map((task) => task.label);
-  assert.ok(labels.includes("Game: first-game: configure native debug"));
-  assert.ok(labels.includes("Game: first-game: build packs native debug"));
   assert.ok(labels.includes("Game: first-game: build native debug"));
   assert.ok(labels.includes("Game: first-game: run native debug"));
   assert.ok(labels.includes("Game: first-game: capture settings native debug"));
@@ -85,7 +83,7 @@ test("writeVscodeProjectFiles writes tasks and launch files", (t) => {
   assert.equal(result.projects.length, 1);
   const tasks = JSON.parse(readFileSync(join(root, ".vscode", "tasks.json"), "utf8"));
   const launch = JSON.parse(readFileSync(join(root, ".vscode", "launch.json"), "utf8"));
-  assert.equal(tasks.tasks[0].label, "Template: base: configure native debug");
+  assert.equal(tasks.tasks[0].label, "Template: base: build native debug");
   assert.equal(launch.configurations[0].name, "Debug Template: base (native debug)");
 });
 
@@ -117,7 +115,7 @@ test("writePrivateGameVscodeProjectFiles writes game-local IDE files for private
 
   assert.equal(result.tasksPath, join(root, "games", "private", "secret-game", ".vscode", "tasks.json"));
   assert.equal(existsSync(join(root, ".vscode", "tasks.json")), false);
-  assert.match(tasksText, /Game: secret-game: configure native debug/);
+  assert.match(tasksText, /Game: secret-game: build native debug/);
   assert.doesNotMatch(tasksText, /games\/secret-game|game:secret-game/);
   assert.equal(launch.configurations[0].program, "${workspaceFolder}/build/native-debug/bin/game.exe");
 });

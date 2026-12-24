@@ -10,6 +10,7 @@ endif()
 include(cmake/GameOptions.cmake)
 
 set(ENGINE_DIR "${GAME_REPO_ROOT}/external/neotolis-engine")
+include("${GAME_REPO_ROOT}/ai_studio/game_tools/cmake/build_tree.cmake")
 set(GAME_STATE_DIR "${GAME_REPO_ROOT}/features/game-state")
 set(GAME_STATE_INC "${GAME_STATE_DIR}/include")
 set(GAME_STATE_SRC "${GAME_STATE_DIR}/src")
@@ -99,7 +100,10 @@ else()
 endif()
 
 if(NOT EMSCRIPTEN)
-    add_dependencies(${GAME_TARGET} game_asset_packs)
+    # A source that includes a pack's header goes to HEADER_USERS, e.g. HEADER_USERS src/game_audio.c
+    game_packs_before_link(${GAME_TARGET}
+        PACKS "${GAME_ASSETS_DIR}/game.ntpack" ${GAME_MUSIC_STAGED}
+        HEADERS "${GAME_SOURCE_GENERATED_DIR}/game.h" ${GAME_MUSIC_HEADER})
 endif()
 if(NOT GAME_DEVAPI_ENABLED)
     target_compile_definitions(${GAME_TARGET} PRIVATE NT_DEVAPI_ENABLED=0)

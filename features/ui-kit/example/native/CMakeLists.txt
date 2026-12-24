@@ -18,15 +18,8 @@ if(EMSCRIPTEN)
     message(FATAL_ERROR "ui_lab is a native example; a web build is not wired")
 endif()
 
-# The engine places its archives under build/engine/<preset>; two build types
-# sharing one name would overwrite each other's libraries.
-if(NOT NT_PRESET_NAME)
-    if(CMAKE_BUILD_TYPE STREQUAL "Release")
-        set(NT_PRESET_NAME "native-release")
-    else()
-        set(NT_PRESET_NAME "native-debug")
-    endif()
-endif()
+include("${GAME_REPO_ROOT}/ai_studio/game_tools/cmake/build_tree.cmake")
+include("${GAME_REPO_ROOT}/ai_studio/game_tools/cmake/game_packs.cmake")
 
 # The kit's on_world role outlines its glyphs; the engine builds that path only on request.
 set(NT_FONT_EMBOLDEN_ENABLED ON CACHE BOOL "Glyph outline and synthetic weight for the kit's outlined labels." FORCE)
@@ -143,11 +136,14 @@ set_target_properties(build_ui_lab_packs PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${
 # The builder runs from the engine root so the shader resource ids match the
 # ones every other consumer requests; the example's own files are addressed
 # absolutely through the third argument.
+game_pack_inputs("${LAB_PACK_DIR}" "${LAB_PACK_DIR}/ui_lab.ntpack" LAB_PACK_RECORD_COMMAND LAB_PACK_DEPFILE)
 add_custom_command(
     OUTPUT "${LAB_PACK_DIR}/ui_lab.ntpack" "${LAB_GENERATED_DIR}/ui_lab.h"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${LAB_PACK_DIR}" "${LAB_GENERATED_DIR}"
     COMMAND $<TARGET_FILE:build_ui_lab_packs>
         "${LAB_PACK_DIR}" "${LAB_GENERATED_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMAND ${LAB_PACK_RECORD_COMMAND}
+    DEPFILE "${LAB_PACK_DEPFILE}"
     DEPENDS build_ui_lab_packs src/build_packs.c ${LAB_PACK_SOURCE_ASSETS} ${LAB_PACK_ICONS} ${LAB_PACK_FONT} ${LAB_PACK_SHADERS}
     WORKING_DIRECTORY "${ENGINE_DIR}"
     COMMENT "Building ui_lab asset pack"
