@@ -39,8 +39,10 @@ void platform_sdk_debug_shutdown(void) {
 
 // Developer diagnostics, not player copy: every string here stays unlocalized.
 static char s_last_result[128] = "none";
+#if GAME_PLATFORM_SDK_DEBUG_UI
 static int s_pause_count;
 static int s_resume_count;
+#endif
 static platform_sdk_listener_id_t s_pause_listener;
 static platform_sdk_listener_id_t s_resume_listener;
 
@@ -113,12 +115,16 @@ static void set_rewarded_result(platform_sdk_rewarded_result_t result) {
 
 static void on_pause(void *userdata) {
     (void)userdata;
+#if GAME_PLATFORM_SDK_DEBUG_UI
     s_pause_count++;
+#endif
 }
 
 static void on_resume(void *userdata) {
     (void)userdata;
+#if GAME_PLATFORM_SDK_DEBUG_UI
     s_resume_count++;
+#endif
 }
 
 void platform_sdk_debug_init(void) {

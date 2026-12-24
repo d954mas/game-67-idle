@@ -180,7 +180,7 @@ bool shell_boot_init(const shell_options_t *options, World *world) {
         .activate = nt_gfx_activate_mesh, .deactivate = nt_gfx_deactivate_mesh});
     nt_resource_register_type(NT_ASSET_TEXTURE, &(nt_resource_type_desc_t){
         .activate = nt_gfx_activate_texture, .deactivate = nt_gfx_deactivate_texture}); // mesh texture + UI atlas page
-    nt_atlas_init(1); // resource types register before the first mount
+    nt_atlas_init(2); // ui and icons; resource types register before the first mount
     nt_arena_init(&g_nt_mem_scratch, s_scratch_mem, sizeof s_scratch_mem); // per-frame arena nt_ui builds element data from
     loc_init(); // after the scratch arena: formatted strings allocate from it
 
