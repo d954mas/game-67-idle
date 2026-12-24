@@ -133,6 +133,16 @@ test("an exploration workspace needs no task and gets a branch without a task id
   );
 });
 
+test("an exploration workspace is made whatever state the game's Taskboard is in", async (t) => {
+  const fixture = pairFixture();
+  t.after(() => rmSync(fixture.fixtureRoot, { recursive: true, force: true }));
+  write(fixture.gameRoot, ".ai_studio/taskboard/items/active/T0001.md", "no card here\n");
+  git(fixture.gameRoot, "commit", "-am", "break the card");
+  const options = { root: fixture.studioRoot, base: fixture.base, game: "fixture-game" };
+  assert.equal((await createFeatureWorkspace({ ...options, task: null, name: "probe" })).state, "ready");
+  await assert.rejects(createFeatureWorkspace({ ...options, task: "T0002", name: "carded" }), /Taskboard/);
+});
+
 test("committed task validation ignores working-tree edits", (t) => {
   const root = repoFixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));

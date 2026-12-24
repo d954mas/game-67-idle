@@ -475,10 +475,10 @@ function discoverPrivateGame(studioRoot, gameId) {
 function validateCreatedWorkspace(studioWorktree, gameId, taskId, { requireEligible = true } = {}) {
   const preflight = runPrivateGamePreflight(studioWorktree, { activeGameId: gameId });
   if (!preflight.ok) throw new Error(`private game preflight failed: ${preflight.violations[0]?.reason || "unknown violation"}`);
+  if (taskId == null) return;
   const store = selectTaskboardStore(studioWorktree, { activeGameId: gameId });
   const problems = validateTaskboardStoresDetailed(studioWorktree, [store]);
   if (problems.length) throw new Error(`Taskboard validation failed: ${problems[0].message || problems[0]}`);
-  if (taskId == null) return;
   const task = inspectCommittedTask(
     join(studioWorktree, "games/private", gameId),
     "HEAD",
