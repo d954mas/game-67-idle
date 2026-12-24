@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
+import { usePinnedToolchain } from '../../../ai_studio/game_tools/lib/toolchain.mjs';
+
+usePinnedToolchain();
 
 const feature = resolve(dirname(fileURLToPath(import.meta.url)), '..').replaceAll('\\', '/');
 

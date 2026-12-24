@@ -10,6 +10,8 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parents[2]
+sys.path.insert(0, str(ROOT / "ai_studio/runtime_automation"))
+from toolchain import use_pinned_toolchain  # noqa: E402
 TEST_COMMANDS = (
     (sys.executable, str(SCRIPT_DIR / "generate_state_test.py")),
     (sys.executable, "-m", "unittest", str(SCRIPT_DIR / "state_modules_test.py")),
@@ -152,6 +154,7 @@ def run_generated_text_codec_regression() -> int:
 
 
 def main() -> int:
+    use_pinned_toolchain()
     failed = False
     for command in TEST_COMMANDS:
         result = subprocess.run(command, cwd=ROOT, check=False)

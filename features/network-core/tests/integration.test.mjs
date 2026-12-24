@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { usePinnedToolchain } from "../../../ai_studio/game_tools/lib/toolchain.mjs";
+
+usePinnedToolchain();
 
 const feature = resolve(dirname(fileURLToPath(import.meta.url)), "..").replaceAll("\\", "/");
 
@@ -50,7 +53,7 @@ test("a bare consumer builds the transport and passes roundtrip, idle-ping and r
     "set_tests_properties(idle_ping PROPERTIES LABELS core TIMEOUT 15)",
     "",
   ].join("\n"));
-  const compiler = process.env.CC || (process.platform === "win32" ? "C:/Program Files/LLVM/bin/clang.exe" : "cc");
+  const compiler = process.env.CC || (process.platform === "win32" ? "clang" : "cc");
   run("cmake", ["-S", dir, "-B", join(dir, "build"), "-G", "Ninja", `-DCMAKE_C_COMPILER=${compiler}`, "-DCMAKE_BUILD_TYPE=Debug"], dir);
   run("cmake", ["--build", join(dir, "build"), "--parallel"], dir);
   run("ctest", ["--test-dir", join(dir, "build"), "--output-on-failure"], dir);

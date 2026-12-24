@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -10,19 +11,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 FEATURE_DIR = ROOT / "features/game-state"
+sys.path.insert(0, str(ROOT / "ai_studio/runtime_automation"))
+from toolchain import use_pinned_toolchain  # noqa: E402
 
 
 def find_emcc() -> str | None:
     configured = os.environ.get("EMCC")
     if configured:
         return configured
+    use_pinned_toolchain()
     emsdk = os.environ.get("EMSDK")
     if emsdk:
-        candidate = Path(emsdk) / "upstream/emscripten" / ("emcc.bat" if os.name == "nt" else "emcc")
-        if candidate.is_file():
-            return str(candidate)
-    if os.name == "nt":
-        candidate = Path("C:/develop/emsdk/upstream/emscripten/emcc.bat")
+        candidate = Path(emsdk) / "upstream/emscripten" / ("emcc.exe" if os.name == "nt" else "emcc")
         if candidate.is_file():
             return str(candidate)
     return shutil.which("emcc")

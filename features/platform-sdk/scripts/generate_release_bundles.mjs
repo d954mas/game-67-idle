@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { resolveEmsdk } from "../../../ai_studio/game_tools/lib/toolchain.mjs";
 import { descriptorForTarget, targetNames } from "../publish-targets/target_config.mjs";
 import { platformSdkSourceBundle } from "./artifact_tools.mjs";
 
@@ -19,7 +20,7 @@ function sha256(bytes) {
 }
 
 export function resolveEmscriptenRoot(environment = process.env, platform = process.platform) {
-  const emsdk = environment.EMSDK || (platform === "win32" && existsSync("C:/develop/emsdk") ? "C:/develop/emsdk" : "");
+  const emsdk = resolveEmsdk(environment, resolve(FEATURE_DIR, "..", ".."), { platform });
   if (!emsdk) throw new Error("EMSDK is required to generate release SDK bundles");
   const root = resolve(emsdk, "upstream", "emscripten");
   if (!existsSync(join(root, "node_modules", "terser", "main.js"))) {

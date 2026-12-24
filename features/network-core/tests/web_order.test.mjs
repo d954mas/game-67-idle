@@ -8,11 +8,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { emsdkEnvironment, resolveEmsdk } from "../../../ai_studio/game_tools/lib/toolchain.mjs";
 import { createChromeProfile } from "../../../ai_studio/runtime_automation/chrome_profile.mjs";
 
 const feature = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const windows = process.platform === "win32";
-const emsdk = process.env.EMSDK || (windows ? "C:/develop/emsdk" : "");
+const emsdk = process.env.EMCC ? "" : resolveEmsdk(process.env, resolve(feature, "..", ".."));
 const emcc = process.env.EMCC || (emsdk && join(emsdk, "upstream/emscripten/emcc.py"));
 const chrome = process.env.CHROME_PATH || (windows ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "google-chrome");
 
@@ -23,7 +24,7 @@ function build(dir) {
     join(feature, "src/net_codec.c"), "-I" + join(feature, "include"),
     "-I" + join(feature, "src"), "-sEXPORTED_FUNCTIONS=['_fixture_start','_fixture_service','_fixture_done','_fixture_passed']",
     "-sEXPORTED_RUNTIME_METHODS=['ccall']", "--no-entry", "-lwebsocket.js", "-o", join(dir, "web_order.js")];
-  const result = spawnSync(process.env.PYTHON || "python", args, { encoding: "utf8", windowsHide: true });
+  const result = spawnSync(process.env.PYTHON || "python", args, { encoding: "utf8", windowsHide: true, env: emsdkEnvironment(process.env, emsdk) });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.ok(existsSync(join(dir, "web_order.wasm")), result.stderr || result.stdout);
 }

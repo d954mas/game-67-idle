@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { usePinnedToolchain } from "../../../ai_studio/game_tools/lib/toolchain.mjs";
+
+usePinnedToolchain();
 
 const FEATURE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
