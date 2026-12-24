@@ -130,7 +130,8 @@ void lab_theme_bind(nt_resource_t ui_atlas, nt_material_t radial) {
     for (int i = 0; i < THEME_COUNT; ++i) {
         const char *id = s_themes[i].id;
         if (i == SHAPE_THEME) {
-            s_art[i] = (ui_theme_art_t){.radial = radial, .shapes = true, .white = nt_atlas_ref(ui_atlas, nt_hash64_str("_white").value)};
+            s_art[i] = (ui_theme_art_t){.radial = radial, .shapes = true, .white = nt_atlas_ref(ui_atlas, nt_hash64_str("_white").value),
+                                        .icon_play = region_ref("b", "icon_play")}; // a glyph has no shape to stand in for it
             ui_theme_art_bind_icons(&s_art[i], ui_atlas, "kit");
             continue;
         }

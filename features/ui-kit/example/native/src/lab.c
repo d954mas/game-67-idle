@@ -170,7 +170,7 @@ static bool nav_chip(nt_ui_context_t *ctx, const char *id, const char *label, bo
 
 static void build_nav(nt_ui_context_t *ctx) {
     const ui_metrics_t m = ui_metrics();
-    const int per_row = m.portrait ? 3 : LAB_SCENE_COUNT;
+    const int per_row = m.portrait ? 3 : (LAB_SCENE_COUNT + 1) / 2;
     CLAY({.id = CLAY_ID("lab/nav"),
           .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                      .padding = {.left = (uint16_t)(m.margin + m.safe_l),
