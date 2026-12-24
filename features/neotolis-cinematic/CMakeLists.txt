@@ -1,0 +1,11 @@
+add_library(neotolis_cinematic STATIC capture.c)
+target_include_directories(neotolis_cinematic PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(neotolis_cinematic PUBLIC nt_core nt_window nt_gfx)
+nt_set_warning_flags(neotolis_cinematic)
+nt_set_sanitizer_flags(neotolis_cinematic)
+
+add_library(nc_calibration STATIC EXCLUDE_FROM_ALL sample/calibration.c)
+target_include_directories(nc_calibration PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/sample")
+target_link_libraries(nc_calibration PUBLIC neotolis_cinematic nt_input nt_app nt_log nt_basisu_transcoder_stub nt_meshwire_stub)
+nt_set_warning_flags(nc_calibration)
+nt_set_sanitizer_flags(nc_calibration)

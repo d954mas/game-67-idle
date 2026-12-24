@@ -194,6 +194,18 @@
                 "coverage": "subtree"
               },
               {
+                "id": "feature-neotolis-cinematic",
+                "title": "Neotolis Cinematic",
+                "kind": "module",
+                "path": "features/neotolis-cinematic",
+                "owner": "Cinematic Feature Owner",
+                "description": "Optional reusable native cinematic shots with a frame-indexed clock, live preview and deterministic offline capture.",
+                "entry": "features/neotolis-cinematic/README.md",
+                "contract": "features/neotolis-cinematic/feature.json",
+                "verifyDomain": "features",
+                "coverage": "subtree"
+              },
+              {
                 "id": "feature-graphics-quality",
                 "title": "Graphics quality",
                 "kind": "module",
