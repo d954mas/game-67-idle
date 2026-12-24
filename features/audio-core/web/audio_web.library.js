@@ -24,7 +24,6 @@ mergeInto(LibraryManager.library, {
     gestureSerial: 0,
     everUnlocked: false,
     resumePending: false,
-    resumeAskedAt: 0,
     gestureListener: null,
     visibilityListener: null,
     wakeListener: null,
@@ -135,27 +134,11 @@ mergeInto(LibraryManager.library, {
         AudioWebRuntime.resumePending = false;
         return true;
       }
-      if (AudioWebRuntime.resumePending) {
-        // A resume asked for outside a user activation (a touch's pointerdown
-        // is not one) stays pending for good; a later gesture that carries
-        // activation must ask again, or the phone stays silent behind that
-        // promise. A resume that is merely in flight resolves within a frame,
-        // so only a long-pending one is asked again.
-        var now = typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
-        if (allowFirstUnlock && now - AudioWebRuntime.resumeAskedAt > 250) {
-          AudioWebRuntime.resumeAskedAt = now;
-          try {
-            var again = context.resume();
-            if (again && typeof again.then === "function") again.then(null, function() {});
-          } catch (error) { /* the first promise reports the failure */ }
-        }
-        return true;
-      }
+      if (AudioWebRuntime.resumePending) return true;
       if (!allowFirstUnlock && !AudioWebRuntime.everUnlocked) return false;
 
       AudioWebRuntime.gestureAccepted = true;
       AudioWebRuntime.resumePending = true;
-      AudioWebRuntime.resumeAskedAt = typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
       var resumeSerial = ++AudioWebRuntime.gestureSerial;
       try {
         var result = context.resume();
@@ -459,7 +442,14 @@ mergeInto(LibraryManager.library, {
       AudioWebRuntime.gestureListener = function() {
         AudioWebRuntime._retryRebuild();
         AudioWebRuntime._applyMix();
-        AudioWebRuntime._requestResume(true);
+        if (AudioWebRuntime.resumePending) {
+          // A resume asked for outside a user activation (a touch's pointerdown
+          // is not one) stays pending for good, so each later event asks again.
+          // Only events do: a game may report a held stick every frame.
+          AudioWebRuntime.context.resume().catch(function() {});
+        } else {
+          AudioWebRuntime._requestResume(true);
+        }
       };
       AudioWebRuntime.visibilityListener = function() {
         AudioWebRuntime.hidden = !!document.hidden;

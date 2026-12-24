@@ -509,9 +509,8 @@ test("a touch whose resume stays pending is asked again by the next activating g
   audioContext.holdResume = true;
   document.dispatch("pointerdown"); // a touch's pointerdown carries no activation: this resume never settles
   assert.equal(audioContext.resumeCalls, 1);
-  document.dispatch("touchend"); // within the same 250 ms window: still the in-flight resume
+  assert.equal(library.audio_web_user_gesture(), 1); // a game reporting a held stick every frame adds no requests
   assert.equal(audioContext.resumeCalls, 1);
-  library.$AudioWebRuntime.resumeAskedAt -= 1000;
   audioContext.holdResume = false;
   document.dispatch("touchend");
   assert.equal(audioContext.resumeCalls, 2);
