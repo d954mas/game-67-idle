@@ -62,7 +62,7 @@
     {
       "id": "shadow-cascades",
       "source": "features/shadow-cascades",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "compatibility": "validated by test_csm and test_frustum"
     },
     {
@@ -128,7 +128,7 @@
     {
       "id": "ui-kit",
       "source": "features/ui-kit",
-      "version": "7.0.0",
+      "version": "8.0.0",
       "compatibility": "Native DevAPI sample host builds with current surface/icon UI layers."
     },
     {
