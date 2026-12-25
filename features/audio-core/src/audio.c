@@ -10,6 +10,9 @@
 #define AUDIO_HANDLE_INDEX_MASK UINT32_C(0xFF)
 #define AUDIO_HANDLE_GENERATION_MASK UINT32_C(0x00FFFFFF)
 
+_Static_assert(AUDIO_MAX_CLIPS <= AUDIO_HANDLE_INDEX_MASK && AUDIO_MAX_VOICES <= AUDIO_HANDLE_INDEX_MASK,
+               "a handle keeps its slot in eight bits");
+
 typedef struct audio_clip_slot_t {
     uint32_t generation;
     uint32_t backend;

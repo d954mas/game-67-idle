@@ -912,7 +912,11 @@ mergeInto(LibraryManager.library, {
   },
 
   audio_web_init__deps: ["$AudioWebRuntime", "audio_core_web_pump"],
-  audio_web_init: function() { return AudioWebRuntime.init() ? 1 : 0; },
+  audio_web_init: function(clips, voices) {
+    if (clips) AudioWebRuntime.CLIP_CAPACITY = clips;
+    if (voices) AudioWebRuntime.VOICE_CAPACITY = voices;
+    return AudioWebRuntime.init() ? 1 : 0;
+  },
   audio_web_shutdown__deps: ["$AudioWebRuntime"],
   audio_web_shutdown: function() { AudioWebRuntime.shutdown(); },
   audio_web_update__deps: ["$AudioWebRuntime"],

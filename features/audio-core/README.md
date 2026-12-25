@@ -15,7 +15,8 @@ The only game-facing header is
 ready `NT_ASSET_BLOB` hash (decoded whole, or streamed), generation-checked
 clip/voice handles, playback and stop queries, live per-voice gain and pitch,
 MUSIC/SFX buses, mix controls, pause/enable state, and browser
-user-gesture unlock. Its fixed limits are 64 clips, 32 voices, and 128 MiB of
+user-gesture unlock. Its fixed limits are 64 clips and 32 voices (a build raises
+them to at most 255 with `AUDIO_MAX_CLIPS` and `AUDIO_MAX_VOICES`), and 128 MiB of
 decoded PCM per clip, 256 MiB in total; a clip over that fails to load.
 Backend types, file paths, codecs, and JavaScript handles stay private.
 `audio_set_mix` and `audio_voice_set_gain` may be called every frame: a repeated value

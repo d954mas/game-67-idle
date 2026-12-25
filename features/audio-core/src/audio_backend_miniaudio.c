@@ -1,5 +1,6 @@
 #include "audio_backend.h"
 #include "audio_miniaudio_config.h"
+#include "features/audio/limits.h"
 
 #include "../vendor/miniaudio/miniaudio.h"
 
@@ -24,8 +25,8 @@
 #include "features/audio/feed.h"
 #endif
 
-#define AUDIO_NATIVE_CLIPS 64u
-#define AUDIO_NATIVE_VOICES 32u
+#define AUDIO_NATIVE_CLIPS ((uint32_t)AUDIO_MAX_CLIPS)
+#define AUDIO_NATIVE_VOICES ((uint32_t)AUDIO_MAX_VOICES)
 #define AUDIO_NATIVE_CHANNELS 2u
 #define AUDIO_NATIVE_SAMPLE_RATE 48000u
 #if defined(AUDIO_CORE_CAPTURE_ENABLED) && AUDIO_CORE_CAPTURE_ENABLED

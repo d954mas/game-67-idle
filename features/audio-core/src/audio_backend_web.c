@@ -1,4 +1,5 @@
 #include "audio_backend.h"
+#include "features/audio/limits.h"
 
 #if !defined(__EMSCRIPTEN__)
 #error "audio_backend_web.c is only for Emscripten builds"
@@ -22,7 +23,7 @@
 
 #include <emscripten.h>
 
-extern int audio_web_init(void);
+extern int audio_web_init(uint32_t clips, uint32_t voices);
 extern void audio_web_shutdown(void);
 extern void audio_web_update(void);
 extern uint32_t audio_web_decode_begin(const void *bytes, uint32_t size);
@@ -50,8 +51,8 @@ extern void audio_web_stream_park(uint32_t voice);
 extern void audio_web_stream_resume(uint32_t voice);
 extern uint32_t audio_web_context_epoch(void);
 
-#define AUDIO_WEB_STREAM_CLIPS 64u
-#define AUDIO_WEB_STREAM_VOICES 32u
+#define AUDIO_WEB_STREAM_CLIPS ((uint32_t)AUDIO_MAX_CLIPS)
+#define AUDIO_WEB_STREAM_VOICES ((uint32_t)AUDIO_MAX_VOICES)
 /* Track frames per scheduled buffer: 64 ms at 32 kHz, so the decode is spread
    thin over frames. */
 #define AUDIO_WEB_STREAM_CHUNK_FRAMES 2048u
@@ -303,7 +304,7 @@ void audio_core_web_pump(void);
 EMSCRIPTEN_KEEPALIVE void audio_core_web_pump(void) {}
 #endif
 
-bool audio_core_backend_init(void) { return audio_web_init() != 0; }
+bool audio_core_backend_init(void) { return audio_web_init(AUDIO_MAX_CLIPS, AUDIO_MAX_VOICES) != 0; }
 
 void audio_core_backend_shutdown(void) {
 #if !AUDIO_WEB_NO_STREAM

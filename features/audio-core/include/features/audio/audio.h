@@ -6,8 +6,7 @@
 
 #include "hash/nt_hash.h"
 
-#define AUDIO_MAX_CLIPS 64
-#define AUDIO_MAX_VOICES 32
+#include "features/audio/limits.h"
 
 typedef struct audio_clip_t { uint32_t value; } audio_clip_t;
 typedef struct audio_voice_t { uint32_t value; } audio_voice_t;
