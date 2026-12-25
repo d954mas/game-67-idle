@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { validateLicenseRecord } from "../licenses/ops.mjs";
 import { assetRowFiles } from "./manifest.mjs";
 
-const PACKED_EXTENSIONS = /\.(?:glb|mp3|png|wav)$/i;
+const PACKED_EXTENSIONS = /\.(?:bin|glb|mp3|png|wav)$/i;
 const RECEIPT_EXTENSIONS = /\.(?:glb|jpe?g|mp3|png|ttf|wav|webp)$/i;
 const SAFE_ASSET_PATH = /^assets\/[A-Za-z0-9_./-]+$/;
 const ORIGINS = new Set(["mine", "ai", "sourced"]);
