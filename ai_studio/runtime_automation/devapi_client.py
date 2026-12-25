@@ -512,8 +512,10 @@ def running_game(
     env_overrides: dict[str, str] | None = None,
     startup_timeout: float = 8.0,
     empty_saves: bool | None = None,
+    fps: int = 30,
 ):
-    """`empty_saves` keeps the player's own saves out of the run; by default it follows `fresh_state`,
+    """`fps` caps a game that runs in real time: 60 to judge motion, 0 (no cap) for a measurement.
+    `empty_saves` keeps the player's own saves out of the run; by default it follows `fresh_state`,
     whose flag a game may not know and then silently opens those saves."""
     if not math.isfinite(startup_timeout) or startup_timeout <= 0:
         raise ValueError("startup_timeout must be finite and positive")
@@ -586,11 +588,12 @@ def running_game(
     # what the bot measures untouched (it still steps frame by frame) and is why
     # a bot run is seconds instead of minutes. Manual time only: a capped
     # real-time session is what a human watches.
-    if extra_args and "--time-manual" in extra_args:
+    # Uncapped, a real-time session on a 240 Hz screen heats a laptop until it switches itself off.
+    if proc is not None:
         try:
-            client.result("time.set_fps", {"fps": 0})
+            client.result("time.set_fps", {"fps": 0 if extra_args and "--time-manual" in extra_args else fps})
         except DevApiError:
-            pass  # an older build without the command still runs, just slower
+            pass  # an older build without the command still runs
 
     try:
         yield client

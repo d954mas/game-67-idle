@@ -28,6 +28,9 @@ STEP_HZ = 60
 # or key sent before it to land, and ends with enough for a window to open.
 INPUT_FRAMES = 10
 DRAWN_FRAMES = 30
+# Between commands the game shows one still picture; uncapped it would redraw it a thousand times a second and
+# overheat the GPU. Queued steps are never capped.
+IDLE_FPS = 30
 
 
 def parse_step(text: str) -> tuple[str, dict[str, Any]]:
@@ -142,8 +145,10 @@ def advance(client: Any, count: int) -> None:
 class Scenario:
     """What a scenario's `run(game)` drives. Time stands still between its calls, so a slow PC changes nothing."""
 
-    def __init__(self, client: Any, out: Path, windows: dict[str, Any] | None = None, size: str | None = None):
+    def __init__(self, client: Any, out: Path, windows: dict[str, Any] | None = None, size: str | None = None,
+                 pictures: bool = True):
         self.client = client
+        self.pictures = pictures
         self.out = out
         self.size = size
         self.shots: list[Path] = []
@@ -199,12 +204,9 @@ class Scenario:
             return [str(error)]
 
     def shot(self, name: str) -> Path:
-        path = Path(self.client.capture_framebuffer(output=str(self.out / f"{name}.png")))
-        if frame_is_flat(str(path)):
-            raise DevApiError(f"shot {name!r} is one flat color: {path}")
-        if self.size and frame_size(str(path)) != self.size:
-            raise DevApiError(f"the picture is {frame_size(str(path))}, not {self.size}: the game ignores --window-size, or the screen is too small")
-        self.shots.append(path)
+        path = self.out / f"{name}.png"
+        if self.pictures:
+            self.take(path)
         if self.windows is not None:
             seen, notes = check_windows(self.do("ui.tree"), self.windows)
             self.windows_seen |= seen
@@ -212,12 +214,23 @@ class Scenario:
                 self.window_notes.setdefault(note, f"{self.out.name}/{name}")
         return path
 
+    def take(self, path: Path) -> None:
+        self.client.capture_framebuffer(output=str(path))
+        if frame_is_flat(str(path)):
+            raise DevApiError(f"shot {path.stem!r} is one flat color: {path}")
+        if self.size and frame_size(str(path)) != self.size:
+            raise DevApiError(f"the picture is {frame_size(str(path))}, not {self.size}: the game ignores --window-size, or the screen is too small")
+        self.shots.append(path)
+
     @contextmanager
     def video(self, name: str, fps: int = 60):
         """Record what happens inside the block, with the game's sound; it plays in real time.
 
         Needs `features/game-recording` in the game.
         """
+        if not self.pictures:
+            yield self.out / f"{name}.mp4"
+            return
         if "game.record.start" not in self.client.endpoint_methods():
             raise DevApiError("this game has no video recorder; install features/game-recording")
         path = self.out / f"{name}.mp4"
@@ -232,7 +245,7 @@ class Scenario:
         finally:
             self.recording = False
             self.do("time.set_mode", mode="manual")
-            self.do("time.set_fps", fps=0)
+            self.do("time.set_fps", fps=IDLE_FPS)
 
 
 def load(path: Path) -> Any:
@@ -251,8 +264,7 @@ def load(path: Path) -> Any:
 def wait_for_first_screen(client: Any) -> None:
     """Load in fixed steps, then play up to START_SECONDS: how long loading took must not show."""
     client.result("time.set_mode", {"mode": "manual"})
-    # Stepped time needs no 60 Hz cap: frames follow each other as fast as they draw.
-    client.result("time.set_fps", {"fps": 0})
+    client.result("time.set_fps", {"fps": IDLE_FPS})
     deadline = time.monotonic() + LOAD_TIMEOUT
     while True:
         client.result("time.step", {"count": 1})
@@ -278,7 +290,8 @@ def load_windows(path: Path | None) -> dict[str, Any] | None:
     return {window["id"]: window for window in json.loads(path.read_text(encoding="utf-8"))["windows"]}
 
 
-def play(path: Path, exe: Path, out: Path, windows: dict[str, Any] | None = None, size: str | None = None) -> Scenario:
+def play(path: Path, exe: Path, out: Path, windows: dict[str, Any] | None = None, size: str | None = None,
+         pictures: bool = True) -> Scenario:
     module = load(path)
     out.mkdir(parents=True, exist_ok=True)
     for old in [*out.glob("*.png"), *out.glob("*.mp4")]:
@@ -290,7 +303,10 @@ def play(path: Path, exe: Path, out: Path, windows: dict[str, Any] | None = None
         # The player's mouse and keyboard must not steer the run.
         client.result("input.set_player_enabled", {"enabled": False})
         wait_for_first_screen(client)
-        game = Scenario(client, out, windows, size)
+        # Without the world the GPU draws only the interface, which clicks still need.
+        if not pictures and "world.draw" in client.endpoint_methods():
+            client.result("world.draw", {"on": False})
+        game = Scenario(client, out, windows, size, pictures)
         module.run(game)
         # Nothing in the throwaway saves is worth an orderly shutdown.
         client.process.kill()
@@ -325,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--windows", type=Path, help="the game's window list, compared with every shot")
     parser.add_argument("--all", action="store_true", help="these are all the scenarios: name the listed windows none of them showed")
     parser.add_argument("--size", type=parse_sizes, default=[None], help="play each scenario at every one of these window sizes: WxH[,WxH...]")
+    parser.add_argument("--no-pictures", action="store_true", help="play the steps and their asserts only: no shots, no video, and no world drawn in a game that has world.draw")
     parser.add_argument("scenarios", type=Path, nargs="+")
     args = parser.parse_args(argv)
     out = args.out.resolve()
@@ -340,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
             target = out / path.stem / size if size else out / path.stem
             label = f"{path.stem} {size}" if size else path.stem
             try:
-                game = play(path, args.exe, target, windows, size)
+                game = play(path, args.exe, target, windows, size, not args.no_pictures)
             # A broken script must not hide how the other scenarios went.
             except Exception as error:
                 failed += 1

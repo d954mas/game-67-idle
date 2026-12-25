@@ -176,6 +176,15 @@ test("pack builder paths assembled from a directory prefix are rejected", (t) =>
   assert.throws(() => builderAssetPaths(item.root), /explicit string literals: assets\/kit\//);
 });
 
+test("a pack builder that reads the input contract packs what it lists", (t) => {
+  const item = fixture(t);
+  const options = { trackedPaths: item.tracked };
+  write(join(item.root, "src", "build_packs.c"), 'pack_all("assets/release_inputs.json");\n');
+  assert.deepEqual(auditGameReleaseAssets(item.root, options), { ok: true, packed: 1, issues: [] });
+  write(join(item.root, "src", "build_packs.c"), 'pack_all("assets/release_inputs.json");\nadd(ctx, "assets/ui/unlisted.png");\n');
+  assert.match(auditGameReleaseAssets(item.root, options).issues.join("\n"), /unlisted\.png: pack builder input is missing/);
+});
+
 test("a row whose source_resource and resource disagree is rejected", (t) => {
   const item = fixture(t, { resource: "files/other.png" });
   assert.throws(() => auditGameReleaseAssets(item.root, { trackedPaths: item.tracked }), /name different files/);

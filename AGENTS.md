@@ -47,6 +47,16 @@ gives a public one to the game's web build, `node ai_studio/game_tools/tunnel.mj
 to any other page; no other tunnel service. The link has no password: check the folder for
 private files first, and stop the command when the lead is done.
 
+Development runs draw 30 frames a second by default; vsync alone gives 240 on a 240 Hz
+screen. Scenarios and `running_game` do it themselves, a run of another kind sets
+`time.set_fps` or `g_nt_app.target_dt`. Take 60 or more when the game needs it: judging
+motion or feel, video, a performance measurement, a build the lead plays.
+
+When the GPU runs hot, above 90 °C (`nvidia-smi
+--query-gpu=temperature.gpu --format=csv`), ease off: run one game at a time, let the
+card cool between runs, and check without a picture what needs no eyes (unit tests,
+`scenario <name> --no-pictures`). Below that, work as usual, at the 30 above. This is advice, not a gate.
+
 `node tools/game.mjs test --only <ctest-name>` runs one test while you edit.
 
 While editing, run the smallest relevant test; run the owner's checks when the

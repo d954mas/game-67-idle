@@ -12,6 +12,8 @@ Measure before you change anything: the slow part is rarely the one you expect.
 
 ## Rules
 
+- Lift the frame cap for the measurement only (`running_game(..., fps=0)`): under a cap the GPU
+  lowers its clock and `gpu_ms` grows. Watch the temperature meanwhile.
 - A whole-frame `gpu_ms` says nothing about one pass.
 - Prove a new pass timer: skip only the draws inside it, and its time must fall to almost
   zero while the frame still does other work.

@@ -158,6 +158,8 @@ export function builderAssetPaths(gameDir) {
   if (paths.some((path) => !isSafeAssetPath(path) || !PACKED_EXTENSIONS.test(path))) {
     throw new Error("game pack builder contains an unsafe binary asset path");
   }
+  // A builder that reads the contract itself packs exactly its inputs.
+  if (source.includes('"assets/release_inputs.json"')) paths.push(...packedAssetPaths(root));
   return [...new Set(paths)].sort();
 }
 

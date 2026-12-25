@@ -77,6 +77,9 @@ A path instead of a name plays a one-off probe: `scenario tmp/probe.py`.
 - Loops with random content repeat only if the game seeds them.
 - `--size 1280x720,1920x1080` plays the scenario once at each window size; the sheet
   then shows one screen per row. A game that ignores `--window-size` fails the run.
+- `--no-pictures` plays the steps and their asserts only, with no shots or video. A game
+  that has the `world.draw` command (`on`: true or false) then draws just its interface,
+  so the GPU stays cool.
 
 ### The window list
 
@@ -122,6 +125,8 @@ with running_game(exe=exe, cwd=game_root) as game:      # devapi_client.py; empt
 - Never start `game.exe` yourself: it opens the player's real saves.
 - `endpoints` and `command.describe` on the running game are the list of commands.
 - One client per game: a new connection, `devapi_cli.py` included, drops the previous one.
+- `running_game` caps the frame rate at 30. Pass `fps=60` to judge motion, and `fps=0` (no cap)
+  to measure performance.
 - `ui.click` takes an element's `id_string`, never its label; a point goes to `input.click`.
 - Points and `ui.tree` bounds are pixels of the picture: from its top-left corner, y down.
 - Key names are upper case: `ESCAPE`, `ENTER`, `ARROW_LEFT`, `A`.

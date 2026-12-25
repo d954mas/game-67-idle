@@ -91,7 +91,8 @@ repository and exist. Local paths never belong in `license_url`.
 Games declare binary release inputs in `assets/release_inputs.json` with schema
 `ai_studio.game_release_assets.v1`. `inputs` remains the required pack-builder
 list: it must agree exactly with explicit binary literals consumed by
-`src/build_packs.c`.
+`src/build_packs.c`. A builder may instead read `assets/release_inputs.json` and
+pack every path in it; it must then fail on a path it has no use for.
 
 `standalone_inputs` is an optional list for tracked binary assets
 that ship outside an `.ntpack`, such as a web loading image. It uses the same
