@@ -7,7 +7,7 @@ const END = 0x06054b50;
 const UTF8 = 0x0800;
 const STORE = 0;
 const DEFLATE = 8;
-// Keep decompression bounded by the itch.io HTML5 extraction limits.
+// Keep decompression bounded by the itch.io HTML5 extraction limits. A game that is downloaded and unpacked by hand is not bound by them: it passes web: false.
 const MAX_DEFLATE_ENTRY_BYTES = 200 * 1024 ** 2;
 const MAX_DEFLATE_TOTAL_BYTES = 500 * 1024 ** 2;
 
@@ -96,7 +96,7 @@ function checkDeflateSize(name, size, total) {
   }
 }
 
-export function createZip(entries, { compression = "store" } = {}) {
+export function createZip(entries, { compression = "store", web = true } = {}) {
   if (compression !== "store" && compression !== "deflate") throw new Error(`unsupported ZIP compression: ${compression}`);
   const method = compression === "deflate" ? DEFLATE : STORE;
   const sorted = [...entries].map((entry) => ({
@@ -114,7 +114,7 @@ export function createZip(entries, { compression = "store" } = {}) {
     const size = entry.bytes.length;
     if (size > 0xffffffff) throw new Error(`ZIP entry is too large: ${entry.path}`);
     total += size;
-    if (method === DEFLATE) checkDeflateSize(entry.path, size, total);
+    if (web && method === DEFLATE) checkDeflateSize(entry.path, size, total);
     const name = Buffer.from(entry.path, "utf8");
     const data = method === DEFLATE ? deflateRawSync(entry.bytes, { level: 9 }) : entry.bytes;
     const fields = { method, size, compressed: data.length, crc: crc32(entry.bytes) };
@@ -159,7 +159,7 @@ function inflateDeflateChunk(data, size, name) {
   return inflated.buffer;
 }
 
-export function readZip(input, { allowDeflate = false } = {}) {
+export function readZip(input, { allowDeflate = false, web = true } = {}) {
   const buffer = Buffer.isBuffer(input) ? input : readFileSync(input);
   if (buffer.length < 22 || buffer.readUInt32LE(buffer.length - 22) !== END) throw new Error("ZIP end record is missing or commented");
   const end = buffer.length - 22;
@@ -229,7 +229,7 @@ export function readZip(input, { allowDeflate = false } = {}) {
     if (dataOffset + compressed > directoryOffset) throw new Error(`ZIP data overlaps its central directory: ${name}`);
     const data = buffer.subarray(dataOffset, dataOffset + compressed);
     total += size;
-    if (method === DEFLATE) checkDeflateSize(name, size, total);
+    if (web && method === DEFLATE) checkDeflateSize(name, size, total);
     const bytes = method === DEFLATE ? inflateDeflateChunk(data, size, name) : Buffer.from(data);
     if (crc32(bytes) !== crc) throw new Error(`ZIP CRC mismatch: ${name}`);
     entries.set(name, bytes);
