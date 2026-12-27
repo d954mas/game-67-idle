@@ -281,7 +281,7 @@ class DevApiClient:
         # the rest of the session and every later step runs with it held.
         return self.step("input.key", {"key": key, "hold": hold_frames}, wait_frames=wait_frames, observe=observe)
 
-    def click_ui(self, element_id: str, button: str = "left", wait_frames: int = 1, observe: str | None = "frame.current") -> Any:
+    def click_ui(self, element_id: str, button: int = 1, wait_frames: int = 1, observe: str | None = "frame.current") -> Any:
         return self.step("ui.click", {"id": element_id, "button": button}, wait_frames=wait_frames, observe=observe)
 
     def scroll_ui(self, element_id: str, dx: float = 0.0, dy: float = 0.0, wait_frames: int = 1, observe: str | None = "frame.current") -> Any:
