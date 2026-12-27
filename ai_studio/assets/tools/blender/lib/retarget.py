@@ -6,7 +6,8 @@ forward from hips, legs, shoulders and head), so rigs facing different axes or e
 Torso joints then align rest to rest; limbs swing the target bone onto the source bone direction down
 the chain (so T-pose, A-pose and odd rests reproduce the source's bone directions); feet and toes align
 their horizontal heading only, which keeps the target's own foot pitch instead of standing it on
-tiptoe. Local rotations are never copied: generator rigs' local frames differ by tens of degrees.
+tiptoe. Last, upper arms and thighs (and shins) roll about their own length until the elbow and the
+knee of the target bend about its own hinge. Local rotations are never copied: generator rigs' local frames differ by tens of degrees.
 
 Hips translation is the source's displacement from its rest, turned into the target frame and scaled
 by the ratio of hips heights over the ankles. Unmapped target joints keep their rest local transform.
@@ -59,6 +60,19 @@ CHAIN = _limb_chain()
 # Smallest rest bend (sine of the angle) at which a roll reference counts; a straighter limb takes its
 # roll from the parent alignment instead.
 MIN_BEND = {"thumb": 0.2, "elbow": 0.26, "knee": 0.26}
+
+
+# A joint bent less than about so (sine) takes its hinge from the source's bone, a joint bent more from
+# the plane it bends in: recordings leave their own hinge by tens of degrees, and a straight limb has no plane.
+STRAIGHT = 0.26
+
+
+def rest_hinge(pos, side, arm, forward):
+    """Axis an elbow or knee bends about at rest: the normal of its bend, or for a straight limb where a
+    body has it, since forearms come forward and shins go back."""
+    a, b, c = (pos[f"{side}_{j}"] for j in (("upper_arm", "lower_arm", "hand") if arm else ("upper_leg", "lower_leg", "foot")))
+    upper, bend = _unit(b - a), np.cross(_unit(b - a), _unit(c - b))
+    return _unit(bend if np.linalg.norm(bend) > STRAIGHT else np.cross(upper, forward if arm else -forward))
 
 
 def secondary(kind, side, pos, both, up):
@@ -458,13 +472,15 @@ class Retargeter:
         """
         started = time.perf_counter()
         anim = clip.animation_index(anim)
-        duration = clip.duration(anim)
+        keys = clip.key_times(anim)
+        first = float(keys[0]) if len(keys) else 0.0  # some exporters begin at frame 1: time 0 would write that pose twice
+        duration = clip.duration(anim) - first
         if duration > 1e-6:
             n = max(2, int(round(duration * fps)) + 1)
             times = np.linspace(0.0, duration, n)
         else:  # a pose: one key, since glTF sampler input must strictly increase
             n, times = 1, np.zeros(1)
-        worlds, rest = self._source(clip, anim, times)
+        worlds, rest = self._source(clip, anim, first + times)
         sj = self.src.joints
         s_pos_raw = {c: rest[i][:3, 3] for c, i in sj.items()}
         align = self.t_body @ body_frame(s_pos_raw, sj).T  # source world -> target world
@@ -560,6 +576,8 @@ class Retargeter:
             warnings.append("foot lock found no planted frames; a clip authored in place needs its ground "
                             "speed (--speed m/s)" if root == "keep" and not speed else
                             "foot lock found no planted frames")
+        self._hinges(world_rot, tw, R, s_pos)
+        local_r, hips_t, tw = self._solve(world_rot, hips_pos, n)
         report["foot_lock"] = bool(foot_lock)
         report["feet"] = feet
         report["warnings"] = warnings
@@ -615,6 +633,28 @@ class Retargeter:
             rl = rest_local @ G.quat_matrices(remove_twist(x, axis))
             parent = tw[t.parent[i]][:, :3, :3] if t.parent[i] is not None else np.eye(3)
             world_rot[i] = orthonormal(parent) @ rl
+
+    def _hinges(self, world_rot, tw, R, s_pos):
+        """Rolls upper arms, thighs and shins about their own length, so that elbows and knees bend about the
+        target's own hinge. No joint moves, and forearms, hands and feet keep their turn."""
+        forward = self.t_body[:, 2]
+        for side in SIDES:
+            for arm, names in ((True, ("upper_arm", "lower_arm", "hand")), (False, ("upper_leg", "lower_leg", "foot"))):
+                chain = [f"{side}_{j}" for j in names]
+                if not all(c in self.pairs for c in chain):
+                    continue
+                i, j, k = (self.tgt.joints[c] for c in chain)
+                a, b, c = (tw[x][:, :3, 3] for x in (i, j, k))
+                source = world_rot[i] @ (self.t_rot[chain[0]].T @ R[chain[0]].T @ rest_hinge(s_pos, side, arm, forward))
+                hinge = np.cross(_unit(b - a), _unit(c - b)) + STRAIGHT * source
+                own = rest_hinge(self.t_pos, side, arm, forward)
+                for node, name, along in ((i, chain[0], b - a),) + (() if arm else ((j, chain[1], c - b),)):
+                    along = _unit(along)
+                    now = world_rot[node] @ (self.t_rot[name].T @ own)
+                    now, to = (_unit(v - np.sum(v * along, 1, keepdims=True) * along) for v in (now, hinge))
+                    x, y = np.sum(now * to, 1), np.sum(np.cross(now, to) * along, 1)
+                    half = np.arctan2(y, x)[:, None] / 2
+                    world_rot[node] = G.quat_matrices(np.c_[along * np.sin(half), np.cos(half)]) @ world_rot[node]
 
     def _leg_chains(self):
         """{side: (upper, lower, foot node, thigh length, shin length)} of target legs the clip drives."""

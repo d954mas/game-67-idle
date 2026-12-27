@@ -65,8 +65,8 @@ def build_rig(pos, prefix="mixamorig:", seed=0, names=None):
     return builder, nodes
 
 
-def add_motion(builder, nodes, frames=31, fps=30.0, travel=0.0, legs=1.0, seed=1):
-    """A clip of sinusoidal local rotations on every joint plus hips travel along +Z."""
+def add_motion(builder, nodes, frames=31, fps=30.0, travel=0.0, legs=1.0, seed=1, since=0.0):
+    """A clip of sinusoidal local rotations on every joint plus hips travel along +Z; its first key is at `since`."""
     rng = np.random.default_rng(seed)
     times = np.arange(frames) / fps
     rotations, translations = {}, {}
@@ -82,7 +82,7 @@ def add_motion(builder, nodes, frames=31, fps=30.0, travel=0.0, legs=1.0, seed=1
         rotations[i] = RT.quats(mats)
     base = np.array(doc[nodes["Hips"]]["translation"])
     translations[nodes["Hips"]] = base + np.c_[np.zeros(frames), 0.02 * np.sin(4 * np.pi * times), travel * times]
-    RT.add_animation(builder, RT.ClipResult("move", times, rotations, translations, {}))
+    RT.add_animation(builder, RT.ClipResult("move", since + times, rotations, translations, {}))
     return times
 
 
@@ -129,6 +129,15 @@ class RetargetTests(unittest.TestCase):
         ours = joint_paths(target, with_legs, names)
         self.assertLess(max(float(np.abs(ours[n] - theirs[n]).max()) for n in names), 5e-3)
 
+    def test_a_clip_that_begins_late_gives_the_same_motion(self):
+        builder, nodes = build_rig(positions())
+        add_motion(builder, nodes, since=1 / 30)
+        late, target = loaded(builder), self.target()
+        ours, theirs = (RT.Retargeter(s, target).clip(s, 0) for s in (late, self.source))
+        np.testing.assert_allclose(ours.times, theirs.times, atol=1e-6)
+        for i, track in theirs.rotations.items():
+            np.testing.assert_allclose(ours.rotations[i], track, atol=1e-4)
+
     def test_a_pose_target_gets_the_source_bone_directions(self):
         target = self.target(a_pose=45.0)
         result = RT.Retargeter(self.source, target).clip(self.source, 0)
@@ -139,6 +148,42 @@ class RetargetTests(unittest.TestCase):
                 a, b = f"mixamorig:{side}{a}", f"mixamorig:{side}{b}"
                 cos = (directions(ours, a, b) * directions(theirs, a, b)).sum(axis=1)
                 self.assertGreater(cos.min(), np.cos(np.radians(0.5)), f"{a}->{b}")
+
+    def test_straight_rest_gives_a_bent_target_its_own_hinges(self):
+        joints = [(f"{s}Arm", f"{s}ForeArm", f"{s}Hand", (0, -x, 0), 45.0, 70.0) for s, x in (("Left", 1.0), ("Right", -1.0))]
+        joints += [(f"{s}UpLeg", f"{s}Leg", f"{s}Foot", (1, 0, 0), 20.0, 60.0) for s in ("Left", "Right")]
+        straight, bent = positions(), positions(a_pose=45.0)
+        for upper, middle, _, axis, rest, _ in joints:
+            chain = ARM_CHAIN[2:] if "Arm" in middle else ("Foot", "ToeBase", "Toe_End")
+            aslant = rot(bent[middle] - bent[upper], 30.0) @ axis  # nothing but its bend tells where the hinge is
+            for j in (middle.removesuffix("ForeArm").removesuffix("Leg") + c for c in chain):
+                bent[j] = bent[middle] + rot(aslant, rest) @ (bent[j] - bent[middle])
+        builder, nodes = build_rig(straight, seed=2)
+        world = loaded(builder).world_rest()
+        times, turns, rng = np.arange(31) / 30.0, {}, np.random.default_rng(5)
+        for upper, middle, _, axis, _, most in joints:
+            for name, about, by in ((middle, axis, most * np.sin(np.pi * times) ** 2),
+                                    (upper, rng.normal(size=3), 40.0 * np.sin(2 * np.pi * times))):
+                own = world[nodes[name]][:3, :3].T @ np.asarray(about, float)
+                rest = G.quat_matrix(builder.json["nodes"][nodes[name]]["rotation"])
+                turns[nodes[name]] = RT.quats(np.stack([rest @ rot(own, a) for a in by]))
+        RT.add_animation(builder, RT.ClipResult("move", times, turns, {}, {}))
+        target = loaded(build_rig(bent, seed=9)[0])
+        source = loaded(builder)
+        result = RT.Retargeter(source, target).clip(source)
+        at = {n["name"].removeprefix("mixamorig:"): i for i, n in enumerate(target.nodes)}
+        rest = target.world_rest()
+        posed = target.posed_worlds({(i, "rotation"): (result.times, q, "LINEAR") for i, q in result.rotations.items()},
+                                    result.times)
+        bends = np.sin(np.pi * times) ** 2 > 0.3
+        for upper, middle, end, _, _, _ in joints:
+            with self.subTest(middle):
+                hinge = np.cross(bent[middle] - bent[upper], bent[end] - bent[middle])
+                a, b, c = (np.asarray(posed[at[n]])[:, :3, 3] for n in (upper, middle, end))
+                plane = np.cross(b - a, c - b)
+                own = np.asarray(posed[at[upper]])[:, :3, :3] @ (rest[at[upper]][:3, :3].T @ hinge)
+                cos = np.sum(plane * own, 1) / np.linalg.norm(plane, axis=1) / np.linalg.norm(own, axis=1)
+                self.assertLess(np.degrees(np.arccos(np.clip(cos[bends], -1, 1))).max(), 3.0)
 
     def test_turned_target_keeps_its_facing(self):
         target = self.target(facing=-90.0)
