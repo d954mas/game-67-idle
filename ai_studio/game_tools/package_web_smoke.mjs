@@ -394,6 +394,7 @@ export async function serveSites(dirs, port = 0) {
     response.writeHead(200, {
       "content-type": CONTENT_TYPES.get(extension(file)) || "application/octet-stream",
       "content-length": bytes.length,
+      ...(bytes[0] === 0x1f && bytes[1] === 0x8b ? { "content-encoding": "gzip" } : {}),
       "cache-control": "no-store",
     });
     response.end(bytes);
