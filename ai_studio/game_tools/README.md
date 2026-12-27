@@ -234,7 +234,9 @@ node ai_studio/game_tools/release_opt_flags.mjs --build <tree>     # a configure
 ## Release ZIPs and pack inputs
 
 itch.io packages use lossless Deflate, other targets STORE. Verification also opens
-STORE itch.io archives.
+STORE itch.io archives. itch.io does not compress `.ntpack` on the way to the player, so
+its package holds every pack as gzip under the same name; itch.io recognises that and
+serves it with `content-encoding: gzip`.
 
 Games whose pack builders resolve binary paths from manifests can use
 `ai_studio.game_release_assets.v2` in `assets/release_inputs.json`. The native

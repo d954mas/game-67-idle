@@ -165,6 +165,8 @@ async function serveEntries(entries, entrypoint, target) {
     response.writeHead(200, {
       "content-type": CONTENT_TYPES.get(extension(path)) || "application/octet-stream",
       "content-length": bytes.length,
+      // As itch.io serves a pack that package_web.mjs has compressed.
+      ...(bytes[0] === 0x1f && bytes[1] === 0x8b ? { "content-encoding": "gzip" } : {}),
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
       "cross-origin-opener-policy": "same-origin",
@@ -1170,7 +1172,8 @@ export async function smokePackagedWebArtifact({
   zipPath,
   expectedTarget,
   chromePath,
-  timeoutMs = process.env.GITHUB_ACTIONS === "true" ? 300000 : 60000,
+  // Chrome draws in software here: each of the four captures of a heavy scene takes 10-15 s on a busy machine.
+  timeoutMs = process.env.GITHUB_ACTIONS === "true" ? 300000 : 150000,
   probe = defaultBrowserProbe,
   profileRoot = PROFILE_ROOT,
   mode = "full",

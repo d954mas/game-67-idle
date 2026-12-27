@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { gzipSync } from "node:zlib";
 
 import { createZip, readZip } from "../core_harness/tool_lib/zip_store.mjs";
 import { findStudioRoot } from "./lib/studio_root.mjs";
@@ -1128,12 +1129,14 @@ function bundledReleaseHtml(input, useDiagnosticsBootstrap = false, assetNotices
   return Buffer.from(html.slice(0, end) + assetNotices + html.slice(end), "utf8");
 }
 
-function packagedWebFiles(files, studioRoot, adapter, useDiagnosticsBootstrap = false, assetNotices = "") {
+function packagedWebFiles(files, target, studioRoot, adapter, useDiagnosticsBootstrap = false, assetNotices = "") {
   return files
     .filter(({ path }) => !PLATFORM_MODULE_PATHS.includes(path))
     .map(({ path, bytes }) => {
       if (path === "game.js") return { path, bytes: bundlePlatformIntoGame(bytes, studioRoot, adapter) };
       if (path === "index.html") return { path, bytes: bundledReleaseHtml(bytes.toString("utf8"), useDiagnosticsBootstrap, assetNotices) };
+      // itch.io compresses only the extensions it knows. A file that is gzip already it serves with the matching header.
+      if (target === "itch" && path.endsWith(".ntpack")) return { path, bytes: gzipSync(bytes, { level: 9 }) };
       return { path, bytes };
     });
 }
@@ -1330,6 +1333,7 @@ export function packageWebArtifact(options) {
   }
   const releaseFiles = packagedWebFiles(
     validated.files,
+    target,
     studioRoot,
     validated.contract.platform_sdk,
     requiresPlatformDiagnostics(dependencies),
