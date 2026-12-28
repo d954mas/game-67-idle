@@ -70,6 +70,25 @@ class Animation(unittest.TestCase):
         cubic = np.array([[0.0], [0.0], [0.0], [0.0], [1.0], [0.0]])
         self.assertAlmostEqual(G.sample_channel(times, cubic, 0.5, "translation", "CUBICSPLINE")[0], 0.5)
 
+    def test_drop_unused_leaves_the_rest_as_it_was(self):
+        b = G.GlbBuilder()
+        mesh = b.add_mesh("tri", np.eye(3), [[0, 1, 2]], colors=np.ones((3, 4)))
+        node = b.add_node("body", mesh=mesh)
+        times = b.add_accessor(np.array([0.0, 1.0]), kind="SCALAR", bounds=True)
+        for name, end in (("gone", 5.0), ("stays", 7.0)):
+            keys = b.add_accessor(np.array([[0, 0, 0], [end, 0, 0]], float))
+            b.json.setdefault("animations", []).append({"name": name, "samplers": [{"input": times, "output": keys}],
+                                                        "channels": [{"sampler": 0, "target": {"node": node, "path": "translation"}}]})
+        whole = len(b.payload)
+        b.json["animations"].pop(0)
+        b.drop_unused()
+        self.assertEqual(len(b.payload), whole - 24)
+        g = b.to_glb()
+        np.testing.assert_allclose(g.posed_world(g.channels("stays"), 1.0)[node][:3, 3], [7, 0, 0])
+        np.testing.assert_allclose(g.parts()[0].positions, np.eye(3))
+        b.drop_unused()
+        self.assertEqual(len(b.payload), whole - 24)
+
     def test_skinned_positions_follow_joint(self):
         b = G.GlbBuilder()
         joints = np.zeros((3, 4), int)

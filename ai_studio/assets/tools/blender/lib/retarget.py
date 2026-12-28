@@ -31,7 +31,6 @@ TORSO = ("hips", "spine", "spine_mid", "chest", "neck", "head")
 ENDS = ("head_end",) + tuple(f"{s}_{e}" for s in SIDES for e in ("hand_end", "toe_end"))
 REQUIRED = ("hips", "head") + tuple(f"{s}_{j}" for s in SIDES for j in (
     "upper_arm", "lower_arm", "hand", "upper_leg", "lower_leg", "foot"))
-HINGES = tuple(f"{s}_lower_leg" for s in SIDES)
 
 
 def _limb_chain():
@@ -268,26 +267,6 @@ def continuous(q):
     return q
 
 
-def _qmul(a, b):
-    ax, ay, az, aw = a.T
-    bx, by, bz, bw = b.T
-    return np.stack([aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
-                     aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz], 1)
-
-
-def remove_twist(q, axis):
-    """Swing part of (n, 4) xyzw rotations: spin about `axis` (unit, same frame) dropped."""
-    axis = _unit(axis)
-    twist = np.c_[(q[:, :3] @ axis)[:, None] * axis, q[:, 3]]
-    n = np.linalg.norm(twist, axis=1)
-    ok = n > 1e-9  # a 180-degree swing leaves the twist undefined: keep the rotation
-    twist[ok] /= n[ok, None]
-    conj = twist * [-1, -1, -1, 1]
-    out = _qmul(q, conj)
-    out[~ok] = q[~ok]
-    return out
-
-
 # --- rigs -------------------------------------------------------------------------------------
 
 class Rig:
@@ -459,7 +438,7 @@ class Retargeter:
             worlds[i] = parent @ m
         return local_r, hips_t, worlds
 
-    def clip(self, clip, anim=0, fps=30.0, root="keep", untwist=(), foot_lock=False, ground=False, legs=True,
+    def clip(self, clip, anim=0, fps=30.0, root="keep", foot_lock=False, ground=False, legs=True,
              speed=0.0, name=None):
         """Retarget one animation of `clip` (the source rig's own file, or a clip file keyed by its node
         names).
@@ -530,11 +509,6 @@ class Retargeter:
                             "pose; pass --source-rig with the skeleton's real rest if the result looks off")
 
         local_r, hips_t, tw = self._solve(world_rot, hips_pos, n)
-        twisted = [c for c in untwist if c in self.pairs]
-        if twisted:
-            self._untwist(twisted, world_rot, local_r, tw)
-            local_r, hips_t, tw = self._solve(world_rot, hips_pos, n)
-            report["untwisted"] = twisted
         chains = self._leg_chains()
         if legs:
             goals = {side: mapped(f"{side}_foot") for side in chains if f"{side}_foot" in sj}
@@ -619,20 +593,6 @@ class Retargeter:
         rest = min(float(np.dot(self.t_rest[i][:3, 3], self.up)) for i in lows)
         per_frame = np.min(np.stack([tw[i][:, :3, 3] @ self.up for i in lows], 1), axis=1)
         return rest - float(np.percentile(per_frame, 10))
-
-    def _untwist(self, canonicals, world_rot, local_r, tw):
-        t = self.tgt
-        for c in canonicals:
-            i = t.joints[c]
-            aim = next((a for a in CHAIN[c][1] if a in t.joints), None)
-            if aim is None or i not in local_r:
-                continue
-            axis = self.t_rot[c].T @ (self.t_pos[aim] - self.t_pos[c])
-            rest_local = G.quat_matrix(t.rest_trs[i][1])
-            x = quats(rest_local.T @ local_r[i])
-            rl = rest_local @ G.quat_matrices(remove_twist(x, axis))
-            parent = tw[t.parent[i]][:, :3, :3] if t.parent[i] is not None else np.eye(3)
-            world_rot[i] = orthonormal(parent) @ rl
 
     def _hinges(self, world_rot, tw, R, s_pos):
         """Rolls upper arms, thighs and shins about their own length, so that elbows and knees bend about the

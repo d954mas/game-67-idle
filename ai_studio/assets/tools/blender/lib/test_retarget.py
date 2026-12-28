@@ -221,14 +221,6 @@ class RetargetTests(unittest.TestCase):
             self.assertGreater(plain[side]["slide_before_m"], 0.03)
             self.assertLess(locked[side]["slide_after_m"], 0.2 * plain[side]["slide_before_m"])
 
-    def test_untwist_keeps_shin_direction(self):
-        target = self.target()
-        plain = RT.Retargeter(self.source, target).clip(self.source, 0, legs=False)
-        untwisted = RT.Retargeter(self.source, target).clip(self.source, 0, legs=False, untwist=RT.HINGES)
-        names = ["mixamorig:LeftLeg", "mixamorig:LeftFoot"]
-        a, b = joint_paths(target, plain, names), joint_paths(target, untwisted, names)
-        self.assertLess(float(np.abs(a["mixamorig:LeftFoot"] - b["mixamorig:LeftFoot"]).max()), 1e-6)
-
     def test_map_auto_detect(self):
         maps = RT.load_maps()
         for prefix in ("mixamorig:", "", "mixamorig1:"):

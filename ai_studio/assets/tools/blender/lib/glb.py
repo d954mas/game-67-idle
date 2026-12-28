@@ -793,6 +793,34 @@ class GlbBuilder:
             self.json["scenes"][self.json.get("scene", 0)]["nodes"].append(index)
         return index
 
+    def drop_unused(self):
+        """Take out the data nothing refers to, such as that of removed animations: a file rewritten in place would only grow."""
+        doc = self.json
+        places = [(s, key) for a in doc.get("animations", []) for s in a["samplers"] for key in ("input", "output")]
+        for primitive in (p for m in doc["meshes"] for p in m["primitives"]):
+            places += [(table, key) for table in (primitive["attributes"], *primitive.get("targets", [])) for key in table]
+            places += [(primitive, "indices")] if "indices" in primitive else []
+        places += [(s, "inverseBindMatrices") for s in doc.get("skins", []) if "inverseBindMatrices" in s]
+        doc["accessors"] = self._kept(places, doc["accessors"])
+        sparse = [part for a in doc["accessors"] if "sparse" in a for part in (a["sparse"]["indices"], a["sparse"]["values"])]
+        places = [(o, "bufferView") for o in (*doc["accessors"], *sparse, *doc.get("images", [])) if "bufferView" in o]
+        doc["bufferViews"] = self._kept(places, doc["bufferViews"])
+        old, self.payload = bytes(self.payload), bytearray()
+        for view in doc["bufferViews"]:
+            start = view.get("byteOffset", 0)
+            view["byteOffset"] = len(self.payload)
+            self.payload += old[start:start + view["byteLength"]]
+            self.payload += bytes(-len(self.payload) % 4)
+
+    @staticmethod
+    def _kept(places, items):
+        """The items some place refers to, in their old order; the places then name them by their new numbers."""
+        used = sorted({holder[key] for holder, key in places})
+        number = {old: new for new, old in enumerate(used)}
+        for holder, key in {(id(holder), key): (holder, key) for holder, key in places}.values():
+            holder[key] = number[holder[key]]
+        return [items[i] for i in used]
+
     def to_glb(self):
         self.json["buffers"][0]["byteLength"] = len(self.payload)
         return Glb(json.loads(json.dumps(self.json)), bytes(self.payload))

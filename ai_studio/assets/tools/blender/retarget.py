@@ -54,7 +54,6 @@ def parse(argv=None):
     parser.add_argument("--fps", type=float, default=30.0)
     parser.add_argument("--in-place", action="store_true", help="remove the straight-line ground travel")
     parser.add_argument("--foot-lock", action="store_true", help="pin planted ankles with two-bone IK")
-    parser.add_argument("--untwist", action="store_true", help="drop spin of the shins about their own axis")
     parser.add_argument("--ground", action="store_true", help="shift each clip so its feet meet the rest floor")
     parser.add_argument("--no-leg-ik", action="store_true",
                         help="copy leg rotations only (default: legs reach the source's mapped ankles)")
@@ -113,7 +112,7 @@ def run(args):
     rig = G.Glb.load(args.source_rig) if args.source_rig else None
     shared = RT.Retargeter(rig, target, args.map, args.target_map, maps, not args.no_fingers) if rig else None
     options = dict(fps=args.fps, root="in_place" if args.in_place else "keep", foot_lock=args.foot_lock,
-                   untwist=RT.HINGES if args.untwist else (), ground=args.ground, legs=not args.no_leg_ik,
+                   ground=args.ground, legs=not args.no_leg_ik,
                    speed=args.speed)
     groups = []
     for path in expand(args.source):
