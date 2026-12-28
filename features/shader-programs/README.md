@@ -36,4 +36,6 @@ link-time fakes of the engine calls.
 
 A game that draws with a program it links itself keeps that program out of the
 cache. The table sizes (`SHADER_PAIR_MAX`, `SHADER_MATERIAL_MAX`) assert by
-name when a game outgrows them.
+name when a game outgrows them; a game with more materials sets its own
+`SHADER_MATERIAL_MAX` as a compile definition, no smaller than the
+`max_materials` it gives the engine.

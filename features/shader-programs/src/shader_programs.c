@@ -4,7 +4,9 @@
 #include "material/nt_program_ref.h"
 
 #define SHADER_PAIR_MAX 64
+#ifndef SHADER_MATERIAL_MAX
 #define SHADER_MATERIAL_MAX 256
+#endif
 
 static nt_program_ref_t s_pairs[SHADER_PAIR_MAX];
 static int s_pair_count;
