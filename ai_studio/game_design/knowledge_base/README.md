@@ -25,6 +25,8 @@ starts with `type`, `title`, `description` and `tags` in its frontmatter.
 
 - [Steam marketing](knowledge/steam_marketing.md): what Valve documents, measurement and
   hypotheses; [release timing](knowledge/steam_release_timing.md) around Next Fest.
+- [Как сделать и проверить игровой трейлер](knowledge/game_trailers.md) — выбор сцен,
+  сценарий по времени, просмотр без звука и сравнение двух монтажей.
 - [Game pitch](knowledge/game_pitch.md) to a publisher, partner or investor.
 - [Reference deconstruction](knowledge/reference_deconstruction.md): how to study a game
   before building something like it.
@@ -33,6 +35,8 @@ starts with `type`, `title`, `description` and `tags` in its frontmatter.
 
 ## Sources
 
+- [Polden Workshop — как делают трейлеры](sources/polden_workshop_2026-12-28/README.md) —
+  гайд на двух языках, примеры, 41 карточка производства и рекомендации Valve для Steam.
 - [Core loop, пилларс и хук](sources/core_loop_pillars_hook_2026-12-01.md) — материалы встречи с Вячеславом Байрамовым о проверке игровой идеи.
 - [Как довести проект до инвестора](sources/indie_investor_pitch_2026-11-30.md) — конспект лекции о трекшне, команде, бюджете и рисках инди-проекта.
 - [Game Caster: AI-Powered Game Marketing](sources/game_caster_ai_marketing_2026-11-05.md) —
