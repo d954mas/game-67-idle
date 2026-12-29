@@ -35,6 +35,7 @@ Interface, input and sound:
 
 Rendering, physics and animation:
 
+- [neotolis-cinematic](neotolis-cinematic/README.md): frame-indexed native preview and capture.
 - [graphics-quality](graphics-quality/README.md): High and Low graphics, and which one a device starts on.
 - [shader-programs](shader-programs/README.md): one linked GPU program per shader pair, relinked
   after context loss.

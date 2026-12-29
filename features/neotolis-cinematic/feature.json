@@ -1,0 +1,15 @@
+{
+  "schema": "ai_studio.feature.v1",
+  "id": "neotolis-cinematic",
+  "version": "0.1.0",
+  "title": "Neotolis Cinematic",
+  "status": "opt-in",
+  "kind": "development-tooling",
+  "summary": "Frame-indexed native preview and offline capture with edit handles and sample markers.",
+  "copy_model": "in-place",
+  "layer": "L0",
+  "owners": ["features/neotolis-cinematic"],
+  "dependencies": ["engine nt_gfx, nt_core, nt_window"],
+  "provides": ["nc_run", "nc_frame"],
+  "manuals": {"contract":"features/neotolis-cinematic/README.md","install":"features/neotolis-cinematic/INSTALL.md"}
+}
