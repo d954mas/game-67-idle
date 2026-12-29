@@ -17,9 +17,11 @@ download a file is not permission to ship it.
   reconstruction notes are committed. Build code uses the local path only when the
   file exists, because a fresh checkout does not have it.
 
-`AGENTS.md` ("Art and assets") holds the one exception, a private game's
-`assets/PURCHASED_EXPORTS.md`. That grant does not make the source pack
-redistributable, and it does not let a public-license tool promote it.
+Private game repositories have a separate [storage rule](../external_game_workfiles.md#git-boundary).
+Record the lead's grant for shipping exports in `assets/PURCHASED_EXPORTS.md`.
+Check the license for each required source before storing it in the game's
+private LFS. The export grant alone does not cover the source pack. Neither
+private storage nor that grant authorizes public promotion.
 
 A custom license becomes publishable only with `publish: true`,
 `redistribution_allowed: true`, `commercial_use: true`, `modification_allowed: true`

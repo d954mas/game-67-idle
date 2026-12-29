@@ -45,9 +45,8 @@ Without `--from` or `--template <template-id>` the source is `templates/template
 
 A game's GDD, accepted facts, reference lessons and playtest findings live in its
 `design/`; rules that hold for several games go to the shared
-[knowledge base](../ai_studio/game_design/knowledge_base/README.md). Heavy authoring
-files that are not shipping assets:
-[external workfiles](../ai_studio/assets/external_game_workfiles.md).
+[knowledge base](../ai_studio/game_design/knowledge_base/README.md). Private games keep
+editable binary sources and their required inputs in [each game's Git LFS](../ai_studio/assets/external_game_workfiles.md).
 
 ## Games with real players
 

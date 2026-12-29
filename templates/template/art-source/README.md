@@ -1,19 +1,26 @@
 # Editable project sources
 
-Approved masters the team may need to revise.
+Keep the binary inputs needed to resume and reproduce this game in its own
+Git LFS. Keep generators, text projects and the recovery record in ordinary Git.
 
 | Path | Storage | Examples |
 | --- | --- | --- |
-| `art-source/binary/<area>/<work>/` | Git LFS, any file type | Blender scenes, layered artwork, editing and audio projects |
-| `art-source/` outside `binary/` | ordinary Git | scripts, provenance, export steps, checksums |
-| `release/` or the asset folders | ordinary Git | finished files: Steam PNGs, logos |
+| `art-source/binary/<area>/<work>/` | Git LFS | Blender scenes, linked textures, layered artwork, editing sessions and audio projects |
+| `art-source/` outside `binary/` | Git | Scripts, provenance, licenses, export steps and checksums |
+| `release/` or the asset folders | Existing game paths | Finished files, storefront PNGs and logos |
 
-Before the first binary commit, run `git lfs install --local` in the game root and check
-the rule: `git check-attr filter -- art-source/binary/steam/Wide.blend` must answer
-`filter: lfs`. After staging, `git lfs ls-files` must list the file.
+Check the rights for embedded and linked inputs. A private game can store
+required third-party sources when the license covers this repository and its
+readers. Public games require explicit clearance for public distribution.
+Document any exception and how to retrieve dependencies that must stay external.
 
-Keep file names stable between revisions. Next to the master, record the editor version,
-the input sources, licenses, hashes and how to export. Keep autosaves, test renders and
-unapproved work local. Never store restricted packs or third-party originals without
-redistribution rights: check every embedded file. The full rule is in the Studio's
+Run `git lfs install --local` in the game root. Confirm
+`git check-attr filter -- art-source/binary/steam/Wide.blend` reports
+`filter: lfs`. Check `git lfs ls-files --long` and the staged pointer.
+Record the editor, input paths, origin, license evidence, SHA-256, byte size
+and export instructions. Preserve stable names across revisions.
+
+After pushing, download the files with a fresh LFS cache and compare the
+hashes. Check that dependencies resolve without the previous workstation.
+Keep originals until verification and cleanup approval. See the Studio's
 `ai_studio/assets/external_game_workfiles.md#approved-masters-in-git-lfs`.

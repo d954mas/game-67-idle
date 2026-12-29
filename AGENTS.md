@@ -192,21 +192,22 @@ heads; source working-tree changes are intentionally not transferred.
   game asset unless the lead explicitly asked for or approved it; real game art
   goes through the asset pipeline (source-first, then raster generation).
 - Every committed asset must have license, provenance, integrity, and `origin`.
-- Paid or non-redistributable binaries never enter git. One exception, granted
-  by the lead per game: a private game repository whose
-  `assets/PURCHASED_EXPORTS.md` records that grant may track its own
-  game-ready exports of purchased packs (re-coloured GLBs, atlases, retargeted
-  clips), and only those the game ships. Source archives of purchased or
-  restricted packs (including ZIP, FBX and Blender files) and unused pack
-  content never enter Git or Git LFS.
+- The public Studio and public games accept only assets cleared for public
+  distribution. Private games keep needed licensed inputs in their own Git LFS
+  when the license permits that storage and every reader has the required
+  access. Record the license evidence and scope in the game. Keep the lead's
+  grant for shipped purchased-pack exports in `assets/PURCHASED_EXPORTS.md`.
+  If rights are unclear, preserve the original outside Git and document how
+  a licensed developer can retrieve it.
 
 ### Disk and temporary files
 
-- Heavy authoring workfiles that are not themselves shipping game assets live
-  under the synchronized `<YandexDisk>/gamedev/games/<game-id>/` workspace;
-  game repositories keep their scripts, provenance, manifests and hashes.
-  Approved project-owned masters follow
-  [Editable project sources](#editable-project-sources).
+- Keep the files needed to edit or reproduce a private game with the game.
+  Follow [Editable project sources](#editable-project-sources). Existing
+  Yandex Disk paths are migration references. New work needs no synced folder.
+- Keep plaintext secrets and raw player data out of Git and Git LFS. For an
+  owner-requested encrypted backup, store the recovery key separately and
+  test decryption from the remote copy before local cleanup.
 - Frame sequences (per-frame PNG, raw `.bgra`/`.yuv`, `.etl` traces) are
   intermediate: one 1080p take is 1-3 GB, and leftovers have filled the disk
   several times. Once a take is encoded to video or its verdict is recorded, the
@@ -237,12 +238,13 @@ heads; source working-tree changes are intentionally not transferred.
 
 ## Editable project sources
 
-Preserve the editable source of approved work that the team may need to revise.
-In a private game, project-owned binary masters go to
-`art-source/binary/<area>/<work>/` through Git LFS. Before adding or committing
-a master, follow
-`ai_studio/assets/external_game_workfiles.md#approved-masters-in-git-lfs`: it
-owns the rights check, LFS setup and pre-push verification.
+Use Git LFS by default for private game binary masters and all required
+editable inputs, including linked dependencies and work needed to resume an
+unfinished project. Store them in `art-source/binary/<area>/<work>/`. Keep
+text, scripts, rights records, hashes and recovery instructions in ordinary
+Git. Keep runtime files in their existing paths. Follow the
+[storage and recovery procedure](ai_studio/assets/external_game_workfiles.md#approved-masters-in-git-lfs)
+before adding sources or removing local originals.
 
 ## Game Test Policy
 
