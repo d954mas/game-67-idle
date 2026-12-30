@@ -98,6 +98,18 @@
                 "coverage": "subtree"
               },
               {
+                "id": "feature-neotolis-cinematic",
+                "title": "Neotolis cinematic",
+                "kind": "module",
+                "path": "features/neotolis-cinematic",
+                "owner": "Runtime Feature Owner",
+                "description": "Native preview and offline capture of a shot frame by frame, with edit handles and sample markers.",
+                "entry": "features/neotolis-cinematic/README.md",
+                "contract": "features/neotolis-cinematic/feature.json",
+                "verifyDomain": "features",
+                "coverage": "subtree"
+              },
+              {
                 "id": "feature-garment-cloth",
                 "title": "Garment cloth",
                 "kind": "module",
