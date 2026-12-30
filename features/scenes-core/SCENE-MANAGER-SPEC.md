@@ -460,11 +460,11 @@ unload/load lifecycle. It may show the host loading surface.
 ## 10. Resources and packs
 
 The manager knows nothing about `.ntpack` files. A scene uses the host's shared
-pack, or mounts and unmounts its own (`INSTALL.md#resources-of-a-scene`).
+pack, or opens and unloads its own (`INSTALL.md#resources-of-a-scene`).
 
 The manager never calls `load_begin` in the same `scene_manager_step` that
 unloaded that scene. The host runs `nt_resource_step` before the next manager
-step, so an unmounted pack is gone before a reload mounts it again.
+step, so the assets of an unloaded pack are gone before a reload opens it again.
 
 ## 11. Assertions and shutdown
 

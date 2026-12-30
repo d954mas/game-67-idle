@@ -62,9 +62,9 @@ void ui_runtime_init(nt_material_t text_material, nt_font_t font, const bool *fo
     s_ctx = nt_ui_create_context(s_ui_arena, sizeof s_ui_arena, &desc);
     NT_ASSERT(s_ctx != NULL && "ui_runtime: failed to create UI context");
 
-    s_sprite_vs = nt_resource_request(rid("assets/shaders/sprite.vert"), NT_ASSET_SHADER_CODE);
-    s_sprite_fs = nt_resource_request(rid("assets/shaders/sprite.frag"), NT_ASSET_SHADER_CODE);
-    s_atlas = nt_resource_request(ASSET_ATLAS_UI, NT_ASSET_ATLAS);
+    s_sprite_vs = nt_resource_declare(rid("assets/shaders/sprite.vert"), NT_ASSET_SHADER_CODE);
+    s_sprite_fs = nt_resource_declare(rid("assets/shaders/sprite.frag"), NT_ASSET_SHADER_CODE);
+    s_atlas = nt_resource_declare(ASSET_ATLAS_UI, NT_ASSET_ATLAS);
 
     // The sprite renderer binds the atlas page as u_texture on every draw.
     s_sprite_material = shader_program_material(s_sprite_vs, s_sprite_fs, &(nt_material_create_desc_t){

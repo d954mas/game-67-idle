@@ -19,7 +19,6 @@
 #include "core/nt_platform.h"
 #include "font/nt_font.h"
 #include "game_input.h"
-#include "hash/nt_hash.h"
 #include "material/nt_material.h"
 #include "resource/nt_resource.h"
 #include "world/world.h"
@@ -57,7 +56,7 @@ typedef struct shell_shown_t {
 typedef struct shell_text_t {
     nt_material_t material;
     nt_font_t font;
-    bool font_filled; /* the boot pack's face is in the font */
+    bool font_filled; /* the boot pack was taken: its face is in the font, its assets are under their names */
 } shell_text_t;
 
 /* Returns 0 to continue, otherwise the process exit code. The options must
@@ -65,16 +64,16 @@ typedef struct shell_text_t {
 int shell_platform_parse_args(int argc, char **argv, shell_options_t *options);
 bool shell_platform_start(World *world);
 void shell_platform_frame_begin(game_input_frame_t *input);
-float shell_platform_pack_loading_progress(nt_hash32_t pack_id);
+float shell_platform_pack_loading_progress(nt_pack_t pack, bool taken);
 void shell_platform_frame_end(shell_shown_t shown, bool playable);
 void shell_platform_shutdown(void);
 
 /* Runs after nt_engine_init and the window title, both of which main.c owns. */
 bool shell_boot_init(const shell_options_t *options, World *world);
-nt_hash32_t shell_boot_pack_id(void);
+nt_pack_t shell_boot_pack(void);
 const shell_text_t *shell_boot_text(void);
-/* Fills the font from the boot pack once the pack is ready; call before text is laid out. */
-void shell_boot_fill_font(void);
+/* Takes everything from the boot pack once it is READY; call before the frame's resource step. */
+void shell_boot_take_pack(void);
 void shell_boot_shutdown(void);
 
 void shell_tick_init(const shell_options_t *options);

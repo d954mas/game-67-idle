@@ -1,7 +1,9 @@
 #include "features/audio/audio.h"
 
 #include "audio_backend.h"
+#include "blob/nt_blob.h"
 #include "core/nt_assert.h"
+#include "nt_pack_format.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -156,21 +158,18 @@ void audio_update(void) {
     }
 }
 
-static audio_clip_t clip_open(nt_hash64_t ready_blob_id, bool streamed) {
-    if (!s_initialized || !s_status.available || ready_blob_id.value == 0) return AUDIO_CLIP_INVALID;
-    if (audio_core_resource_state(ready_blob_id.value) != 2) return AUDIO_CLIP_INVALID;
-    const void *bytes = NULL;
-    uint32_t size = 0;
-    if (!audio_core_resource_blob_view(ready_blob_id.value, &bytes, &size) || bytes == NULL || size == 0) {
-        return AUDIO_CLIP_INVALID;
-    }
+static audio_clip_t clip_open(nt_resource_t blob, bool streamed) {
+    if (!s_initialized || !s_status.available || !nt_resource_is_ready(blob)) return AUDIO_CLIP_INVALID;
+    NT_ASSERT(nt_resource_get_asset_type(blob) == NT_ASSET_BLOB && "audio: a clip is made of a BLOB");
+    const nt_blob_view_t encoded = nt_blob_read((nt_blob_t){nt_resource_get(blob)});
+    if (encoded.size == 0) return AUDIO_CLIP_INVALID;
     uint32_t index = AUDIO_MAX_CLIPS;
     for (uint32_t i = 0; i < AUDIO_MAX_CLIPS; ++i) {
         if (!s_clips[i].occupied) { index = i; break; }
     }
     if (index == AUDIO_MAX_CLIPS) return AUDIO_CLIP_INVALID;
-    uint32_t backend = streamed ? audio_core_backend_stream_open(bytes, size)
-                                : audio_core_backend_decode_begin(bytes, size);
+    uint32_t backend = streamed ? audio_core_backend_stream_open(encoded.data, encoded.size)
+                                : audio_core_backend_decode_begin(encoded.data, encoded.size);
     if (backend == 0) return AUDIO_CLIP_INVALID;
     audio_clip_slot_t *slot = &s_clips[index];
     slot->occupied = true;
@@ -180,9 +179,9 @@ static audio_clip_t clip_open(nt_hash64_t ready_blob_id, bool streamed) {
     return (audio_clip_t){handle_pack(index, slot->generation)};
 }
 
-audio_clip_t audio_clip_load(nt_hash64_t ready_blob_id) { return clip_open(ready_blob_id, false); }
+audio_clip_t audio_clip_load(nt_resource_t blob) { return clip_open(blob, false); }
 
-audio_clip_t audio_clip_stream(nt_hash64_t ready_blob_id) { return clip_open(ready_blob_id, true); }
+audio_clip_t audio_clip_stream(nt_resource_t blob) { return clip_open(blob, true); }
 
 audio_clip_state_t audio_clip_state(audio_clip_t clip) {
     audio_clip_slot_t *slot = clip_slot(clip, NULL);

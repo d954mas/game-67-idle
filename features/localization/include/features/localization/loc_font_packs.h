@@ -4,7 +4,7 @@
 #include <stdbool.h>
 
 #include "font/nt_font.h"
-#include "hash/nt_hash.h"
+#include "resource/nt_resource.h"
 
 /* Languages with too many letters for the first download share one face in a
    pack the game streams to every player, so a switch never waits once it is in.
@@ -16,11 +16,11 @@
 typedef struct {
     const char *const *languages; /* corpus codes drawn from the face; borrowed for the feature's lifetime */
     int count;
-    nt_hash32_t face_pack;        /* the second pack */
+    nt_pack_t face_pack;          /* the second pack; the game leaves it open, as its bytes are read when a language first shows */
     const char *font_resource;    /* the FONT entry that pack carries */
     const char *fallback;         /* the language shown while the face is away */
     nt_font_t common_font;        /* every other language draws with this */
-    nt_hash32_t common_pack;      /* the pack holding common_face; its bytes must still be resident when the face lands */
+    nt_pack_t common_pack;        /* the pack holding common_face; open until the pack languages' font is built */
     const char *common_face;      /* the FONT entry that is the second source of the pack languages' font */
     nt_font_create_desc_t font;   /* the size of the pack languages' font */
 } loc_font_packs_desc_t;

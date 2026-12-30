@@ -21,10 +21,10 @@ int loc_lang_from_code(const char *code) {
     }
     return -1;
 }
-const uint8_t *nt_resource_entry_bytes(nt_hash32_t pack_id, nt_hash64_t entry_id, uint32_t *out_size) {
+const uint8_t *nt_resource_entry_bytes(nt_pack_t pack, nt_hash64_t entry_id, uint32_t *out_size) {
     static const uint8_t face[] = {1U};
     (void)entry_id;
-    const bool resident = pack_id.value == 2U ? s_ready : true;
+    const bool resident = pack.id == 2U ? s_ready : true;
     if (out_size != NULL) { *out_size = resident ? (uint32_t)sizeof face : 0U; }
     return resident ? face : NULL;
 }

@@ -3,8 +3,12 @@
 
 #include "resource/nt_resource.h"
 
-/* On success the caller owns the mount until nt_resource_unmount. */
-bool startup_pack_open(nt_hash32_t id, int16_t priority, const char *path);
-void startup_pack_after_present(void);
+/* Where the packs of a game come from: a file natively, a URL on the web, where the game calls nt_http_update each frame.
+ * Then it follows the engine's pattern: assign_all and close once READY. */
+
+/* The game cannot start without it: a player waits, so the attempts end and the pack is FAILED. */
+nt_pack_t startup_pack_open(const char *path);
+/* Comes while the game is played: asked for again without end. */
+nt_pack_t startup_pack_open_optional(const char *path);
 
 #endif

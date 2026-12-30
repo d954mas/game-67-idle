@@ -5,8 +5,8 @@
 
 #include "atlas/nt_atlas.h"
 #include "color/nt_color.h"
+#include "core/nt_assert.h"
 #include "font/nt_font.h"
-#include "fs/nt_fs.h"
 #include "graphics/nt_gfx.h"
 #include "hash/nt_hash.h"
 #include "material/nt_material.h"
@@ -26,9 +26,8 @@
 #define ELLIPSIS "\xE2\x80\xA6"
 
 static struct {
-    bool started;                                  /* everything below is up */
-    bool fs, resource, material, font_module; /* the modules started so far */
-    nt_hash32_t pack;
+    bool started;
+    nt_pack_t pack;
     nt_program_ref_t text_program, panel_program;
     nt_material_t text_material, panel_material;
     nt_font_t font;
@@ -41,67 +40,45 @@ static nt_material_t blended(const char *label) {
         .blend = nt_blend_alpha_premultiplied(), .depth_test = false, .depth_write = false, .cull_mode = NT_CULL_NONE, .label = label});
 }
 
-bool stand_view_text_init(const char *pack_path) {
+void stand_view_text_init(const char *pack_path) {
     memset(&s_text, 0, sizeof(s_text));
-    /* Each module is marked as it starts, so a failure part way unwinds only what started. */
-    if (!(s_text.fs = nt_fs_init() == NT_OK) || !(s_text.resource = nt_resource_init(&(nt_resource_desc_t){0}) == NT_OK)) {
-        stand_view_text_shutdown();
-        return false;
-    }
-    nt_resource_register_type(NT_ASSET_SHADER_CODE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_shader, .deactivate = nt_gfx_deactivate_shader});
-    nt_resource_register_type(NT_ASSET_TEXTURE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_texture, .deactivate = nt_gfx_deactivate_texture});
+    nt_resource_init();
+    nt_resource_register_type(NT_ASSET_SHADER_CODE, nt_gfx_activate_shader, nt_gfx_deactivate_shader);
+    nt_resource_register_type(NT_ASSET_TEXTURE, nt_gfx_activate_texture, nt_gfx_deactivate_texture);
     nt_atlas_init(1);
     nt_material_init(&(nt_material_desc_t){.max_materials = 2});
-    s_text.material = true;
     nt_font_init(&(nt_font_desc_t){.max_fonts = 1});
-    s_text.font_module = true;
-    s_text.pack = nt_hash32_str("body_sync_stand_view");
-    if (nt_resource_mount(s_text.pack, 100) != NT_OK || nt_resource_load_file(s_text.pack, pack_path) != NT_OK) {
-        stand_view_text_shutdown();
-        return false;
-    }
-    s_text.text_program.vs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_VERT, NT_ASSET_SHADER_CODE);
-    s_text.text_program.fs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_FRAG, NT_ASSET_SHADER_CODE);
+    s_text.pack = nt_resource_open_file(pack_path);
+    s_text.text_program.vs = nt_resource_declare(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_VERT, NT_ASSET_SHADER_CODE);
+    s_text.text_program.fs = nt_resource_declare(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_FRAG, NT_ASSET_SHADER_CODE);
     s_text.text_program.label = "stand_view/text";
-    s_text.panel_program.vs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SPRITE_VERT, NT_ASSET_SHADER_CODE);
-    s_text.panel_program.fs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SPRITE_FRAG, NT_ASSET_SHADER_CODE);
+    s_text.panel_program.vs = nt_resource_declare(ASSET_SHADER_ASSETS_SHADERS_SPRITE_VERT, NT_ASSET_SHADER_CODE);
+    s_text.panel_program.fs = nt_resource_declare(ASSET_SHADER_ASSETS_SHADERS_SPRITE_FRAG, NT_ASSET_SHADER_CODE);
     s_text.panel_program.label = "stand_view/panel";
     s_text.text_material = blended("stand_view/text");
     s_text.panel_material = blended("stand_view/panel");
     s_text.font = nt_font_create(&(nt_font_create_desc_t){.max_glyphs = 128, .measure_cache_size = 64});
-    s_text.panel_atlas = nt_resource_request(ASSET_ATLAS_STAND_VIEW_PANEL, NT_ASSET_ATLAS);
-    nt_resource_set_activate_time_budget(0);
+    s_text.panel_atlas = nt_resource_declare(ASSET_ATLAS_STAND_VIEW_PANEL, NT_ASSET_ATLAS);
     s_text.started = true;
-    return true;
 }
 
-/* The engine's teardown order (as ui-kit's example): renderers, then the handles, then the
-   modules; a resource step between releases the pins the destroys queued. */
+/* The engine's teardown order (as ui-kit's example): renderers, then the handles, then the modules. */
 void stand_view_text_shutdown(void) {
-    if (s_text.started) {
-        nt_sprite_renderer_shutdown();
-        nt_text_renderer_shutdown();
-        nt_font_destroy(s_text.font);
-        nt_material_destroy(s_text.text_material);
-        nt_material_destroy(s_text.panel_material);
-        nt_program_ref_drop(&s_text.text_program);
-        nt_program_ref_drop(&s_text.panel_program);
+    if (!s_text.started) {
+        return;
     }
-    if (s_text.font_module) {
-        nt_font_shutdown();
-    }
-    if (s_text.material) {
-        nt_material_shutdown();
-    }
-    if (s_text.resource) {
-        nt_resource_step();
-        nt_resource_shutdown();
-        nt_atlas_shutdown();
-    }
+    nt_sprite_renderer_shutdown();
+    nt_text_renderer_shutdown();
+    nt_font_destroy(s_text.font);
+    nt_material_destroy(s_text.text_material);
+    nt_material_destroy(s_text.panel_material);
+    nt_program_ref_drop(&s_text.text_program);
+    nt_program_ref_drop(&s_text.panel_program);
+    nt_font_shutdown();
+    nt_material_shutdown();
+    nt_resource_shutdown();
+    nt_atlas_shutdown();
     nt_hash_shutdown();
-    if (s_text.fs) {
-        nt_fs_shutdown();
-    }
     memset(&s_text, 0, sizeof(s_text));
 }
 
@@ -119,15 +96,18 @@ bool stand_view_text_step(void) {
     if (!s_text.started) {
         return false;
     }
-    nt_resource_step();
-    if (!s_text.font_filled && nt_resource_pack_state(s_text.pack) == NT_PACK_STATE_READY) {
+    const nt_pack_state_t state = nt_resource_pack_state(s_text.pack);
+    NT_ASSERT(state != NT_PACK_STATE_FAILED && "stand_view: the pack built beside the viewer did not load");
+    if (state == NT_PACK_STATE_READY) {
         uint32_t size = 0;
         const uint8_t *bytes = nt_resource_entry_bytes(s_text.pack, ASSET_FONT_STAND_VIEW_MONO, &size);
-        if (bytes != NULL) {
-            nt_font_fill(s_text.font, bytes, size);
-            s_text.font_filled = true;
-        }
+        NT_ASSERT(bytes != NULL && "stand_view: the pack carries no font");
+        nt_font_fill(s_text.font, bytes, size);
+        s_text.font_filled = true;
+        nt_resource_assign_all(s_text.pack);
+        nt_resource_close(s_text.pack);
     }
+    nt_resource_step();
     if (nt_program_ref_update(&s_text.text_program)) {
         nt_material_set_program(s_text.text_material, s_text.text_program.program);
     }
@@ -229,7 +209,7 @@ void stand_view_text_draw(const char *text, uint32_t width, uint32_t height) {
     glm_translate(model, (vec3){margin * 0.5f, h - margin * 0.5f - panel_h, 0.0f});
     glm_scale(model, (vec3){panel_w, panel_h, 1.0f});
     nt_sprite_renderer_set_material(s_text.panel_material);
-    nt_sprite_renderer_emit_region(nt_atlas_ref_resolve(nt_atlas_ref(s_text.panel_atlas, ASSET_ATLAS_REGION_STAND_VIEW_PANEL__WHITE.value)), (const float *)model, 0.0f, 0.0f, PANEL_COLOUR, 0, NULL, 0);
+    nt_sprite_renderer_emit_region(nt_atlas_ref_resolve(nt_atlas_ref(s_text.panel_atlas, ASSET_ATLAS_REGION_STAND_VIEW_PANEL_WHITE.value)), (const float *)model, 0.0f, 0.0f, PANEL_COLOUR, 0, NULL, 0);
 
     glm_mat4_identity(model);
     glm_translate(model, (vec3){margin, h - margin - size, 0.0f});

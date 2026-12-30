@@ -2,6 +2,7 @@
 
 #include "app/nt_app.h"
 #include "graphics/nt_gfx.h"
+#include "http/nt_http.h"
 #include "nt_pack_format.h"
 #include "window/nt_window.h"
 
@@ -22,9 +23,11 @@ static bool s_gfx_recovery_pending;
 void shell_present_init(const shell_options_t *options) { s_options = options; }
 
 void shell_present_upload(void) {
+    nt_http_update();
     /* While the context is lost every GPU handle is dead; uploading against one
        is what turns a recoverable loss into a crash. */
     if (!g_nt_gfx.context_lost) {
+        shell_boot_take_pack();
         nt_resource_step();
         shader_programs_update();
     }
@@ -61,7 +64,6 @@ shell_shown_t shell_present(World *world, const game_input_frame_t *input, shell
     // The UI is immediate mode: while the gate is off no widget exists to be
     // hit, so anything that clicks or photographs must turn rendering back on
     // and let a frame pass.
-    shell_boot_fill_font();
     nt_font_step();
     if (nt_app_render_enabled()) {
         // render systems read the world

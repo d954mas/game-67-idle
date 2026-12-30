@@ -20,7 +20,7 @@ nt_material_t shader_program_material(nt_resource_t vs, nt_resource_t fs, const 
 // Every frame while the context is live, after nt_resource_step().
 void shader_programs_update(void);
 
-// Context restore order: invalidate NT_ASSET_SHADER_CODE, call this, draw nothing
+// Context restore order: nt_resource_restore_gpu, call this, draw nothing
 // that frame; the next update links every pair again.
 void shader_programs_restore_gpu(void);
 

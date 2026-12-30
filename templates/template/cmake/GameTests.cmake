@@ -17,7 +17,7 @@ if(NOT EMSCRIPTEN)
         LIBS nt_input INCLUDES src)
     game_add_c_test(test_game_music_pack
         SOURCES tests/test_game_music_pack.c src/game_music_pack.c
-        LIBS nt_hash INCLUDES src
+        LIBS nt_hash INCLUDES src "${GAME_REPO_ROOT}/features/startup-pack/include" "${ENGINE_DIR}/engine"
         DEFINES GAME_MUSIC_PACK_ENABLED=1)
     add_test(NAME music_packaging
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_music_packaging.py"

@@ -61,8 +61,8 @@ The cook path is read-only and requires no DLLs or receipts. Add `blob` to the a
 
 ## Load a cooked outfit (zero-alloc view)
 
-Request the blob with the outfit's model and view it in place into a caller-owned `GarmentView` once it is ready. The
-game links `nt_blob` and `nt_resource`, starts `nt_blob` and registers it for `NT_ASSET_BLOB` before it mounts a pack (`features/audio-core/INSTALL.md`
+Declare the blob with the outfit's model and view it in place into a caller-owned `GarmentView` once it is ready. The
+game links `nt_blob` and `nt_resource`, starts `nt_blob` and registers it for `NT_ASSET_BLOB` before it assigns from a pack (`features/audio-core/INSTALL.md`
 shows the calls). Keep the blob alive and immutable while the view or any actor bound to it is in use:
 
 ```c

@@ -73,11 +73,6 @@ Engine, seen on an older revision; test again before relying on it:
   order, so its clip marker resolves before the parent root has a bounding
   box. Toggles and the dropdown inside a modal are fine. This is also why a
   scrimmed panel cannot simply be raised above a live HUD to dim it fully.
-- At exit, `nt_resource_shutdown` unmounts the pack while the font still pins
-  its blob and logs `unmount pack ... while blob pinned (pins=1)`. Fonts are a
-  PIN_BLOB asset, and no public call unpins one; `nt_font_destroy` before the
-  shutdown does not either. Harmless at exit; the engine's own examples take
-  the same order.
 - Keyboard focus for buttons, toggles and sliders is not in the public API
   (text input has it). The lab shows hover, pressed, selected and disabled;
   keyboard focus is not simulated.

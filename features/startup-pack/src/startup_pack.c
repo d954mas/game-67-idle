@@ -1,20 +1,13 @@
 #include "features/startup_pack.h"
 
-bool startup_pack_open(nt_hash32_t id, int16_t priority, const char *path) {
+static nt_pack_t open_pack(const char *path, uint32_t max_attempts) {
 #ifdef NT_PLATFORM_WEB
-    nt_resource_set_retry_policy(10U, 500U, 2000U);
-    nt_resource_set_http_idle_timeout(30000U);
+    return nt_resource_open_url(path, &(nt_resource_url_options_t){.max_attempts = max_attempts, .retry_delay_ms = 500, .max_retry_delay_ms = max_attempts != 0U ? 2000U : 10000U, .idle_timeout_ms = 30000});
+#else
+    (void)max_attempts;
+    return nt_resource_open_file(path);
 #endif
-    if (nt_resource_mount(id, priority) != NT_OK) { return false; }
-    if (nt_resource_load_auto(id, path) == NT_OK) { return true; }
-    nt_resource_unmount(id);
-    return false;
 }
 
-void startup_pack_after_present(void) {
-#ifdef NT_PLATFORM_WEB
-    // The engine policy is global; optional packs may start after this handoff.
-    nt_resource_set_retry_policy(0U, 500U, 10000U);
-    nt_resource_set_http_idle_timeout(0U);
-#endif
-}
+nt_pack_t startup_pack_open(const char *path) { return open_pack(path, 10U); }
+nt_pack_t startup_pack_open_optional(const char *path) { return open_pack(path, 0U); }

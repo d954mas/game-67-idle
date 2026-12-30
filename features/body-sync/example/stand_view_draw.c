@@ -98,7 +98,8 @@ static void configure_debug(nt_gfx_desc_t *desc, void *ctx) {
 static bool init_debug(void *ctx) {
     (void)ctx;
     nt_shape_renderer_init();
-    return stand_view_text_init(BODY_SYNC_VIEW_TEXT_PACK);
+    stand_view_text_init(BODY_SYNC_VIEW_TEXT_PACK);
+    return true;
 }
 
 static bool ready_debug(void *ctx) {

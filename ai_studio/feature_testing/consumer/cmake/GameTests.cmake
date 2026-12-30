@@ -268,7 +268,7 @@ if(NOT EMSCRIPTEN)
         "${AUDIO_CORE_TESTS}/test_audio.c"
         "${AUDIO_CORE_TESTS}/fake_audio_environment.c"
         "${AUDIO_CORE_SRC}/audio.c")
-    target_link_libraries(test_audio_core PRIVATE audio_unity nt_core)
+    target_link_libraries(test_audio_core PRIVATE audio_unity nt_core nt_shared)
     target_include_directories(test_audio_core PRIVATE
         "${AUDIO_CORE_INC}" "${AUDIO_CORE_SRC}" "${AUDIO_CORE_TESTS}")
     target_compile_definitions(test_audio_core PRIVATE _CRT_SECURE_NO_WARNINGS)
@@ -277,17 +277,6 @@ if(NOT EMSCRIPTEN)
     set_target_properties(test_audio_core PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     add_test(NAME test_audio_core COMMAND test_audio_core)
     set_tests_properties(test_audio_core PROPERTIES LABELS "core")
-
-    add_executable(test_audio_resource
-        "${AUDIO_CORE_TESTS}/test_audio_resource.c"
-        "${AUDIO_CORE_SRC}/audio_resource.c")
-    target_link_libraries(test_audio_resource PRIVATE unity nt_shared)
-    target_include_directories(test_audio_resource PRIVATE "${AUDIO_CORE_SRC}" "${ENGINE_DIR}/engine")
-    target_compile_definitions(test_audio_resource PRIVATE NT_INTROSPECT_ENABLED=0 NT_HASH_LABELS=0 _CRT_SECURE_NO_WARNINGS)
-    nt_set_warning_flags(test_audio_resource)
-    set_target_properties(test_audio_resource PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
-    add_test(NAME test_audio_resource COMMAND test_audio_resource)
-    set_tests_properties(test_audio_resource PROPERTIES LABELS "core")
 
     set(TEMPLATE_AUDIO_CUE_MP3 "${CMAKE_BINARY_DIR}/tests/fixtures/ui_click.mp3")
     add_executable(write_audio_test_fixture
@@ -359,7 +348,7 @@ if(NOT EMSCRIPTEN)
     target_link_libraries(test_game_audio PRIVATE audio_unity nt_ui_interface nt_shared nt_log nt_hash)
     target_include_directories(test_game_audio PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/audio"
-        "${AUDIO_CORE_INC}" "${PLATFORM_SDK_INC}" src "${ENGINE_DIR}/engine")
+        "${AUDIO_CORE_INC}" "${PLATFORM_SDK_INC}" "${GAME_REPO_ROOT}/features/startup-pack/include" src "${ENGINE_DIR}/engine")
     target_compile_definitions(test_game_audio PRIVATE _CRT_SECURE_NO_WARNINGS
         GAME_AUDIO_CORE_PACK_PATH="${GAME_ASSETS_DIR}/game.ntpack"
         GAME_AUDIO_MUSIC_PACK_PATH="${GAME_ASSETS_DIR}/music.ntpack")
@@ -1368,7 +1357,7 @@ if(NOT EMSCRIPTEN)
     # Engine static libraries are sanitizer-instrumented in Debug. Every test
     # executable that can link them must carry the matching runtime at link time.
     set(GAME_NATIVE_TEST_TARGETS
-        test_audio_core test_audio_resource test_audio_backend_native test_game_audio
+        test_audio_core test_audio_backend_native test_game_audio
         test_audio_backend_native_feed test_audio_backend_native_mic test_loc_font_packs
         test_game_state_json test_game_state_nested test_game_storage
         test_game_storage_write_modes

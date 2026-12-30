@@ -78,11 +78,10 @@ static void game_report_gfx_recovery_complete(void) {
 #endif
 }
 
-float shell_platform_pack_loading_progress(nt_hash32_t pack_id) {
+float shell_platform_pack_loading_progress(nt_pack_t pack, bool taken) {
     uint32_t received = 0u;
     uint32_t total = 0u;
-    const nt_pack_state_t state = nt_resource_pack_state(pack_id);
-    nt_resource_pack_progress(pack_id, &received, &total);
+    nt_resource_pack_progress(pack, &received, &total);
 #if defined(__EMSCRIPTEN__)
     /* A CDN that compresses on the fly sends no Content-Length, so the engine's
        total stays 0 while the bytes it counts are already decompressed. The
@@ -92,7 +91,7 @@ float shell_platform_pack_loading_progress(nt_hash32_t pack_id) {
         total = expected;
     }
 #endif
-    return platform_lifecycle_loading_progress_from_pack(received, total, state == NT_PACK_STATE_READY);
+    return platform_lifecycle_loading_progress_from_pack(received, total, taken);
 }
 
 static bool parse_window_size_arg(const char *raw, int *out_w, int *out_h) {
@@ -345,7 +344,7 @@ void shell_platform_frame_end(shell_shown_t shown, bool playable) {
     last_presented = now;
 #endif
 #if NT_DEVAPI_ENABLED
-    nt_devapi_frame_rendered();
+    if (s_devapi_running) { nt_devapi_frame_rendered(); }
 #endif
     nt_window_swap_buffers();
     if (shown.complete) {

@@ -5,14 +5,14 @@
 `audio-core` is the reusable in-place L1 playback module consumed by templates
 and games. It owns handles, pools, buses, mix state, playback policy, and the
 private native/web backend seam. The game owns cue/music catalogs,
-codec-neutral BLOB IDs, source assets and provenance, pack registration,
+the names of its sound BLOBs, source assets and provenance, their packs,
 persisted settings, platform lifecycle composition, and user-gesture wiring.
 
 ## Public surface
 
 The only game-facing header is
-`include/features/audio/audio.h`. It exposes lifecycle and status, loading by a
-ready `NT_ASSET_BLOB` hash (decoded whole, or streamed), generation-checked
+`include/features/audio/audio.h`. It exposes lifecycle and status, loading from the
+name (`nt_resource_t`) of a ready `NT_ASSET_BLOB` (decoded whole, or streamed), generation-checked
 clip/voice handles, playback and stop queries, live per-voice gain and pitch,
 MUSIC/SFX buses, mix controls, pause/enable state, and browser
 user-gesture unlock. Its fixed limits are 64 clips and 32 voices (a build raises

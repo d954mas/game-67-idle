@@ -20,6 +20,6 @@ Record the module and the version from its `feature.json` in the game's
    while `shader_program_ready(material)` is false.
 2. Every frame while the context is live, call `shader_programs_update()` after
    `nt_resource_step()`.
-3. On context restore: `nt_resource_invalidate(NT_ASSET_SHADER_CODE)`, then
+3. On context restore: `nt_resource_restore_gpu()`, then
    `shader_programs_restore_gpu()`, and draw nothing that frame.
 4. Before `nt_gfx_shutdown`, call `shader_programs_shutdown()`.

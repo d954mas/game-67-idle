@@ -11,10 +11,10 @@ _Static_assert(AUDIO_MAX_CLIPS == 64, "T0393 v1 clip budget changed");
 _Static_assert(AUDIO_MAX_VOICES == 32, "T0393 v1 voice budget changed");
 
 static bool s_shutdown_in_test;
-static const uint64_t ASSET_READY = UINT64_C(0x1001);
+static const uint32_t ASSET_READY = 0x1001u;
 
-static nt_hash64_t asset(uint64_t value) {
-    nt_hash64_t id = {value};
+static nt_resource_t asset(uint32_t name) {
+    nt_resource_t id = {name};
     return id;
 }
 
@@ -26,7 +26,7 @@ static bool voice_equal(audio_voice_t lhs, audio_voice_t rhs) {
     return memcmp(&lhs, &rhs, sizeof(lhs)) == 0;
 }
 
-static audio_clip_t make_ready_clip(uint64_t id) {
+static audio_clip_t make_ready_clip(uint32_t id) {
     fake_audio_add_ready_blob(id);
     audio_clip_t clip = audio_clip_load(asset(id));
     TEST_ASSERT_FALSE(clip_equal(AUDIO_CLIP_INVALID, clip));
@@ -53,15 +53,13 @@ void tearDown(void) {
     if (!s_shutdown_in_test) audio_shutdown();
 }
 
-void test_clip_load_requires_an_immediately_viewable_ready_blob(void) {
-    fake_audio_add_not_ready_blob(UINT64_C(0x1101));
-    fake_audio_add_wrong_type_resource(UINT64_C(0x1102));
-    fake_audio_add_blob_with_failed_view(UINT64_C(0x1103));
+void test_clip_load_requires_a_ready_blob_with_bytes(void) {
+    fake_audio_add_not_ready_blob(0x1101u);
+    fake_audio_add_empty_blob(0x1102u);
 
-    TEST_ASSERT_TRUE(clip_equal(AUDIO_CLIP_INVALID, audio_clip_load(asset(UINT64_C(0x1100)))));
-    TEST_ASSERT_TRUE(clip_equal(AUDIO_CLIP_INVALID, audio_clip_load(asset(UINT64_C(0x1101)))));
-    TEST_ASSERT_TRUE(clip_equal(AUDIO_CLIP_INVALID, audio_clip_load(asset(UINT64_C(0x1102)))));
-    TEST_ASSERT_TRUE(clip_equal(AUDIO_CLIP_INVALID, audio_clip_load(asset(UINT64_C(0x1103)))));
+    TEST_ASSERT_TRUE(clip_equal(AUDIO_CLIP_INVALID, audio_clip_load(asset(0x1100u))));
+    TEST_ASSERT_TRUE(clip_equal(AUDIO_CLIP_INVALID, audio_clip_load(asset(0x1101u))));
+    TEST_ASSERT_TRUE(clip_equal(AUDIO_CLIP_INVALID, audio_clip_load(asset(0x1102u))));
     TEST_ASSERT_EQUAL_UINT32(0, fake_audio_backend_decode_begin_count());
 }
 
@@ -91,18 +89,18 @@ void test_decode_copies_borrowed_blob_bytes_before_load_returns(void) {
 void test_clip_handles_are_generation_safe_and_capacity_is_fixed(void) {
     audio_clip_t clips[AUDIO_MAX_CLIPS];
     for (uint32_t i = 0; i < AUDIO_MAX_CLIPS; ++i) {
-        uint64_t id = UINT64_C(0x2000) + i;
+        uint32_t id = 0x2000u + i;
         fake_audio_add_ready_blob(id);
         clips[i] = audio_clip_load(asset(id));
         TEST_ASSERT_FALSE(clip_equal(AUDIO_CLIP_INVALID, clips[i]));
     }
-    fake_audio_add_ready_blob(UINT64_C(0x3000));
-    TEST_ASSERT_TRUE(clip_equal(AUDIO_CLIP_INVALID, audio_clip_load(asset(UINT64_C(0x3000)))));
+    fake_audio_add_ready_blob(0x3000u);
+    TEST_ASSERT_TRUE(clip_equal(AUDIO_CLIP_INVALID, audio_clip_load(asset(0x3000u))));
 
     audio_clip_t stale = clips[0];
     audio_clip_unload(stale);
-    fake_audio_add_ready_blob(UINT64_C(0x3001));
-    audio_clip_t replacement = audio_clip_load(asset(UINT64_C(0x3001)));
+    fake_audio_add_ready_blob(0x3001u);
+    audio_clip_t replacement = audio_clip_load(asset(0x3001u));
     TEST_ASSERT_FALSE(clip_equal(AUDIO_CLIP_INVALID, replacement));
     TEST_ASSERT_FALSE(clip_equal(stale, replacement));
     TEST_ASSERT_EQUAL(AUDIO_CLIP_STATE_INVALID, audio_clip_state(stale));
@@ -336,8 +334,8 @@ void test_loading_failed_and_stale_clips_refuse_play(void) {
 void test_shutdown_stops_voices_and_destroys_all_backend_clips(void) {
     audio_clip_t ready = make_ready_clip(ASSET_READY);
     unlock_audio();
-    fake_audio_add_ready_blob(UINT64_C(0x1002));
-    audio_clip_t loading = audio_clip_load(asset(UINT64_C(0x1002)));
+    fake_audio_add_ready_blob(0x1002u);
+    audio_clip_t loading = audio_clip_load(asset(0x1002u));
     audio_voice_t voice = audio_play(ready, AUDIO_BUS_MUSIC, 1.0f, true);
     TEST_ASSERT_TRUE(audio_voice_is_playing(voice));
 
@@ -359,7 +357,7 @@ void test_handles_from_a_previous_runtime_lifecycle_never_alias(void) {
 
     audio_shutdown();
     TEST_ASSERT_TRUE(audio_init());
-    audio_clip_t replacement_clip = make_ready_clip(UINT64_C(0x1002));
+    audio_clip_t replacement_clip = make_ready_clip(0x1002u);
     unlock_audio();
     audio_voice_t replacement_voice = audio_play(replacement_clip, AUDIO_BUS_SFX, 1.0f, false);
 
@@ -373,7 +371,7 @@ void test_handles_from_a_previous_runtime_lifecycle_never_alias(void) {
 
 int main(void) {
     UNITY_BEGIN();
-    RUN_TEST(test_clip_load_requires_an_immediately_viewable_ready_blob);
+    RUN_TEST(test_clip_load_requires_a_ready_blob_with_bytes);
     RUN_TEST(test_backend_decode_is_async_and_can_fail);
     RUN_TEST(test_decode_copies_borrowed_blob_bytes_before_load_returns);
     RUN_TEST(test_clip_handles_are_generation_safe_and_capacity_is_fixed);

@@ -115,7 +115,7 @@
                 "kind": "module",
                 "path": "features/startup-pack",
                 "owner": "Runtime Feature Owner",
-                "description": "Loading and timeout handling for the required game pack at startup.",
+                "description": "Opening the packs of a game: a file natively, a URL with retries on the web.",
                 "entry": "features/startup-pack/README.md",
                 "contract": "features/startup-pack/feature.json",
                 "verifyDomain": "features",

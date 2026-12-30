@@ -33,7 +33,7 @@ the failure. Call `nt_devapi_shutdown()` and do not reuse the partial registry.
 The frame, in order:
 
 1. `nt_window_poll`, DevAPI release, `nt_input_poll`;
-2. `nt_resource_step` and materials;
+2. `nt_http_update`, taking what READY packs hold, `nt_resource_step` and materials;
 3. `scene_manager_step(manager, frame_index, dt)` with a frame index that grows;
 4. `scene_manager_update(manager, dt)`, then the remaining game reactions;
 5. render systems draw only what belongs to visible scenes;
@@ -59,14 +59,12 @@ The game's part:
 
 ## Resources of a scene
 
-- A pack in state READY is parsed and registered. That does not make every asset
-  usable: `load_step` checks each mandatory handle with `nt_resource_is_ready`.
-- An atlas needs two steps: wait for the atlas, then read its page handles and wait
-  for the pages. `nt_atlas_page_count` asserts before the atlas is resolved.
-- `nt_resource` has no per-asset release. A shared-pack scene destroys its runtime
-  in `unload`; the textures stay. A scene that must free assets mounts its own pack
-  in `load_begin` and unmounts it in `unload`.
-- On native, `nt_resource_load_auto` reads the file at once, so a preload there can
-  cost a frame.
-- The engine holds 16 mounted packs, 2048 assets and 2048 requested handles by
-  default.
+- A pack in state READY has nothing on screen yet: the game assigns names from it
+  (`nt_resource_assign_all`) and closes it. `load_step` checks each mandatory name
+  with `nt_resource_is_ready`, never the state of a closed pack.
+- A shared-pack scene destroys its runtime in `unload`; the textures stay. A scene
+  that must free assets opens its own pack in `load_begin` and calls
+  `nt_resource_unload` in `unload`.
+- On native, the step after `nt_resource_open_file` reads the file blocking, so a
+  preload there can cost a frame.
+- The engine holds 16 packs and 2048 names by default.

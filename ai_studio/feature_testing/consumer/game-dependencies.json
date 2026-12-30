@@ -8,7 +8,7 @@
     {
       "id": "audio-core",
       "source": "features/audio-core",
-      "version": "1.6.1",
+      "version": "2.0.0",
       "compatibility": "Native DevAPI post-mix capture, push-PCM feeds and microphone input; validation is recorded in README.md."
     },
     {
@@ -38,7 +38,7 @@
     {
       "id": "localization",
       "source": "features/localization",
-      "version": "2.0.0",
+      "version": "3.0.0",
       "compatibility": "validated by the template build and test suite"
     },
     {
@@ -142,6 +142,12 @@
       "source": "features/steam-coop-lobby",
       "version": "0.2.0",
       "compatibility": "validated without Steam by a stateful service double (create, card, presence, HOSTING and LOBBY_LOST, every Steam call refused at once ending with its reason, FULL, GONE and DENIED enter answers, a card naming an address refused, only the card key read, P2P to the owner or 127.0.0.1 only with dial_local_port for the own account's lobby, a friend's lobby over P2P with the flag, the flag parser, one DIAL per redial, invites in a run handed over, KICKED, owner change and member leave closing no seated run on two coop sessions over net-link's simulator, the host's lobby lost and reopened while the run goes on, the host leaving its lobby mid-run and the seated guest leaving it too while both play on, held-seat admission, one-account windows forgetting the shared lobby, then joining the host's next lobby and retrying after a timed-out enter) and, with STEAMWORKS_SDK_DIR on 64-bit Windows, live on AppID 480 with STEAM_PLATFORM_REQUIRE_CLIENT=1 on one account: the binding to the room over an admitted P2P self-dial, a raw KICKED at the seated run losing only the host's lobby, the held seat with no lobby, a stranger refused with 1015, four bad cards refused before any dial, and two processes reaching the room over --dial-local 127.0.0.1 through the lobby flow, twice, the host keeping its lobby after each quit; two accounts not yet run"
+    },
+    {
+      "id": "startup-pack",
+      "source": "features/startup-pack",
+      "version": "2.0.0",
+      "compatibility": "validated by the template build and test suite"
     }
   ],
   "compatibility": "seed for exact game-owned dependency records created from this template"

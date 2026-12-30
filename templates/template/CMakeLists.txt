@@ -59,7 +59,7 @@ if(GAME_DEVAPI_ENABLED)
         target_link_libraries(${GAME_TARGET} PRIVATE nt_devapi_default nt_devapi_web nt_http nt_platform_web nt_ui)
     else()
         target_link_libraries(${GAME_TARGET} PRIVATE
-            nt_devapi_default nt_devapi_net nt_fs nt_http_stub nt_platform nt_ui)
+            nt_devapi_default nt_devapi_net nt_http_stub nt_platform nt_ui)
     endif()
 endif()
 

@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "hash/nt_hash.h"
+#include "resource/nt_resource.h"
 
 #include "features/audio/limits.h"
 
@@ -37,7 +37,8 @@ bool audio_init(void);
 void audio_shutdown(void);
 void audio_update(void);
 
-audio_clip_t audio_clip_load(nt_hash64_t ready_blob_id);
+/* The name of a ready BLOB; AUDIO_CLIP_INVALID while it is not. */
+audio_clip_t audio_clip_load(nt_resource_t blob);
 /* A long track played from its encoded blob, decoded a little at a time while
    it plays: nothing is decoded here, and it holds the encoded bytes plus a
    short buffer per voice instead of the whole track as PCM. For music; short
@@ -46,7 +47,7 @@ audio_clip_t audio_clip_load(nt_hash64_t ready_blob_id);
    delay and padding its Xing/LAME header declares. Pitch is ignored. A voice
    held at gain 0 for 2 s stops decoding and stays playing; once its gain
    rises it goes on from the sample it paused on. */
-audio_clip_t audio_clip_stream(nt_hash64_t ready_blob_id);
+audio_clip_t audio_clip_stream(nt_resource_t blob);
 audio_clip_state_t audio_clip_state(audio_clip_t clip);
 void audio_clip_unload(audio_clip_t clip);
 

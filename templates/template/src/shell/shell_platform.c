@@ -17,7 +17,6 @@
 #include "window/nt_window.h"
 #if defined(NT_PLATFORM_WEB)
 #include "platform/web/nt_platform_web.h"
-#include "features/startup_pack.h"
 #include "runtime_build_marker.h"
 #include <emscripten.h>
 #endif
@@ -144,7 +143,7 @@ void shell_platform_frame_end(shell_shown_t shown) {
         return;
     }
 #if NT_DEVAPI_ENABLED
-    nt_devapi_frame_rendered();
+    if (s_devapi_running) { nt_devapi_frame_rendered(); }
 #endif
     nt_window_swap_buffers();
     if (shown.complete) { game_music_pack_after_present(); }
@@ -154,7 +153,6 @@ void shell_platform_frame_end(shell_shown_t shown) {
         game_clear_runtime_recovery();
     }
     if (shown.complete && !s_presented_first_frame) {
-        startup_pack_after_present();
         nt_platform_web_loading_complete();
         runtime_build_marker_present_ready();
         s_presented_first_frame = true;

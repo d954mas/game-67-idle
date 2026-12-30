@@ -4,11 +4,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Resource states: 0=missing, 1=not ready, 2=ready BLOB, 3=wrong type.
-   Views are borrowed only for the duration of audio_core_backend_decode_begin. */
-uint32_t audio_core_resource_state(uint64_t asset_id);
-bool audio_core_resource_blob_view(uint64_t asset_id, const void **bytes, uint32_t *size);
-
 /* Decode states: 0=LOADING, 1=READY, 2=FAILED. A successful decode_begin owns
    every byte it needs before returning. Zero backend handles are invalid. */
 bool audio_core_backend_init(void);

@@ -18,7 +18,7 @@ Game foundation:
 - [progression-core](progression-core/README.md): level and XP tracks priced in items or XP.
 - [scenes-core](scenes-core/README.md): screens and modals with history, loading and input ownership.
 - [localization](localization/README.md): translated strings as typed C calls, plurals and number formats.
-- [startup-pack](startup-pack/README.md): the required web pack with bounded retries.
+- [startup-pack](startup-pack/README.md): opens the packs of a game: a file natively, a URL with retries on the web.
 - [platform-sdk](platform-sdk/README.md): portal SDKs behind one C facade: ads, login, storage,
   lifecycle, crash reports.
 - [leaderboard](leaderboard/README.md): one leaderboard API over portal boards and a self-hosted service.

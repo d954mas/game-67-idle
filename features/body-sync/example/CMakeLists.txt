@@ -37,7 +37,7 @@ target_compile_definitions(body_sync_view PRIVATE BODY_SYNC_VIEW_TEXT_PACK="${BO
 # are the program's choice, not the library's: a game links its real transcoder and mesh codec.
 target_link_libraries(body_sync_view PUBLIC body_sync_stand nt_gfx
     PRIVATE nt_core nt_app nt_time nt_input nt_window nt_shape_renderer nt_math nt_log
-            nt_text_renderer nt_sprite_renderer nt_atlas nt_font nt_material nt_resource nt_fs nt_hash nt_render nt_shared)
+            nt_text_renderer nt_sprite_renderer nt_atlas nt_font nt_material nt_resource nt_hash nt_render nt_shared)
 # Recording and screenshots need the engine's recorder, which only some platforms build.
 if(TARGET nt_recorder AND TARGET nt_fpng)
     target_link_libraries(body_sync_view PRIVATE nt_recorder nt_fpng)

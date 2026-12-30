@@ -19,18 +19,6 @@
 #include <time.h>
 #endif
 
-/* The backend asks for resources only through audio.c, which this tool does not link. */
-uint32_t audio_core_resource_state(uint64_t asset_id) {
-    (void)asset_id;
-    return 0;
-}
-bool audio_core_resource_blob_view(uint64_t asset_id, const void **bytes, uint32_t *size) {
-    (void)asset_id;
-    (void)bytes;
-    (void)size;
-    return false;
-}
-
 static double now_ms(void) {
 #if defined(_WIN32)
     LARGE_INTEGER counter, frequency;

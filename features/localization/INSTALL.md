@@ -164,10 +164,13 @@ Optional. Add `${LOCALIZATION_SRC}/loc_font_packs.c` and link `nt_resource`, `nt
 static const char *const k_pack_languages[] = {"ja", "zh", "ko"};
 
 loc_font_packs_init(&(loc_font_packs_desc_t){.languages = k_pack_languages, .count = 3,
-    .face_pack = nt_hash32_str("cjk"), .font_resource = "game/font_cjk", .fallback = "en", .common_font = font,
-    .common_pack = nt_hash32_str("game"), .common_face = "game/font", .font = {.max_glyphs = 256, .measure_cache_size = 256}});
+    .face_pack = cjk_pack, .font_resource = "game/font_cjk", .fallback = "en", .common_font = font,
+    .common_pack = game_pack, .common_face = "game/font", .font = {.max_glyphs = 256, .measure_cache_size = 256}});
 (void)loc_font_packs_set_language(saved_or_device_language);
 ```
+
+The packs are the `nt_pack_t` the game opened. Leave the face's pack open, and the common one until the face is
+READY and `loc_font_packs_step` has run: a font reads its bytes when a language first shows.
 
 Once a frame call `loc_font_packs_step()`, then bind `loc_font_packs_font()` when it changes. Save
 `loc_font_packs_language()`, not `loc_lang_index()`: the screen may still show the fallback.

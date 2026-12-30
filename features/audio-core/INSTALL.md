@@ -7,7 +7,6 @@ Define `AUDIO_CORE_DIR`, `AUDIO_CORE_INC`, `AUDIO_CORE_SRC`,
 
 ```cmake
 ${AUDIO_CORE_SRC}/audio.c
-${AUDIO_CORE_SRC}/audio_resource.c
 ```
 
 On native Windows/Linux also compile:
@@ -63,10 +62,11 @@ that step covers, then `audio_capture_end`. No tail drain is needed.
    Open music with `audio_clip_stream` and short cues with `audio_clip_load`.
 2. Add short cues to `game.ntpack` and music to a separate `music.ntpack`,
    as `NT_ASSET_BLOB` under codec-neutral IDs. The game starts the engine
-   blob pool (link `nt_blob`) and registers its adapters before it mounts a pack:
-   `nt_blob_init(n)` and `nt_resource_register_type(NT_ASSET_BLOB,
-   &(nt_resource_type_desc_t){.activate = nt_blob_activate, .deactivate =
-   nt_blob_deactivate})`; `nt_blob_shutdown()` follows `nt_resource_shutdown()`.
+   blob pool (link `nt_blob`) and registers its adapters before it assigns from
+   a pack: `nt_blob_init(n)` and `nt_resource_register_type(NT_ASSET_BLOB,
+   nt_blob_activate, nt_blob_deactivate)`; `nt_blob_shutdown()` follows
+   `nt_resource_shutdown()`. A clip is opened from the declared name of its
+   BLOB, once `nt_resource_is_ready` says so.
    `audio_clip_stream` changes
    decoding, not network delivery: music inside the core pack still delays
    startup. The blank template automatically packs authored tracks under
@@ -77,13 +77,12 @@ that step covers, then `audio_capture_end`. No tail drain is needed.
 6. Call init/update/shutdown from the game shell, forward persisted mix values,
    platform pause/resume, and a real browser input gesture.
 7. Permit the music request only after the first complete playable frame was
-   presented (`swap_buffers` completed). Do not request its BLOB at audio init
-   or include it in startup readiness. Load it in the background when music is
-   wanted; request the track BLOB and stream it once the music pack is ready.
-   A slow or failed request must leave gameplay and core cues working. Keep
-   engine HTTP retries with backoff; after a terminal error, provide an
-   explicit retry, such as switching music off and on. Stop audio before
-   unmounting the music pack, including a pending request during shutdown.
+   presented (`swap_buffers` completed), and leave its names out of startup
+   readiness. Open the pack in the background when music is wanted
+   (`startup_pack_open_optional`), assign from it once READY, and stream a track
+   once its name is ready. A slow or failed request must leave gameplay and core
+   cues working. After a terminal error, provide an explicit retry, such as
+   switching music off and on (`nt_resource_retry`).
 
 The feature-test consumer reference is `ai_studio/feature_testing/consumer/src/game_audio.c`.
 
@@ -93,9 +92,9 @@ With the feature consumer configured, run:
 
 ```powershell
 cmake --build ai_studio/feature_testing/consumer/build/feature-verify --target test_audio_core `
-  test_audio_resource test_audio_backend_native test_game_audio
+  test_audio_backend_native test_game_audio
 ctest --test-dir ai_studio/feature_testing/consumer/build/feature-verify `
-  -R "test_audio_core|test_audio_resource|test_audio_backend_native|test_game_audio|test_audio_web_library" `
+  -R "test_audio_core|test_audio_backend_native|test_game_audio|test_audio_web_library" `
   --output-on-failure
 node --test features/audio-core/tests/test_audio_web_library.mjs
 ```

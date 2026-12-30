@@ -27,13 +27,6 @@ cflags=(
   -lm -o "$build/test_audio_core"
 "$build/test_audio_core"
 
-"$cc" "${cflags[@]}" \
-  "$audio/tests/test_audio_resource.c" \
-  "$audio/src/audio_resource.c" \
-  "$engine/deps/unity/src/unity.c" \
-  -o "$build/test_audio_resource"
-"$build/test_audio_resource"
-
 consumer="$repo_root/ai_studio/feature_testing/consumer"
 "$cc" "${cflags[@]}" "$consumer/tests/fixtures/audio/write_ui_click_mp3.c" -o "$build/write_ui_click_mp3"
 "$build/write_ui_click_mp3" "$build/ui_click.mp3"

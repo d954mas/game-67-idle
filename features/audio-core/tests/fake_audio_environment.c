@@ -1,14 +1,18 @@
 #include "fake_audio_environment.h"
 
+#include "blob/nt_blob.h"
+#include "nt_pack_format.h"
+#include "resource/nt_resource.h"
+
 #include <string.h>
 
 #define FAKE_LIMIT 128u
 #define FAKE_BYTES 4u
 
 typedef struct fake_resource_t {
-    uint64_t asset_id;
-    uint32_t state;
-    bool view_succeeds;
+    uint32_t name;
+    uint32_t size;
+    bool ready;
     bool used;
     uint8_t bytes[FAKE_BYTES];
 } fake_resource_t;
@@ -73,34 +77,32 @@ void fake_audio_reset(void) {
     s_gesture_unlocks_immediately = true;
 }
 
-static fake_resource_t *add_resource(uint64_t asset_id, uint32_t state, bool view_succeeds) {
+static void add_resource(uint32_t name, bool ready, uint32_t size) {
     for (uint32_t i = 0; i < FAKE_LIMIT; ++i) {
         if (!s_resources[i].used) {
             s_resources[i].used = true;
-            s_resources[i].asset_id = asset_id;
-            s_resources[i].state = state;
-            s_resources[i].view_succeeds = view_succeeds;
+            s_resources[i].name = name;
+            s_resources[i].ready = ready;
+            s_resources[i].size = size;
             memcpy(s_resources[i].bytes, k_original, FAKE_BYTES);
-            return &s_resources[i];
+            return;
         }
     }
-    return NULL;
 }
 
-static fake_resource_t *find_resource(uint64_t asset_id) {
+static fake_resource_t *find_resource(uint32_t name) {
     for (uint32_t i = 0; i < FAKE_LIMIT; ++i) {
-        if (s_resources[i].used && s_resources[i].asset_id == asset_id) return &s_resources[i];
+        if (s_resources[i].used && s_resources[i].name == name) return &s_resources[i];
     }
     return NULL;
 }
 
-void fake_audio_add_ready_blob(uint64_t asset_id) { (void)add_resource(asset_id, 2, true); }
-void fake_audio_add_not_ready_blob(uint64_t asset_id) { (void)add_resource(asset_id, 1, false); }
-void fake_audio_add_wrong_type_resource(uint64_t asset_id) { (void)add_resource(asset_id, 3, false); }
-void fake_audio_add_blob_with_failed_view(uint64_t asset_id) { (void)add_resource(asset_id, 2, false); }
+void fake_audio_add_ready_blob(uint32_t name) { add_resource(name, true, FAKE_BYTES); }
+void fake_audio_add_not_ready_blob(uint32_t name) { add_resource(name, false, 0); }
+void fake_audio_add_empty_blob(uint32_t name) { add_resource(name, true, 0); }
 
-void fake_audio_mutate_and_evict_source(uint64_t asset_id) {
-    fake_resource_t *resource = find_resource(asset_id);
+void fake_audio_mutate_and_evict_source(uint32_t name) {
+    fake_resource_t *resource = find_resource(name);
     if (resource == NULL) return;
     memset(resource->bytes, 0xEE, sizeof(resource->bytes));
     resource->used = false;
@@ -152,19 +154,16 @@ float fake_audio_backend_sfx(void) { return s_sfx; }
 bool fake_audio_backend_enabled(void) { return s_enabled; }
 bool fake_audio_backend_paused(void) { return s_paused; }
 
-uint32_t audio_core_resource_state(uint64_t asset_id) {
-    fake_resource_t *resource = find_resource(asset_id);
-    return resource == NULL ? 0u : resource->state;
+bool nt_resource_is_ready(nt_resource_t handle) {
+    const fake_resource_t *resource = find_resource(handle.id);
+    return resource != NULL && resource->ready;
 }
+uint8_t nt_resource_get_asset_type(nt_resource_t handle) { return handle.id != 0 ? NT_ASSET_BLOB : 0; }
+uint32_t nt_resource_get(nt_resource_t handle) { return handle.id; }
 
-bool audio_core_resource_blob_view(uint64_t asset_id, const void **bytes, uint32_t *size) {
-    fake_resource_t *resource = find_resource(asset_id);
-    if (resource == NULL || resource->state != 2 || !resource->view_succeeds || bytes == NULL || size == NULL) {
-        return false;
-    }
-    *bytes = resource->bytes;
-    *size = FAKE_BYTES;
-    return true;
+nt_blob_view_t nt_blob_read(nt_blob_t blob) {
+    const fake_resource_t *resource = find_resource(blob.id);
+    return resource == NULL ? (nt_blob_view_t){0} : (nt_blob_view_t){resource->bytes, resource->size};
 }
 
 bool audio_core_backend_init(void) { return s_available; }

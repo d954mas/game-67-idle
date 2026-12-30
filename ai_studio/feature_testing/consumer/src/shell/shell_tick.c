@@ -128,16 +128,16 @@ static void log_platform_line(const char *line) {
 }
 
 static void game_runtime_try_start(World *world) {
-    if (s_game_runtime_ready || s_game_runtime_failed) {
+    if (s_game_runtime_failed) {
         return;
     }
-
-    const nt_pack_state_t pack_state = nt_resource_pack_state(shell_boot_pack_id());
+    /* Asked of a running game too: a lost GPU context reads the pack again. */
+    const nt_pack_state_t pack_state = nt_resource_pack_state(shell_boot_pack());
     if (pack_state == NT_PACK_STATE_FAILED) {
         game_runtime_fail("game asset pack failed to load", (int)pack_state);
         return;
     }
-    if (pack_state != NT_PACK_STATE_READY) {
+    if (s_game_runtime_ready || !shell_boot_text()->font_filled) {
         return;
     }
     /* Held here rather than after the load: swapping the save under a run that
@@ -152,7 +152,7 @@ static void game_runtime_try_start(World *world) {
         return;
     }
 
-    /* A ready pack is the startup barrier: save reconciliation and every
+    /* The taken pack is the startup barrier: save reconciliation and every
        feature that reads content run only after this point. */
     game_runtime_load_state();
     if (game_save_cloud_start(s_local_save_was_fresh)) {
@@ -231,7 +231,7 @@ shell_tick_status_t shell_tick(World *world, const game_input_frame_t *input) {
     }
     const bool playable_shell_ready =
         s_game_runtime_ready && render_mesh_ready(world) && ui_runtime_ready();
-    (void)platform_sdk_game_loading_progress(shell_platform_pack_loading_progress(shell_boot_pack_id()));
+    (void)platform_sdk_game_loading_progress(shell_platform_pack_loading_progress(shell_boot_pack(), shell_boot_text()->font_filled));
     /* Freezing the clock comes first so the lifecycle reports the stop in the
        same frame the simulation actually stopped. */
     platform_hooks_update(s_game_runtime_ready);

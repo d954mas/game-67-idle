@@ -9,7 +9,6 @@
 #include "fs/nt_fs.h"
 #include "graphics/nt_gfx.h"
 #include "hash/nt_hash.h"
-#include "http/nt_http.h"
 #include "input/nt_input.h"
 #include "log/nt_log.h"
 #include "material/nt_material.h"
@@ -79,7 +78,7 @@ static nt_material_t s_radial_material;
 static nt_resource_t s_atlas;
 static bool s_font_filled;
 static nt_font_t s_font;
-static nt_hash32_t s_pack_id;
+static nt_pack_t s_pack;
 static uint32_t s_ready_frames;
 static uint32_t s_total_frames; // frames spent waiting on the ready gate
 static bool s_regions_checked;
@@ -319,15 +318,22 @@ static void frame(void) {
 
     nt_ui_context_t *ctx = lab_ui_runtime_ctx();
 
-    nt_resource_step();
-    link_programs();
-    if (!s_font_filled && nt_resource_pack_state(s_pack_id) == NT_PACK_STATE_READY) {
+    const nt_pack_state_t pack_state = nt_resource_pack_state(s_pack);
+    if (pack_state == NT_PACK_STATE_READY) {
         uint32_t size = 0;
-        const uint8_t *bytes = nt_resource_entry_bytes(s_pack_id, ASSET_FONT_UI_LAB_FONT, &size);
+        const uint8_t *bytes = nt_resource_entry_bytes(s_pack, ASSET_FONT_UI_LAB_FONT, &size);
         NT_ASSERT(bytes != NULL && "ui_lab: the pack carries no font");
         nt_font_fill(s_font, bytes, size);
         s_font_filled = true;
+        nt_resource_assign_all(s_pack);
+        nt_resource_close(s_pack);
+    } else if (pack_state == NT_PACK_STATE_FAILED) {
+        nt_log_error("ui_lab: failed to load the pack");
+        s_exit_code = 3;
+        nt_app_quit();
     }
+    nt_resource_step();
+    link_programs();
     nt_font_step();
 
 
@@ -424,34 +430,27 @@ int main(int argc, char *argv[]) {
     gfx_desc.frame_capacity[NT_GFX_FRAME_UNIFORM] = 512U; // one 256 B view block plus offset alignment up to 256
     nt_gfx_init(&gfx_desc);
 
-    nt_http_init();
-    nt_fs_init();
-    nt_resource_init(&(nt_resource_desc_t){0});
+    nt_resource_init();
     nt_arena_init(&g_nt_mem_scratch, s_scratch_mem, sizeof s_scratch_mem);
-    nt_resource_register_type(NT_ASSET_TEXTURE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_texture, .deactivate = nt_gfx_deactivate_texture});
-    nt_resource_register_type(NT_ASSET_SHADER_CODE, &(nt_resource_type_desc_t){.activate = nt_gfx_activate_shader, .deactivate = nt_gfx_deactivate_shader});
+    nt_resource_register_type(NT_ASSET_TEXTURE, nt_gfx_activate_texture, nt_gfx_deactivate_texture);
+    nt_resource_register_type(NT_ASSET_SHADER_CODE, nt_gfx_activate_shader, nt_gfx_deactivate_shader);
     nt_atlas_init(1);
     nt_material_init(&(nt_material_desc_t){.max_materials = 4});
     nt_font_init(&(nt_font_desc_t){.max_fonts = 1});
 
-    s_pack_id = nt_hash32_str("ui_lab");
-    nt_resource_mount(s_pack_id, 100);
     char path[1024];
     pack_path(path, sizeof path);
-    if (nt_resource_load_auto(s_pack_id, path) != NT_OK) {
-        (void)fprintf(stderr, "ui_lab: failed to load pack %s\n", path);
-        return 3;
-    }
+    s_pack = nt_resource_open_file(path);
 
     // The kit's uber program draws every plain sprite as sprite.frag does and
     // the kit's SDF shapes in the same batch, so it is the base material.
-    s_sprite_program.vs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_UI_UBER_VERT, NT_ASSET_SHADER_CODE);
-    s_sprite_program.fs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_UI_UBER_FRAG, NT_ASSET_SHADER_CODE);
-    s_text_program.vs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_VERT, NT_ASSET_SHADER_CODE);
-    s_text_program.fs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_FRAG, NT_ASSET_SHADER_CODE);
-    s_radial_program.vs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_SPRITE_RADIAL_VERT, NT_ASSET_SHADER_CODE);
-    s_radial_program.fs = nt_resource_request(ASSET_SHADER_ASSETS_SHADERS_RADIAL_FRAG, NT_ASSET_SHADER_CODE);
-    s_atlas = nt_resource_request(ASSET_ATLAS_UI, NT_ASSET_ATLAS);
+    s_sprite_program.vs = nt_resource_declare(ASSET_SHADER_ASSETS_SHADERS_UI_UBER_VERT, NT_ASSET_SHADER_CODE);
+    s_sprite_program.fs = nt_resource_declare(ASSET_SHADER_ASSETS_SHADERS_UI_UBER_FRAG, NT_ASSET_SHADER_CODE);
+    s_text_program.vs = nt_resource_declare(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_VERT, NT_ASSET_SHADER_CODE);
+    s_text_program.fs = nt_resource_declare(ASSET_SHADER_ASSETS_SHADERS_SLUG_TEXT_FRAG, NT_ASSET_SHADER_CODE);
+    s_radial_program.vs = nt_resource_declare(ASSET_SHADER_ASSETS_SHADERS_SPRITE_RADIAL_VERT, NT_ASSET_SHADER_CODE);
+    s_radial_program.fs = nt_resource_declare(ASSET_SHADER_ASSETS_SHADERS_RADIAL_FRAG, NT_ASSET_SHADER_CODE);
+    s_atlas = nt_resource_declare(ASSET_ATLAS_UI, NT_ASSET_ATLAS);
 
     // Premultiplied atlas and premultiplied text output: the kit's alpha contract.
     // The sprite renderer binds the atlas page as u_texture on every draw.
@@ -479,7 +478,6 @@ int main(int argc, char *argv[]) {
         .max_glyphs = 256,
         .measure_cache_size = 256,
     });
-    nt_resource_set_activate_time_budget(0);
 
     lab_ui_runtime_init(s_sprite_material, s_text_material, s_font, &s_font_filled, s_atlas);
     ui_kit_shape_bind(s_sprite_material);
@@ -516,12 +514,8 @@ int main(int argc, char *argv[]) {
     nt_program_ref_drop(&s_text_program);
     nt_program_ref_drop(&s_radial_program);
     nt_material_shutdown();
-    // Releases the pins the destroys above queued, so the pack unmounts clean.
-    nt_resource_step();
     nt_resource_shutdown();
     nt_atlas_shutdown();
-    nt_fs_shutdown();
-    nt_http_shutdown();
     nt_hash_shutdown();
     nt_gfx_shutdown();
     nt_input_shutdown();

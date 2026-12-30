@@ -5,11 +5,11 @@
 #include <stdint.h>
 
 void fake_audio_reset(void);
-void fake_audio_add_ready_blob(uint64_t asset_id);
-void fake_audio_add_not_ready_blob(uint64_t asset_id);
-void fake_audio_add_wrong_type_resource(uint64_t asset_id);
-void fake_audio_add_blob_with_failed_view(uint64_t asset_id);
-void fake_audio_mutate_and_evict_source(uint64_t asset_id);
+/* name: the id of the resource handle. */
+void fake_audio_add_ready_blob(uint32_t name);
+void fake_audio_add_not_ready_blob(uint32_t name);
+void fake_audio_add_empty_blob(uint32_t name);
+void fake_audio_mutate_and_evict_source(uint32_t name);
 bool fake_audio_pending_decode_owns_original_bytes(void);
 void fake_audio_complete_next_decode(bool success);
 void fake_audio_finish_oldest_voice(void);
@@ -32,11 +32,6 @@ float fake_audio_backend_music(void);
 float fake_audio_backend_sfx(void);
 bool fake_audio_backend_enabled(void);
 bool fake_audio_backend_paused(void);
-
-/* Private test seam. Resource states: 0=missing, 1=not ready, 2=ready BLOB,
-   3=ready resource of the wrong type. Returned views are borrowed. */
-uint32_t audio_core_resource_state(uint64_t asset_id);
-bool audio_core_resource_blob_view(uint64_t asset_id, const void **bytes, uint32_t *size);
 
 /* Backend decode states: 0=LOADING, 1=READY, 2=FAILED. Decode begin must copy
    the borrowed resource bytes before returning. Zero backend handles are invalid. */

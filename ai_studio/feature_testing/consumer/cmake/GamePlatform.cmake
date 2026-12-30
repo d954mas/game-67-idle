@@ -6,8 +6,7 @@ set(AUDIO_CORE_VENDOR "${AUDIO_CORE_DIR}/vendor/miniaudio")
 
 target_sources(${GAME_TARGET} PRIVATE
     src/game_audio.c
-    "${AUDIO_CORE_SRC}/audio.c"
-    "${AUDIO_CORE_SRC}/audio_resource.c")
+    "${AUDIO_CORE_SRC}/audio.c")
 if(EMSCRIPTEN)
     target_sources(${GAME_TARGET} PRIVATE "${AUDIO_CORE_SRC}/audio_backend_web.c")
 else()
@@ -40,12 +39,9 @@ target_include_directories(${GAME_TARGET} PRIVATE
     "${AUDIO_CORE_INC}" "${ITEMS_CORE_INC}" "${PROGRESSION_CORE_INC}" "${PLATFORM_SDK_INC}" "${GAME_EVENTS_INC}"
     src "${GAME_SOURCE_GENERATED_DIR}" "${ENGINE_DIR}/deps/glfw/deps")
 target_compile_definitions(${GAME_TARGET} PRIVATE GAME_WINDOW_TITLE="${GAME_WINDOW_TITLE}")
-# nt_fs is native-only: the web build loads packs through nt_http.
-if(NOT EMSCRIPTEN)
-    target_link_libraries(${GAME_TARGET} PRIVATE nt_fs)
-endif()
+add_subdirectory("${GAME_REPO_ROOT}/features/startup-pack" "${CMAKE_BINARY_DIR}/startup-pack")
 target_link_libraries(${GAME_TARGET} PRIVATE
-    nt_core nt_app nt_input nt_window nt_gfx nt_text_renderer nt_font
+    startup_pack nt_core nt_app nt_input nt_window nt_gfx nt_text_renderer nt_font
     nt_resource nt_blob nt_material nt_shared nt_render nt_hash nt_log nt_math nt_time
     nt_mesh_renderer nt_entity nt_transform_comp nt_mesh_comp nt_material_comp nt_drawable_comp
     nt_ui nt_sprite_renderer nt_atlas nt_memory nt_clipboard nt_basisu_transcoder_stub nt_meshwire

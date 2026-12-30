@@ -53,7 +53,7 @@ frame so the web bootstrap can clear its recovery overlay.
 
 ## Required web pack
 
-The web starter loads `assets/game.ntpack` through `startup-pack` before running the first gameplay tick. If ten network attempts fail, the loading screen offers Reload. The first playable frame releases background downloads.
+The web starter loads `assets/game.ntpack` through `startup-pack` before running the first gameplay tick. If ten network attempts fail, the loading screen offers Reload.
 
 ## Optional music delivery
 
@@ -73,12 +73,12 @@ the startup barrier: a slow or broken music pack must not stop the game. Once
 the game has audio settings, pass "music is on and audible" to
 `game_music_pack_update(wanted)` instead of the starter's `true`, so muted music
 is not downloaded. After a final failure, switching `wanted` off and on tries
-again. Shut audio down before the shell unmounts the pack.
+again. Shut audio down before `nt_resource_shutdown`.
 
 This is delivery infrastructure, not a music player. Install `audio-core`
-following `features/audio-core/INSTALL.md`, request track BLOBs only after
-`game_music_pack_state() == NT_PACK_STATE_READY`, and decode long MP3 tracks
-with `audio_clip_stream`. Playback also needs a real browser gesture and the
+following `features/audio-core/INSTALL.md`, declare the names of the track BLOBs
+at init, and once `nt_resource_is_ready` says a track is here, play it with
+`audio_clip_stream`. Playback also needs a real browser gesture and the
 game's pause policy. A working example: `ai_studio/feature_testing/consumer`.
 
 Without tracks there is no music pack.
