@@ -22,6 +22,10 @@ void game_features_record(World *world) {
     (void)world;
 }
 
+bool game_features_ready(void) {
+    return true;
+}
+
 void game_features_draw_world(World *world) {
     (void)world;
 }

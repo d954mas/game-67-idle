@@ -5,8 +5,8 @@
 #include "graphics/nt_gfx.h"
 #include "render/blank_renderer.h"
 
-/* Set when the context came back, cleared by the first frame drawn after it:
-   the web shell's recovery overlay must not lift before a restored frame. */
+/* Set when the context came back, cleared by the first frame that shows the game again:
+   the web shell's recovery overlay must not lift before it. */
 static bool s_gfx_recovery_pending;
 
 shell_shown_t shell_present(World *world, const game_input_frame_t *input) {
@@ -28,7 +28,7 @@ shell_shown_t shell_present(World *world, const game_input_frame_t *input) {
     if (!render_enabled) {
         return (shell_shown_t){0};
     }
-    const bool recovered = s_gfx_recovery_pending;
-    s_gfx_recovery_pending = false;
+    const bool recovered = s_gfx_recovery_pending && game_features_ready();
+    if (recovered) { s_gfx_recovery_pending = false; }
     return (shell_shown_t){.presented = true, .complete = true, .recovered = recovered};
 }

@@ -31,7 +31,7 @@ typedef struct shell_options_t {
 typedef struct shell_shown_t {
     bool presented; /* a frame was ended that must be swapped to the screen */
     bool complete;  /* a whole frame, not a GPU rebuild: post-present work runs */
-    bool recovered; /* the first whole frame after the GPU objects were rebuilt */
+    bool recovered; /* the first whole frame after a lost context that shows the game again */
 } shell_shown_t;
 
 /* Returns 0 to continue, otherwise the process exit code. */

@@ -8,7 +8,8 @@
 
 /* The game cannot start without it: a player waits, so the attempts end and the pack is FAILED. */
 nt_pack_t startup_pack_open(const char *path);
-/* Comes while the game is played: asked for again without end. */
+/* Comes while the game is played: a broken connection is tried again without end, a 4xx answer or a broken file still
+ * ends in FAILED. */
 nt_pack_t startup_pack_open_optional(const char *path);
 
 #endif

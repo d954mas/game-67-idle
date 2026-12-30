@@ -19,7 +19,8 @@
   build flag. The player never sees it.
 - Skip drawing while the graphics context is lost. A feature with persistent
   GPU resources restores them on the engine's `context_restored` signal before
-  drawing. Web recovery is acknowledged only after presenting a restored frame.
+  drawing. Web recovery is acknowledged only after presenting a frame that shows the game again
+  (`game_features_ready`).
 
 Features to copy, and how a copied one is built:
 `ai_studio/feature_testing/consumer/src/features/README.md`.
