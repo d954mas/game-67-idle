@@ -103,6 +103,16 @@ class ScenarioTest(unittest.TestCase):
                 self.assertRaisesRegex(DevApiError, "(?s)'shop' did not appear.*play"):
             Scenario(game, Path(".")).wait_for("shop")
 
+    def test_a_minimized_game_is_back_before_the_shot(self):
+        game, seen = FakeGame(), []
+        views = iter([{"fb_width": 0}, {"fb_width": 640}])
+        game.result = lambda method, params=None: seen.append(method) or (next(views) if method == "view" else {})
+        game.capture_framebuffer = lambda output: seen.append("shot")
+        lifts = iter([True, False])
+        with mock.patch.object(scenario, "frame_is_flat", return_value=False), mock.patch.object(scenario.time, "sleep"):
+            Scenario(game, Path("."), lift=lambda: next(lifts)).shot("title")
+        self.assertEqual(seen, ["view", "view", "shot"])
+
     def test_video_names_the_missing_feature(self):
         with self.assertRaisesRegex(DevApiError, "features/game-recording"), Scenario(FakeGame(), Path(".")).video("clip"):
             pass

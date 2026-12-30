@@ -9,6 +9,7 @@ import json
 import re
 import sys
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -146,8 +147,9 @@ class Scenario:
     """What a scenario's `run(game)` drives. Time stands still between its calls, so a slow PC changes nothing."""
 
     def __init__(self, client: Any, out: Path, windows: dict[str, Any] | None = None, size: str | None = None,
-                 pictures: bool = True):
+                 pictures: bool = True, lift: Callable[[], bool] = lambda: False):
         self.client = client
+        self.lift = lift
         self.pictures = pictures
         self.out = out
         self.size = size
@@ -161,7 +163,18 @@ class Scenario:
     def do(self, command: str, **params: Any) -> Any:
         """Any DevAPI command: do("save.new_game"), do("ui.click id=title/new") or do("ui.click", id="title/new")."""
         method, parsed = parse_step(command)
+        self.stay_up()
         return self.client.result(method, {**parsed, **params})
+
+    def stay_up(self) -> None:
+        """A minimized game draws nothing, so a shot or a click on it fails."""
+        if not self.lift():
+            return
+        deadline = time.monotonic() + LOAD_TIMEOUT
+        while self.client.result("view").get("fb_width", 0) < 2:
+            if time.monotonic() > deadline:
+                raise DevApiError("the game window stays minimized")
+            time.sleep(0.02)
 
     def wait(self, seconds: float) -> None:
         """Let the game play for this much game time; a long wait passes undrawn, in an instant."""
@@ -171,6 +184,7 @@ class Scenario:
             self.frames(round(seconds * STEP_HZ))
 
     def frames(self, count: int) -> None:
+        self.stay_up()
         if self.recording:
             self.client.wait_frames(count)
         else:
@@ -215,6 +229,7 @@ class Scenario:
         return path
 
     def take(self, path: Path) -> None:
+        self.stay_up()
         self.client.capture_framebuffer(output=str(path))
         if frame_is_flat(str(path)):
             raise DevApiError(f"shot {path.stem!r} is one flat color: {path}")
@@ -246,6 +261,18 @@ class Scenario:
             self.recording = False
             self.do("time.set_mode", mode="manual")
             self.do("time.set_fps", fps=IDLE_FPS)
+
+
+def window_lifter(pid: int) -> Callable[[], bool]:
+    """Brings the game's window back when the player minimizes it; behind the others, so as not to disturb them."""
+    if sys.platform != "win32":
+        return lambda: False
+    try:
+        from . import capture_window
+    except ImportError:
+        import capture_window  # type: ignore[no-redef]
+    window = capture_window.find_window_for_pid(pid)
+    return lambda: capture_window.lift_minimized(window)
 
 
 def load(path: Path) -> Any:
@@ -306,7 +333,7 @@ def play(path: Path, exe: Path, out: Path, windows: dict[str, Any] | None = None
         # Without the world the GPU draws only the interface, which clicks still need.
         if not pictures and "world.draw" in client.endpoint_methods():
             client.result("world.draw", {"on": False})
-        game = Scenario(client, out, windows, size, pictures)
+        game = Scenario(client, out, windows, size, pictures, window_lifter(client.process_id))
         module.run(game)
         # Nothing in the throwaway saves is worth an orderly shutdown.
         client.process.kill()

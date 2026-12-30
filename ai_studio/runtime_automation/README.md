@@ -77,6 +77,8 @@ A path instead of a name plays a one-off probe: `scenario tmp/probe.py`.
 - Loops with random content repeat only if the game seeds them.
 - `--size 1280x720,1920x1080` plays the scenario once at each window size; the sheet
   then shows one screen per row. A game that ignores `--window-size` fails the run.
+- On Windows a game that was minimized during the run comes back behind the other windows,
+  without taking the focus: a minimized game draws nothing.
 - `--no-pictures` plays the steps and their asserts only, with no shots or video. A game
   that has the `world.draw` command (`on`: true or false) then draws just its interface,
   so the GPU stays cool.

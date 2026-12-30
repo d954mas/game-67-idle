@@ -28,6 +28,7 @@ dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
 
 EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
+SW_SHOWNOACTIVATE = 4
 SW_RESTORE = 9
 SRCCOPY = 0x00CC0020
 BI_RGB = 0
@@ -85,6 +86,8 @@ user32.IsWindowVisible.argtypes = [wintypes.HWND]
 user32.IsWindowVisible.restype = wintypes.BOOL
 user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(RECT)]
 user32.GetWindowRect.restype = wintypes.BOOL
+user32.IsIconic.argtypes = [wintypes.HWND]
+user32.IsIconic.restype = wintypes.BOOL
 user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 user32.ShowWindow.restype = wintypes.BOOL
 user32.SetWindowPos.argtypes = [
@@ -192,6 +195,15 @@ def bring_window_forward(hwnd: int) -> RECT:
     if rect.right <= rect.left or rect.bottom <= rect.top:
         raise RuntimeError("target window has an empty rectangle")
     return rect
+
+
+def lift_minimized(hwnd: int) -> bool:
+    """Put a minimized window back behind all others, without the focus; False when it is not minimized."""
+    if not user32.IsIconic(hwnd):
+        return False
+    user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+    user32.SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+    return True
 
 
 def background_window(hwnd: int) -> None:
